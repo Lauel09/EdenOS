@@ -1,11 +1,17 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "CoreServices.h"
+#include "AEIPC.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 _Static_assert(sizeof(AEDesc) == 12, "AEDesc must be 12 bytes (mac68k packed)");
@@ -614,6 +620,32 @@ static OSErr ae_put_param_slot(eden_ae_record_t *rec,
     return (OSErr)noErr;
 }
 
+static OSErr ae_list_append_owned(eden_ae_record_t *rec, AEKeyword theAEKeyword, DescType typeCode,
+                                  uint8_t *ownedData, uint32_t dataSize) {
+    if (rec == NULL) {
+        free(ownedData);
+        return (OSErr)paramErr;
+    }
+    if (rec->count >= rec->capacity) {
+        uint32_t newCap = rec->capacity ? rec->capacity * 2 : 8;
+        eden_ae_param_t *grown =
+            (eden_ae_param_t *)realloc(rec->params, (size_t)newCap * sizeof(eden_ae_param_t));
+        if (grown == NULL) {
+            free(ownedData);
+            return -108;
+        }
+        rec->params = grown;
+        rec->capacity = newCap;
+    }
+    eden_ae_param_t *slot = &rec->params[rec->count++];
+    slot->keyword = theAEKeyword;
+    slot->type = typeCode;
+    slot->dataSize = dataSize;
+    slot->data = ownedData;
+    slot->nestedRecord = NULL;
+    return (OSErr)noErr;
+}
+
 static OSErr ae_put_attr_slot(eden_ae_record_t *rec,
                               AEKeyword theAEKeyword,
                               DescType typeCode,
@@ -1163,6 +1195,158 @@ static eden_ae_handler_entry_t *s_ae_handlers = NULL;
 static uint32_t s_ae_handler_count = 0;
 static uint32_t s_ae_handler_cap = 0;
 
+/* =========================================================================
+ * Local inter-process Apple event delivery (temporary appleeventsd bridge)
+ * ========================================================================= */
+static pthread_mutex_t s_ae_ipc_lock = PTHREAD_MUTEX_INITIALIZER;
+static int s_ae_ipc_started = 0;
+
+static int ae_ipc_read_exact(int fd, void *buf, size_t len) {
+    uint8_t *p = (uint8_t *)buf;
+    while (len > 0) {
+        ssize_t n = recv(fd, p, len, 0);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return -1;
+        p += (size_t)n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+static void ae_ipc_dispatch_event(const eden_ae_ipc_header_t *hdr, char **urls) {
+    ProcessSerialNumber psn = {0, EDEN_AE_CURRENT_PROCESS_PSN};
+    AEAddressDesc target = {typeNull, NULL};
+    if (AECreateDesc(typeProcessSerialNumber, &psn, sizeof(psn), &target) != noErr) {
+        return;
+    }
+    AppleEvent ev = {typeNull, NULL};
+    OSErr rc = AECreateAppleEvent(hdr->eventClass, hdr->eventID, &target, kAutoGenerateReturnID,
+                                  kAnyTransactionID, &ev);
+    (void)AEDisposeDesc(&target);
+    if (rc != noErr)
+        return;
+
+    eden_ae_record_t *list = (eden_ae_record_t *)calloc(1, sizeof(*list));
+    if (list != NULL) {
+        list->magic = EDEN_AE_RECORD_MAGIC;
+        for (uint32_t i = 0; i < hdr->itemCount; i++) {
+            size_t len = strlen(urls[i]);
+            if (len == 0)
+                continue;
+            uint8_t *copy = (uint8_t *)malloc(len);
+            if (copy == NULL)
+                continue;
+            memcpy(copy, urls[i], len);
+            (void)ae_list_append_owned(list, '****', typeFileURL, copy, (uint32_t)len);
+        }
+        AEDesc listDesc = {typeNull, NULL};
+        if (ae_alloc_record_desc(typeAEList, list, &listDesc) == noErr) {
+            (void)AEPutParamDesc(&ev, keyDirectObject, &listDesc);
+            (void)AEDisposeDesc(&listDesc);
+        } else {
+            ae_free_record(list);
+        }
+    }
+
+    (void)AESendMessage(&ev, NULL, kAENoReply, kAEDefaultTimeout);
+    (void)AEDisposeDesc(&ev);
+}
+
+static void ae_ipc_handle_connection(int fd) {
+    eden_ae_ipc_header_t hdr;
+    if (ae_ipc_read_exact(fd, &hdr, sizeof(hdr)) != 0) {
+        close(fd);
+        return;
+    }
+    if (hdr.magic != EDEN_AE_IPC_MAGIC || hdr.version != EDEN_AE_IPC_VERSION ||
+        hdr.itemCount > EDEN_AE_IPC_MAX_ITEMS || hdr.totalBytes > EDEN_AE_IPC_MAX_BYTES) {
+        close(fd);
+        return;
+    }
+    uint32_t count = hdr.itemCount;
+    char **urls = (char **)calloc(count ? count : 1, sizeof(*urls));
+    if (urls == NULL) {
+        close(fd);
+        return;
+    }
+    uint32_t total = 0;
+    int ok = 1;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t len = 0;
+        if (ae_ipc_read_exact(fd, &len, sizeof(len)) != 0 || len == 0 ||
+            len > EDEN_AE_IPC_MAX_URL || total > EDEN_AE_IPC_MAX_BYTES - len) {
+            ok = 0;
+            break;
+        }
+        char *s = (char *)malloc((size_t)len + 1);
+        if (s == NULL || ae_ipc_read_exact(fd, s, len) != 0) {
+            free(s);
+            ok = 0;
+            break;
+        }
+        s[len] = '\0';
+        urls[i] = s;
+        total += len;
+    }
+    close(fd);
+    if (ok && total == hdr.totalBytes) {
+        ae_ipc_dispatch_event(&hdr, urls);
+    }
+    for (uint32_t i = 0; i < count; i++)
+        free(urls[i]);
+    free(urls);
+}
+
+static void *ae_ipc_listen_thread(void *arg) {
+    int fd = (int)(intptr_t)arg;
+    for (;;) {
+        int conn = accept(fd, NULL, NULL);
+        if (conn < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        ae_ipc_handle_connection(conn);
+    }
+    return NULL;
+}
+
+static void ae_ipc_start_listener(void) {
+    pthread_mutex_lock(&s_ae_ipc_lock);
+    if (s_ae_ipc_started) {
+        pthread_mutex_unlock(&s_ae_ipc_lock);
+        return;
+    }
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        pthread_mutex_unlock(&s_ae_ipc_lock);
+        return;
+    }
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), EDEN_AE_IPC_PATH_FMT, (int)getpid());
+    unlink(addr.sun_path);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 16) != 0) {
+        close(fd);
+        pthread_mutex_unlock(&s_ae_ipc_lock);
+        return;
+    }
+    (void)chmod(addr.sun_path, 0600);
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, ae_ipc_listen_thread, (void *)(intptr_t)fd) != 0) {
+        close(fd);
+        unlink(addr.sun_path);
+        pthread_mutex_unlock(&s_ae_ipc_lock);
+        return;
+    }
+    pthread_detach(tid);
+    s_ae_ipc_started = 1;
+    pthread_mutex_unlock(&s_ae_ipc_lock);
+}
+
 OSErr AEInstallEventHandler(AEEventClass theAEEventClass,
                             AEEventID theAEEventID,
                             AEEventHandlerUPP handler,
@@ -1181,6 +1365,7 @@ OSErr AEInstallEventHandler(AEEventClass theAEEventClass,
             s_ae_handlers[i].handler = handler;
             s_ae_handlers[i].refcon = handlerRefcon;
             pthread_mutex_unlock(&s_ae_handler_lock);
+            ae_ipc_start_listener();
             return (OSErr)noErr;
         }
     }
@@ -1205,6 +1390,7 @@ OSErr AEInstallEventHandler(AEEventClass theAEEventClass,
     e->isSysHandler = sys;
 
     pthread_mutex_unlock(&s_ae_handler_lock);
+    ae_ipc_start_listener();
     return (OSErr)noErr;
 }
 

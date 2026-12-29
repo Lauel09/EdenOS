@@ -898,6 +898,67 @@ NSString * const NSApplicationLaunchUserNotificationKey=@"NSApplicationLaunchUse
 -initWithOwner:owner;
 @end
 
+@interface NSApplication (EdenOpenDocumentsPrivate)
+- (BOOL)_edenHandleOpenDocumentsPaths:(NSArray *)paths;
+- (int)_wakeUp;
+@end
+
+static NSArray *_edenOpenDocumentPathsFromAppleEvent(const AppleEvent *event) {
+    if (event == NULL)
+        return nil;
+    AEDesc listDesc = {typeNull, NULL};
+    if (AEGetParamDesc(event, keyDirectObject, typeAEList, &listDesc) != noErr) {
+        return nil;
+    }
+    long count = 0;
+    NSMutableArray *paths = [NSMutableArray array];
+    if (AECountItems(&listDesc, &count) == noErr) {
+        for (long i = 1; i <= count; i++) {
+            AEDesc item = {typeNull, NULL};
+            if (AEGetNthDesc(&listDesc, i, typeWildCard, NULL, &item) != noErr) {
+                continue;
+            }
+            Size size = AEGetDescDataSize(&item);
+            if (size > 0 && size < 65536) {
+                char *buf = (char *)malloc((size_t)size + 1);
+                if (buf != NULL) {
+                    if (AEGetDescData(&item, buf, size) == noErr) {
+                        buf[size] = '\0';
+                        NSString *value = [NSString stringWithUTF8String:buf];
+                        if (value != nil) {
+                            NSURL *url = [NSURL URLWithString:value];
+                            NSString *path = (url != nil && [url isFileURL]) ? [url path] : value;
+                            if (path != nil)
+                                [paths addObject:path];
+                        }
+                    }
+                    free(buf);
+                }
+            }
+            (void)AEDisposeDesc(&item);
+        }
+    }
+    (void)AEDisposeDesc(&listDesc);
+    return paths;
+}
+
+static OSErr _edenOpenDocumentsAppleEventHandler(const AppleEvent *event, AppleEvent *reply,
+                                                 SRefCon refcon) {
+    (void)reply;
+    (void)refcon;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSApplication *app = NSApp;
+    NSArray *paths = _edenOpenDocumentPathsFromAppleEvent(event);
+    if (app != nil && [paths count] > 0) {
+        [app performSelectorOnMainThread:@selector(_edenHandleOpenDocumentsPaths:)
+                              withObject:paths
+                           waitUntilDone:NO];
+        [app _wakeUp];
+    }
+    [pool release];
+    return noErr;
+}
+
 @implementation NSApplication
 
 id NSApp=nil;
@@ -2498,6 +2559,9 @@ static void _edenEnsureTerminateSignalSource(NSApplication *app) {
             andSelector:@selector(_handleReopenAppleEvent:withReplyEvent:)
           forEventClass:(AEEventClass)0x61657674u /* kCoreEventClass ('aevt') */
              andEventID:(AEEventID)0x72617070u    /* kAEReopenApplication ('rapp') */];
+    (void)AEInstallEventHandler(kCoreEventClass, kAEOpenDocuments,
+                                (AEEventHandlerUPP)_edenOpenDocumentsAppleEventHandler,
+                                (SRefCon)self, false);
     [self _showSplashImage];
     return NSApp;
 }
@@ -3441,71 +3505,97 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
     [self sendMenusToWindowServer];
 }
 
--(BOOL)openFiles
-{
-   __block BOOL opened = NO;
-   id nsOpen = [[NSUserDefaults standardUserDefaults] objectForKey:@"NSOpen"];
-   NSArray *openFiles = nil;
-   if ([nsOpen isKindOfClass:[NSString class]] && [nsOpen length]) {
-      openFiles = [NSArray arrayWithObject:nsOpen];
-   } else if ([nsOpen isKindOfClass:[NSArray class]]) {
-      openFiles = nsOpen;
-   }
-   [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"NSOpen"];
+- (BOOL)_edenHandleOpenDocumentsPaths:(NSArray *)openFiles {
+    __block BOOL opened = NO;
+    if ([openFiles count] == 0) {
+        return NO;
+    }
 
-   if ([openFiles count] == 0) {
-      return NO;
-   }
-
-   BOOL handledByDelegate = NO;
-   if (_delegate) {
-      if ([_delegate respondsToSelector:@selector(application:openURLs:)]) {
-         NSMutableArray *urls = [NSMutableArray arrayWithCapacity:[openFiles count]];
-         for (NSString *aFile in openFiles) {
-            [urls addObject:[NSURL fileURLWithPath:aFile]];
-         }
-         [_delegate application:self openURLs:urls];
-         opened = YES;
-         handledByDelegate = YES;
-      } else if ([openFiles count] == 1 && [_delegate respondsToSelector:@selector(application:openFile:)]) {
-         if ([_delegate application:self openFile:[openFiles lastObject]]) {
-            opened = YES;
-         }
-         handledByDelegate = YES;
-      } else if ([_delegate respondsToSelector:@selector(application:openFiles:)]) {
-         [_delegate application:self openFiles:openFiles];
-         opened = YES;
-         handledByDelegate = YES;
-      } else if ([_delegate respondsToSelector:@selector(application:openFile:)]) {
-         for (NSString *aFile in openFiles) {
-            opened |= [_delegate application:self openFile:aFile];
-         }
-         handledByDelegate = YES;
-      }
-   }
-
-   if (!handledByDelegate) {
-      id types = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"];
-      if ([types count] > 0) {
-         NSDocumentController *controller = [NSDocumentController sharedDocumentController];
-         for (NSString *aFile in openFiles) {
-            NSURL *url = [NSURL fileURLWithPath:aFile];
-            if (url != nil) {
-               [controller openDocumentWithContentsOfURL:url
-                                                 display:YES
-                                       completionHandler:^(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error) {
-                                          (void)documentWasAlreadyOpen;
-                                          (void)error;
-                                          if (document != nil) {
-                                             opened = YES;
-                                          }
-                                       }];
+    BOOL handledByDelegate = NO;
+    if (_delegate) {
+        if ([_delegate respondsToSelector:@selector(application:openURLs:)]) {
+            NSMutableArray *urls = [NSMutableArray arrayWithCapacity:[openFiles count]];
+            for (id aFile in openFiles) {
+                if ([aFile isKindOfClass:[NSURL class]]) {
+                    [urls addObject:aFile];
+                } else {
+                    [urls addObject:[NSURL fileURLWithPath:aFile]];
+                }
             }
-         }
-      }
-   }
+            [_delegate application:self openURLs:urls];
+            opened = YES;
+            handledByDelegate = YES;
+        } else if ([openFiles count] == 1 &&
+                   [_delegate respondsToSelector:@selector(application:openFile:)]) {
+            id only = [openFiles lastObject];
+            NSString *path = [only isKindOfClass:[NSURL class]] ? [only path] : only;
+            if ([_delegate application:self openFile:path]) {
+                opened = YES;
+            }
+            handledByDelegate = YES;
+        } else if ([_delegate respondsToSelector:@selector(application:openFiles:)]) {
+            NSMutableArray *paths = [NSMutableArray arrayWithCapacity:[openFiles count]];
+            for (id aFile in openFiles) {
+                if ([aFile isKindOfClass:[NSURL class]]) {
+                    NSString *path = [aFile path];
+                    if (path != nil)
+                        [paths addObject:path];
+                } else {
+                    [paths addObject:aFile];
+                }
+            }
+            [_delegate application:self openFiles:paths];
+            opened = YES;
+            handledByDelegate = YES;
+        } else if ([_delegate respondsToSelector:@selector(application:openFile:)]) {
+            for (id aFile in openFiles) {
+                NSString *path = [aFile isKindOfClass:[NSURL class]] ? [aFile path] : aFile;
+                if (path != nil) {
+                    opened |= [_delegate application:self openFile:path];
+                }
+            }
+            handledByDelegate = YES;
+        }
+    }
 
-   return opened;
+    if (!handledByDelegate) {
+        id types = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"];
+        if ([types count] > 0) {
+            NSDocumentController *controller = [NSDocumentController sharedDocumentController];
+            for (id aFile in openFiles) {
+                NSURL *url =
+                    [aFile isKindOfClass:[NSURL class]] ? aFile : [NSURL fileURLWithPath:aFile];
+                if (url != nil) {
+                    [controller openDocumentWithContentsOfURL:url
+                                                      display:YES
+                                            completionHandler:^(NSDocument *document,
+                                                                BOOL documentWasAlreadyOpen,
+                                                                NSError *error) {
+                                                (void)documentWasAlreadyOpen;
+                                                (void)error;
+                                                if (document != nil) {
+                                                    opened = YES;
+                                                }
+                                            }];
+                }
+            }
+        }
+    }
+
+    return opened;
+}
+
+- (BOOL)openFiles {
+    id nsOpen = [[NSUserDefaults standardUserDefaults] objectForKey:@"NSOpen"];
+    NSArray *openFiles = nil;
+    if ([nsOpen isKindOfClass:[NSString class]] && [nsOpen length]) {
+        openFiles = [NSArray arrayWithObject:nsOpen];
+    } else if ([nsOpen isKindOfClass:[NSArray class]]) {
+        openFiles = nsOpen;
+    }
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"NSOpen"];
+
+    return [self _edenHandleOpenDocumentsPaths:openFiles];
 }
 
 -(void)finishLaunching {
