@@ -445,7 +445,9 @@ static pid_t dock_find_running_app_pid(dock_state_t *dock, const char *app_path,
         }
     }
     pthread_mutex_unlock(&dock->lock);
-    if (found > 1 && kill(found, 0) != 0)
+    if (found <= 1)
+        found = dock_find_pid_for_app_path(dock, app_path, NULL);
+    if (found > 1 && kill(found, 0) != 0 && errno != EPERM)
         return 0;
     if (out_wid)
         *out_wid = wid;
