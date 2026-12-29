@@ -338,6 +338,15 @@ struct IOHIDSystem::ExpansionData
     IOLock                  *delayedNotificationLock;
     OSArray                 *delayedNotificationArray;
     thread_call_t           delayedNotificationThread;
+
+    // FIFO brightness key actions drained outside the HID gate
+    enum { kBrightnessQueueSize = 128 };
+    IOLock                  *brightnessLock;
+    SInt32                  brightnessQueue[kBrightnessQueueSize];
+    unsigned                brightnessHead;
+    unsigned                brightnessTail;
+    unsigned                brightnessCount;
+    thread_call_t           brightnessThread;
     
     UInt32                  onScreenPinMask;
     IOGBounds               onScreenBounds[EV_MAX_SCREENS];
@@ -365,6 +374,13 @@ struct IOHIDSystem::ExpansionData
 #define _delayedNotificationLock    (_privateData->delayedNotificationLock)
 #define _delayedNotificationArray   (_privateData->delayedNotificationArray)
 #define _delayedNotificationThread  (_privateData->delayedNotificationThread)
+
+#define _brightnessLock             (_privateData->brightnessLock)
+#define _brightnessQueue            (_privateData->brightnessQueue)
+#define _brightnessHead             (_privateData->brightnessHead)
+#define _brightnessTail             (_privateData->brightnessTail)
+#define _brightnessCount            (_privateData->brightnessCount)
+#define _brightnessThread           (_privateData->brightnessThread)
 
 
 #define _onScreenBounds             (_privateData->onScreenBounds)
@@ -499,12 +515,14 @@ bool IOHIDSystem::start(IOService * provider)
     _cursorLogTimed();
     _delayedNotificationLock = IOLockAlloc();
     _delayedNotificationArray = OSArray::withCapacity(2);
+    _brightnessLock = IOLockAlloc();
     
     evScreenSize = sizeof(EvScreen) * EV_MAX_SCREENS;
     evScreen = (void *) IOMalloc(evScreenSize);
     savedParameters = OSDictionary::withCapacity(4);
     
-    require(evScreen && savedParameters && _delayedNotificationLock && _delayedNotificationArray, exit_early);
+    require(evScreen && savedParameters && _delayedNotificationLock && _delayedNotificationArray &&
+            _brightnessLock, exit_early);
     
     bzero(evScreen, evScreenSize);
     firstWaitCursorFrame = EV_WAITCURSOR;
@@ -551,6 +569,8 @@ bool IOHIDSystem::start(IOService * provider)
   
     _delayedNotificationThread = thread_call_allocate( OSMemberFunctionCast(thread_call_func_t, this, &IOHIDSystem::doProcessNotifications), this);
     require(_delayedNotificationThread, exit_early);
+    _brightnessThread = thread_call_allocate( OSMemberFunctionCast(thread_call_func_t, this, &IOHIDSystem::processBrightnessActions), this);
+    require(_brightnessThread, exit_early);
     
     publishNotify = addMatchingNotification(gIOPublishNotification,
                                             matchingDevice,
@@ -739,6 +759,42 @@ bool IOHIDSystem::genericNotificationHandler(void * handler,
     return result;
 }
 
+void IOHIDSystem::enqueueBrightnessAction(SInt32 action) {
+    if (!_privateData || !_brightnessLock || !_brightnessThread)
+        return;
+    bool queued = false;
+    IOLockLock(_brightnessLock);
+    if (_brightnessCount < ExpansionData::kBrightnessQueueSize) {
+        _brightnessQueue[_brightnessTail] = action;
+        _brightnessTail = (_brightnessTail + 1) % ExpansionData::kBrightnessQueueSize;
+        _brightnessCount++;
+        queued = true;
+    }
+    IOLockUnlock(_brightnessLock);
+    if (queued)
+        thread_call_enter(_brightnessThread);
+}
+
+void IOHIDSystem::processBrightnessActions() {
+    if (!_privateData || !_brightnessLock)
+        return;
+    for (;;) {
+        SInt32 action = 0;
+        bool haveAction = false;
+        IOLockLock(_brightnessLock);
+        if (_brightnessCount > 0) {
+            action = _brightnessQueue[_brightnessHead];
+            _brightnessHead = (_brightnessHead + 1) % ExpansionData::kBrightnessQueueSize;
+            _brightnessCount--;
+            haveAction = true;
+        }
+        IOLockUnlock(_brightnessLock);
+        if (!haveAction)
+            break;
+        (void)IODisplayPerformBrightnessAction(action);
+    }
+}
+
 void IOHIDSystem::doProcessNotifications() {
     while (_delayedNotificationArray->getCount() > 0) {
         // retrieve the first item from the queue
@@ -892,6 +948,17 @@ void IOHIDSystem::free()
         if (_delayedNotificationLock) {
             IOLockFree(_delayedNotificationLock);
             _delayedNotificationLock = 0;
+        }
+
+        if (_brightnessThread) {
+            thread_call_cancel_wait(_brightnessThread);
+            thread_call_free(_brightnessThread);
+            _brightnessThread = 0;
+        }
+
+        if (_brightnessLock) {
+            IOLockFree(_brightnessLock);
+            _brightnessLock = 0;
         }
 
         OSSafeReleaseNULL(_delayedNotificationArray);
@@ -2568,10 +2635,11 @@ void IOHIDSystem::keyboardSpecialEventGated(
     }
 
     if (eventType == NX_KEYDOWN &&
-        (flavor == NX_KEYTYPE_BRIGHTNESS_UP || flavor == NX_KEYTYPE_BRIGHTNESS_DOWN)) {
-        IODisplayPerformBrightnessAction(flavor == NX_KEYTYPE_BRIGHTNESS_UP
-                                             ? kIODisplayBrightnessActionStepUp
-                                             : kIODisplayBrightnessActionStepDown);
+        (flavor == NX_KEYTYPE_BRIGHTNESS_UP || flavor == NX_KEYTYPE_BRIGHTNESS_DOWN) &&
+        IODisplayBrightnessSupported()) {
+        enqueueBrightnessAction(flavor == NX_KEYTYPE_BRIGHTNESS_UP
+                                    ? kIODisplayBrightnessActionStepUp
+                                    : kIODisplayBrightnessActionStepDown);
         return;
     }
 

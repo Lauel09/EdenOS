@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
-# Copyright (C) 2026 EdenOS Project.
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
 
 MK_WERROR = no
 SUBDIR =

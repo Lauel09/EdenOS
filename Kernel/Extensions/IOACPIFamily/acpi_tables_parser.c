@@ -11,7 +11,7 @@
  * ACPI tables are mapped through IOMemoryDescriptor, which on arm64 can carry
  * VM_WIMG_IO attributes for firmware-reserved pages. Device memory forbids
  * unaligned loads even when SCTLR_EL1.A is clear, and ACPI entries are only
- * byte-aligned (QEMU 11.2 places MADT GICD at a 4 mod 8 offset), so assemble
+ * byte-aligned (a MADT GICD entry can sit at a 4 mod 8 offset), so assemble
  * multi-byte fields from volatile byte loads.
  */
 static uint16_t rd16(const uint8_t *p)

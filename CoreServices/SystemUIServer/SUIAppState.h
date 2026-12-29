@@ -195,6 +195,10 @@ void sui_apply_appearance_toggle(int new_dark);
 void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer, CFNotificationName name,
                           const void *object, CFDictionaryRef userInfo);
 
+/* Display brightness persistence (com.apple.windowserver). */
+void sui_start_brightness_persistence(void);
+void sui_stop_brightness_persistence(void);
+
 /* CoreAudio HAL helpers. */
 void sui_read_audio_state(AudioDeviceID dev, float *out_vol, int *out_muted);
 int sui_set_hal_volume(float vol);

@@ -15,6 +15,7 @@
 #include "Popups/SUIClockPopover.h"
 #include "Popups/SUIAppearancePopover.h"
 
+#include <IOKit/IOKitLib.h>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <limits.h>
@@ -37,6 +38,195 @@
 
 extern char **environ;
 extern int SLSSetAppearanceMode(CGSConnectionID cid, int darkMode);
+
+extern IOReturn IODisplayGetFloatParameter(io_service_t service, IOOptionBits options,
+                                           CFStringRef parameterName, float *value);
+extern IOReturn IODisplaySetFloatParameter(io_service_t service, IOOptionBits options,
+                                           CFStringRef parameterName, float value);
+
+#define SUI_BRIGHTNESS_DOMAIN CFSTR("com.apple.windowserver")
+#define SUI_BRIGHTNESS_KEY CFSTR("EdenDisplayBrightness")
+#define SUI_BRIGHTNESS_INTERVAL_S 0.2
+#define SUI_BRIGHTNESS_SETTLE_S 0.5
+#define SUI_BRIGHTNESS_EPSILON 0.0005f
+
+typedef struct {
+    io_service_t service;
+    CFRunLoopTimerRef timer;
+    bool applied;
+    bool have_value;
+    float persisted;
+    float last_seen;
+    double last_change;
+} SUIBrightnessState;
+
+static SUIBrightnessState g_brightness = {.service = IO_OBJECT_NULL};
+
+static double sui_brightness_now(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
+        return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+    return CFAbsoluteTimeGetCurrent();
+}
+
+static float sui_brightness_clamp(float value) {
+    if (value < 0.0f)
+        return 0.0f;
+    if (value > 1.0f)
+        return 1.0f;
+    return value;
+}
+
+static io_service_t sui_brightness_copy_service(float *outValue) {
+    if (outValue)
+        *outValue = 0.0f;
+    CFMutableDictionaryRef matching = IOServiceMatching("IOFramebuffer");
+    if (!matching)
+        return IO_OBJECT_NULL;
+    io_iterator_t iter = IO_OBJECT_NULL;
+    if (IOServiceGetMatchingServices(kIOMasterPortDefault, matching, &iter) != KERN_SUCCESS ||
+        iter == IO_OBJECT_NULL)
+        return IO_OBJECT_NULL;
+    io_service_t found = IO_OBJECT_NULL;
+    io_service_t service = IO_OBJECT_NULL;
+    while ((service = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
+        float value = 0.0f;
+        if (IODisplayGetFloatParameter(service, 0, SUI_BRIGHTNESS_KEY, &value) ==
+            kIOReturnSuccess) {
+            found = service;
+            if (outValue)
+                *outValue = sui_brightness_clamp(value);
+            break;
+        }
+        IOObjectRelease(service);
+    }
+    IOObjectRelease(iter);
+    return found;
+}
+
+static bool sui_brightness_load_saved(float *outValue) {
+    CFPreferencesSynchronize(SUI_BRIGHTNESS_DOMAIN, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPropertyListRef prop =
+        CFPreferencesCopyValue(SUI_BRIGHTNESS_KEY, SUI_BRIGHTNESS_DOMAIN, kCFPreferencesCurrentUser,
+                               kCFPreferencesAnyHost);
+    if (!prop)
+        return false;
+    bool ok = false;
+    if (CFGetTypeID(prop) == CFNumberGetTypeID()) {
+        double value = 0.0;
+        if (CFNumberGetValue((CFNumberRef)prop, kCFNumberDoubleType, &value) && isfinite(value)) {
+            *outValue = sui_brightness_clamp((float)value);
+            ok = true;
+        }
+    }
+    CFRelease(prop);
+    return ok;
+}
+
+static void sui_brightness_save(float value) {
+    CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberFloatType, &value);
+    if (!num)
+        return;
+    CFPreferencesSetValue(SUI_BRIGHTNESS_KEY, num, SUI_BRIGHTNESS_DOMAIN, kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(SUI_BRIGHTNESS_DOMAIN, kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFRelease(num);
+}
+
+static void sui_brightness_poll(void) {
+    float current = 0.0f;
+    if (g_brightness.service == IO_OBJECT_NULL) {
+        g_brightness.service = sui_brightness_copy_service(&current);
+        if (g_brightness.service == IO_OBJECT_NULL)
+            return;
+    } else if (IODisplayGetFloatParameter(g_brightness.service, 0, SUI_BRIGHTNESS_KEY, &current) !=
+               kIOReturnSuccess) {
+        IOObjectRelease(g_brightness.service);
+        g_brightness.service = sui_brightness_copy_service(&current);
+        if (g_brightness.service == IO_OBJECT_NULL)
+            return;
+    }
+    current = sui_brightness_clamp(current);
+    double now = sui_brightness_now();
+
+    if (!g_brightness.applied) {
+        float saved = 0.0f;
+        if (sui_brightness_load_saved(&saved)) {
+            (void)IODisplaySetFloatParameter(g_brightness.service, 0, SUI_BRIGHTNESS_KEY, saved);
+            g_brightness.persisted = saved;
+            g_brightness.last_seen = saved;
+        } else {
+            g_brightness.persisted = current;
+            g_brightness.last_seen = current;
+        }
+        g_brightness.last_change = now;
+        g_brightness.have_value = true;
+        g_brightness.applied = true;
+        return;
+    }
+
+    if (fabsf(current - g_brightness.last_seen) > SUI_BRIGHTNESS_EPSILON) {
+        g_brightness.last_seen = current;
+        g_brightness.last_change = now;
+    } else if (fabsf(g_brightness.last_seen - g_brightness.persisted) > SUI_BRIGHTNESS_EPSILON &&
+               now - g_brightness.last_change >= SUI_BRIGHTNESS_SETTLE_S) {
+        sui_brightness_save(g_brightness.last_seen);
+        g_brightness.persisted = g_brightness.last_seen;
+    }
+}
+
+static void sui_brightness_timer_cb(CFRunLoopTimerRef timer, void *info) {
+    (void)timer;
+    (void)info;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    sui_brightness_poll();
+    [pool release];
+}
+
+void sui_start_brightness_persistence(void) {
+    if (g_brightness.timer != NULL)
+        return;
+    sui_brightness_poll();
+    if (g_sui.main_runloop == NULL)
+        return;
+    CFRunLoopTimerRef timer = CFRunLoopTimerCreate(
+        kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + SUI_BRIGHTNESS_INTERVAL_S,
+        SUI_BRIGHTNESS_INTERVAL_S, 0, 0, sui_brightness_timer_cb, NULL);
+    if (timer == NULL)
+        return;
+    CFRunLoopAddTimer(g_sui.main_runloop, timer, kCFRunLoopDefaultMode);
+    g_brightness.timer = timer;
+}
+
+void sui_stop_brightness_persistence(void) {
+    if (g_brightness.timer != NULL) {
+        CFRunLoopTimerInvalidate(g_brightness.timer);
+        CFRelease(g_brightness.timer);
+        g_brightness.timer = NULL;
+    }
+    if (g_brightness.have_value && g_brightness.service != IO_OBJECT_NULL) {
+        float current = 0.0f;
+        if (IODisplayGetFloatParameter(g_brightness.service, 0, SUI_BRIGHTNESS_KEY, &current) ==
+            kIOReturnSuccess)
+            g_brightness.last_seen = sui_brightness_clamp(current);
+    }
+    if (g_brightness.have_value &&
+        fabsf(g_brightness.last_seen - g_brightness.persisted) > SUI_BRIGHTNESS_EPSILON) {
+        sui_brightness_save(g_brightness.last_seen);
+        g_brightness.persisted = g_brightness.last_seen;
+    }
+    if (g_brightness.service != IO_OBJECT_NULL) {
+        IOObjectRelease(g_brightness.service);
+        g_brightness.service = IO_OBJECT_NULL;
+    }
+    g_brightness.applied = false;
+    g_brightness.have_value = false;
+    g_brightness.persisted = 0.0f;
+    g_brightness.last_seen = 0.0f;
+    g_brightness.last_change = 0.0;
+}
 
 SUIAppState g_sui = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
@@ -92,6 +282,7 @@ void SUIAppStateInit(void) {
 }
 
 void SUIAppStateDestroy(void) {
+    sui_stop_brightness_persistence();
     sui_menu_store_destroy(&g_sui.app_menus);
     if (g_sui.status_strip != NULL) {
         SUIStatusStripDestroy(g_sui.status_strip);

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Contributor name: EdenOS Project
-# Contributor email: dev@edenos.org
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
 # Year: 2026
 #
 # HB-P1-HW-415-backlight-gate.sh -- Verification gate for issue #415:
@@ -19,6 +19,8 @@
 #   - The IOKit probe must find framebuffer(s) with no brightness parameter.
 #   - System Settings must pass its headless smoke test with the Displays
 #     brightness slider absent (supported=0 slider=0).
+#   - A brightness-key event injected through hidd must still reach an app
+#     monitor when no display reports brightness support.
 #
 # Usage:
 #   sh tools/tests/HB-P1-HW-415-backlight-gate.sh [--arch arm64|amd64|both] [--host-only]
@@ -86,6 +88,9 @@ grep -q 'backlight-method' "$LAPTOP_LOG_SRC" || \
     gate_die "eden-laptop-log must dump backlight properties"
 grep -q '"Backlight"' "$LAPTOP_LOG_SRC" || \
     gate_die "eden-laptop-log must include Backlight services"
+grep -q 'IODisplayBrightnessSupported()' \
+    "$GATE_ROOT/Kernel/Extensions/IOHIDFamily/IOHIDSystem/IOHIDSystem.cpp" || \
+    gate_die "brightness-key interception must be gated on display support"
 
 compile_probe() {
     _arch="$1"
@@ -108,6 +113,14 @@ compile_probe() {
         _b=$(basename "$_h")
         [ -e "$_cf_sdk/$_b" ] || ln -sf "$_h" "$_shim/CoreFoundation/$_b"
     done
+    _cf_private="$EDEN_SYSROOT/System/Library/Frameworks/CoreFoundation.framework/Versions/A/PrivateHeaders"
+    if [ -d "$_cf_private" ]; then
+        for _h in "$_cf_private"/*.h; do
+            _b=$(basename "$_h")
+            [ -e "$_shim/CoreFoundation/$_b" ] || [ -e "$_cf_sdk/$_b" ] || \
+                ln -sf "$_h" "$_shim/CoreFoundation/$_b"
+        done
+    fi
     "$GATE_TC/usr/bin/clang" -target "$EDEN_TRIPLE" $_extra -O2 -Wall -Wextra \
         -mmacosx-version-min=10.15 --sysroot="$EDEN_SDK" --ld-path="$GATE_TC/usr/bin/ld64" \
         -isystem "$EDEN_SYSROOT/usr/include" -isystem "$EDEN_SDK/usr/include" -I"$_shim" \
@@ -149,6 +162,8 @@ with EdenVM(img_dir, sys.argv[3]) as vm:
     rc, probe = vm.run("/usr/local/bin/eden_backlight_probe", 60)
     print(probe, flush=True)
     vm.check("probe_exit", rc == 0 and "EDEN_BACKLIGHT_PROBE=PASS" in probe, f"rc={rc}")
+    vm.check("brightness_key_reaches_app", "EDEN_BRIGHTNESS_KEY_APP=PASS" in probe,
+             "brightness keys must still reach an app when no display supports brightness")
     vm.check("driver_not_attached",
              "framebuffers=1" in probe and "brightness_supported=0" in probe
              and "attached=0" in probe,

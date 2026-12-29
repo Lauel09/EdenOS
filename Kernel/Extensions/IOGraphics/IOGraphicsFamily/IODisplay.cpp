@@ -40,6 +40,9 @@
 #include "IOGraphicsKTrace.h"
 #include "GMetric.hpp"
 
+/* Serializes brightness read-step-write in the action with parameter sets. */
+static IORecursiveLock *gIODisplayBrightnessLock = NULL;
+
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
@@ -158,6 +161,8 @@ struct EDID
 void IODisplay::initialize( void )
 {
     IOD_START(initialize,0,0,0);
+    if (!gIODisplayBrightnessLock)
+        gIODisplayBrightnessLock = IORecursiveLockAlloc();
     gIODisplayParametersKey     = OSSymbol::withCStringNoCopy(
                                   kIODisplayParametersKey );
     gIODisplayGUIDKey           = OSSymbol::withCStringNoCopy(
@@ -685,6 +690,21 @@ void IODisplay::stop( IOService * provider )
         fNotifier = 0;
     }
 
+    {
+        IODisplayParameterHandler * handler =
+            OSDynamicCast(IODisplayParameterHandler, fParameterHandler);
+        if (handler)
+            handler->setDisplay(NULL);
+        else if (OSArray * array = OSDynamicCast(OSArray, fParameterHandler))
+        {
+            for (unsigned int i = 0;
+                 (handler = OSDynamicCast(IODisplayParameterHandler, array->getObject(i)));
+                 i++)
+                handler->setDisplay(NULL);
+        }
+        OSSafeReleaseNULL(fParameterHandler);
+    }
+
 	removeProperty(gIODisplayParametersKey);
     IOD_END(stop,0,0,0);
 }
@@ -922,8 +942,13 @@ IOReturn IODisplay::setProperties( OSObject * properties )
 
     IOFramebuffer *             framebuffer = NULL;
 
+    if (gIODisplayBrightnessLock)
+        IORecursiveLockLock(gIODisplayBrightnessLock);
+
     if (isInactive())
     {
+        if (gIODisplayBrightnessLock)
+            IORecursiveLockUnlock(gIODisplayBrightnessLock);
         IOD_END(setProperties,kIOReturnNotReady,__LINE__,0);
         return (kIOReturnNotReady);
     }
@@ -932,6 +957,8 @@ IOReturn IODisplay::setProperties( OSObject * properties )
         framebuffer = fConnection->getFramebuffer();
     if (!framebuffer)
     {
+        if (gIODisplayBrightnessLock)
+            IORecursiveLockUnlock(gIODisplayBrightnessLock);
         IOD_END(setProperties,kIOReturnNotReady,__LINE__,0);
         return (kIOReturnNotReady);
     }
@@ -963,6 +990,8 @@ IOReturn IODisplay::setProperties( OSObject * properties )
     {
         framebuffer->fbUnlock();
         OSSafeReleaseNULL(paramProp);
+        if (gIODisplayBrightnessLock)
+            IORecursiveLockUnlock(gIODisplayBrightnessLock);
         IOD_END(setProperties,kIOReturnUnsupported,0,0);
         return (kIOReturnUnsupported);
     }
@@ -1068,6 +1097,9 @@ IOReturn IODisplay::setProperties( OSObject * properties )
     framebuffer->fbUnlock();
 
     displayParams->release();
+
+    if (gIODisplayBrightnessLock)
+        IORecursiveLockUnlock(gIODisplayBrightnessLock);
 
     IOD_END(setProperties,kIOReturnUnsupported,allOK,err);
     return (allOK ? err : kIOReturnError);
@@ -1640,31 +1672,42 @@ OSDefineMetaClassAndStructors(AppleDisplay, IODisplay)
 #undef super
 #define super IOService
 
-static SInt32 IODisplayBrightnessStepValue(SInt32 value, SInt32 min, SInt32 max,
-                                            int direction, bool wrap)
+extern "C" int IODisplayBrightnessSupported(void)
 {
-    const SInt32 last = 15;
-    SInt64 range = (SInt64)max - (SInt64)min;
-    SInt64 step;
+    OSDictionary * matching = IOService::serviceMatching("IODisplay");
+    OSIterator * iter = matching ? IOService::getMatchingServices(matching) : NULL;
+    int supported = 0;
 
-    if (range <= 0)
-        return value;
-    if (value < min) value = min;
-    if (value > max) value = max;
-    step = ((SInt64)(value - min) * last + (range / 2)) / range;
-    if (step < 0) step = 0;
-    if (step > last) step = last;
-    if (direction > 0) {
-        if (step < last) step++;
-        else if (wrap) step = 0;
-    } else if (direction < 0) {
-        if (step > 0) step--;
-        else if (wrap) step = last;
+    if (matching)
+        matching->release();
+    if (!iter)
+        return 0;
+
+    if (gIODisplayBrightnessLock)
+        IORecursiveLockLock(gIODisplayBrightnessLock);
+    OSObject * obj;
+    while ((obj = iter->getNextObject()))
+    {
+        IODisplay * display = OSDynamicCast(IODisplay, obj);
+        if (!display)
+            continue;
+        OSObject * paramProp = display->copyProperty(gIODisplayParametersKey);
+        OSDictionary * params = OSDynamicCast(OSDictionary, paramProp);
+        SInt32 value = 0, min = 0, max = 0;
+        if (params && IODisplay::getIntegerRange(params, gIODisplayBrightnessKey,
+                                                 &value, &min, &max))
+            supported = 1;
+        OSSafeReleaseNULL(paramProp);
+        if (supported)
+            break;
     }
-    return (SInt32)((SInt64)min + (step * range + (last / 2)) / last);
+    if (gIODisplayBrightnessLock)
+        IORecursiveLockUnlock(gIODisplayBrightnessLock);
+    iter->release();
+    return supported;
 }
 
-extern "C" IOReturn IODisplayPerformBrightnessAction(SInt32 action)
+extern "C" int32_t IODisplayPerformBrightnessAction(int32_t action)
 {
     OSDictionary * matching = IOService::serviceMatching("IODisplay");
     OSIterator * iter = matching ? IOService::getMatchingServices(matching) : NULL;
@@ -1674,6 +1717,9 @@ extern "C" IOReturn IODisplayPerformBrightnessAction(SInt32 action)
         matching->release();
     if (!iter)
         return kIOReturnNotFound;
+
+    if (gIODisplayBrightnessLock)
+        IORecursiveLockLock(gIODisplayBrightnessLock);
 
     OSObject * obj;
     while ((obj = iter->getNextObject()))
@@ -1694,10 +1740,10 @@ extern "C" IOReturn IODisplayPerformBrightnessAction(SInt32 action)
         switch (action)
         {
             case kIODisplayBrightnessActionStepUp:
-                next = IODisplayBrightnessStepValue(value, min, max, +1, false);
+                next = (SInt32)IODisplayBrightnessStepValue(value, min, max, +1, 0);
                 break;
             case kIODisplayBrightnessActionStepDown:
-                next = IODisplayBrightnessStepValue(value, min, max, -1, false);
+                next = (SInt32)IODisplayBrightnessStepValue(value, min, max, -1, 0);
                 break;
             case kIODisplayBrightnessActionSetMinimum:
                 next = min;
@@ -1706,10 +1752,12 @@ extern "C" IOReturn IODisplayPerformBrightnessAction(SInt32 action)
                 next = max;
                 break;
             case kIODisplayBrightnessActionCycle:
-                next = IODisplayBrightnessStepValue(value, min, max, +1, true);
+                next = (SInt32)IODisplayBrightnessStepValue(value, min, max, +1, 1);
                 break;
             default:
                 OSSafeReleaseNULL(paramProp);
+                if (gIODisplayBrightnessLock)
+                    IORecursiveLockUnlock(gIODisplayBrightnessLock);
                 iter->release();
                 return kIOReturnBadArgument;
         }
@@ -1732,6 +1780,8 @@ extern "C" IOReturn IODisplayPerformBrightnessAction(SInt32 action)
         if (result == kIOReturnSuccess)
             break;
     }
+    if (gIODisplayBrightnessLock)
+        IORecursiveLockUnlock(gIODisplayBrightnessLock);
     iter->release();
     return result;
 }

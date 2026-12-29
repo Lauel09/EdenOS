@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
- * Contributor name: EdenOS Project
- * Contributor email: dev@edenos.org
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
  * Year: 2026
  *
  * EdenIntelBacklightLogic.h - pure level maths and runtime method selection
@@ -54,8 +54,6 @@ extern "C" {
 #define EIB_LEVEL_MIN 0U
 #define EIB_LEVEL_MAX 100U
 #define EIB_LEVEL_RANGE (EIB_LEVEL_MAX - EIB_LEVEL_MIN)
-#define EIB_KEY_STEPS 16U
-#define EIB_KEY_STEP_LAST (EIB_KEY_STEPS - 1U)
 
 /* Physical panel floor: the lowest logical level is never a dark panel. */
 #define EIB_PWM_MIN_DUTY_DIVISOR 20U /* 5% of firmware PWM period, ceil */
@@ -189,47 +187,6 @@ static inline uint32_t eib_pwm_level_for_duty(uint32_t duty, uint32_t freq, uint
     span = (uint64_t)(freq - min_duty);
     num = (uint64_t)(duty - min_duty) * EIB_LEVEL_RANGE;
     return (uint32_t)((num + (span / 2U)) / span);
-}
-
-/* Map 0..100 to the 16 macOS-like keyboard steps (0, 7, 13, ..., 100). */
-static inline uint32_t eib_level_to_step(uint32_t level)
-{
-    uint32_t step;
-
-    level = eib_clamp_level(level);
-    step = (level * EIB_KEY_STEP_LAST + (EIB_LEVEL_RANGE / 2U)) / EIB_LEVEL_RANGE;
-    if (step > EIB_KEY_STEP_LAST)
-        step = EIB_KEY_STEP_LAST;
-    return step;
-}
-
-static inline uint32_t eib_step_to_level(uint32_t step)
-{
-    if (step > EIB_KEY_STEP_LAST)
-        step = EIB_KEY_STEP_LAST;
-    return (step * EIB_LEVEL_RANGE + (EIB_KEY_STEP_LAST / 2U)) / EIB_KEY_STEP_LAST;
-}
-
-/*
- * direction > 0 steps up, direction < 0 steps down.  wrap is true only for
- * ACPI 0x85 (brightness cycle); ordinary brightness keys stop at the ends.
- */
-static inline uint32_t eib_level_step(uint32_t level, int direction, bool wrap)
-{
-    uint32_t step = eib_level_to_step(level);
-
-    if (direction > 0) {
-        if (step < EIB_KEY_STEP_LAST)
-            step++;
-        else if (wrap)
-            step = 0;
-    } else if (direction < 0) {
-        if (step > 0)
-            step--;
-        else if (wrap)
-            step = EIB_KEY_STEP_LAST;
-    }
-    return eib_step_to_level(step);
 }
 
 static inline bool eib_controller_valid(uint32_t south_chicken1, int controller)

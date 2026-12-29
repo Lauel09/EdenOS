@@ -292,6 +292,23 @@ constexpr unsigned kMaxNotifyRegistrations = 8;
 IOACPINotifyRegistration gNotifyRegistrations[kMaxNotifyRegistrations] = {};
 IOLock *gNotifyLock = nullptr;
 
+IOLock *getNotifyLock(void)
+{
+    IOLock *lock = __atomic_load_n(&gNotifyLock, __ATOMIC_ACQUIRE);
+    if (lock)
+        return lock;
+    IOLock *newLock = IOLockAlloc();
+    if (!newLock)
+        return nullptr;
+    IOLock *expected = nullptr;
+    if (!__atomic_compare_exchange_n(&gNotifyLock, &expected, newLock, false,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        IOLockFree(newLock);
+        return expected;
+    }
+    return newLock;
+}
+
 uacpi_status acpiNotifyTrampoline(uacpi_handle opaque, uacpi_namespace_node *node,
                                   uacpi_u64 value)
 {
@@ -310,21 +327,20 @@ IOReturn IOACPIPlatformDevice::registerNotifyHandler(IOACPIDeviceNotifyHandler h
     if (!handler || !_deviceHandle)
         return kIOReturnBadArgument;
     uacpi_namespace_node *node = reinterpret_cast<uacpi_namespace_node *>(_deviceHandle);
-    if (!gNotifyLock)
-        gNotifyLock = IOLockAlloc();
-    if (!gNotifyLock)
+    IOLock *lock = getNotifyLock();
+    if (!lock)
         return kIOReturnNoMemory;
 
-    IOLockLock(gNotifyLock);
+    IOLockLock(lock);
     for (unsigned i = 0; i < kMaxNotifyRegistrations; ++i) {
         IOACPINotifyRegistration *reg = &gNotifyRegistrations[i];
         if (reg->inUse && reg->node == node) {
             if (reg->handler == handler) {
                 reg->context = context;
-                IOLockUnlock(gNotifyLock);
+                IOLockUnlock(lock);
                 return kIOReturnSuccess;
             }
-            IOLockUnlock(gNotifyLock);
+            IOLockUnlock(lock);
             return kIOReturnBusy;
         }
     }
@@ -336,23 +352,23 @@ IOReturn IOACPIPlatformDevice::registerNotifyHandler(IOACPIDeviceNotifyHandler h
         }
     }
     if (!slot) {
-        IOLockUnlock(gNotifyLock);
+        IOLockUnlock(lock);
         return kIOReturnNoResources;
     }
     slot->node = node;
     slot->handler = handler;
     slot->context = context;
     slot->inUse = true;
-    IOLockUnlock(gNotifyLock);
+    IOLockUnlock(lock);
 
     uacpi_status st = uacpi_install_notify_handler(node, acpiNotifyTrampoline, slot);
     if (st != UACPI_STATUS_OK) {
-        IOLockLock(gNotifyLock);
+        IOLockLock(lock);
         slot->inUse = false;
         slot->node = nullptr;
         slot->handler = nullptr;
         slot->context = nullptr;
-        IOLockUnlock(gNotifyLock);
+        IOLockUnlock(lock);
         return kIOReturnError;
     }
     if (ACPIPlatformExpert *pe = OSDynamicCast(ACPIPlatformExpert, _platform))
@@ -362,10 +378,13 @@ IOReturn IOACPIPlatformDevice::registerNotifyHandler(IOACPIDeviceNotifyHandler h
 
 void IOACPIPlatformDevice::unregisterNotifyHandler(IOACPIDeviceNotifyHandler handler)
 {
-    if (!handler || !_deviceHandle || !gNotifyLock)
+    if (!handler || !_deviceHandle)
+        return;
+    IOLock *lock = __atomic_load_n(&gNotifyLock, __ATOMIC_ACQUIRE);
+    if (!lock)
         return;
     uacpi_namespace_node *node = reinterpret_cast<uacpi_namespace_node *>(_deviceHandle);
-    IOLockLock(gNotifyLock);
+    IOLockLock(lock);
     for (unsigned i = 0; i < kMaxNotifyRegistrations; ++i) {
         IOACPINotifyRegistration *reg = &gNotifyRegistrations[i];
         if (reg->inUse && reg->node == node && reg->handler == handler) {
@@ -377,7 +396,7 @@ void IOACPIPlatformDevice::unregisterNotifyHandler(IOACPIDeviceNotifyHandler han
             break;
         }
     }
-    IOLockUnlock(gNotifyLock);
+    IOLockUnlock(lock);
 }
 
 IOReturn IOACPIPlatformDevice::evaluateObject( const OSSymbol * objectName,

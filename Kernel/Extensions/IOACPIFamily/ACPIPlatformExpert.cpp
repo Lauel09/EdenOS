@@ -1061,12 +1061,12 @@ bool ACPIPlatformExpert::initUACPI(void)
         PE_Log("uacpi_namespace_initialize warning: %s (continuing)", uacpi_status_to_string(st));
     }
 
-    st = uacpi_finalize_gpe_initialization();
-    if (uacpi_unlikely_error(st)) {
-        PE_Log("uacpi_finalize_gpe_initialization warning: %s (continuing)",
-               uacpi_status_to_string(st));
-    }
-
+    /*
+     * GPE finalization is deferred to enableNotifications().  Finalizing here
+     * would enable every GPE that has an AML handler, including embedded
+     * controller and level-triggered GPEs EdenOS does not service, before any
+     * driver has asked for notifications.
+     */
     _uacpiReady = true;
     setProperty("uacpi-initialized", kOSBooleanTrue);
 
@@ -1254,43 +1254,51 @@ bool ACPIPlatformExpert::e5CacheFADT(void)
     return true;
 }
 
-static UInt32 e5FixedEventBit(UInt32 fixedEvent)
+static bool e5ToUacpiFixedEvent(UInt32 fixedEvent, uacpi_fixed_event *outEvent)
 {
-    if (fixedEvent == kIOACPIFixedEventPMTimer) return 1U << 0;
-    if (fixedEvent == kIOACPIFixedEventPowerButton) return 1U << 8;
-    if (fixedEvent == kIOACPIFixedEventSleepButton) return 1U << 9;
-    if (fixedEvent == kIOACPIFixedEventRealTimeClock) return 1U << 10;
-    return 0;
+    if (!outEvent)
+        return false;
+    switch (fixedEvent) {
+    case kIOACPIFixedEventPMTimer:
+        *outEvent = UACPI_FIXED_EVENT_TIMER_STATUS;
+        return true;
+    case kIOACPIFixedEventPowerButton:
+        *outEvent = UACPI_FIXED_EVENT_POWER_BUTTON;
+        return true;
+    case kIOACPIFixedEventSleepButton:
+        *outEvent = UACPI_FIXED_EVENT_SLEEP_BUTTON;
+        return true;
+    case kIOACPIFixedEventRealTimeClock:
+        *outEvent = UACPI_FIXED_EVENT_RTC;
+        return true;
+    default:
+        return false;
+    }
 }
 
-void ACPIPlatformExpert::e5SetEventEnable(bool isGPE, UInt32 number, bool enable)
+static uacpi_interrupt_ret e5FixedEventHandler(uacpi_handle ctx)
+{
+    (void)ctx;
+    /* uACPI owns the PM1 status clear and enable bit. */
+    return UACPI_INTERRUPT_HANDLED;
+}
+
+void ACPIPlatformExpert::e5SetGPEEnable(UInt32 number, bool enable)
 {
     if (!_e5FADT.valid)
         return;
+    UInt32 half = _e5FADT.gpe0BlkLen / 2;
+    if (!half || number >= half * 8) return;
     IOACPIAddress a;
+    a.addr64 = _e5FADT.gpe0Blk + half + number / 8;
     UInt64 value = 0;
-    if (!isGPE) {
-        UInt32 bit = e5FixedEventBit(number);
-        if (!bit) return;
-        a.addr64 = _e5FADT.pm1aEvtBlk + _e5FADT.pm1EvtLen / 2;
-        if (readAddressSpace(&value, kIOACPIAddressSpaceIDSystemIO,
-                             a, 16, 0, 0) != kIOReturnSuccess)
-            return;
-        UInt16 en = (UInt16)value;
-        en = enable ? (UInt16)(en | bit) : (UInt16)(en & ~bit);
-        writeAddressSpace(en, kIOACPIAddressSpaceIDSystemIO, a, 16, 0, 0);
-    } else {
-        UInt32 half = _e5FADT.gpe0BlkLen / 2;
-        if (!half || number >= half * 8) return;
-        a.addr64 = _e5FADT.gpe0Blk + half + number / 8;
-        if (readAddressSpace(&value, kIOACPIAddressSpaceIDSystemIO,
-                             a, 8, 0, 0) != kIOReturnSuccess)
-            return;
-        UInt8 mask = (UInt8)(1U << (number % 8));
-        UInt8 en = (UInt8)value;
-        en = enable ? (UInt8)(en | mask) : (UInt8)(en & ~mask);
-        writeAddressSpace(en, kIOACPIAddressSpaceIDSystemIO, a, 8, 0, 0);
-    }
+    if (readAddressSpace(&value, kIOACPIAddressSpaceIDSystemIO,
+                         a, 8, 0, 0) != kIOReturnSuccess)
+        return;
+    UInt8 mask = (UInt8)(1U << (number % 8));
+    UInt8 en = (UInt8)value;
+    en = enable ? (UInt8)(en | mask) : (UInt8)(en & ~mask);
+    writeAddressSpace(en, kIOACPIAddressSpaceIDSystemIO, a, 8, 0, 0);
 }
 
 bool ACPIPlatformExpert::e5EnableSCI(void)
@@ -1337,43 +1345,26 @@ void ACPIPlatformExpert::e5SCIHandler(OSObject *target, void *refCon,
         ++me->_e5SCICount;
         if (me->_e5FADT.sciInt)
             (void)uacpi_osal_dispatch_interrupt(me->_e5FADT.sciInt);
-        me->e5DispatchEvents(me->_e5Verbose);
     }
 }
 
 bool ACPIPlatformExpert::enableNotifications(void)
 {
-    return e5EnableSCI();
-}
-
-void ACPIPlatformExpert::e5DispatchEvents(bool verbose)
-{
-    if (!_e5FADT.valid) return;
-    IOACPIAddress addr;
-    UInt64 sts = 0, en = 0;
-
-    addr.addr64 = _e5FADT.pm1aEvtBlk;
-    if (readAddressSpace(&sts, kIOACPIAddressSpaceIDSystemIO, addr, 16, 0, 0) != kIOReturnSuccess)
-        return;
-    addr.addr64 = _e5FADT.pm1aEvtBlk + _e5FADT.pm1EvtLen / 2;
-    if (readAddressSpace(&en, kIOACPIAddressSpaceIDSystemIO, addr, 16, 0, 0) != kIOReturnSuccess)
-        return;
-    UInt16 pending = (UInt16)(sts & en);
-    static const UInt32 fixedEvents[] = {
-        kIOACPIFixedEventPMTimer, kIOACPIFixedEventPowerButton,
-        kIOACPIFixedEventSleepButton, kIOACPIFixedEventRealTimeClock
-    };
-    for (unsigned i = 0; i < sizeof(fixedEvents)/sizeof(fixedEvents[0]); ++i) {
-        UInt32 event = fixedEvents[i];
-        UInt32 bit = e5FixedEventBit(event);
-        if (!(pending & bit)) continue;
-        addr.addr64 = _e5FADT.pm1aEvtBlk;
-        writeAddressSpace(bit, kIOACPIAddressSpaceIDSystemIO, addr, 16, 0, 0);
-        if (verbose) {
-            PE_Log("E5GPE delivered fixed=%u sts=0x%x sci=%u",
-                   (unsigned)event, (unsigned)sts, (unsigned)_e5SCICount);
+    if (_uacpiReady && !_uacpiGpeFinalized) {
+        /*
+         * Only a notification consumer (the backlight driver) arms GPEs.
+         * Finalizing at boot would enable every GPE with an AML handler,
+         * including EC/level GPEs that EdenOS does not drive and that can
+         * otherwise stay asserted forever.
+         */
+        uacpi_status st = uacpi_finalize_gpe_initialization();
+        if (uacpi_unlikely_error(st)) {
+            PE_Log("uacpi_finalize_gpe_initialization warning: %s (continuing)",
+                   uacpi_status_to_string(st));
         }
+        _uacpiGpeFinalized = true;
     }
+    return e5EnableSCI();
 }
 
 void ACPIPlatformExpert::runAddressSpaceHandlerSelfTest(void)
@@ -1572,7 +1563,9 @@ IOReturn ACPIPlatformExpert::callPlatformFunction(const OSSymbol *functionName,
 SInt32 ACPIPlatformExpert::installDeviceInterruptForFixedEvent(IOService *device,
                                                                UInt32 fixedEvent)
 {
-    if (!device || !e5FixedEventBit(fixedEvent)) return -1;
+    uacpi_fixed_event uacpiEvent;
+    if (!device || !e5ToUacpiFixedEvent(fixedEvent, &uacpiEvent) || !_uacpiReady)
+        return -1;
     if (!e5EnableSCI()) return -1;
 
     for (unsigned i = 0; i < _e5EventCount; ++i) {
@@ -1583,13 +1576,20 @@ SInt32 ACPIPlatformExpert::installDeviceInterruptForFixedEvent(IOService *device
     }
     if (_e5EventCount >= kE5MaxEventSources) return -1;
 
+    uacpi_status st = uacpi_install_fixed_event_handler(uacpiEvent,
+                                                         e5FixedEventHandler, this);
+    if (uacpi_unlikely_error(st)) {
+        PE_Log("installDeviceInterruptForFixedEvent(%u) failed: %s",
+               (unsigned)fixedEvent, uacpi_status_to_string(st));
+        return -1;
+    }
+
     SInt32 index = (SInt32)_e5EventCount++;
     _e5EventSources[index].device = device;
     _e5EventSources[index].number = fixedEvent;
     _e5EventSources[index].isGPE = false;
     _e5EventSources[index].inUse = true;
     device->retain();
-    e5SetEventEnable(false, fixedEvent, true);
     return index;
 }
 
@@ -1619,7 +1619,7 @@ SInt32 ACPIPlatformExpert::installDeviceInterruptForGPE(IOService *device,
     _e5EventSources[index].isGPE = true;
     _e5EventSources[index].inUse = true;
     device->retain();
-    e5SetEventEnable(true, gpeNumber, true);
+    e5SetGPEEnable(gpeNumber, true);
     return index;
 }
 

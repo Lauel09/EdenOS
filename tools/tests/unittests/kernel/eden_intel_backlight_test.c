@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
- * Contributor name: EdenOS Project
- * Contributor email: dev@edenos.org
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
  * Year: 2026
  *
  * Host unit test for EdenIntelBacklightLogic.h: PWM level maths, readable
@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "../../../../Kernel/Extensions/EdenIntelBacklight/EdenIntelBacklightLogic.h"
+#include "../../../../Kernel/Extensions/IOGraphics/IOGraphicsFamily/IOKit/graphics/IOGraphicsBrightness.h"
 
 static int g_checks = 0;
 static int g_fails = 0;
@@ -59,26 +60,30 @@ static void test_pwm_math(void) {
 }
 
 static void test_key_steps(void) {
-    uint32_t prev = 0;
+    int32_t min = (int32_t)EIB_LEVEL_MIN;
+    int32_t max = (int32_t)EIB_LEVEL_MAX;
+    int32_t prev = min;
+    int32_t level;
 
-    for (uint32_t step = 0; step < EIB_KEY_STEPS; step++) {
-        uint32_t level = eib_step_to_level(step);
+    for (int step = 0; step <= 15; step++) {
+        level = (int32_t)(min + ((int64_t)step * (max - min) + 7) / 15);
         if (level < prev)
             check(0, "key_steps_are_monotonic");
-        if (eib_level_to_step(level) != step)
+        if (IODisplayBrightnessStepValue(level, min, max, 0, 0) != level)
             check(0, "key_level_step_roundtrip");
         prev = level;
     }
-    check(prev == EIB_LEVEL_MAX, "key_top_step_is_100");
-    check(eib_step_to_level(0) == 0, "key_bottom_step_is_0");
-    check(eib_level_step(0, +1, false) == 7, "key_up_from_zero_is_first_step");
-    check(eib_level_step(7, +1, false) == 13, "key_up_steps_to_second_step");
-    check(eib_level_step(100, +1, false) == 100, "key_up_clamps_at_max");
-    check(eib_level_step(0, -1, false) == 0, "key_down_clamps_at_min");
-    check(eib_level_step(100, -1, false) == 93, "key_down_from_max");
-    check(eib_level_step(100, +1, true) == 0, "acpi_cycle_wraps_from_max");
-    check(eib_level_step(0, -1, true) == 100, "acpi_cycle_wrap_down");
-    check(eib_step_to_level(99U) == EIB_LEVEL_MAX, "key_step_input_is_clamped");
+    check(prev == max, "key_top_step_is_100");
+    check(IODisplayBrightnessStepValue(min, min, max, -1, 0) == min, "key_bottom_step_is_0");
+    check(IODisplayBrightnessStepValue(0, min, max, +1, 0) == 7, "key_up_from_zero_is_first_step");
+    check(IODisplayBrightnessStepValue(7, min, max, +1, 0) == 13, "key_up_steps_to_second_step");
+    check(IODisplayBrightnessStepValue(100, min, max, +1, 0) == 100, "key_up_clamps_at_max");
+    check(IODisplayBrightnessStepValue(0, min, max, -1, 0) == 0, "key_down_clamps_at_min");
+    check(IODisplayBrightnessStepValue(100, min, max, -1, 0) == 93, "key_down_from_max");
+    check(IODisplayBrightnessStepValue(100, min, max, +1, 1) == 0, "acpi_cycle_wraps_from_max");
+    check(IODisplayBrightnessStepValue(0, min, max, -1, 1) == 100, "acpi_cycle_wrap_down");
+    check(IODisplayBrightnessStepValue(99, min, max, 0, 0) == 100, "key_step_input_is_clamped");
+    check(IODisplayBrightnessStepValue(50, min, max, 0, 0) == 53, "key_mid_value_snaps_to_step");
 }
 
 static void test_pwm_validation_and_choice(void) {

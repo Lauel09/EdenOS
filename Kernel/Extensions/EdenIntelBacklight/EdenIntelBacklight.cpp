@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
- * Contributor name: EdenOS Project
- * Contributor email: dev@edenos.org
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
  * Year: 2026
  *
  * EdenIntelBacklight.cpp - Acer Aspire 5 (Ice Lake 8086:8A56) laptop
@@ -34,72 +34,18 @@
 #include <libkern/OSAtomic.h>
 #include <kern/thread_call.h>
 
-#include <sys/fcntl.h>
-#include <sys/kauth.h>
-#include <sys/stat.h>
-#include <sys/uio.h>
-#include <sys/vnode.h>
-
 #include "EdenIntelBacklightLogic.h"
 
 #define super IODisplayParameterHandler
 
-static const char *const kSavedLevelPath = "/var/db/eden-backlight-level";
 static const UInt32 kHighestRegisterOffset = EIB_REG_BXT_BLC_PWM_DUTY1;
-
-static bool readSavedLevel(UInt32 *outLevel)
-{
-    vfs_context_t ctx;
-    vnode_t vp = NULL;
-    UInt8 byte = 0;
-    int resid = 0;
-    int err;
-
-    if (!outLevel)
-        return false;
-    ctx = vfs_context_create(NULL);
-    if (!ctx)
-        return false;
-    err = vnode_open(kSavedLevelPath, FREAD | O_NOFOLLOW, 0, VNODE_LOOKUP_NOFOLLOW, &vp, ctx);
-    if (err == 0 && vp) {
-        err = vn_rdwr(UIO_READ, vp, (caddr_t)&byte, 1, 0, UIO_SYSSPACE, IO_NODELOCKED,
-                      vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
-        vnode_close(vp, FREAD, ctx);
-    }
-    vfs_context_rele(ctx);
-    if (err != 0 || resid != 0 || byte > EIB_LEVEL_MAX)
-        return false;
-    *outLevel = byte;
-    return true;
-}
-
-static void saveLevel(UInt32 level)
-{
-    vfs_context_t ctx;
-    vnode_t vp = NULL;
-    UInt8 byte = (UInt8)eib_clamp_level(level);
-    int err;
-
-    ctx = vfs_context_create(NULL);
-    if (!ctx)
-        return;
-    err = vnode_open(kSavedLevelPath, FWRITE | O_CREAT | O_NOFOLLOW,
-                     S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH, VNODE_LOOKUP_NOFOLLOW, &vp, ctx);
-    if (err == 0 && vp) {
-        err = vn_rdwr(UIO_WRITE, vp, (caddr_t)&byte, 1, 0, UIO_SYSSPACE, IO_NODELOCKED | IO_UNIT,
-                      vfs_context_ucred(ctx), NULL, vfs_context_proc(ctx));
-        vnode_close(vp, FWRITE, ctx);
-    }
-    if (err != 0)
-        IOLog("EdenIntelBacklight: could not save level %u (%d)\n", (unsigned)level, err);
-    vfs_context_rele(ctx);
-}
 
 class EdenIntelBacklight : public IODisplayParameterHandler
 {
     OSDeclareDefaultStructors(EdenIntelBacklight)
 
 private:
+    IOLock *fLock = nullptr;
     IOPCIDevice *fProvider = nullptr;
     IOMemoryMap *fMap = nullptr;
     void *fMmio = nullptr;
@@ -140,7 +86,7 @@ private:
     bool writeAcpiBcm(UInt32 value);
     bool applyPwmLevel(UInt32 level);
     bool applyAcpiLevel(UInt32 level, bool verify);
-    bool applyLevel(UInt32 level, bool persist);
+    bool applyLevel(UInt32 level);
     void attachExistingDisplay(void);
     void handleAcpiNotify(UInt32 notify);
     void drainAcpiNotify(void);
@@ -298,9 +244,18 @@ bool EdenIntelBacklight::applyPwmLevel(UInt32 level)
     UInt32 duty;
     UInt32 readback;
     UInt32 oldDuty;
+    UInt32 restored = 0;
+    bool ok = false;
 
-    if (fMethod != EIB_METHOD_PWM || !fMmio || fPwmDutyReg == 0)
+    if (fMethod != EIB_METHOD_PWM || !fMmio || fPwmDutyReg == 0 || !fLock)
         return false;
+
+    /*
+     * One lock covers fCurrentLevel, fLastPwmDuty and the PWM duty
+     * read/verify/write so brightness keys, Settings and ACPI notifications
+     * cannot interleave their register updates.
+     */
+    IOLockLock(fLock);
     duty = eib_pwm_duty_for_level(clamped, fPwmFreq, fPwmMinDuty);
     if (duty < fPwmMinDuty)
         duty = fPwmMinDuty;
@@ -309,18 +264,21 @@ bool EdenIntelBacklight::applyPwmLevel(UInt32 level)
     oldDuty = fLastPwmDuty;
     writeReg(fPwmDutyReg, duty);
     readback = readReg(fPwmDutyReg);
-    if (readback != duty) {
-        if (oldDuty <= fPwmFreq) {
-            writeReg(fPwmDutyReg, oldDuty);
-            fLastPwmDuty = readReg(fPwmDutyReg);
-        }
-        IOLog("EdenIntelBacklight: PWM duty write failed: wanted=%u read=%u restored=%u\n",
-              (unsigned)duty, (unsigned)readback, (unsigned)fLastPwmDuty);
-        return false;
+    if (readback == duty) {
+        fLastPwmDuty = duty;
+        fCurrentLevel = clamped;
+        ok = true;
+    } else if (oldDuty <= fPwmFreq) {
+        writeReg(fPwmDutyReg, oldDuty);
+        restored = readReg(fPwmDutyReg);
+        if (restored <= fPwmFreq)
+            fLastPwmDuty = restored;
     }
-    fLastPwmDuty = duty;
-    fCurrentLevel = clamped;
-    return true;
+    IOLockUnlock(fLock);
+    if (!ok)
+        IOLog("EdenIntelBacklight: PWM duty write failed: wanted=%u read=%u restored=%u\n",
+              (unsigned)duty, (unsigned)readback, (unsigned)restored);
+    return ok;
 }
 
 bool EdenIntelBacklight::applyAcpiLevel(UInt32 level, bool verify)
@@ -330,34 +288,42 @@ bool EdenIntelBacklight::applyAcpiLevel(UInt32 level, bool verify)
 
     if (fMethod != EIB_METHOD_ACPI || !fAcpiDevice)
         return false;
+    /*
+     * Do not hold fLock across _BCM/_BQC.  ACPI evaluation can block and can
+     * deliver a Notify() for this same device; the notification callback takes
+     * no driver lock and only schedules work, so firmware evaluation outside
+     * fLock avoids a lock inversion while state updates stay guarded below.
+     */
     if (!writeAcpiBcm(target))
         return false;
     if (verify) {
         UInt32 bqc = 0;
         if (!readAcpiBqc(&bqc) || bqc > fAcpiInfo.max_level || bqc < fAcpiInfo.min_level)
             return false;
+        if (!fLock)
+            return false;
+        IOLockLock(fLock);
         eib_acpi_set_bqc(&fAcpiInfo, bqc);
+        fCurrentLevel = clamped;
+        IOLockUnlock(fLock);
+    } else if (fLock) {
+        IOLockLock(fLock);
+        fCurrentLevel = clamped;
+        IOLockUnlock(fLock);
     }
-    fCurrentLevel = clamped;
     return true;
 }
 
-bool EdenIntelBacklight::applyLevel(UInt32 level, bool persist)
+bool EdenIntelBacklight::applyLevel(UInt32 level)
 {
-    bool ok;
-
     if (!fActive)
         return false;
     level = eib_clamp_level(level);
     if (fMethod == EIB_METHOD_PWM)
-        ok = applyPwmLevel(level);
-    else if (fMethod == EIB_METHOD_ACPI)
-        ok = applyAcpiLevel(level, true);
-    else
-        ok = false;
-    if (ok && persist)
-        saveLevel(fCurrentLevel);
-    return ok;
+        return applyPwmLevel(level);
+    if (fMethod == EIB_METHOD_ACPI)
+        return applyAcpiLevel(level, true);
+    return false;
 }
 
 void EdenIntelBacklight::handleAcpiNotify(UInt32 notify)
@@ -429,20 +395,28 @@ void EdenIntelBacklight::attachExistingDisplay(void)
         return;
     while ((obj = iter->getNextObject())) {
         IODisplay *display = OSDynamicCast(IODisplay, obj);
-        if (display && display->addParameterHandler(this)) {
-            if (!fDisplay)
-                fDisplay = display;
+        if (display && display->addParameterHandler(this))
             break;
-        }
     }
     iter->release();
 }
 
 void EdenIntelBacklight::publishProperties(void)
 {
+    UInt32 level = 0;
+    UInt32 duty = 0;
+    UInt32 bqc = 0;
+
+    if (fLock) {
+        IOLockLock(fLock);
+        level = fCurrentLevel;
+        duty = fLastPwmDuty;
+        bqc = fAcpiInfo.raw_bqc;
+        IOLockUnlock(fLock);
+    }
     setProperty("backlight-method", (fMethod == EIB_METHOD_PWM) ? "pwm" : "acpi");
     setProperty("backlight-level-range", "0..100");
-    setProperty("backlight-level", (unsigned long long)fCurrentLevel, 32);
+    setProperty("backlight-level", (unsigned long long)level, 32);
     setProperty("backlight-pwm0-ctl", (unsigned long long)fPwmRegs.ctl[0], 32);
     setProperty("backlight-pwm0-freq", (unsigned long long)fPwmRegs.freq[0], 32);
     setProperty("backlight-pwm0-duty", (unsigned long long)fPwmRegs.duty[0], 32);
@@ -454,12 +428,12 @@ void EdenIntelBacklight::publishProperties(void)
         setProperty("backlight-pwm-controller", (unsigned long long)fPwmChoice.controller, 32);
         setProperty("backlight-pwm-freq", (unsigned long long)fPwmFreq, 32);
         setProperty("backlight-pwm-min-duty", (unsigned long long)fPwmMinDuty, 32);
-        setProperty("backlight-pwm-duty", (unsigned long long)fLastPwmDuty, 32);
+        setProperty("backlight-pwm-duty", (unsigned long long)duty, 32);
     } else {
         setProperty("backlight-acpi-bcl-count", (unsigned long long)fAcpiInfo.count, 32);
         setProperty("backlight-acpi-min-value", (unsigned long long)fAcpiInfo.min_level, 32);
         setProperty("backlight-acpi-max-value", (unsigned long long)fAcpiInfo.max_level, 32);
-        setProperty("backlight-acpi-bqc", (unsigned long long)fAcpiInfo.raw_bqc, 32);
+        setProperty("backlight-acpi-bqc", (unsigned long long)bqc, 32);
     }
     setProperty("backlight-acpi-notify", fNotifyRegistered);
 }
@@ -482,10 +456,14 @@ bool EdenIntelBacklight::start(IOService *provider)
     IOPCIDevice *pci = OSDynamicCast(IOPCIDevice, provider);
     eib_reason_t acpiReason = EIB_REASON_NONE;
     bool haveAcpi = false;
-    bool restored = false;
-    UInt32 saved = 0;
     eib_choice_t choice;
 
+    if (!fLock)
+        fLock = IOLockAlloc();
+    if (!fLock) {
+        IOLog("EdenIntelBacklight: not attaching: state lock allocation failed\n");
+        return false;
+    }
     fProvider = NULL;
     fMap = NULL;
     fMmio = NULL;
@@ -556,14 +534,11 @@ bool EdenIntelBacklight::start(IOService *provider)
     }
 
     fMethod = choice.method;
-    restored = readSavedLevel(&saved);
-    if (restored)
-        saved = eib_clamp_level(saved);
 
     if (fMethod == EIB_METHOD_PWM) {
         UInt32 originalDuty = fPwmRegs.duty[fPwmChoice.controller];
-        bool needWrite = restored || originalDuty < fPwmChoice.min_duty;
-        UInt32 targetLevel = restored ? saved : 0;
+        bool needWrite = originalDuty < fPwmChoice.min_duty;
+        UInt32 targetLevel = 0;
 
         fPwmCtl = fPwmChoice.ctl;
         fPwmFreq = fPwmChoice.freq;
@@ -584,18 +559,17 @@ bool EdenIntelBacklight::start(IOService *provider)
         }
         IOLog("EdenIntelBacklight: method=pwm reason=%s controller=%u range=%u..%u "
               "level=%u ctl=0x%08x freq=%u duty=0x%08x orig_duty=%u min_duty=%u "
-              "pwm1[ctl=0x%08x freq=%u duty=%u] south_chicken1=0x%08x restored=%d\n",
+              "pwm1[ctl=0x%08x freq=%u duty=%u] south_chicken1=0x%08x\n",
               eib_reason_string(choice.reason), (unsigned)fPwmChoice.controller,
               EIB_LEVEL_MIN, EIB_LEVEL_MAX, (unsigned)fCurrentLevel,
               (unsigned)fPwmCtl, (unsigned)fPwmFreq, (unsigned)fLastPwmDuty,
               (unsigned)originalDuty, (unsigned)fPwmMinDuty,
               (unsigned)fPwmRegs.ctl[1], (unsigned)fPwmRegs.freq[1],
-              (unsigned)fPwmRegs.duty[1], (unsigned)fPwmRegs.south_chicken1,
-              restored ? 1 : 0);
+              (unsigned)fPwmRegs.duty[1], (unsigned)fPwmRegs.south_chicken1);
     } else {
         UInt32 originalBqc = fAcpiInfo.raw_bqc;
-        bool needWrite = restored || originalBqc < fAcpiInfo.min_level;
-        UInt32 targetLevel = restored ? saved : 0;
+        bool needWrite = originalBqc < fAcpiInfo.min_level;
+        UInt32 targetLevel = 0;
 
         if (needWrite) {
             if (!applyAcpiLevel(targetLevel, true)) {
@@ -614,7 +588,7 @@ bool EdenIntelBacklight::start(IOService *provider)
         IOLog("EdenIntelBacklight: method=acpi reason=%s range=%u..%u level=%u "
               "bcl_count=%u bcl_min=%u bcl_max=%u bqc=%u orig_bqc=%u "
               "pwm0[ctl=0x%08x freq=%u duty=%u] pwm1[ctl=0x%08x freq=%u duty=%u] "
-              "south_chicken1=0x%08x restored=%d\n",
+              "south_chicken1=0x%08x\n",
               eib_reason_string(choice.reason), EIB_LEVEL_MIN, EIB_LEVEL_MAX,
               (unsigned)fCurrentLevel, (unsigned)fAcpiInfo.count,
               (unsigned)fAcpiInfo.min_level, (unsigned)fAcpiInfo.max_level,
@@ -622,7 +596,7 @@ bool EdenIntelBacklight::start(IOService *provider)
               (unsigned)fPwmRegs.ctl[0], (unsigned)fPwmRegs.freq[0],
               (unsigned)fPwmRegs.duty[0], (unsigned)fPwmRegs.ctl[1],
               (unsigned)fPwmRegs.freq[1], (unsigned)fPwmRegs.duty[1],
-              (unsigned)fPwmRegs.south_chicken1, restored ? 1 : 0);
+              (unsigned)fPwmRegs.south_chicken1);
     }
 
     fActive = true;
@@ -664,7 +638,7 @@ void EdenIntelBacklight::stop(IOService *provider)
     }
     if (fDisplay) {
         IODisplay *display = fDisplay;
-        fDisplay = NULL;
+        display->retain();
         display->removeParameterHandler(this);
         OSObject *prop = display->copyProperty(gIODisplayParametersKey);
         OSDictionary *dict = OSDynamicCast(OSDictionary, prop);
@@ -681,6 +655,8 @@ void EdenIntelBacklight::stop(IOService *provider)
         }
         if (prop)
             prop->release();
+        setDisplay(NULL);
+        display->release();
     }
     super::stop(provider);
 }
@@ -704,6 +680,14 @@ void EdenIntelBacklight::free(void)
         fAcpiDevice->release();
         fAcpiDevice = NULL;
     }
+    if (fDisplay) {
+        fDisplay->release();
+        fDisplay = NULL;
+    }
+    if (fLock) {
+        IOLockFree(fLock);
+        fLock = NULL;
+    }
     fProvider = NULL;
     fMmio = NULL;
     super::free();
@@ -713,16 +697,35 @@ bool EdenIntelBacklight::setDisplay(IODisplay *display)
 {
     OSDictionary *dict;
     OSObject *prop;
+    UInt32 level = 0;
     bool ok;
 
     if (!display) {
-        fDisplay = NULL;
+        if (fDisplay) {
+            IODisplay *old = fDisplay;
+            fDisplay = NULL;
+            old->release();
+        }
         return false;
     }
-    if (fDisplay && fDisplay != display)
-        fDisplay->removeParameterHandler(this);
-    fDisplay = display;
+    if (fDisplay != display) {
+        IODisplay *old = fDisplay;
+        if (old) {
+            old->retain();
+            fDisplay = NULL;
+            old->removeParameterHandler(this);
+            old->release();
+        }
+        display->retain();
+        fDisplay = display;
+    }
 
+    level = 0;
+    if (fLock) {
+        IOLockLock(fLock);
+        level = fCurrentLevel;
+        IOLockUnlock(fLock);
+    }
     prop = display->copyProperty(gIODisplayParametersKey);
     OSDictionary *oldDict = OSDynamicCast(OSDictionary, prop);
     dict = oldDict ? OSDictionary::withDictionary(oldDict)
@@ -735,13 +738,13 @@ bool EdenIntelBacklight::setDisplay(IODisplay *display)
     ok = IODisplay::addParameter(dict, gIODisplayBrightnessKey,
                                  (SInt32)EIB_LEVEL_MIN, (SInt32)EIB_LEVEL_MAX);
     if (ok)
-        ok = IODisplay::setParameter(dict, gIODisplayBrightnessKey, (SInt32)fCurrentLevel);
+        ok = IODisplay::setParameter(dict, gIODisplayBrightnessKey, (SInt32)level);
     if (ok)
         display->setProperty(gIODisplayParametersKey, dict);
     dict->release();
     if (ok)
         IOLog("EdenIntelBacklight: display brightness parameter range=%u..%u level=%u\n",
-              EIB_LEVEL_MIN, EIB_LEVEL_MAX, (unsigned)fCurrentLevel);
+              EIB_LEVEL_MIN, EIB_LEVEL_MAX, (unsigned)level);
     return ok;
 }
 
@@ -753,7 +756,7 @@ bool EdenIntelBacklight::doIntegerSet(OSDictionary *params, const OSSymbol *para
         return false;
     if (!fActive)
         return false;
-    return applyLevel(value, true);
+    return applyLevel(value);
 }
 
 bool EdenIntelBacklight::doDataSet(const OSSymbol *paramName, OSData *value)

@@ -1,22 +1,125 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
- * Contributor name: EdenOS Project
- * Contributor email: dev@edenos.org
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
  * Year: 2026
  *
  * Guest probe for issue #415: reports whether any IOGraphics display exposes
  * the standard brightness parameter and whether EdenIntelBacklight attached.
  * On QEMU (no 8086:8A56 hardware) both must be false/zero, which is the exact
  * condition under which System Settings hides the Displays brightness slider.
+ * It also injects a consumer brightness-key event through hidd and checks that
+ * an application monitor still receives both brightness directions.
  */
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
+#include <IOKit/hid/IOHIDEventTypes.h>
+#include <IOKit/hid/IOHIDEventFieldDefs.h>
+#include <IOKit/hid/IOHIDEventSystemClientPrivate.h>
+#include <IOKit/hid/IOHIDEvent.h>
+#include <mach/mach_time.h>
 
+#include <stdbool.h>
 #include <stdio.h>
+#include <time.h>
 
 extern IOReturn IODisplayGetFloatParameter(io_service_t service, IOOptionBits options,
                                            CFStringRef parameterName, float *value);
+
+#define KEY_SENDER_ID 0x415ULL
+#define KEY_USAGE_PAGE 0x0C
+#define KEY_BRIGHTNESS_UP 0x6F
+#define KEY_BRIGHTNESS_DOWN 0x70
+
+typedef struct {
+    int up_down;
+    int down_down;
+    int other;
+} BrightnessKeyState;
+
+static void key_event_cb(void *target, void *refcon, void *sender, IOHIDEventRef event)
+{
+    (void)target;
+    (void)sender;
+    BrightnessKeyState *state = (BrightnessKeyState *)refcon;
+
+    if (!state || !event || IOHIDEventGetType(event) != kIOHIDEventTypeKeyboard)
+        return;
+    if (IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardDown) == 0)
+        return;
+    CFIndex page = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsagePage);
+    CFIndex usage = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsage);
+    if (page != KEY_USAGE_PAGE) {
+        state->other++;
+        return;
+    }
+    if (usage == KEY_BRIGHTNESS_UP)
+        state->up_down++;
+    else if (usage == KEY_BRIGHTNESS_DOWN)
+        state->down_down++;
+    else
+        state->other++;
+}
+
+static bool probe_app_receives_brightness_keys(void)
+{
+    IOHIDEventSystemClientRef client = IOHIDEventSystemClientCreateWithType(
+        kCFAllocatorDefault, kIOHIDEventSystemClientTypeMonitor, NULL);
+    if (!client) {
+        printf("EDEN_BRIGHTNESS_KEY_APP=FAIL reason=no_client\n");
+        return false;
+    }
+    BrightnessKeyState state = {0, 0, 0};
+    IOHIDEventSystemClientRegisterEventCallback(client, key_event_cb, NULL, &state);
+    IOHIDEventSystemClientScheduleWithRunLoop(client, CFRunLoopGetCurrent(),
+                                             kCFRunLoopDefaultMode);
+
+    const uint32_t usages[2] = {KEY_BRIGHTNESS_UP, KEY_BRIGHTNESS_DOWN};
+    for (unsigned i = 0; i < 2; i++) {
+        uint64_t ts = mach_absolute_time();
+        IOHIDEventRef event = IOHIDEventCreateKeyboardEvent(
+            kCFAllocatorDefault, ts, KEY_USAGE_PAGE, usages[i], true, 0);
+        if (!event) {
+            printf("EDEN_BRIGHTNESS_KEY_APP=FAIL reason=no_event\n");
+            IOHIDEventSystemClientUnscheduleWithRunLoop(client, CFRunLoopGetCurrent(),
+                                                       kCFRunLoopDefaultMode);
+            CFRelease(client);
+            return false;
+        }
+        IOHIDEventSetSenderID(event, KEY_SENDER_ID + i);
+        Boolean dispatched = IOHIDEventSystemClientDispatchEvent(client, event);
+        CFRelease(event);
+        if (!dispatched) {
+            printf("EDEN_BRIGHTNESS_KEY_APP=FAIL reason=dispatch_failed\n");
+            IOHIDEventSystemClientUnscheduleWithRunLoop(client, CFRunLoopGetCurrent(),
+                                                       kCFRunLoopDefaultMode);
+            CFRelease(client);
+            return false;
+        }
+    }
+
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    for (;;) {
+        if (state.up_down > 0 && state.down_down > 0)
+            break;
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if ((now.tv_sec - start.tv_sec) * 1000 +
+                (now.tv_nsec - start.tv_nsec) / 1000000 >= 5000)
+            break;
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+    }
+
+    IOHIDEventSystemClientUnscheduleWithRunLoop(client, CFRunLoopGetCurrent(),
+                                               kCFRunLoopDefaultMode);
+    CFRelease(client);
+    bool ok = state.up_down > 0 && state.down_down > 0;
+    printf("EDEN_BRIGHTNESS_KEY_APP=%s up_down=%d down_down=%d other=%d\n",
+           ok ? "PASS" : "FAIL", state.up_down, state.down_down, state.other);
+    return ok;
+}
 
 static int count_matching(const char *class_name)
 {
@@ -65,7 +168,8 @@ int main(void)
 
     printf("eden_backlight_probe: framebuffers=%d brightness_supported=%d attached=%d\n",
            framebuffers, supported, attached);
-    if (framebuffers > 0 && supported == 0 && attached == 0) {
+    bool keys_ok = probe_app_receives_brightness_keys();
+    if (framebuffers > 0 && supported == 0 && attached == 0 && keys_ok) {
         printf("EDEN_BACKLIGHT_PROBE=PASS\n");
         return 0;
     }

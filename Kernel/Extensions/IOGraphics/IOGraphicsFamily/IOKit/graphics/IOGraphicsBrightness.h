@@ -1,8 +1,10 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
- * Copyright (C) 2026 EdenOS Project.
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
  *
- * Kernel-side entry point for brightness key / ACPI notification handling.
+ * Kernel-side interface for brightness key and ACPI notification handling.
  * It changes the same IODisplay brightness parameter that user space uses
  * through IODisplaySetFloatParameter(kIODisplayBrightnessKey).
  */
@@ -10,7 +12,7 @@
 #ifndef _IOKIT_IOGRAPHICSBRIGHTNESS_H
 #define _IOKIT_IOGRAPHICSBRIGHTNESS_H
 
-#include <IOKit/IOReturn.h>
+#include <stdint.h>
 
 enum {
     kIODisplayBrightnessActionStepDown = -1,
@@ -20,6 +22,51 @@ enum {
     kIODisplayBrightnessActionCycle = 4,
 };
 
-extern "C" IOReturn IODisplayPerformBrightnessAction(SInt32 action);
+/*
+ * The single copy of the 16-step brightness curve shared by the IODisplay
+ * action and the host test.  Values are on the parameter's own min..max range.
+ */
+static inline int32_t IODisplayBrightnessStepValue(int32_t value, int32_t min, int32_t max,
+                                                    int direction, int wrap)
+{
+    const int32_t last = 15;
+    int64_t range = (int64_t)max - (int64_t)min;
+    int64_t step;
+
+    if (range <= 0)
+        return value;
+    if (value < min)
+        value = min;
+    if (value > max)
+        value = max;
+    step = ((int64_t)(value - min) * last + (range / 2)) / range;
+    if (step < 0)
+        step = 0;
+    if (step > last)
+        step = last;
+    if (direction > 0) {
+        if (step < last)
+            step++;
+        else if (wrap)
+            step = 0;
+    } else if (direction < 0) {
+        if (step > 0)
+            step--;
+        else if (wrap)
+            step = last;
+    }
+    return (int32_t)((int64_t)min + (step * range + (last / 2)) / last);
+}
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+int32_t IODisplayPerformBrightnessAction(int32_t action);
+int IODisplayBrightnessSupported(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IOKIT_IOGRAPHICSBRIGHTNESS_H */

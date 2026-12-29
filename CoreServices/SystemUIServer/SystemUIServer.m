@@ -4911,6 +4911,7 @@ void sui_server_start_services(mach_port_t svc) {
     /* Wire strictly event-driven CoreAudio, Harmony theme, display geometry,
      * menubar state, window list, input-grab dismissal, server restart, minute
      * boundary clock timer, and SCNetworkReachability callbacks (zero polling). */
+    sui_start_brightness_persistence();
     sui_init_audio_listeners();
 
     (void)notify_register_dispatch("org.edenos.harmony.themeChanged", &g_sui.harmony_notify_tok,
@@ -5089,6 +5090,7 @@ void sui_server_start_services(mach_port_t svc) {
 }
 
 void sui_server_shutdown(void) {
+    sui_stop_brightness_persistence();
     SUIClockSchedulerStop(&g_sui.clock_sched);
     if (g_sui.clock_timer != NULL) {
         CFRunLoopTimerInvalidate(g_sui.clock_timer);

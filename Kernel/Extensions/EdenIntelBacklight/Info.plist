@@ -7,7 +7,7 @@
     <key>CFBundleExecutable</key>
     <string>EdenIntelBacklight</string>
     <key>CFBundleGetInfoString</key>
-    <string>1.0.0, Copyright (C) 2026 EdenOS Project. MPL-2.0.</string>
+    <string>1.0.0, Copyright (C) 2026 Siddharth Upadhyay. MPL-2.0.</string>
     <key>CFBundleIdentifier</key>
     <string>com.edenos.driver.EdenIntelBacklight</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -32,6 +32,8 @@
             <string>EdenIntelBacklight</string>
             <key>IOPCIPrimaryMatch</key>
             <string>0x8A568086</string>
+            <key>IOMatchCategory</key>
+            <string>EdenIntelBacklight</string>
             <key>IOProbeScore</key>
             <integer>5000</integer>
             <key>IOProviderClass</key>
