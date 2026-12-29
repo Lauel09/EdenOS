@@ -12,23 +12,50 @@
 	<key>MachServices</key>
 	<dict>
 		<key>com.apple.windowserver</key>
-		<true/>
+		<dict>
+			<key>ResetAtClose</key>
+			<true/>
+		</dict>
 		<key>com.apple.windowserver.active</key>
-		<true/>
+		<dict>
+			<key>ResetAtClose</key>
+			<true/>
+		</dict>
 		<key>com.apple.windowserver.watchdog</key>
-		<true/>
+		<dict>
+			<key>ResetAtClose</key>
+			<true/>
+		</dict>
 		<key>com.apple.CARenderServer</key>
-		<true/>
+		<dict>
+			<key>ResetAtClose</key>
+			<true/>
+		</dict>
 		<key>com.apple.CoreDisplay.master</key>
-		<true/>
+		<dict>
+			<key>ResetAtClose</key>
+			<true/>
+		</dict>
 		<key>com.apple.CoreDisplay.Notification</key>
-		<true/>
+		<dict>
+			<key>ResetAtClose</key>
+			<true/>
+		</dict>
 		<key>com.apple.backboard.hid-services.xpc</key>
-		<true/>
+		<dict>
+			<key>ResetAtClose</key>
+			<true/>
+		</dict>
 		<key>com.apple.SpatialConnect.host</key>
-		<true/>
+		<dict>
+			<key>ResetAtClose</key>
+			<true/>
+		</dict>
 		<key>com.apple.VirtualDisplay</key>
-		<true/>
+		<dict>
+			<key>ResetAtClose</key>
+			<true/>
+		</dict>
 	</dict>
 	<key>RunAtLoad</key>
 	<true/>

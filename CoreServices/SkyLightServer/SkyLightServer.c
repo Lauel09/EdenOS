@@ -613,7 +613,10 @@ static int g_resize_orig_y = 0;
 static int g_resize_orig_w = 0;
 static int g_resize_orig_h = 0;
 static int g_session_ready = 0;
-static int g_login_mode = 0;
+/* A fresh server starts shielded/login-safe until loginwindow sends the first
+ * desktop-control message; after a restart while locked the desktop is never
+ * exposed before the lock shield is rebuilt. */
+static int g_login_mode = 1;
 static char g_active_title_override[CA_TITLE_MAX];
 static uint32_t g_hover_traffic_wid = 0;
 static int g_hover_traffic_part = 0; /* 0=none, 1=close, 2=min, 3=zoom */
@@ -9383,7 +9386,8 @@ int main(int argc, char **argv) {
                                           CA_MENUBAR_STATE_NOTIFY_NAME);
         pthread_mutex_unlock(&g_menubar_pub_lock);
     }
-    fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s\n", ok, carender, g_uuid);
+    fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s t_ms=%lld\n", ok, carender,
+            g_uuid, (long long)(sky_mono_ns() / 1000000LL));
     fflush(stderr);
     (void)notify_post("org.edenos.skylight.serverRestarted");
     {
