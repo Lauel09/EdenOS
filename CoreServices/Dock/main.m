@@ -200,12 +200,14 @@ static void dock_on_lock_state_changed(bool locked, void *ctx) {
             need_signal = 1;
         }
         if (dock->hover_active || dock->hover_idx != -1 || dock->press_idx != -1 ||
-            dock->press_state.active) {
+            dock->press_state.active || dock_drag_is_active(&dock->drag) || dock->confirm_open) {
             dock->hover_active = 0;
             dock->hover_local_axis = -1;
             dock->hover_idx = -1;
             dock->press_idx = -1;
             dock_press_reset(&dock->press_state);
+            dock_drag_cancel(&dock->drag);
+            dock->confirm_open = 0;
             dock->pointer_dirty = 0;
             dock_anim_cancel_hover(&dock->anim);
             need_signal = 1;
@@ -790,6 +792,9 @@ static void dock_state_init_instance(dock_state_t *dock) {
     dock->hover_idx = -1;
     dock->press_idx = -1;
     dock_press_reset(&dock->press_state);
+    dock_drag_init(&dock->drag);
+    (void)dock_trash_dir_path(dock->trash_dir, sizeof(dock->trash_dir));
+    dock->trash_item_count = dock_trash_count_items(dock->trash_dir);
     dock->ctx_tile_idx = -1;
     dock->ctx_hover_row = -1;
     dock->stack_hover_idx = -1;
@@ -1050,6 +1055,7 @@ int main(int argc, char **argv) {
         IOHIDEventSystemClientScheduleWithRunLoop(hid, CFRunLoopGetCurrent(),
                                                   kCFRunLoopDefaultMode);
     }
+    dock_ext_drag_start(dock);
 
     dock_ev_ctx_t ev_ctx;
     memset(&ev_ctx, 0, sizeof(ev_ctx));
@@ -1082,7 +1088,7 @@ int main(int argc, char **argv) {
             pthread_mutex_lock(&dock->lock);
             double anim_t = dock_anim_next_timeout_sec(&dock->anim, now_ns);
             frame_timeout = anim_t;
-            if (dock->pointer_dirty) {
+            if (dock->pointer_dirty || dock_drag_is_active(&dock->drag)) {
                 double ptr_t = 0.0;
                 if (dock->next_frame_tick_ns != 0 && now_ns < dock->next_frame_tick_ns) {
                     ptr_t = (double)(dock->next_frame_tick_ns - now_ns) / 1e9;
@@ -1135,7 +1141,9 @@ int main(int argc, char **argv) {
         }
 
         bool anim_changed = false;
+        bool drag_changed = false;
         bool bounce_done = false;
+        int spring_tile_idx = -1;
         bool stepped_or_sampled = (do_pointer != 0);
         pthread_mutex_lock(&dock->lock);
         if (dock_anim_is_active(&dock->anim) &&
@@ -1143,14 +1151,23 @@ int main(int argc, char **argv) {
             anim_changed = dock_anim_step(&dock->anim, now_ns, &bounce_done);
             stepped_or_sampled = true;
         }
+        if (dock_drag_is_active(&dock->drag) &&
+            (dock->next_frame_tick_ns == 0 || now_ns >= dock->next_frame_tick_ns)) {
+            drag_changed = dock_drag_step(&dock->drag, DOCK_ANIM_FRAME_SEC, now_ns,
+                                          &spring_tile_idx);
+            stepped_or_sampled = true;
+        }
         if (stepped_or_sampled) {
             dock->next_frame_tick_ns = now_ns + DOCK_ANIM_FRAME_NS;
-        } else if (!dock->pointer_dirty && !dock_anim_is_active(&dock->anim)) {
+        } else if (!dock->pointer_dirty && !dock_anim_is_active(&dock->anim) &&
+                   !dock_drag_is_active(&dock->drag)) {
             dock->next_frame_tick_ns = 0;
         }
         pthread_mutex_unlock(&dock->lock);
 
-        if (ptr_changed || anim_changed || bounce_done)
+        if (spring_tile_idx >= 0)
+            dock_open_stack_for_tile(dock, spring_tile_idx);
+        if (ptr_changed || anim_changed || drag_changed || bounce_done)
             dock_render(dock);
         if (bounce_done)
             fprintf(stderr, "DOCK: launch bounce finished\n");
@@ -1199,6 +1216,11 @@ int main(int argc, char **argv) {
         close(dock->sig_pipe[1]);
     dock_event_loop_destroy(&dock->event_loop);
 
+    dock_ext_drag_stop(dock);
+    if (dock->drag_win != NULL)
+        HSUISurfaceWindowDestroy(dock->drag_win);
+    if (dock->confirm_win != NULL)
+        HSUISurfaceWindowDestroy(dock->confirm_win);
     if (dock->tip_win != NULL)
         HSUISurfaceWindowDestroy(dock->tip_win);
     if (dock->ctx_win != NULL)

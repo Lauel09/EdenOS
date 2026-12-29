@@ -813,7 +813,7 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
     }
 
     /* 4. Pinned folder tiles in DOCK_SECTION_OTHERS (unified DOCK_TILE_FOLDER, no special cases) */
-    for (int i = 0; i < dock->pinned_folder_count && dock->tile_count < DOCK_MAX_TILES; i++) {
+    for (int i = 0; i < dock->pinned_folder_count && dock->tile_count < DOCK_MAX_TILES - 1; i++) {
         dock_tile_t *ft = &dock->tiles[dock->tile_count++];
         memset(ft, 0, sizeof(*ft));
         ft->used = 1;
@@ -823,6 +823,21 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
         snprintf(ft->name, sizeof(ft->name), "%s", dock->pinned_folder_labels[i]);
         snprintf(ft->app_path, sizeof(ft->app_path), "%s", dock->pinned_folders[i]);
         dock_color_for_name(ft->name, &ft->cr, &ft->cg, &ft->cb);
+    }
+
+    /* 4b. Dedicated Trash tile anchored at far right of DOCK_SECTION_OTHERS */
+    if (dock->tile_count < DOCK_MAX_TILES) {
+        if (!dock->trash_dir[0])
+            (void)dock_trash_dir_path(dock->trash_dir, sizeof(dock->trash_dir));
+        dock_tile_t *tt = &dock->tiles[dock->tile_count++];
+        memset(tt, 0, sizeof(*tt));
+        tt->used = 1;
+        tt->type = DOCK_TILE_TRASH;
+        tt->section = DOCK_SECTION_OTHERS;
+        tt->is_pinned = 0;
+        tt->icon_src = (dock->trash_item_count > 0) ? 1 : 0;
+        snprintf(tt->name, sizeof(tt->name), "Trash");
+        snprintf(tt->app_path, sizeof(tt->app_path), "%s", dock->trash_dir);
     }
 
     /* 5. Smoothly finish each app's launch bounce once its window is running */
@@ -887,7 +902,7 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
         }
     }
 
-    /* 7. Apply NSDockTile badges & compute layout */
+    /* 7. Apply NSDockTile badges, compute layout, and reconcile any active drag */
     for (int i = 0; i < dock->tile_count; i++) {
         if (dock->tiles[i].type == DOCK_TILE_APP || dock->tiles[i].type == DOCK_TILE_RECENT_APP ||
             dock->tiles[i].type == DOCK_TILE_MINIMIZED) {
@@ -898,6 +913,11 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
         }
     }
     dock_compute_layout_locked(dock);
+    if (dock->drag.mode == DOCK_DRAG_PENDING || dock->drag.mode == DOCK_DRAG_INTERNAL) {
+        dock_drag_tile_ref_t refs[DOCK_MAX_TILES];
+        int rn = dock_build_drag_tile_refs_locked(dock, refs, DOCK_MAX_TILES);
+        (void)dock_drag_reconcile_tiles(&dock->drag, refs, rn);
+    }
 }
 
 void dock_write_ready_file_snapshot(dock_state_t *dock) {
@@ -920,8 +940,11 @@ void dock_write_ready_file_snapshot(dock_state_t *dock) {
     int app_tile_count = 0;
     int apps_folder_idx = -1;
     int dl_folder_idx = -1;
+    int trash_idx = -1;
     for (int i = 0; i < dock->tile_count; i++) {
-        if (dock->tiles[i].type == DOCK_TILE_FOLDER) {
+        if (dock->tiles[i].type == DOCK_TILE_TRASH) {
+            trash_idx = i;
+        } else if (dock->tiles[i].type == DOCK_TILE_FOLDER) {
             if (strcasecmp(dock->tiles[i].name, "Applications") == 0)
                 apps_folder_idx = i;
             else if (strcasecmp(dock->tiles[i].name, "Downloads") == 0)
@@ -932,11 +955,11 @@ void dock_write_ready_file_snapshot(dock_state_t *dock) {
     }
     READY_APPEND(
         "ready=1 pid=%d x=%d y=%d w=%d h=%d disp_w=%d disp_h=%d scale=%.1f tiles=%d dark=%d "
-        "hover=%d bounce=%d ctx=%d stack=%d\n",
+        "hover=%d bounce=%d ctx=%d stack=%d drag=%d trash_items=%d\n",
         (int)getpid(), dock->metrics.dock_x, dock->metrics.dock_y, dock->metrics.dock_w,
         dock->metrics.dock_h, dock->disp_w, dock->disp_h, dock->backing_scale, app_tile_count,
         dock->dark_mode, dock->hover_idx, dock_anim_has_active_bounce(&dock->anim) ? 1 : 0,
-        dock->ctx_open, dock->stack_open);
+        dock->ctx_open, dock->stack_open, (int)dock->drag.mode, dock->trash_item_count);
     double sc = hm_clamp_scale(dock->backing_scale);
     int tile_cy = dock->metrics.dock_y + dock->metrics.pill_y_local + dock->metrics.pill_h_px / 2 -
                   hm_pt_to_px(2.0, sc);
@@ -979,6 +1002,11 @@ void dock_write_ready_file_snapshot(dock_state_t *dock) {
                      dock->metrics.dock_x + dock->tiles[dl_folder_idx].local_x, tile_cy, dl_open,
                      dl_open ? dock->stack_item_count : 0, dock->stack_x, dock->stack_y,
                      dock->stack_w, dock->stack_h);
+    }
+    if (trash_idx >= 0) {
+        READY_APPEND("trash=Trash cx=%d cy=%d items=%d\n",
+                     dock->metrics.dock_x + dock->tiles[trash_idx].local_x, tile_cy,
+                     dock->trash_item_count);
     }
     if (dock->hover_idx >= 0 && dock->hover_idx < dock->tile_count) {
         READY_APPEND("tooltip visible=1 text=%s scale=%.2f\n", dock->tiles[dock->hover_idx].name,
