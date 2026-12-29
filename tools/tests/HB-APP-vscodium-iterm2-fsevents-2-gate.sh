@@ -329,18 +329,26 @@ run_arch() {
     gate_info "[$_target_arch] Checking synchronous-flush probe"
     grep -q '^FSEVENTS-FLUSH-PROBE-RC=0$' "$_outdir/flush-eden.out" || \
         gate_die "Flush probe did not complete cleanly"
-    grep -Ev -- '-flush-stop-start |^FSEVENTS-FLUSH-PROBE-RC=' "$FLUSH_HOST_OUT" > "$_outdir/flush-host-parity.out"
-    grep -Ev -- '-flush-stop-start |^FSEVENTS-FLUSH-PROBE-RC=' "$_outdir/flush-eden.out" > "$_outdir/flush-eden-parity.out"
+    grep -Ev '^FSEVENTS-FLUSH-PROBE-RC=' "$FLUSH_HOST_OUT" > "$_outdir/flush-host-parity.out"
+    grep -Ev '^FSEVENTS-FLUSH-PROBE-RC=' "$_outdir/flush-eden.out" > "$_outdir/flush-eden-parity.out"
     if ! diff -u "$_outdir/flush-host-parity.out" "$_outdir/flush-eden-parity.out" \
         > "$_outdir/flush-parity.diff"; then
         cat "$_outdir/flush-parity.diff" >&2
         gate_die "Flush probe host-vs-Eden mismatch"
     fi
-    echo "DIFF-ORACLE [FSEVENTS-FLUSH-$_target_arch]: matched (stop+start checked separately)"
-    grep -Fxq "queue-flush-stop-start callbacks=0 restarted=1" "$_outdir/flush-eden.out" || \
-        gate_die "Flush probe delivered a stale queue batch after stop+start"
-    grep -Fxq "runloop-flush-stop-start callbacks=0 restarted=1" "$_outdir/flush-eden.out" || \
-        gate_die "Flush probe delivered a stale run-loop batch after stop+start"
+    echo "DIFF-ORACLE [FSEVENTS-FLUSH-$_target_arch]: matched host/Eden"
+    for _f in "$FLUSH_HOST_OUT" "$_outdir/flush-eden.out"; do
+        for _line in \
+            "queue-flush-stop callbacks=0 restarted=0" \
+            "queue-flush-stop-start callbacks=1 restarted=1" \
+            "runloop-flush-stop callbacks=0 restarted=0" \
+            "queue-pending order=123 cb_on_target=1 flush_waited_for_callback_start=0" \
+            "runloop-pending order=123 cb_on_target=1 flush_waited_for_callback_start=0" \
+            "runloop-stopped flush_blocked_without_loop=0 cb_on_target=1 cb_finished_before_return=0" \
+            "runloop-isolated stream_cb=1 timer=0 source=0 block=0"; do
+            grep -Fxq "$_line" "$_f" || gate_die "Flush probe missing expected: $_line"
+        done
+    done
 
     {
         echo "=== APP-VSCODIUM-ITERM2-FSEVENTS-2 ($EVIDENCE_LOG) ==="
