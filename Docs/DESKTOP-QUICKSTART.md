@@ -102,35 +102,18 @@ ls /mnt/hostshare
 
 ## Automation, Headless & Troubleshooting
 
+The terminal-driven tests use `--headless` plus `--qmp` and `--serial-log`: boot
+the VM, run a script in its terminal, read the result, then close the VM.
+
 | Flag | Purpose |
 | --- | --- |
 | `--dry-run` | Print the resolved configuration and exact QEMU command without building images or booting. |
 | `--reuse-img` | Skip rebuilding `desktop.esp.img` / `desktop.hfs.img` when already cached in `--img-dir`. |
 | `--headless` | Run with `-display none` (no host Cocoa window). |
-| `--qmp /tmp/eden.qmp` | Expose a QMP Unix socket for automation and `screendump` captures. |
+| `--qmp /tmp/eden.qmp` | Expose a QMP Unix socket for automation and evidence capture. |
 | `--serial-log /tmp/eden.log` | Capture the guest serial console to a file while keeping stdio active. |
 | `--prepare-img` | Stage/build disk images in `--img-dir` without launching QEMU. |
-| `--print-mcp-args` | Print exact JSON parameters for `earzu-qemu-mcp`'s `qemu_boot` tool (`auto_tablet: false`, `max_runtime_s: 300`). |
 | `--ram 4G --smp 4` | Override guest memory (default `2G`, capped at `4G`) and vCPUs (default `2`). |
-
-## Interactive Agent GUI Testing (`earzu-qemu-mcp`)
-
-The repository ships portable project-level MCP configs (`.mcp.json`, `.gemini/settings.json`, and `opencode.json`) so any contributor or agent client can interactively boot, see, click, drag, and inspect EdenOS without brittle hardcoded QMP scripts:
-
-1. One-time host setup (installs `earzu-qemu-mcp` via `uv` or `pipx` and checks QEMU):
-   ```sh
-   sh tools/qemu/setup-qemu-mcp.sh
-   ```
-2. Prepare the image and emit exact `qemu_boot` arguments:
-   ```sh
-   sh tools/qemu/eden-desktop.sh --arch arm64 --reuse-img --prepare-img --print-mcp-args
-   ```
-3. Boot via `qemu_boot(...)` (with `auto_tablet=false` and `max_runtime_s=300`), then run the interactive verification loop:
-   - `qemu_wait_serial` for `loginwindow` / `SkyLightServer` / `Dock`
-   - `qemu_qmp(command="query-mice")` to confirm an active absolute pointer
-   - `qemu_screenshot` (PNG) → `qemu_click` / `qemu_drag` / `qemu_type` (with `screenshot={"wait_stable": true}`)
-   - `qemu_serial` to confirm `0` panics / `SIGSEGV` / `ReportCrash`
-   - `qemu_stop(force=true)` to leave zero orphan QEMU processes.
 
 ### Common Checks
 

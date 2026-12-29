@@ -156,6 +156,9 @@ class QMPDriver:
         if self._sock is not None:
             return self._sock.recv(65536)
         assert self._pipe_r is not None
+        ready, _, _ = select.select([self._pipe_r], [], [], 15.0)
+        if not ready:
+            raise QMPError("QMP pipe read timed out")
         return os.read(self._pipe_r, 65536)
 
     def _write_all(self, data: bytes) -> None:
@@ -466,7 +469,8 @@ class SerialWatcher:
 def terminate_qemu(proc: subprocess.Popen, qmp: Optional[QMPDriver] = None, wait_s: float = 5.0) -> None:
     """Cleanly shut down a QEMU process and its process group with zero stragglers."""
     if qmp is not None:
-        qmp.quit()
+        if proc.poll() is None:
+            qmp.quit()
         qmp.close()
     if proc.poll() is None:
         try:
