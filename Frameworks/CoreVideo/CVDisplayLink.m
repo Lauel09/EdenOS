@@ -343,6 +343,18 @@ static void dlTick(void *ctx) {
         host = anchor;
     } else {
         uint64_t nominal = dl->lastHost + period_ticks;
+        /* If a callback ran long, dispatch coalesces the timer ticks that
+         * expired meanwhile. Advance over the missed whole periods so inNow
+         * returns to the current time while keeping the same phase. Ordinary
+         * timer jitter stays below half a period and does not move the clock. */
+        int64_t lag = (now_host >= nominal) ? (int64_t)(now_host - nominal)
+                                            : -(int64_t)(nominal - now_host);
+        int64_t half_period = (int64_t)(period_ticks / 2);
+        if (lag > half_period) {
+            uint64_t missed = (uint64_t)((lag + half_period) /
+                                         (int64_t)period_ticks);
+            nominal += missed * period_ticks;
+        }
         host = nominal;
         if (new_sample) {
             /* Present completion times cluster around the screen grid with

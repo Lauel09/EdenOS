@@ -43,14 +43,16 @@ static double host_ticks_to_sec(uint64_t ticks, mach_timebase_info_data_t tb) {
            ((double)(tb.denom ? tb.denom : 1) * 1e9);
 }
 
-#ifdef EDENOS
 static uint64_t ns_to_host_ticks(uint64_t ns, mach_timebase_info_data_t tb) {
     double ticks = (double)ns * (double)(tb.denom ? tb.denom : 1) /
                    (double)(tb.numer ? tb.numer : 1);
     uint64_t out = (uint64_t)(ticks + 0.5);
     return out ? out : 1ULL;
 }
-#endif
+
+static uint64_t u64_abs_diff(uint64_t a, uint64_t b) {
+    return a >= b ? a - b : b - a;
+}
 
 static double fabs_d(double v) { return v < 0.0 ? -v : v; }
 
@@ -153,16 +155,23 @@ static void *page_writer(void *arg) {
 typedef struct {
     uint64_t in_host;
     uint64_t out_host;
+    uint64_t cb_now;
     int64_t in_video;
     int64_t out_video;
     int32_t in_scale;
     int64_t in_refresh;
     int32_t out_scale;
     int64_t out_refresh;
+    int slept;
 } cv_sample_t;
 
 static cv_sample_t g_cv_samples[MAX_CV_SAMPLES];
 static atomic_int g_cv_count;
+static atomic_uint_fast64_t g_cv_period_ns;
+
+static int cv_callback_sleeps(int idx) {
+    return idx == 8 || idx == 12 || idx == 16;
+}
 
 static CVReturn cv_callback(CVDisplayLinkRef dl, const CVTimeStamp *inNow,
                             const CVTimeStamp *inOut, CVOptionFlags flagsIn,
@@ -172,18 +181,26 @@ static CVReturn cv_callback(CVDisplayLinkRef dl, const CVTimeStamp *inNow,
     (void)userInfo;
     if (flagsOut)
         *flagsOut = 0;
+    uint64_t cb_now = mach_absolute_time();
     int idx = atomic_fetch_add_explicit(&g_cv_count, 1, memory_order_relaxed);
     if (inNow == NULL || inOut == NULL || idx < 0 || idx >= MAX_CV_SAMPLES)
         return kCVReturnSuccess;
     cv_sample_t *s = &g_cv_samples[idx];
     s->in_host = inNow->hostTime;
     s->out_host = inOut->hostTime;
+    s->cb_now = cb_now;
     s->in_video = inNow->videoTime;
     s->out_video = inOut->videoTime;
     s->in_scale = inNow->videoTimeScale;
     s->in_refresh = inNow->videoRefreshPeriod;
     s->out_scale = inOut->videoTimeScale;
     s->out_refresh = inOut->videoRefreshPeriod;
+    s->slept = cv_callback_sleeps(idx);
+    if (s->slept) {
+        uint64_t period_ns = atomic_load(&g_cv_period_ns);
+        useconds_t us = (useconds_t)((period_ns * 3ULL + 500ULL) / 1000ULL);
+        usleep(us);
+    }
     return kCVReturnSuccess;
 }
 
@@ -231,9 +248,19 @@ static int within_percent(double value, double want, double percent) {
 static double average_cv_interval(int first, int count, mach_timebase_info_data_t tb) {
     if (count < 2)
         return 0.0;
-    uint64_t a = g_cv_samples[first].in_host;
-    uint64_t b = g_cv_samples[first + count - 1].in_host;
-    return b > a ? host_ticks_to_sec(b - a, tb) / (double)(count - 1) : 0.0;
+    double total = 0.0;
+    int used = 0;
+    for (int i = first + 1; i < first + count; i++) {
+        if (g_cv_samples[i - 1].slept)
+            continue;
+        uint64_t a = g_cv_samples[i - 1].in_host;
+        uint64_t b = g_cv_samples[i].in_host;
+        if (b <= a)
+            continue;
+        total += host_ticks_to_sec(b - a, tb);
+        used++;
+    }
+    return used > 0 ? total / (double)used : 0.0;
 }
 
 static int cv_intervals_within(int first, int count, double expected, double percent,
@@ -241,6 +268,8 @@ static int cv_intervals_within(int first, int count, double expected, double per
     if (count < 2 || expected <= 0.0)
         return 0;
     for (int i = first + 1; i < first + count; i++) {
+        if (g_cv_samples[i - 1].slept)
+            continue;
         uint64_t a = g_cv_samples[i - 1].in_host;
         uint64_t b = g_cv_samples[i].in_host;
         if (b <= a)
@@ -323,6 +352,8 @@ int main(void) {
 #endif
 
         atomic_store(&g_cv_count, 0);
+        atomic_store(&g_cv_period_ns,
+                     (uint64_t)(expected_period * 1e9 + 0.5));
         g_cad_count = 0;
         CVDisplayLinkSetOutputCallback(dl, cv_callback, NULL);
 
@@ -445,6 +476,40 @@ int main(void) {
         check("cv_idle_steady",
               cv_tail >= 5 && within_percent(cv_idle_avg, expected_period, 0.10) &&
                   cv_intervals_within(cv_count - cv_tail, cv_tail, expected_period, 0.10, tb));
+        uint64_t period_ticks =
+            ns_to_host_ticks((uint64_t)(expected_period * 1e9 + 0.5), tb);
+        int last_sleep = -1;
+        for (int i = 0; i < cv_count; i++) {
+            if (g_cv_samples[i].slept)
+                last_sleep = i;
+        }
+        int cv_missed_recover = last_sleep >= 0 && last_sleep + 1 < cv_count;
+        if (cv_missed_recover) {
+            for (int i = 1; i < cv_count; i++) {
+                if (!g_cv_samples[i - 1].slept)
+                    continue;
+                if (u64_abs_diff(g_cv_samples[i].in_host, g_cv_samples[i].cb_now) >
+                    period_ticks) {
+                    cv_missed_recover = 0;
+                    break;
+                }
+            }
+        }
+        if (cv_missed_recover) {
+            for (int i = last_sleep + 1; i < cv_count; i++) {
+                if (u64_abs_diff(g_cv_samples[i].in_host, g_cv_samples[i].cb_now) >
+                    period_ticks) {
+                    cv_missed_recover = 0;
+                    break;
+                }
+            }
+        }
+        check("cv_missed_ticks_recover", cv_missed_recover);
+        int cv_later_steady =
+            last_sleep >= 0 && last_sleep + 2 < cv_count &&
+            cv_intervals_within(last_sleep + 1, cv_count - (last_sleep + 1),
+                                expected_period, 0.10, tb);
+        check("cv_later_steady", cv_later_steady);
         check("cv_phase_aligned", cv_phase_aligned(cv_count, expected_period, tb));
 
         int cad_mono = cad_count >= 2;
