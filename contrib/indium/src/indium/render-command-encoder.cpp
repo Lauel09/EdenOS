@@ -1051,7 +1051,7 @@ void Indium::PrivateRenderCommandEncoder::bindPipeline(VkCommandBuffer commandBu
 void Indium::PrivateRenderCommandEncoder::pushDrawParameters(VkCommandBuffer commandBuffer, int64_t baseVertex, size_t baseInstance) {
 	if (_privatePSO->vertexFunctionInfo().readsDrawParameters) {
 		const int32_t parameters[2] = { static_cast<int32_t>(baseVertex), static_cast<int32_t>(baseInstance) };
-		DynamicVK::vkCmdPushConstants(commandBuffer, _privatePSO->pipelineLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(parameters), parameters);
+		DynamicVK::vkCmdPushConstants(commandBuffer, _privatePSO->pipelineLayout(), VK_SHADER_STAGE_VERTEX_BIT, 64, sizeof(parameters), parameters);
 	}
 };
 

@@ -297,8 +297,12 @@ bool Indium::spirvLowerDrawParametersToPushConstants(std::vector<uint32_t>& word
 	constexpr uint32_t storageClassPushConstant = 9;
 	constexpr uint32_t decorationBlock = 2, decorationOffset = 35;
 	constexpr uint32_t builtinBaseVertex = 4424, builtinBaseInstance = 4425;
+	// Offset 64 lies past mslc's vertex (0..32) and fragment (32..64) texture_flags push constants
+	// and stays within Vulkan's guaranteed 128-byte minimum maxPushConstantsSize.
+	constexpr uint32_t drawParamsOffset = 64;
 
 	std::unordered_map<uint32_t, uint32_t> varToField;
+	std::unordered_set<uint32_t> existingPushVars;
 	uint32_t existingU32Type = 0;
 	bool inFunction = false;
 	for (size_t at = headerWords; at < words.size();) {
@@ -307,7 +311,7 @@ bool Indium::spirvLowerDrawParametersToPushConstants(std::vector<uint32_t>& word
 		if (opcode == opFunction) inFunction = true;
 		else if (opcode == opFunctionEnd) inFunction = false;
 		if (!inFunction && opcode == opVariable && count >= 4 && words[at + 3] == storageClassPushConstant) {
-			return false;
+			existingPushVars.insert(words[at + 2]);
 		}
 		if (opcode == opTypeInt && count == 4 && words[at + 2] == 32 && words[at + 3] == 0) {
 			existingU32Type = words[at + 1];
@@ -319,6 +323,40 @@ bool Indium::spirvLowerDrawParametersToPushConstants(std::vector<uint32_t>& word
 		at += count;
 	}
 	if (varToField.empty()) return false;
+
+	// Only refuse lowering if an entry point that reads BaseVertex/BaseInstance ALSO references an existing
+	// PushConstant block (Vulkan allows at most one PushConstant variable statically used per entry point).
+	if (!existingPushVars.empty()) {
+		const bool listsAllGlobals = words[1] >= version1_4;
+		if (listsAllGlobals) {
+			for (size_t at = headerWords; at < words.size();) {
+				const uint32_t count = words[at] >> 16;
+				const uint32_t opcode = words[at] & 0xffff;
+				if (opcode == opEntryPoint && count >= 4 && analysis.entryFunctions.count(words[at + 2])) {
+					size_t interface = 0;
+					literalString(words.data(), at + 3, at + count, interface);
+					for (size_t i = interface; i < at + count; ++i) {
+						if (existingPushVars.count(words[i])) return false;
+					}
+				}
+				at += count;
+			}
+		} else {
+			uint32_t curFn = 0;
+			for (size_t at = headerWords; at < words.size();) {
+				const uint32_t count = words[at] >> 16;
+				const uint32_t opcode = words[at] & 0xffff;
+				if (opcode == opFunction && count >= 3) curFn = words[at + 2];
+				else if (opcode == opFunctionEnd) curFn = 0;
+				else if (curFn && analysis.entryFunctions.count(curFn)) {
+					for (size_t i = 1; i < count; ++i) {
+						if (existingPushVars.count(words[at + i])) return false;
+					}
+				}
+				at += count;
+			}
+		}
+	}
 
 	auto isTypeOrGlobal = [](uint32_t op) {
 		return (op >= 19 && op <= 39) || (op >= 41 && op <= 52) || op == opVariable || op == opFunction;
@@ -349,8 +387,8 @@ bool Indium::spirvLowerDrawParametersToPushConstants(std::vector<uint32_t>& word
 
 		if (!emittedAnnotations && isTypeOrGlobal(opcode)) {
 			result.insert(result.end(), { 3u << 16 | opDecorate, structType, decorationBlock });
-			result.insert(result.end(), { 5u << 16 | opMemberDecorate, structType, 0u, decorationOffset, 0u });
-			result.insert(result.end(), { 5u << 16 | opMemberDecorate, structType, 1u, decorationOffset, 4u });
+			result.insert(result.end(), { 5u << 16 | opMemberDecorate, structType, 0u, decorationOffset, drawParamsOffset });
+			result.insert(result.end(), { 5u << 16 | opMemberDecorate, structType, 1u, decorationOffset, drawParamsOffset + 4u });
 			emittedAnnotations = true;
 		}
 		if (!emittedGlobals && opcode == opFunction) {

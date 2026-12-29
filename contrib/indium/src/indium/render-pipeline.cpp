@@ -262,7 +262,7 @@ Indium::PrivateRenderPipelineState::PrivateRenderPipelineState(std::shared_ptr<P
 		}
 	}
 	if (_vertexFunction && _vertexFunction->functionInfo().readsDrawParameters) {
-		pushRanges.push_back({ VK_SHADER_STAGE_VERTEX_BIT, 0, 2 * sizeof(int32_t) });
+		pushRanges.push_back({ VK_SHADER_STAGE_VERTEX_BIT, 64, 2 * sizeof(int32_t) });
 	}
 	if (_tessellationStages) {
 		pushRanges.push_back({ VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT,

@@ -199,6 +199,61 @@ static void testDrawParameters(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     printPixel("msl_draw_parameters", rgba);
 }
 
+static void testDrawParamsWithNullTexture(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+    NSString *src = @
+        "#include <metal_stdlib>\n"
+        "using namespace metal;\n"
+        "struct VOut { float4 pos [[position]]; uint bv; };\n"
+        "vertex VOut vs_dp_nt(uint vid [[vertex_id]], uint bv [[base_vertex]]) {\n"
+        "    float2 pos[3] = { float2(-1.0, -1.0), float2(3.0, -1.0), float2(-1.0, 3.0) };\n"
+        "    VOut o;\n"
+        "    o.pos = float4(pos[vid - bv], 0.0, 1.0);\n"
+        "    o.bv = bv;\n"
+        "    return o;\n"
+        "}\n"
+        "fragment float4 fs_dp_nt(VOut in [[stage_in]], texture2d<float> t [[texture(0)]]) {\n"
+        "    float g = is_null_texture(t) ? 1.0 : 0.0;\n"
+        "    return float4(float(in.bv * 30u) / 255.0, g, 64.0 / 255.0, 1.0);\n"
+        "}\n";
+    NSError *err = nil;
+    id<MTLLibrary> lib = [dev newLibraryWithSource:src options:nil error:&err];
+    if (!lib) { printf("CHECK msl_draw_params_with_null_tex: COMPILE_FAIL\n"); return; }
+    MTLRenderPipelineDescriptor *pd = [[MTLRenderPipelineDescriptor alloc] init];
+    pd.vertexFunction = [lib newFunctionWithName:@"vs_dp_nt"];
+    pd.fragmentFunction = [lib newFunctionWithName:@"fs_dp_nt"];
+    pd.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+    id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:pd error:&err];
+    if (!pso) { printf("CHECK msl_draw_params_with_null_tex: PSO_FAIL\n"); return; }
+
+    uint16_t idx[3] = { 0, 1, 2 };
+    id<MTLBuffer> ibuf = [dev newBufferWithBytes:idx length:sizeof(idx) options:MTLResourceStorageModeShared];
+    id<MTLTexture> tex = makeColorTex(dev, 16, 16);
+    MTLRenderPassDescriptor *rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = tex;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setFragmentTexture:nil atIndex:0];
+    [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                    indexCount:3
+                     indexType:MTLIndexTypeUInt16
+                   indexBuffer:ibuf
+             indexBufferOffset:0
+                 instanceCount:1
+                    baseVertex:4
+                  baseInstance:0];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+
+    uint8_t rgba[4];
+    readCenterRGBA(tex, rgba);
+    printPixel("msl_draw_params_with_null_tex", rgba);
+}
+
 static void testGatedDepth(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     NSString *src = @
         "#include <metal_stdlib>\n"
@@ -440,6 +495,7 @@ int main(int argc, char **argv) {
         testSolidQuad(dev, q);
         testHelperStructSwitch(dev, q);
         testDrawParameters(dev, q);
+        testDrawParamsWithNullTexture(dev, q);
         testGatedDepth(dev, q);
         testVecNumericLimits(dev, q);
         testMRTBlendFConst(dev, q);

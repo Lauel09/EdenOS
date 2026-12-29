@@ -145,6 +145,7 @@ FunctionConstantInfo functionConstant(const json::Object &o) {
     FunctionConstantInfo info;
     info.name = text(o, "name");
     auto type = text(o, "type");
+    if (type.empty()) fail("function constant '" + info.name + "' has empty type");
     if (type.back() >= '2' && type.back() <= '4') type.pop_back();
     info.type = pick<T>(type, {
         { "bool", T::Bool }, { "int", T::Int }, { "uint", T::UInt }, { "float", T::Float }, { "char", T::Char },
@@ -212,6 +213,15 @@ FunctionReflection function(const json::Object &entry) {
     for (const auto &value : list(entry, "embedded_samplers")) f.embeddedSamplers.push_back(sampler(object(value)));
     if (auto constants = entry.getArray("function_constants"))
         for (const auto &value : *constants) f.functionConstants.push_back(functionConstant(object(value)));
+    if (auto optIndices = entry.getArray("optional_function_constant_indices")) {
+        for (const auto &value : *optIndices) {
+            auto idx = value.getAsInteger();
+            if (!idx || *idx < 0) fail("invalid entry in optional_function_constant_indices");
+            for (auto &fc : f.functionConstants) {
+                if (fc.index == static_cast<size_t>(*idx)) fc.required = false;
+            }
+        }
+    }
     if (auto ids = entry.getArray("grid_size_spec_ids")) {
         std::array<uint32_t, 3> grid {};
         if (ids->size() != grid.size()) fail("grid_size_spec_ids does not have 3 ids");
@@ -219,10 +229,45 @@ FunctionReflection function(const json::Object &entry) {
         f.gridSizeSpecializationIDs = grid;
     }
     if (entry.get("num_samples_spec_id")) f.numSamplesSpecializationID = static_cast<uint32_t>(number(entry, "num_samples_spec_id"));
+    if (entry.get("max_total_threads_per_threadgroup"))
+        f.maxTotalThreadsPerThreadgroup = number(entry, "max_total_threads_per_threadgroup");
+    if (entry.get("max_total_threadgroups_per_mesh_grid"))
+        f.maxTotalThreadgroupsPerMeshGrid = number(entry, "max_total_threadgroups_per_mesh_grid");
+    if (entry.get("payload_memory_length"))
+        f.payloadMemoryLength = number(entry, "payload_memory_length");
+    if (entry.get("payload_memory_alignment"))
+        f.payloadMemoryAlignment = number(entry, "payload_memory_alignment");
+    if (entry.get("mesh_shared_memory_length"))
+        f.meshSharedMemoryLength = number(entry, "mesh_shared_memory_length");
+    if (entry.get("static_threadgroup_memory_length"))
+        f.staticThreadgroupMemoryLength = number(entry, "static_threadgroup_memory_length");
+    if (auto pt = entry.getString("patch_type")) {
+        f.patchType = pick<PatchType>(pt->str(), {
+            { "triangle", PatchType::Triangle }, { "quad", PatchType::Quad } });
+    }
+    if (entry.get("patch_control_point_count"))
+        f.patchControlPointCount = static_cast<uint32_t>(number(entry, "patch_control_point_count"));
+    if (auto fi = entry.getBoolean("fragment_imageblock"))
+        f.fragmentImageblock = *fi;
     if (auto flags = entry.getObject("texture_flags")) {
         f.textureFlags = FunctionReflection::TextureFlags {
             static_cast<uint32_t>(number(*flags, "push_constant_offset")), static_cast<uint32_t>(number(*flags, "push_constant_size")),
             static_cast<uint32_t>(number(*flags, "null_mask_offset")), static_cast<uint32_t>(number(*flags, "srgb_write_mask_offset")) };
+    }
+    for (const auto &kv : entry) {
+        const llvm::StringRef k = kv.first;
+        if (k == "name" || k == "stage" || k == "user_annotation" || k == "local_size" ||
+            k == "bindings" || k == "embedded_samplers" || k == "function_constants" ||
+            k == "optional_function_constant_indices" || k == "grid_size_spec_ids" ||
+            k == "num_samples_spec_id" || k == "max_total_threads_per_threadgroup" ||
+            k == "max_total_threadgroups_per_mesh_grid" || k == "payload_memory_length" ||
+            k == "payload_memory_alignment" || k == "mesh_shared_memory_length" ||
+            k == "static_threadgroup_memory_length" || k == "patch_type" ||
+            k == "patch_control_point_count" || k == "fragment_imageblock" ||
+            k == "texture_flags" || k == "argument_types") {
+            continue;
+        }
+        fail("entry point '" + text(entry, "name") + "' uses unsupported reflection field '" + k.str() + "'");
     }
     return f;
 }

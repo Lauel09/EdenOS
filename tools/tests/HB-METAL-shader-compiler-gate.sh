@@ -38,6 +38,8 @@ xcrun clang -arch arm64 -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
 HOST_ARGS=""
 if [ -f "$ITERM_METALLIB" ]; then
     HOST_ARGS="--metallib $ITERM_METALLIB"
+else
+    echo "CHECK iterm2_metallib: SKIP (iTerm.app not installed)"
 fi
 
 gate_info "Running macOS host reference"

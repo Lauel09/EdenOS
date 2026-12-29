@@ -10,7 +10,9 @@ _TC_BASE := $(BUILD)/Developer/Platforms/ravynOS.platform/Developer/Toolchains/D
 endif
 TC       ?= $(_TC_BASE)/usr/bin
 CCACHE   ?= $(shell command -v ccache 2>/dev/null)
+ifeq ($(origin CXX),default)
 CXX      := $(CCACHE) $(TC)/clang++
+endif
 ARCH     ?= arm64
 
 VK_ARCH  := $(if $(filter amd64 x86_64,$(ARCH)),x86_64,arm64)
