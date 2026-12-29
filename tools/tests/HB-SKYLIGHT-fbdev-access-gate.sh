@@ -42,16 +42,22 @@ gate_vm_image "$IMG" "$PROBE_BIN:/usr/local/bin/fbdev-access-probe"
 /usr/bin/python3 - "$GATE_ROOT" "$IMG" "$OUTDIR" <<'PY'
 import re
 import sys
+import time
 from pathlib import Path
 
 root, img, out = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
 sys.path.insert(0, str(root / "tools/tests/lib"))
 from eden_vm import EdenVM
 
-with EdenVM(img, str(out)) as vm:
+
+def server_pid(vm):
     _, ps = vm.run("ps -axo pid,command | grep SkyLightServer | grep -v grep")
     match = re.search(r"(?m)^\s*(\d+)\s", ps)
-    pid = match.group(1) if match else ""
+    return match.group(1) if match else ""
+
+
+with EdenVM(img, str(out)) as vm:
+    pid = server_pid(vm)
     stopped = bool(pid) and vm.run(f"kill -STOP {pid}")[0] == 0
     rc, output = 1, ""
     try:
@@ -63,5 +69,34 @@ with EdenVM(img, str(out)) as vm:
     line = next((l for l in output.splitlines() if l.startswith("FBDEV-ACCESS ")), "")
     vm.check("fbdev-access", stopped and rc == 0 and line.startswith("FBDEV-ACCESS PASS"),
              f"stopped={stopped} pid={pid} rc={rc} {line or output}")
+
+    # Query while the server is up, stop it, then query again in the same process.
+    time.sleep(0.5)
+    vm.run("rm -f /tmp/fbdev-access-go /tmp/fbdev-access-cache.out")
+    probe_pid = vm.start("/usr/local/bin/fbdev-access-probe --cache",
+                         "/tmp/fbdev-access-cache.out")
+    ready = vm.wait_until(
+        lambda: "FBDEV-CACHE FIRST " in vm.read("/tmp/fbdev-access-cache.out"), 10)
+    cache_pid = server_pid(vm) if ready else ""
+    cache_stopped = bool(cache_pid) and vm.run(f"kill -STOP {cache_pid}")[0] == 0
+    finished = False
+    try:
+        vm.run("touch /tmp/fbdev-access-go")
+        finished = vm.wait_exit(probe_pid, 10)
+    finally:
+        if cache_stopped:
+            vm.run(f"kill -CONT {cache_pid}", 5)
+    cache_out = vm.read("/tmp/fbdev-access-cache.out")
+    first = re.search(r"FBDEV-CACHE FIRST display=(\d+) bounds=(\S+)", cache_out)
+    second = re.search(
+        r"FBDEV-CACHE SECOND display=(\d+) bounds=(\S+) elapsed_ms=([0-9.]+)",
+        cache_out)
+    same = bool(first and second and first.group(1) == second.group(1) and
+                first.group(2) == second.group(2))
+    elapsed = float(second.group(3)) if second else 1e9
+    vm.check("display-cache",
+             ready and cache_stopped and finished and same and elapsed <= 250.0,
+             f"ready={ready} stopped={cache_stopped} finished={finished} same={same} "
+             f"elapsed_ms={elapsed:.1f} {cache_out.replace(chr(10), ' | ')}")
     sys.exit(vm.finish())
 PY

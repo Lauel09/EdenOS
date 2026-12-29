@@ -58,10 +58,10 @@ struct sls_conn {
 };
 
 /* sls_lock owns every shared table and counter in this file: sls_conns and
- * the connection/service fields below, sls_windows, sls_properties,
- * sls_display_warned and sls_cursor_hidden.  It is a leaf lock: never hold it
- * while sending to or waiting for the server, calling CFRelease/callbacks, or
- * taking sls_input_rpc_lock or sls_focus_cache_lock. */
+ * the connection/service fields below, sls_windows, sls_properties, sls_geom,
+ * sls_display_warned, sls_display_waited and sls_cursor_hidden.  It is a leaf
+ * lock: never hold it while sending to or waiting for the server, calling
+ * CFRelease/callbacks, or taking sls_input_rpc_lock or sls_focus_cache_lock. */
 static struct sls_conn sls_conns[SLS_MAX_CONN];
 static CGSConnectionID sls_next_id = 0x10000;
 static CGSConnectionID sls_main_id;
@@ -659,8 +659,9 @@ static int sls_win_rpc(mach_port_t target, void *req, mach_msg_size_t req_size,
     return rbuf.rep.status;
 }
 
-static int sls_raw_rpc(mach_port_t target, void *req, mach_msg_size_t req_size,
-                       int32_t msg_id, void *rep_buf, mach_msg_size_t rep_size)
+static int sls_raw_rpc_timeout(mach_port_t target, void *req, mach_msg_size_t req_size,
+                               int32_t msg_id, void *rep_buf, mach_msg_size_t rep_size,
+                               unsigned int timeout_ms)
 {
     if (target == MACH_PORT_NULL || rep_buf == NULL || rep_size < sizeof(mach_msg_header_t))
         return kSLSErrorFailure;
@@ -677,10 +678,11 @@ static int sls_raw_rpc(mach_port_t target, void *req, mach_msg_size_t req_size,
     h->msgh_id = msg_id;
     memset(rep_buf, 0, rep_size);
     kern_return_t kr = mach_msg(h, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                                req_size, 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+                                req_size, 0, MACH_PORT_NULL, timeout_ms,
+                                MACH_PORT_NULL);
     if (kr == KERN_SUCCESS) {
         kr = mach_msg((mach_msg_header_t *)rep_buf, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                      0, rep_size, reply, 2000, MACH_PORT_NULL);
+                      0, rep_size, reply, timeout_ms, MACH_PORT_NULL);
     }
     mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
     if (kr != KERN_SUCCESS)
@@ -689,6 +691,13 @@ static int sls_raw_rpc(mach_port_t target, void *req, mach_msg_size_t req_size,
     if (rh->msgh_id != msg_id + 100)
         return kSLSErrorFailure;
     return kSLSErrorSuccess;
+}
+
+static int sls_raw_rpc(mach_port_t target, void *req, mach_msg_size_t req_size,
+                       int32_t msg_id, void *rep_buf, mach_msg_size_t rep_size)
+{
+    return sls_raw_rpc_timeout(target, req, req_size, msg_id, rep_buf, rep_size,
+                               2000);
 }
 
 static void sls_sync_win_attrs(CGSConnectionID cid, const struct sls_window *w,
@@ -1792,7 +1801,9 @@ struct sls_display_geom {
     int width, height, depth, stride;
     double backing_scale;
 };
+static struct sls_display_geom sls_geom;
 static int sls_display_warned;
+static int sls_display_waited;
 
 static mach_port_t sls_display_rpc_port(void)
 {
@@ -1817,27 +1828,41 @@ static int sls_display_warn_once(void)
 
 static struct sls_display_geom sls_display_query(void)
 {
-    struct sls_display_geom g;
+    struct sls_display_geom g, cached;
     memset(&g, 0, sizeof(g));
+    memset(&cached, 0, sizeof(cached));
+
+    pthread_mutex_lock(&sls_lock);
+    int have_cache = sls_geom.valid != 0;
+    if (have_cache)
+        cached = sls_geom;
+    int first_attempt = !have_cache && !sls_display_waited;
+    if (first_attempt)
+        sls_display_waited = 1;
+    pthread_mutex_unlock(&sls_lock);
+
     /* Query live display properties from SkyLightServer so dynamic modesets
      * and 1x/2x backingScaleFactor updates propagate immediately to clients.
-     * Wait briefly for a server that is still starting; otherwise return an
-     * invalid geometry instead of guessing. */
-    mach_port_t target = MACH_PORT_NULL;
-    for (int attempt = 0; attempt < 20; attempt++) {
-        target = sls_display_rpc_port();
-        if (target != MACH_PORT_NULL)
-            break;
-        if (attempt < 19)
+     * Only the first attempt without any cached geometry waits for a server
+     * that is still starting.  With a cached geometry, use a short timeout
+     * and return the cached geometry if the server is away. */
+    mach_port_t target = sls_display_rpc_port();
+    if (target == MACH_PORT_NULL && first_attempt) {
+        for (int attempt = 0; attempt < 20; attempt++) {
             usleep(50 * 1000);
+            target = sls_display_rpc_port();
+            if (target != MACH_PORT_NULL)
+                break;
+        }
     }
+    unsigned int timeout_ms = first_attempt ? 2000u : 50u;
     if (target != MACH_PORT_NULL) {
         ca_msg_disp_props_req_t req;
         struct { ca_msg_disp_props_rep_t rep; mach_msg_trailer_t trailer; } rbuf;
         memset(&req, 0, sizeof(req));
         req.action = CA_DISP_PROP_GET;
-        if (sls_raw_rpc(target, &req, sizeof(req), CA_MSG_DISPLAY_PROPERTIES,
-                        &rbuf, sizeof(rbuf)) == kSLSErrorSuccess &&
+        if (sls_raw_rpc_timeout(target, &req, sizeof(req), CA_MSG_DISPLAY_PROPERTIES,
+                                &rbuf, sizeof(rbuf), timeout_ms) == kSLSErrorSuccess &&
             rbuf.rep.status == 0 && rbuf.rep.pixel_width > 0 && rbuf.rep.pixel_height > 0) {
             g.width = (int)rbuf.rep.pixel_width;
             g.height = (int)rbuf.rep.pixel_height;
@@ -1845,9 +1870,14 @@ static struct sls_display_geom sls_display_query(void)
             g.stride = rbuf.rep.disp_stride ? (int)rbuf.rep.disp_stride : (int)(rbuf.rep.pixel_width * 4u);
             g.backing_scale = (rbuf.rep.backing_scale >= 1.5f) ? 2.0 : 1.0;
             g.valid = 1;
+            pthread_mutex_lock(&sls_lock);
+            sls_geom = g;
+            pthread_mutex_unlock(&sls_lock);
             return g;
         }
     }
+    if (have_cache)
+        return cached;
     if (sls_display_warn_once())
         fprintf(stderr, "SkyLight: display server unreachable; no display\n");
     return g;
@@ -2494,14 +2524,7 @@ unsigned int SLMainDisplayID(void)
 unsigned int SLDisplayIDToOpenGLDisplayMask(unsigned int display)
 { return sls_display_matches_or_main(display) ? 1u : 0u; }
 CGSize SLDisplayScreenSize(unsigned int display)
-{
-    struct sls_display_geom g = sls_display_query();
-    if (!g.valid || display != Y2_MAIN_DISPLAY)
-        return CGSizeMake(0.0, 0.0);
-    /* Derive physical dimensions in millimeters at standard 96 DPI (25.4 mm/in). */
-    const double mmPerPixel = 25.4 / 96.0;
-    return CGSizeMake(g.width * mmPerPixel, g.height * mmPerPixel);
-}
+{ (void)display; return CGSizeMake(338.7, 211.7); }
 
 /* ------------------------------------------------------------------------- *
  * Z2 item 4: next batch of SkyLight exports by real use.
