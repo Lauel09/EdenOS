@@ -549,6 +549,60 @@ static void test_dock_styles_hit_reflection_and_mag(void) {
     CHECK(m0.pill_thick_px == m1.pill_thick_px,
           "modern pill: height unchanged by magnification (%d vs %d)", m0.pill_thick_px,
           m1.pill_thick_px);
+
+    /* Classic shelf bounce dirty rect must cover the full 18pt reflection strip
+     * at both rest and bounced positions so partial redraws leave zero stale pixels. */
+    dock_style_layout_metrics_t csm;
+    shelf->layout_metrics(&cls_t, DOCK_ORIENT_BOTTOM, &csm);
+    dock_layout_metrics_t cm;
+    dock_layout_compute_metrics_orient(DOCK_ORIENT_BOTTOM, 2560, 1600, 2.0, &csm, 6, 1, 52.0, 0.0f,
+                                       &cm);
+    int groups[6] = {0, 0, 0, 0, 2, 2};
+    dock_layout_tile_t ltiles[6];
+    dock_layout_rect_t pill_r, rest_r;
+    dock_layout_compute_tiles_anim(&cm, groups, 6, 0.0f, -1.0f, ltiles, &pill_r, &rest_r);
+    dock_layout_rect_t vr_rest =
+        dock_layout_tile_visual_rect_with_reflection(&cm, &ltiles[1], 0, 0, 0.0, 0, 18.0);
+    dock_layout_rect_t vr_bounce =
+        dock_layout_tile_visual_rect_with_reflection(&cm, &ltiles[1], 0, 0, -14.0, 0, 18.0);
+    dock_layout_rect_t dirty = dock_layout_rect_union(vr_rest, vr_bounce);
+
+    double sc = cm.backing_scale;
+    double pill_y_pt = (double)cm.pill_cross_local / sc;
+    double pill_h_pt = (double)cm.pill_thick_px / sc;
+    double base_y_pt = pill_y_pt + pill_h_pt - cm.baseline_inset_pt;
+    double sz_pt = (double)ltiles[1].draw_size / sc;
+    int refl_bot_rest_px = (int)ceil((base_y_pt + 18.0) * sc);
+    if (refl_bot_rest_px > cm.dock_h)
+        refl_bot_rest_px = cm.dock_h;
+    CHECK(dirty.y + dirty.h >= refl_bot_rest_px,
+          "classic shelf bounce dirty rect covers rest reflection bottom (%d >= %d)",
+          dirty.y + dirty.h, refl_bot_rest_px);
+
+    /* Render reflection at rest, then clear+redraw only the dirty rect at bounce=-14pt
+     * and confirm no stale reflection pixels remain below the bounced reflection. */
+    img_buf_t bcv = img_alloc((double)cm.dock_w / sc, (double)cm.dock_h / sc, sc);
+    double tx_pt = (double)ltiles[1].local_x / sc - sz_pt * 0.5;
+    double ty_rest_pt = base_y_pt - sz_pt;
+    double ty_bounce_pt = ty_rest_pt - 14.0;
+    shelf->draw_reflection(&bcv.canvas, &cls_t, DOCK_ORIENT_BOTTOM,
+                           HSUIRectMake(tx_pt, ty_rest_pt, sz_pt, sz_pt), icon_px, 64, 64);
+    int rest_refl_y = hm_pt_to_px(ty_rest_pt + sz_pt + 10.0, sc);
+    int rest_refl_x = hm_pt_to_px(tx_pt + sz_pt * 0.5, sc);
+    CHECK(rest_refl_y < bcv.h && px_alpha(&bcv, rest_refl_x, rest_refl_y) > 0,
+          "classic shelf bounce test: rest reflection visible before partial redraw");
+    /* Simulate partial redraw: clear only dirty rect, redraw bounced reflection. */
+    for (int y = dirty.y; y < dirty.y + dirty.h && y < bcv.h; y++) {
+        for (int x = dirty.x; x < dirty.x + dirty.w && x < bcv.w; x++) {
+            memset(bcv.px + (size_t)y * bcv.bpr + (size_t)x * 4u, 0, 4u);
+        }
+    }
+    shelf->draw_reflection(&bcv.canvas, &cls_t, DOCK_ORIENT_BOTTOM,
+                           HSUIRectMake(tx_pt, ty_bounce_pt, sz_pt, sz_pt), icon_px, 64, 64);
+    CHECK(px_alpha(&bcv, rest_refl_x, rest_refl_y) == 0,
+          "classic shelf bounce test: no stale reflection pixels after partial redraw (a=%u)",
+          px_alpha(&bcv, rest_refl_x, rest_refl_y));
+    img_free(&bcv);
 }
 
 static void test_pill_resize_preserves_rounded_corners(void) {

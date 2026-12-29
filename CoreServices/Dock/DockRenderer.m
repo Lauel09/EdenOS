@@ -622,6 +622,7 @@ static void dock_pill_draw_cb(HSUICanvas *canvas, void *userCtx) {
 typedef struct dock_overlay_draw_ctx {
     dock_state_t *dock;
     const HSUITheme *theme;
+    uint32_t theme_gen;
     const dock_tile_t *tiles;
     const double *bounce_pts;
     int tile_count;
@@ -762,7 +763,7 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
             int rh_px = (refl_pt > 0.5) ? hm_pt_to_px(refl_pt, sc) : 0;
             if (rw_px > 0 && rh_px > 0) {
                 uint64_t rkey = 1469598103934665603ULL;
-                rkey = dock_fnv1a_u64(rkey, (uint64_t)ctx->dock->theme_gen);
+                rkey = dock_fnv1a_u64(rkey, (uint64_t)ctx->theme_gen);
                 rkey = dock_fnv1a_u64(rkey, (uint64_t)(uint32_t)rw_px);
                 rkey = dock_fnv1a_u64(rkey, (uint64_t)(uint32_t)rh_px);
                 rkey = dock_fnv1a_u64(rkey, (uint64_t)(uint32_t)t->type);
@@ -777,9 +778,11 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
                     ctx->dock->refl_cache[i].h_px != rh_px ||
                     ctx->dock->refl_cache[i].pixels == NULL) {
                     int icon_px = rw_px;
+                    int full_h_px = rh_px + hm_pt_to_px(5.0, sc);
                     uint32_t *tmp_icon = (uint32_t *)calloc((size_t)icon_px * (size_t)icon_px, 4u);
-                    uint32_t *refl_buf = (uint32_t *)calloc((size_t)rw_px * (size_t)rh_px, 4u);
-                    if (tmp_icon && refl_buf) {
+                    uint32_t *rf_full =
+                        (uint32_t *)calloc((size_t)rw_px * (size_t)full_h_px, 4u);
+                    if (tmp_icon && rf_full) {
                         HSUICanvas ic_cv = {
                             .pixels = (uint8_t *)tmp_icon,
                             .widthPx = icon_px,
@@ -789,32 +792,25 @@ static void dock_overlay_draw_cb(HSUICanvas *canvas, void *userCtx) {
                         };
                         dock_draw_tile_icon_canvas(ctx->dock, &ic_cv, theme, t,
                                                    HSUIRectMake(0.0, 0.0, sz_pt, sz_pt), false);
-                        /* Precompute flipped+faded reflection into refl_buf via style hook. */
+                        /* Precompute flipped+faded reflection in a single buffer with 5pt bottom
+                         * slack so draw_reflection does not clip early; blit only rh_px rows. */
                         HSUICanvas rf_cv = {
-                            .pixels = (uint8_t *)refl_buf,
+                            .pixels = (uint8_t *)rf_full,
                             .widthPx = rw_px,
-                            .heightPx = rh_px + hm_pt_to_px(5.0, sc),
+                            .heightPx = full_h_px,
                             .bytesPerRow = (size_t)rw_px * 4u,
                             .scale = sc,
                         };
-                        /* Allocate extra 5pt bottom slack so draw_reflection does not clip early. */
-                        uint32_t *rf_full =
-                            (uint32_t *)calloc((size_t)rw_px * (size_t)rf_cv.heightPx, 4u);
-                        if (rf_full) {
-                            rf_cv.pixels = (uint8_t *)rf_full;
-                            style->draw_reflection(&rf_cv, theme, ctx->orientation,
-                                                   HSUIRectMake(0.0, -sz_pt, sz_pt, sz_pt),
-                                                   tmp_icon, icon_px, icon_px);
-                            memcpy(refl_buf, rf_full, (size_t)rw_px * (size_t)rh_px * 4u);
-                            free(rf_full);
-                        }
+                        style->draw_reflection(&rf_cv, theme, ctx->orientation,
+                                               HSUIRectMake(0.0, -sz_pt, sz_pt, sz_pt), tmp_icon,
+                                               icon_px, icon_px);
                         free(ctx->dock->refl_cache[i].pixels);
-                        ctx->dock->refl_cache[i].pixels = refl_buf;
+                        ctx->dock->refl_cache[i].pixels = rf_full;
                         ctx->dock->refl_cache[i].w_px = rw_px;
                         ctx->dock->refl_cache[i].h_px = rh_px;
                         ctx->dock->refl_cache[i].key = rkey;
                     } else {
-                        free(refl_buf);
+                        free(rf_full);
                     }
                     free(tmp_icon);
                 }
@@ -1008,13 +1004,17 @@ void dock_render(dock_state_t *dock) {
         bool can_partial = icon_visible && (dock->last_icon_hash != 0) &&
                            (tile_count == dock->last_icon_tile_count);
 
+        double refl_h_pt = (metrics_snap.orientation == DOCK_ORIENT_BOTTOM &&
+                            strcmp(theme_snap.styles.dockReflection, "shelf") == 0)
+                               ? 18.0
+                               : 0.0;
         for (int i = 0; i < tile_count; i++) {
             double bpt = bounce_pts[i];
             new_hashes[i] = dock_tile_visual_hash(&tiles_snap[i], i == hover_idx, i == press_idx,
                                                   bpt, theme_gen);
-            new_rects[i] =
-                dock_layout_tile_visual_rect(&metrics_snap, &ltiles_snap[i], i == hover_idx,
-                                             i == press_idx, bpt, tiles_snap[i].badge[0] != '\0');
+            new_rects[i] = dock_layout_tile_visual_rect_with_reflection(
+                &metrics_snap, &ltiles_snap[i], i == hover_idx, i == press_idx, bpt,
+                tiles_snap[i].badge[0] != '\0', refl_h_pt);
             if (can_partial && new_hashes[i] != dock->last_tile_hashes[i]) {
                 dirty = dock_layout_rect_union(dirty, dock->last_tile_rects[i]);
                 dirty = dock_layout_rect_union(dirty, new_rects[i]);
@@ -1034,6 +1034,7 @@ void dock_render(dock_state_t *dock) {
         dock_overlay_draw_ctx_t octx = {
             .dock = dock,
             .theme = &theme_snap,
+            .theme_gen = theme_gen,
             .tiles = tiles_snap,
             .bounce_pts = bounce_pts,
             .tile_count = tile_count,
