@@ -509,7 +509,7 @@ tier1 | AMD64-BUILD-1-amd64-sdk | host | sh tools/tests/HB-BUILD-amd64-sdk-gate.
 tier1 | AMD64-BUILD-3-foundation-link | host | sh tools/tests/HB-BUILD-amd64-foundation-link-gate.sh --host-only
 tier1 | BUILD-opengl-obj-deps | host | sh tools/tests/HB-BUILD-opengl-obj-deps-gate.sh
 
-# --- AppKit / SwiftUI bug fixes (#238 #240 #243 #246 #248 #285 #287) ---
+# --- AppKit / SwiftUI bug fixes (#238 #240 #243 #246 #248 #285 #286 #287 #290) ---
 tier1 | APPKIT-document-open-save | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-open-save
 tier1 | APPKIT-document-close-cancel | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-document-close-cancel
 tier1 | APPKIT-nsfont-maxadvance-fixedpitch | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsfont-maxadvance-fixedpitch
@@ -518,6 +518,7 @@ tier1 | APPKIT-nswindow-next-event-timeout | arm64 | sh tools/tests/lib/gate-run
 tier1 | APPKIT-nsapplication-delegate-notifications | arm64 | sh tools/tests/lib/gate-runner.sh --arch {ARCH} APPKIT-nsapplication-delegate-notifications
 tier1 | SWIFTUI-state-initial-value | arm64 | SWIFTUI_PROBE=state sh tools/tests/HB-APPKIT-swiftui-fixes-gate.sh --arch {ARCH}
 tier1 | SWIFTUI-alert-mouse | arm64 | SWIFTUI_PROBE=dialog sh tools/tests/HB-APPKIT-swiftui-fixes-gate.sh --arch {ARCH}
+tier1 | SWIFTUI-onchange-environment | arm64 | SWIFTUI_PROBE=updates sh tools/tests/HB-APPKIT-swiftui-fixes-gate.sh --arch {ARCH}
 tier2 | SYSTEMSETTINGS-150-controls-audit | arm64 | sh tools/tests/HB-SYSTEMSETTINGS-150-controls-audit-gate.sh --arch {ARCH}
 
 tier1 | SUI-settings-pages | arm64 | sh tools/tests/HB-SUI-settings-pages-gate.sh --arch {ARCH}
