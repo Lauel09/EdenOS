@@ -278,8 +278,6 @@ static void finish_stream(test_ctx_t *c) {
     FSEventStreamRelease(c->stream);
     if (c->queue)
         dispatch_release(c->queue);
-    if (c->loop)
-        CFRelease(c->loop);
 }
 
 static void wait_flag(test_ctx_t *c, int *flag) {
@@ -291,9 +289,10 @@ static void wait_flag(test_ctx_t *c, int *flag) {
 
 static int run_all(const char *self) {
     static const char *modes[] = {
-        "queue-other",     "queue-inside",  "queue-pending", "queue-order",
-        "queue-inside2",   "queue-wait",    "runloop-other", "runloop-inside",
-        "runloop-pending", "runloop-order", "runloop-wait",  "runloop-stopped",
+        "queue-other",   "queue-inside",    "queue-pending",      "queue-order",
+        "queue-inside2", "queue-wait",      "queue-flush-stop",   "queue-flush-stop-start",
+        "runloop-other", "runloop-inside",  "runloop-pending",    "runloop-order",
+        "runloop-wait",  "runloop-stopped", "runloop-flush-stop", "runloop-flush-stop-start",
     };
     int fails = 0;
     for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
@@ -326,8 +325,9 @@ int main(int argc, char **argv) {
         fprintf(stderr,
                 "usage: %s "
                 "run-all|queue-other|queue-inside|queue-pending|queue-order|queue-inside2|queue-"
-                "wait|runloop-other|runloop-inside|runloop-pending|runloop-order|runloop-wait|"
-                "runloop-stopped\n",
+                "wait|queue-flush-stop|queue-flush-stop-start|runloop-other|runloop-inside|"
+                "runloop-pending|runloop-order|runloop-wait|runloop-stopped|runloop-flush-stop|"
+                "runloop-flush-stop-start\n",
                 argv[0]);
         return 2;
     }
@@ -338,6 +338,8 @@ int main(int argc, char **argv) {
     int pending = strcmp(mode, "queue-pending") == 0 || strcmp(mode, "runloop-pending") == 0;
     int inside_two = strcmp(mode, "queue-inside2") == 0;
     int wait_mode = strcmp(mode, "queue-wait") == 0 || strcmp(mode, "runloop-wait") == 0;
+    int stop_case = strstr(mode, "-flush-stop") != NULL;
+    int restart_after_stop = stop_case && strstr(mode, "-start") != NULL;
     int order_mode =
         strcmp(mode, "queue-order") == 0 || strcmp(mode, "runloop-order") == 0 || inside_two;
 
@@ -364,14 +366,14 @@ int main(int argc, char **argv) {
 
     CFStringRef dir_path = CFStringCreateWithCString(NULL, dir, kCFStringEncodingUTF8);
     start_stream(&c, dir_path, on_runloop,
-                 pending || stopped || wait_mode || (order_mode && !inside_two));
+                 pending || stopped || wait_mode || stop_case || (order_mode && !inside_two));
     CFRelease(dir_path);
     usleep(150000);
 
     pthread_mutex_lock(&c.mu);
     if (inside)
         c.do_flush_inside = 1;
-    else if (!stopped && !pending && !order_mode && !wait_mode)
+    else if (!stopped && !pending && !order_mode && !wait_mode && !stop_case)
         c.block_callback = 1;
     if (on_runloop && !stopped) {
         c.runloop_go = 1;
@@ -391,6 +393,48 @@ int main(int argc, char **argv) {
         pthread_mutex_lock(&c.mu);
         printf("%s cb_on_target=%d cb_is_flush_thread=%d flush_waited_for_callback=%d\n", mode,
                c.cb_on_target, c.cb_is_flush_thread, c.cb_finished_before_flush_return);
+        pthread_mutex_unlock(&c.mu);
+        fflush(stdout);
+    } else if (stop_case) {
+        test_ctx_t *cc = &c;
+        if (on_runloop) {
+            CFRunLoopPerformBlock(c.loop, kCFRunLoopDefaultMode, ^{
+                pthread_mutex_lock(&cc->mu);
+                cc->gate_entered = 1;
+                pthread_cond_broadcast(&cc->cv);
+                while (!cc->gate_release)
+                    pthread_cond_wait(&cc->cv, &cc->mu);
+                pthread_mutex_unlock(&cc->mu);
+            });
+            CFRunLoopWakeUp(c.loop);
+        } else {
+            dispatch_async(c.queue, ^{
+                pthread_mutex_lock(&cc->mu);
+                cc->gate_entered = 1;
+                pthread_cond_broadcast(&cc->cv);
+                while (!cc->gate_release)
+                    pthread_cond_wait(&cc->cv, &cc->mu);
+                pthread_mutex_unlock(&cc->mu);
+            });
+        }
+        wait_flag(&c, &c.gate_entered);
+        pthread_mutex_lock(&c.mu);
+        c.armed = 1;
+        pthread_mutex_unlock(&c.mu);
+        put_file(path);
+        usleep(200000);
+        FSEventStreamFlushSync(c.stream);
+        FSEventStreamStop(c.stream);
+        int restarted = 0;
+        if (restart_after_stop)
+            restarted = FSEventStreamStart(c.stream) ? 1 : 0;
+        pthread_mutex_lock(&c.mu);
+        c.gate_release = 1;
+        pthread_cond_broadcast(&c.cv);
+        pthread_mutex_unlock(&c.mu);
+        usleep(500000);
+        pthread_mutex_lock(&c.mu);
+        printf("%s callbacks=%d restarted=%d\n", mode, c.cb_count, restarted);
         pthread_mutex_unlock(&c.mu);
         fflush(stdout);
     } else if (inside_two) {
@@ -498,7 +542,7 @@ int main(int argc, char **argv) {
         put_file(path);
     }
 
-    if (pending || wait_mode || order_mode || inside_two) {
+    if (pending || wait_mode || stop_case || order_mode || inside_two) {
         /* Result already printed. */
     } else if (inside) {
         wait_flag(&c, &c.cb_done);
@@ -555,6 +599,10 @@ int main(int argc, char **argv) {
         pthread_mutex_unlock(&c.mu);
         CFRunLoopWakeUp(c.loop);
         pthread_join(loop_thread, NULL);
+        if (c.loop) {
+            CFRelease(c.loop);
+            c.loop = NULL;
+        }
     }
     unlink(path);
     rmdir(dir);
