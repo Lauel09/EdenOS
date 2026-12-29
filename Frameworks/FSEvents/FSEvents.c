@@ -270,21 +270,19 @@ invoke_callback(FSEventStreamRef s, fse_batch_t *b)
 static void
 dispatch_batch(FSEventStreamRef s, fse_batch_t *b, int sync)
 {
+    (void)sync;
     if (!b || b->count == 0) {
         batch_free(b);
         return;
     }
 
     if (s->queue) {
-        if (sync) {
-            dispatch_sync(s->queue, ^{ invoke_callback(s, b); });
-        } else {
-            FSEventStreamRetain(s);
-            dispatch_async(s->queue, ^{
-                invoke_callback(s, b);
-                FSEventStreamRelease(s);
-            });
-        }
+        /* FlushSync only pushes daemon events to the target; callbacks run there. */
+        FSEventStreamRetain(s);
+        dispatch_async(s->queue, ^{
+            invoke_callback(s, b);
+            FSEventStreamRelease(s);
+        });
     } else if (s->runloop && s->runloopMode) {
         if (sync) {
             invoke_callback(s, b);
@@ -1075,9 +1073,6 @@ FSEventStreamFlushSync(FSEventStreamRef s)
 {
     if (!s || !s->started)
         return;
-    dispatch_queue_t q = s->queue;
-    if (q)
-        dispatch_retain(q);
     dispatch_sync(s->privateQueue, ^{
 #ifdef HOST_FSEVENTS_TEST
         if (s->host_fallback) {
@@ -1091,11 +1086,6 @@ FSEventStreamFlushSync(FSEventStreamRef s)
                 drain_daemon_socket(s, 1, seq, 1);
         }
     });
-    if (q) {
-        /* Drain any callbacks already enqueued asynchronously on s->queue. */
-        dispatch_sync(q, ^{});
-        dispatch_release(q);
-    }
 }
 
 FSEventStreamEventId
