@@ -16,6 +16,7 @@
 #include <mach/mach.h>
 #include <IOSurface/IOSurfaceRef.h>
 #include "CARenderProto.h"
+#include "SLBackdropBlur.h"
 
 typedef struct ca_window_snapshot {
     uint32_t wid;
@@ -102,10 +103,50 @@ typedef struct ca_dirty_rect {
  * point because one target's ROI can pull in another target that was already
  * visited in the same pass. */
 #define CA_BLUR_CLIP_MAX_PASSES 128
+#define CA_BLUR_CLIP_MAX_TARGETS 65
 typedef struct ca_blur_clip_target {
     ca_dirty_rect_t frame;
     ca_dirty_rect_t roi;
 } ca_blur_clip_target_t;
+
+static inline size_t ca_collect_blur_clip_targets(ca_blur_clip_target_t *targets,
+                                                  size_t max_targets,
+                                                  const ca_window_snapshot_t *wins, size_t nwins,
+                                                  uint32_t disp_w, int32_t menubar_h,
+                                                  int32_t titlebar_h, float scale) {
+    if (targets == NULL || max_targets == 0)
+        return 0;
+    size_t n = 0;
+    /* The menu bar is a full-width backdrop-blurred surface drawn by the
+     * compositor itself.  Any dirty clip touching it must recomposite clean
+     * background across the padded blur ROI, or the blur samples stale
+     * finished-bar pixels outside the clip. */
+    if (disp_w > 0 && menubar_h > 0 && n < max_targets) {
+        float blur_r = sl_backdrop_resolve_blur_radius(SL_BACKDROP_MATERIAL_MENU, 0.0f, scale);
+        int32_t pad = sl_backdrop_blur_pad(blur_r);
+        targets[n].frame = (ca_dirty_rect_t){0, 0, (int32_t)disp_w, menubar_h};
+        targets[n].roi = (ca_dirty_rect_t){-pad, -pad, (int32_t)disp_w + pad, menubar_h + pad};
+        n++;
+    }
+    for (size_t wi = 0; wins != NULL && wi < nwins && n < max_targets; wi++) {
+        const ca_window_snapshot_t *w = &wins[wi];
+        if (w->menubar_extra || w->w <= 0 || w->h <= 0 ||
+            w->backdrop_material <= SL_BACKDROP_MATERIAL_NONE ||
+            w->backdrop_material > SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+            continue;
+        int32_t fx = w->x;
+        int32_t fy = w->titled ? (w->y - titlebar_h) : w->y;
+        int32_t fw = w->w;
+        int32_t fh = w->titled ? (w->h + titlebar_h) : w->h;
+        float blur_r =
+            sl_backdrop_resolve_blur_radius(w->backdrop_material, w->backdrop_blur_radius, scale);
+        int32_t pad = sl_backdrop_blur_pad(blur_r);
+        targets[n].frame = (ca_dirty_rect_t){fx, fy, fx + fw, fy + fh};
+        targets[n].roi = (ca_dirty_rect_t){fx - pad, fy - pad, fx + fw + pad, fy + fh + pad};
+        n++;
+    }
+    return n;
+}
 
 static inline int ca_blur_clip_expand(ca_dirty_rect_t *clip, const ca_blur_clip_target_t *targets,
                                       size_t ntargets, int max_passes) {
