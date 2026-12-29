@@ -7,6 +7,7 @@
 
 #import <QuartzCore/CADisplayLink.h>
 #import <CoreVideo/CVDisplayLink.h>
+#include <eden/EdenDisplayVBlank.h>
 #import <objc/message.h>
 #import <mach/mach_time.h>
 #import <fcntl.h>
@@ -19,53 +20,48 @@
 
 const CAFrameRateRange CAFrameRateRangeDefault = { 0.0f, 0.0f, 0.0f };
 
-/* P8-PERF-3: Compositor shared vblank page published by SkyLightServer
- * (CARenderServerCore.c:vblank_publish_present_locked). */
-#define EDEN_DISPLAY_VBLANK_PATH  "/tmp/.eden_display_vblank"
-#define EDEN_DISPLAY_VBLANK_MAGIC 0x45445642564C4E4BULL /* "EDVBVLNK" */
-
-typedef struct eden_vblank_page {
-    uint64_t         magic;
-    _Atomic uint64_t seq;
-    _Atomic uint64_t host_time;
-    _Atomic uint64_t refresh_ns;
-} eden_vblank_page_t;
-
 static pthread_mutex_t g_vblank_map_lock = PTHREAD_MUTEX_INITIALIZER;
 static const eden_vblank_page_t *g_vblank_page = NULL;
 static mach_timebase_info_data_t g_vblank_tb = { 0, 0 };
+static pthread_once_t g_vblank_tb_once = PTHREAD_ONCE_INIT;
+
+static void _CADisplayLinkInitTimebase(void)
+{
+    mach_timebase_info_data_t tb = { 1, 1 };
+    (void)mach_timebase_info(&tb);
+    if (tb.numer == 0) tb.numer = 1;
+    if (tb.denom == 0) tb.denom = 1;
+    g_vblank_tb = tb;
+}
 
 static CFTimeInterval _CADisplayLinkHostTimeToSeconds(uint64_t hostTime)
 {
-    if (g_vblank_tb.denom == 0) {
-        mach_timebase_info_data_t tb = { 1, 1 };
-        (void)mach_timebase_info(&tb);
-        if (tb.numer == 0) tb.numer = 1;
-        if (tb.denom == 0) tb.denom = 1;
-        g_vblank_tb = tb;
-    }
+    pthread_once(&g_vblank_tb_once, _CADisplayLinkInitTimebase);
     return ((double)hostTime * (double)g_vblank_tb.numer) /
            ((double)g_vblank_tb.denom * 1e9);
 }
 
 static const eden_vblank_page_t *_CADisplayLinkVblankPage(void)
 {
-    const eden_vblank_page_t *p = g_vblank_page;
+    const eden_vblank_page_t *p = __atomic_load_n(&g_vblank_page, __ATOMIC_ACQUIRE);
     if (p != NULL) {
         return p;
     }
     pthread_mutex_lock(&g_vblank_map_lock);
-    if (g_vblank_page == NULL) {
-        int fd = open(EDEN_DISPLAY_VBLANK_PATH, O_RDONLY);
+    p = g_vblank_page;
+    if (p == NULL) {
+        int fd = open(EDEN_DISPLAY_VBLANK_PATH, O_RDONLY | O_CLOEXEC);
         if (fd >= 0) {
-            void *m = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 0);
+            void *m = mmap(NULL, (size_t)EDEN_DISPLAY_VBLANK_PAGE_SIZE, PROT_READ, MAP_SHARED,
+                           fd, 0);
             close(fd);
             if (m != MAP_FAILED) {
                 const eden_vblank_page_t *vp = (const eden_vblank_page_t *)m;
-                if (vp->magic == EDEN_DISPLAY_VBLANK_MAGIC) {
-                    g_vblank_page = vp;
+                if (eden_vblank_page_valid(vp)) {
+                    __atomic_store_n(&g_vblank_page, vp, __ATOMIC_RELEASE);
+                    p = vp;
                 } else {
-                    munmap(m, 4096);
+                    munmap(m, (size_t)EDEN_DISPLAY_VBLANK_PAGE_SIZE);
                 }
             }
         }
@@ -76,28 +72,16 @@ static const eden_vblank_page_t *_CADisplayLinkVblankPage(void)
 }
 
 static BOOL _CADisplayLinkReadVblank(uint64_t *outHostTime,
-                                     uint64_t *outRefreshNs,
-                                     uint64_t *outSeq)
+                                     uint64_t *outRefreshNs)
 {
     const eden_vblank_page_t *vp = _CADisplayLinkVblankPage();
-    if (vp == NULL || vp->magic != EDEN_DISPLAY_VBLANK_MAGIC) {
+    eden_vblank_sample_t sample;
+    if (vp == NULL || !eden_vblank_page_read(vp, &sample) ||
+        !eden_vblank_refresh_valid(sample.refresh_ns)) {
         return NO;
     }
-    uint64_t s1 = atomic_load_explicit(&vp->seq, memory_order_acquire);
-    uint64_t ht = atomic_load_explicit(&vp->host_time, memory_order_relaxed);
-    uint64_t rns = atomic_load_explicit(&vp->refresh_ns, memory_order_relaxed);
-    uint64_t s2 = atomic_load_explicit(&vp->seq, memory_order_acquire);
-    if (s1 != s2) {
-        ht = atomic_load_explicit(&vp->host_time, memory_order_relaxed);
-        rns = atomic_load_explicit(&vp->refresh_ns, memory_order_relaxed);
-        s1 = s2;
-    }
-    if (rns < 1000000ULL || rns > 100000000ULL) {
-        return NO;
-    }
-    if (outHostTime) *outHostTime = ht;
-    if (outRefreshNs) *outRefreshNs = rns;
-    if (outSeq) *outSeq = s1;
+    if (outHostTime) *outHostTime = sample.host_time;
+    if (outRefreshNs) *outRefreshNs = sample.refresh_ns;
     return YES;
 }
 
@@ -193,8 +177,8 @@ static CFStringRef _CADisplayLinkCFModeForNSMode(NSString *mode)
         _regCount = 0;
         _regCap = 0;
 
-        uint64_t vbHost = 0, vbRefreshNs = 0, vbSeq = 0;
-        if (_CADisplayLinkReadVblank(&vbHost, &vbRefreshNs, &vbSeq)) {
+        uint64_t vbHost = 0, vbRefreshNs = 0;
+        if (_CADisplayLinkReadVblank(&vbHost, &vbRefreshNs)) {
             _duration = (CFTimeInterval)vbRefreshNs / 1e9;
         }
 
@@ -395,8 +379,8 @@ static CFStringRef _CADisplayLinkCFModeForNSMode(NSString *mode)
                              outputTime:(const CVTimeStamp *)inOutputTime
 {
     CFTimeInterval now = CACurrentMediaTime();
-    uint64_t vbHost = 0, vbRefreshNs = 0, vbSeq = 0;
-    BOOL hasVblank = _CADisplayLinkReadVblank(&vbHost, &vbRefreshNs, &vbSeq);
+    uint64_t vbHost = 0, vbRefreshNs = 0;
+    BOOL hasVblank = _CADisplayLinkReadVblank(&vbHost, &vbRefreshNs);
 
     pthread_mutex_lock(&_lock);
     if (_invalidated || _paused || _regCount == 0) {
@@ -405,10 +389,15 @@ static CFStringRef _CADisplayLinkCFModeForNSMode(NSString *mode)
     }
 
     /* Refresh native display period from compositor vblank page or CVTimeStamp */
-    if (hasVblank && vbRefreshNs >= 1000000ULL && vbRefreshNs <= 100000000ULL) {
+    if (hasVblank && eden_vblank_refresh_valid(vbRefreshNs)) {
         _duration = (CFTimeInterval)vbRefreshNs / 1e9;
     } else if (inOutputTime != NULL && inOutputTime->videoTimeScale > 0 && inOutputTime->videoRefreshPeriod > 0) {
         CFTimeInterval cvDur = (CFTimeInterval)inOutputTime->videoRefreshPeriod / (CFTimeInterval)inOutputTime->videoTimeScale;
+        if (cvDur >= 0.001 && cvDur <= 0.1) {
+            _duration = cvDur;
+        }
+    } else if (inNow != NULL && inNow->videoTimeScale > 0 && inNow->videoRefreshPeriod > 0) {
+        CFTimeInterval cvDur = (CFTimeInterval)inNow->videoRefreshPeriod / (CFTimeInterval)inNow->videoTimeScale;
         if (cvDur >= 0.001 && cvDur <= 0.1) {
             _duration = cvDur;
         }
@@ -431,31 +420,37 @@ static CFStringRef _CADisplayLinkCFModeForNSMode(NSString *mode)
         }
     }
 
-    /* Phase-align timestamp to compositor vblank grid to avoid beat-frequency jitter */
-    CFTimeInterval alignedTs = now;
-    if (hasVblank && vbHost > 0) {
+    /* Phase-align timestamp to the display link's vblank grid (CVDisplayLink
+     * already follows the shared page phase and keeps extrapolating when idle). */
+    CFTimeInterval alignedTs;
+    if (inNow != NULL && (inNow->flags & kCVTimeStampHostTimeValid) && inNow->hostTime > 0) {
+        alignedTs = _CADisplayLinkHostTimeToSeconds(inNow->hostTime);
+    } else if (hasVblank && vbHost > 0) {
         CFTimeInterval vbSec = _CADisplayLinkHostTimeToSeconds(vbHost);
-        if (vbSec > 0.0 && fabs(now - vbSec) < 60.0) {
+        if (vbSec > 0.0) {
             if (now >= vbSec) {
                 double steps = floor((now - vbSec) / nativeDur);
                 alignedTs = vbSec + steps * nativeDur;
             } else {
                 alignedTs = vbSec;
             }
+        } else {
+            alignedTs = now;
         }
-    } else if (inNow != NULL && (inNow->flags & kCVTimeStampHostTimeValid) && inNow->hostTime > 0) {
-        alignedTs = _CADisplayLinkHostTimeToSeconds(inNow->hostTime);
+    } else {
+        alignedTs = now;
     }
 
     if (alignedTs <= _timestamp) {
         alignedTs = _timestamp + 1e-6;
     }
     CFTimeInterval stepDur = nativeDur;
-    if (desiredFPS > 0.0 && desiredFPS < nativeFPS) {
+    int limitedFPS = (desiredFPS > 0.0 && desiredFPS < nativeFPS);
+    if (limitedFPS) {
         stepDur = 1.0 / desiredFPS;
     }
     _timestamp = alignedTs;
-    if (!hasVblank && inOutputTime != NULL && (inOutputTime->flags & kCVTimeStampHostTimeValid) && inOutputTime->hostTime > 0) {
+    if (!limitedFPS && inOutputTime != NULL && (inOutputTime->flags & kCVTimeStampHostTimeValid) && inOutputTime->hostTime > 0) {
         CFTimeInterval outSec = _CADisplayLinkHostTimeToSeconds(inOutputTime->hostTime);
         _targetTimestamp = (outSec > alignedTs) ? outSec : (alignedTs + stepDur);
     } else {

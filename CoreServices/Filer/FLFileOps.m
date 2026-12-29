@@ -276,19 +276,11 @@ static NSError *FLMakeError(NSInteger code, NSString *message) {
         return ok;
     }
 
-    NSString *target = FLUniqueTargetPath(trashDir, [sourcePath lastPathComponent]);
-    BOOL ok = [fm moveItemAtPath:sourcePath toPath:target error:error];
-    if (!ok) {
-        /* Cross-device fallback: copy then remove */
-        NSError *copyErr = nil;
-        if ([fm copyItemAtPath:sourcePath toPath:target error:&copyErr]) {
-            ok = [fm removeItemAtPath:sourcePath error:error];
-        } else if (error) {
-            *error = copyErr;
-        }
-    }
+    NSURL *srcURL = [NSURL fileURLWithPath:sourcePath];
+    NSURL *resURL = nil;
+    BOOL ok = [fm trashItemAtURL:srcURL resultingItemURL:&resURL error:error];
     if (ok && trashedPath) {
-        *trashedPath = target;
+        *trashedPath = [resURL path];
     }
     return ok;
 }

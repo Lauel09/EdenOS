@@ -24,11 +24,13 @@ imported through its repository.
 | Libraries: Libsystem, libdispatch, dyld, libpthread, CommonCrypto, libplatform, libmalloc, libnotify, Libinfo | APSL-2.0 | `Libraries/_PROVENANCE` |
 | ICU (`Libraries/ICU`) | Unicode-3.0 | `Libraries/_PROVENANCE`, `Libraries/ICU/LICENSE` |
 | libxml2, zlib, libiconv (BSD variants), OpenBSM | MIT / Zlib / BSD-2/3-Clause (per file) | `Libraries/<name>/LICENSE` |
-| Developer toolchain: cctools, ld64, mig | APSL-2.0 | `Developer/Default.xctoolchain/_PROVENANCE` |
+| Developer toolchain: ld64, mig (`apple-oss-distributions/bootstrap_cmds`, tag `bootstrap_cmds-138`, commit c71d2d72f48995baaea76148f61002e5299841de) | APSL-2.0 | `Developer/Default.xctoolchain/_PROVENANCE` |
+| cctools (`cctools-1022.2`, commit `97e467d9a983e279f8a2caf107bf3a8ede52c009`) | APSL-2.0 | `Developer/Default.xctoolchain/_PROVENANCE`; `Developer/Default.xctoolchain/cctools/APPLE_LICENSE` |
 | Vendored LLVM/clang/lld (swiftlang llvm-project) | Apache-2.0 **WITH LLVM-exception** | `Developer/Default.xctoolchain/_PROVENANCE` |
 | tapi | NCSA | `Developer/Default.xctoolchain/_PROVENANCE` |
-| dtrace_ctf | APSL-1.1 / CDDL-1.0 / LGPL-2.0 (per file) | `Developer/Default.xctoolchain/_PROVENANCE` |
-| unifdef, xar | BSD-2-Clause / BSD-3-Clause | `Developer/Default.xctoolchain/_PROVENANCE` |
+| dtrace_ctf (`apple-oss-distributions/dtrace`, tag `dtrace-413`, commit 4e57fe5c4dcf71e455817e7f26fc1f68e6eb4fe2) | APSL-2.0 / APSL-1.1 / CDDL-1.0 / LGPL-2.1 (per file) | `Developer/Default.xctoolchain/_PROVENANCE` |
+| unifdef 2.12 (`developer_cmds-89`, commit `e8d73a44a7539cfa8fdc5aa4f5634aaea020661a`) | BSD-2-Clause | `Developer/Default.xctoolchain/_PROVENANCE`; `Developer/Default.xctoolchain/unifdef/unifdef.c` |
+| xar (`apple-oss-distributions/xar`, tag `xar-503`, commit 3efbc308e3699a4ab8258fd769f5853bae91a2dc) | BSD-3-Clause | `Developer/Default.xctoolchain/_PROVENANCE` |
 | ravynOS.sdk headers (copyfile, CarbonHeaders, availability.h) | APSL-2.0 / Apache-2.0 | `Developer/ravynOS.sdk/_PROVENANCE` |
 | ISO loader / image assembly (`ISO/`) | BSD-3-Clause | `ISO/LICENSE` |
 | BSD userland & libraries (`BSD/`) | BSD-2-Clause (FreeBSD lineage, per-file headers govern) | `SPDX-License-Identifier` comments in sources |

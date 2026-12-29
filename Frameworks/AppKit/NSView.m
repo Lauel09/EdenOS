@@ -83,6 +83,7 @@ NSString * const NSTextInputContextKeyboardSelectionDidChangeNotification = @"NS
 
 @interface NSWindow (EdenAppearanceRedraw)
 - (void)_edenNoteRedrawFromView:(NSView *)view rect:(NSRect)rect;
+- (BOOL)_isBackingCGContext:(CGContextRef)ctx;
 @end
 
 static inline void NSViewAttachLayerHost(NSView *self, CALayer *layer) {
@@ -2142,14 +2143,25 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
 }
 
 
--(void)unlockFocus {
+-(void)_unlockFocusWithDrawnRect:(NSRect)drawnRect {
    NSGraphicsContext *graphicsContext=[NSGraphicsContext currentContext];
    CGContextRef       context=[graphicsContext graphicsPort];
+   NSWindow          *win=[self window];
+   BOOL               isWindowBacking=(win!=nil && graphicsContext!=nil &&
+                                       context!=NULL && [win _isBackingCGContext:context]);
 
    CGContextRestoreGState(context);
 
    [[graphicsContext focusStack] removeLastObject];
    [NSGraphicsContext restoreGraphicsState];
+
+   if (isWindowBacking && !NSIsEmptyRect(drawnRect)) {
+       [win _edenNoteRedrawFromView:self rect:drawnRect];
+   }
+}
+
+-(void)unlockFocus {
+   [self _unlockFocusWithDrawnRect:[self visibleRect]];
 }
 
 -(BOOL)needsToDrawRect:(NSRect)rect {
@@ -2417,7 +2429,7 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
            }
        }
 
-      [self unlockFocus];
+      [self _unlockFocusWithDrawnRect:rect];
       [selfPool drain];
 
        NSEnumerator *viewEnumerator = [self _subviewsInDisplayOrderEnumerator];
@@ -2455,7 +2467,7 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
                        [_layer _renderSublayer:sublayer inContext:layerPort];
                    }
                }
-               [self unlockFocus];
+               [self _unlockFocusWithDrawnRect:rect];
                [layerPool drain];
            }
        }
@@ -2476,7 +2488,6 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
    // We do the flushWindow here. If any of the display* methods are being used, you want it to update on screen immediately.
    // If the view hierarchy is being displayed as needed at the end of an event, flushing will be disabled and this will just
    // mark the window as needing flushing which will happen when all the views have finished being displayed
-   [[self window] _edenNoteRedrawFromView:self rect:rect];
    [[self window] flushWindow];
 }
 
@@ -2575,14 +2586,18 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
 }
 
 -(void)scrollRect:(NSRect)rect by:(NSSize)delta {
-   NSPoint point=rect.origin;
-
-   point.x+=delta.width;
-   point.y+=delta.height;
+   NSRect visibleRect=[self visibleRect];
+   NSRect srcRect=NSIntersectionRect(rect,visibleRect);
+   if(NSIsEmptyRect(srcRect))
+    return;
+   NSRect dstRect=NSIntersectionRect(NSOffsetRect(srcRect,delta.width,delta.height),visibleRect);
+   if(NSIsEmptyRect(dstRect))
+    return;
+   srcRect=NSOffsetRect(dstRect,-delta.width,-delta.height);
 
    if([self lockFocusIfCanDraw]){
-    NSCopyBits([self gState],rect,point);
-    [self unlockFocus];
+    NSCopyBits([self gState],srcRect,dstRect.origin);
+    [self _unlockFocusWithDrawnRect:dstRect];
    }
 }
 

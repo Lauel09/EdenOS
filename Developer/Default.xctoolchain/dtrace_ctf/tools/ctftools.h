@@ -32,10 +32,8 @@
 
 #ifdef __linux__
 #include <sys/types.h>
+#include "darwin_shim.h"
 typedef __caddr_t caddr_t;
-#ifndef uint_t
-typedef unsigned int uint_t;
-#endif
 #endif
 #include <stdbool.h>
 #include <stdio.h>

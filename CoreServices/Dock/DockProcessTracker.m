@@ -174,14 +174,49 @@ void dock_save_prefs_locked(const dock_state_t *dock) {
         [others addObject:entry];
     }
 
-    NSDictionary *plist = [NSDictionary
-        dictionaryWithObjectsAndKeys:arr, @"persistent-apps", others, @"persistent-others",
-                                     [NSNumber numberWithBool:YES], @"magnification",
-                                     [NSNumber numberWithInt:DOCK_TILE_BASE], @"tilesize", nil];
+    NSMutableArray *recents = [NSMutableArray arrayWithCapacity:(NSUInteger)dock->recent_count];
+    for (int i = 0; i < dock->recent_count; i++) {
+        if (!dock->recent_paths[i][0])
+            continue;
+        NSString *path = [NSString stringWithUTF8String:dock->recent_paths[i]];
+        NSString *urlStr = [NSString stringWithFormat:@"file://%@", path];
+        NSDictionary *fileData = [NSDictionary
+            dictionaryWithObjectsAndKeys:urlStr, @"_CFURLString", [NSNumber numberWithInt:15],
+                                         @"_CFURLStringType", nil];
+        NSDictionary *tileData = [NSDictionary
+            dictionaryWithObjectsAndKeys:fileData, @"file-data",
+                                         [[path lastPathComponent] stringByDeletingPathExtension],
+                                         @"file-label", nil];
+        NSDictionary *entry = [NSDictionary
+            dictionaryWithObjectsAndKeys:tileData, @"tile-data", @"file-tile", @"tile-type", nil];
+        [recents addObject:entry];
+    }
+
+    NSString *orientStr =
+        [NSString stringWithUTF8String:dock_prefs_orient_to_str(dock->prefs.orientation)];
     NSString *nsPath = [NSString stringWithUTF8String:ppath];
+    NSDictionary *existing = [NSDictionary dictionaryWithContentsOfFile:nsPath];
+    NSMutableDictionary *plist = [existing isKindOfClass:[NSDictionary class]]
+                                     ? [NSMutableDictionary dictionaryWithDictionary:existing]
+                                     : [NSMutableDictionary dictionary];
+    [plist setObject:arr forKey:@"persistent-apps"];
+    [plist setObject:others forKey:@"persistent-others"];
+    [plist setObject:recents forKey:@"recent-apps"];
+    [plist setObject:orientStr forKey:@"orientation"];
+    [plist setObject:[NSNumber numberWithBool:dock->prefs.magnification != 0]
+              forKey:@"magnification"];
+    [plist setObject:[NSNumber numberWithDouble:dock->prefs.tile_size_pt] forKey:@"tilesize"];
+    [plist setObject:[NSNumber numberWithDouble:dock->prefs.large_size_pt] forKey:@"largesize"];
+    [plist setObject:[NSNumber numberWithBool:dock->prefs.autohide != 0] forKey:@"autohide"];
+    [plist setObject:[NSNumber numberWithBool:dock->prefs.show_recents != 0]
+              forKey:@"show-recents"];
     BOOL ok = [plist writeToFile:nsPath atomically:YES];
-    fprintf(stderr, "DOCK: saved com.apple.dock.plist path=%s pins=%d folders=%d ok=%d\n", ppath,
-            dock->pinned_count, dock->pinned_folder_count, (int)ok);
+    fprintf(stderr,
+            "DOCK: saved com.apple.dock.plist path=%s pins=%d folders=%d recents=%d "
+            "orient=%s size=%.0f large=%.0f mag=%d autohide=%d ok=%d\n",
+            ppath, dock->pinned_count, dock->pinned_folder_count, dock->recent_count,
+            dock_prefs_orient_to_str(dock->prefs.orientation), dock->prefs.tile_size_pt,
+            dock->prefs.large_size_pt, dock->prefs.magnification, dock->prefs.autohide, (int)ok);
     [pool release];
 }
 
@@ -584,6 +619,53 @@ void dock_init_pinned_apps_locked(dock_state_t *dock) {
         [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithUTF8String:ppath]];
     if (plist && [plist isKindOfClass:[NSDictionary class]]) {
         had_prefs_file = 1;
+        NSString *orientObj = [plist objectForKey:@"orientation"];
+        if (orientObj && [orientObj isKindOfClass:[NSString class]])
+            dock->prefs.orientation = dock_prefs_orient_from_str([orientObj UTF8String]);
+        id tsObj = [plist objectForKey:@"tilesize"];
+        if (tsObj && [tsObj respondsToSelector:@selector(doubleValue)])
+            dock->prefs.tile_size_pt = [tsObj doubleValue];
+        id lsObj = [plist objectForKey:@"largesize"];
+        if (lsObj && [lsObj respondsToSelector:@selector(doubleValue)])
+            dock->prefs.large_size_pt = [lsObj doubleValue];
+        id magObj = [plist objectForKey:@"magnification"];
+        if (magObj && [magObj respondsToSelector:@selector(boolValue)])
+            dock->prefs.magnification = [magObj boolValue] ? 1 : 0;
+        id ahObj = [plist objectForKey:@"autohide"];
+        if (ahObj && [ahObj respondsToSelector:@selector(boolValue)])
+            dock->prefs.autohide = [ahObj boolValue] ? 1 : 0;
+        id srObj = [plist objectForKey:@"show-recents"];
+        if (srObj && [srObj respondsToSelector:@selector(boolValue)])
+            dock->prefs.show_recents = [srObj boolValue] ? 1 : 0;
+        dock_prefs_clamp(&dock->prefs);
+        dock->orientation = dock->prefs.orientation;
+
+        NSArray *recArr = [plist objectForKey:@"recent-apps"];
+        dock->recent_count = 0;
+        if (recArr && [recArr isKindOfClass:[NSArray class]]) {
+            for (id item in recArr) {
+                if (dock->recent_count >= DOCK_MAX_RECENTS)
+                    break;
+                NSString *raw = nil;
+                if ([item isKindOfClass:[NSString class]]) {
+                    raw = (NSString *)item;
+                } else if ([item isKindOfClass:[NSDictionary class]]) {
+                    NSDictionary *td = [item objectForKey:@"tile-data"];
+                    NSDictionary *fd = [td objectForKey:@"file-data"];
+                    raw = [fd objectForKey:@"_CFURLString"];
+                }
+                if (raw && [raw isKindOfClass:[NSString class]] && [raw length] > 0) {
+                    char decoded[256];
+                    if (dock_decode_file_url_path([raw UTF8String], decoded, sizeof(decoded)) &&
+                        access(decoded, F_OK) == 0) {
+                        strncpy(dock->recent_paths[dock->recent_count], decoded, 255);
+                        dock->recent_paths[dock->recent_count][255] = '\0';
+                        dock->recent_count++;
+                    }
+                }
+            }
+        }
+
         NSArray *pers = [plist objectForKey:@"persistent-apps"];
         if (pers && [pers isKindOfClass:[NSArray class]]) {
             for (id item in pers) {
@@ -673,6 +755,21 @@ void dock_init_pinned_apps_locked(dock_state_t *dock) {
 
     if (!had_prefs_file && dock->pinned_count > 0)
         dock_save_prefs_locked(dock);
+}
+
+void dock_reload_prefs_locked(dock_state_t *dock) {
+    if (!dock)
+        return;
+    int prev_autohide = dock->prefs.autohide;
+    dock->prefs_loaded = 0;
+    dock_prefs_init_defaults(&dock->prefs);
+    dock_init_pinned_apps_locked(dock);
+    if (dock->prefs.autohide != prev_autohide) {
+        dock_autohide_init(&dock->autohide, dock->prefs.autohide);
+    }
+    dock->last_icon_hash = 0;
+    dock->dock_bounds_dirty = 1;
+    dock->dock_rect_dirty = 1;
 }
 
 void dock_color_for_name(const char *name, uint8_t *r, uint8_t *g, uint8_t *b) {
@@ -1046,6 +1143,15 @@ void dock_launch_tile_async(dock_state_t *dock, const dock_tile_t *src, int star
         return;
     job->dock = dock;
     job->tile = *src;
+    if ((job->tile.type == DOCK_TILE_APP || job->tile.type == DOCK_TILE_RECENT_APP) &&
+        !job->tile.is_pinned && job->tile.app_path[0]) {
+        pthread_mutex_lock(&dock->lock);
+        if (dock_recents_record(dock->recent_paths, &dock->recent_count, DOCK_MAX_RECENTS,
+                                job->tile.app_path)) {
+            dock_save_prefs_locked(dock);
+        }
+        pthread_mutex_unlock(&dock->lock);
+    }
     if (start_bounce && !job->tile.is_running) {
         pthread_mutex_lock(&dock->lock);
         if (!dock_lock_guard_action(dock->screen_locked)) {

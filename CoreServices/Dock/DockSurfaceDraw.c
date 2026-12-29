@@ -385,6 +385,14 @@ void dock_surface_draw_separator(HSUICanvas *canvas, const HSUITheme *theme, dou
     HSUICanvasFillRoundedRectPt(canvas, HSUIRectMake(x_pt, y_pt, 1.0, height_pt), 0.5, sep);
 }
 
+void dock_surface_draw_separator_h(HSUICanvas *canvas, const HSUITheme *theme, double x_pt,
+                                   double y_pt, double width_pt) {
+    if (!canvas || !canvas->pixels || !theme || !theme->valid || width_pt <= 0.0)
+        return;
+    HSUIColor sep = HSUIColorWithAlpha(theme->palette.label, theme->dark ? 0.32 : 0.34);
+    HSUICanvasFillRoundedRectPt(canvas, HSUIRectMake(x_pt, y_pt, width_pt, 1.0), 0.5, sep);
+}
+
 void dock_surface_draw_running_dot(HSUICanvas *canvas, const HSUITheme *theme, double cx_pt,
                                    double cy_pt) {
     if (!canvas || !canvas->pixels || !theme || !theme->valid)
@@ -615,5 +623,166 @@ void dock_surface_draw_squircle_icon(HSUICanvas *canvas, const HSUITheme *theme,
     if (!HSUICanvasDrawSymbol(canvas, sym_cx, sym_cy, sym_name, sym_pt, sym_tint) &&
         strcmp(sym_name, "app.badge") != 0) {
         (void)HSUICanvasDrawSymbol(canvas, sym_cx, sym_cy, "app.badge", sym_pt, sym_tint);
+    }
+}
+
+void dock_surface_draw_trash_icon(HSUICanvas *canvas, const HSUITheme *theme, HSUIRectPt dst_pt,
+                                  bool full, bool pressed) {
+    if (!canvas || !canvas->pixels || dst_pt.width <= 1.0 || dst_pt.height <= 1.0)
+        return;
+
+    double sc = canvas->scale;
+    bool dark = (theme && theme->valid) ? theme->dark : false;
+    float press_k = pressed ? 0.80f : 1.0f;
+
+    /* Tapered open wastebasket centered inside dst_pt (no app squircle backdrop). */
+    double cx_px = (dst_pt.x + dst_pt.width * 0.5) * sc;
+    double top_y = (dst_pt.y + dst_pt.height * 0.16) * sc;
+    double bot_y = (dst_pt.y + dst_pt.height * 0.90) * sc;
+    double h_px = fmax(4.0, bot_y - top_y);
+    double top_hw = dst_pt.width * 0.35 * sc;
+    double bot_hw = dst_pt.width * 0.25 * sc;
+    double rim_ry = fmax(2.0, dst_pt.height * 0.055 * sc);
+
+    /* 1. Soft contact shadow under basket base */
+    double sh_cy = bot_y + 1.5 * sc;
+    double sh_rx = bot_hw * 1.08;
+    double sh_ry = fmax(1.5, rim_ry * 0.72);
+    int sy0 = (int)floor(sh_cy - sh_ry - 1.0);
+    int sy1 = (int)ceil(sh_cy + sh_ry + 1.0);
+    int sx0 = (int)floor(cx_px - sh_rx - 1.0);
+    int sx1 = (int)ceil(cx_px + sh_rx + 1.0);
+    for (int y = sy0; y <= sy1; y++) {
+        double ny = ((double)y + 0.5 - sh_cy) / sh_ry;
+        for (int x = sx0; x <= sx1; x++) {
+            double nx = ((double)x + 0.5 - cx_px) / sh_rx;
+            double d = sqrt(nx * nx + ny * ny);
+            if (d >= 1.0)
+                continue;
+            double a = (1.0 - d) * (1.0 - d) * (dark ? 95.0 : 58.0);
+            HSUICanvasPutPixelStraightPx(canvas, x, y, HSUIColorFromRGBA8(6, 10, 18, (uint8_t)a));
+        }
+    }
+
+    /* 2. Back interior of open basket + crumpled paper balls when full */
+    int py0 = (int)floor(top_y - rim_ry * 2.2);
+    int py1 = (int)ceil(bot_y + rim_ry + 1.0);
+    int px0 = (int)floor(cx_px - top_hw - 2.0);
+    int px1 = (int)ceil(cx_px + top_hw + 2.0);
+
+    if (full) {
+        /* Draw 5 overlapping crumpled paper spheres nestled inside & peeking over the rim. */
+        static const double kBalls[5][4] = {
+            {-0.38, 0.04, 0.34, 0.92},
+            {0.34, 0.06, 0.33, 0.88},
+            {0.00, -0.05, 0.37, 0.98},
+            {-0.18, 0.24, 0.30, 0.84},
+            {0.20, 0.26, 0.29, 0.82},
+        };
+        for (int bi = 0; bi < 5; bi++) {
+            double bcx = cx_px + kBalls[bi][0] * top_hw;
+            double bcy = top_y + kBalls[bi][1] * h_px;
+            double br = kBalls[bi][2] * top_hw;
+            double shade_base = kBalls[bi][3];
+            int by0 = (int)floor(bcy - br - 1.0);
+            int by1 = (int)ceil(bcy + br + 1.0);
+            int bx0 = (int)floor(bcx - br - 1.0);
+            int bx1 = (int)ceil(bcx + br + 1.0);
+            for (int y = by0; y <= by1; y++) {
+                double dy = ((double)y + 0.5 - bcy) / br;
+                for (int x = bx0; x <= bx1; x++) {
+                    double dx = ((double)x + 0.5 - bcx) / br;
+                    /* Subtle organic paper crease perturbation */
+                    double ang = atan2(dy, dx);
+                    double crinkle = 1.0 + 0.06 * sin(ang * 5.0 + (double)bi * 1.7) +
+                                     0.04 * cos(ang * 3.0 - (double)bi);
+                    double d = sqrt(dx * dx + dy * dy) / crinkle;
+                    if (d > 1.05)
+                        continue;
+                    double cov = dock_clamp01((1.05 - d) / 0.12);
+                    double light = 0.86 - 0.22 * dy - 0.10 * dx + 0.06 * sin(dx * 6.0 + dy * 5.0);
+                    double v = fmin(1.0, fmax(0.55, shade_base * light)) * 252.0 * press_k;
+                    uint8_t r8 = (uint8_t)v;
+                    uint8_t g8 = (uint8_t)(v * 0.99);
+                    uint8_t b8 = (uint8_t)(v * 0.97);
+                    HSUICanvasPutPixelStraightPx(
+                        canvas, x, y, HSUIColorFromRGBA8(r8, g8, b8, (uint8_t)(cov * 242.0)));
+                }
+            }
+        }
+    }
+
+    /* 3. Tapered translucent metallic/mesh wastebasket front body */
+    for (int y = py0; y <= py1; y++) {
+        double fy = ((double)y + 0.5 - top_y) / h_px;
+        if (fy < -0.02 || fy > 1.04)
+            continue;
+        double t = dock_clamp01(fy);
+        double hw = top_hw + (bot_hw - top_hw) * t;
+        /* Gently round the bottom corners */
+        double bot_curve = 0.0;
+        if (t > 0.88) {
+            double bt = (t - 0.88) / 0.12;
+            bot_curve = bt * bt * (bot_hw * 0.22);
+            hw -= bot_curve;
+        }
+        if (hw <= 0.5)
+            continue;
+
+        for (int x = px0; x <= px1; x++) {
+            double dx = ((double)x + 0.5) - cx_px;
+            double adx = fabs(dx);
+            double edge_d = adx - hw;
+            if (edge_d > 0.8)
+                continue;
+            double cov = dock_clamp01((0.8 - edge_d) / 1.4);
+            double nx = dx / hw; /* -1 .. +1 across basket width */
+
+            /* Cylindrical metallic shading + subtle vertical wire ribs */
+            double cyl = 0.78 + 0.22 * cos(nx * 1.55) - 0.14 * nx;
+            double rib = 0.5 + 0.5 * cos(nx * M_PI * 7.0);
+            double rib_k = 0.88 + 0.14 * rib;
+            double base_lum = (dark ? 168.0 : 196.0) * cyl * rib_k * (1.0 - 0.14 * t);
+
+            /* Crisp metallic left/right rim edges and bottom band */
+            double alpha = (full ? 168.0 : 198.0);
+            if (edge_d > -1.8 * sc) {
+                base_lum = (dark ? 228.0 : 244.0) * (1.0 - 0.12 * t);
+                alpha = 238.0;
+            } else if (t > 0.88) {
+                base_lum *= 0.90;
+                alpha = 228.0;
+            } else if (rib > 0.72) {
+                alpha = fmin(232.0, alpha + 30.0);
+            }
+
+            base_lum *= press_k;
+            uint8_t r8 = (uint8_t)fmin(255.0, base_lum * 0.97);
+            uint8_t g8 = (uint8_t)fmin(255.0, base_lum * 0.99);
+            uint8_t b8 = (uint8_t)fmin(255.0, base_lum * 1.03);
+            uint8_t a8 = (uint8_t)(cov * alpha);
+            HSUICanvasPutPixelStraightPx(canvas, x, y, HSUIColorFromRGBA8(r8, g8, b8, a8));
+        }
+    }
+
+    /* 4. Elliptical top rim collar (gives open-basket 3D perspective) */
+    int ry0 = (int)floor(top_y - rim_ry - 2.0 * sc);
+    int ry1 = (int)ceil(top_y + rim_ry + 2.0 * sc);
+    double rim_thick = fmax(1.4, 2.0 * sc);
+    for (int y = ry0; y <= ry1; y++) {
+        double dy = ((double)y + 0.5 - top_y) / rim_ry;
+        for (int x = px0; x <= px1; x++) {
+            double dx = ((double)x + 0.5 - cx_px) / top_hw;
+            double d = sqrt(dx * dx + dy * dy);
+            double dist_px = fabs(d - 1.0) * fmin(top_hw, rim_ry * 2.2);
+            if (dist_px > rim_thick)
+                continue;
+            double cov = dock_clamp01((rim_thick - dist_px) / fmax(1.0, rim_thick * 0.55));
+            double lum = ((dy > 0.0) ? (dark ? 236.0 : 248.0) : (dark ? 176.0 : 200.0)) * press_k;
+            uint8_t c8 = (uint8_t)fmin(255.0, lum);
+            HSUICanvasPutPixelStraightPx(canvas, x, y,
+                                         HSUIColorFromRGBA8(c8, c8, (uint8_t)fmin(255.0, lum * 1.02),
+                                                            (uint8_t)(cov * 246.0)));
+        }
     }
 }

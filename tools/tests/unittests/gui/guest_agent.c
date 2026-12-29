@@ -17,6 +17,7 @@
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
 #include <IOKit/hidsystem/IOHIDServiceClient.h>
 #include <math.h>
+#include <pthread.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
 #include <spawn.h>
@@ -24,7 +25,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/reboot.h>
+#include <time.h>
 #include <unistd.h>
+#include "SkyLight.h"
 
 #define USAGE_PRINTSCREEN 0x46
 #define USAGE_SCROLLLOCK 0x47
@@ -261,7 +264,89 @@ static void deliberate_panic(CFRunLoopTimerRef timer, void *info) {
         say("ERROR reboot_np(RB_PANIC) failed");
 }
 
+struct sky_thread {
+    int id;
+    int calls;
+    int ok;
+    int fail;
+    long long max_ms;
+    int ready;
+};
+
+static pthread_mutex_t g_sky_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_sky_cv = PTHREAD_COND_INITIALIZER;
+static int g_sky_ready;
+static volatile int g_sky_stop;
+
+static long long sky_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + (long long)ts.tv_nsec / 1000000LL;
+}
+
+static void *sky_thread_main(void *arg) {
+    struct sky_thread *t = (struct sky_thread *)arg;
+    CGSConnectionID cid = SLSMainConnectionID();
+    pthread_mutex_lock(&g_sky_mu);
+    t->ready = 1;
+    g_sky_ready++;
+    pthread_cond_broadcast(&g_sky_cv);
+    pthread_mutex_unlock(&g_sky_mu);
+    while (!g_sky_stop) {
+        uint32_t fw = 0, wc = 0, vc = 0, sw = 0;
+        char app[64], menu[64];
+        long long t0 = sky_now_ms();
+        int rc = SLSQueryWMState(cid, &fw, &wc, &vc, &sw, app, sizeof(app), menu, sizeof(menu));
+        long long dt = sky_now_ms() - t0;
+        if (dt > t->max_ms)
+            t->max_ms = dt;
+        t->calls++;
+        if (rc == kSLSErrorSuccess)
+            t->ok++;
+        else
+            t->fail++;
+        usleep(10000);
+    }
+    return NULL;
+}
+
+static int run_skylight_threads(int seconds) {
+    if (seconds <= 0)
+        seconds = 6;
+    pthread_t th[2];
+    struct sky_thread t[2];
+    memset(t, 0, sizeof(t));
+    g_sky_ready = 0;
+    g_sky_stop = 0;
+    for (int i = 0; i < 2; i++) {
+        t[i].id = i;
+        if (pthread_create(&th[i], NULL, sky_thread_main, &t[i]) != 0)
+            return 1;
+    }
+    pthread_mutex_lock(&g_sky_mu);
+    while (g_sky_ready < 2)
+        pthread_cond_wait(&g_sky_cv, &g_sky_mu);
+    pthread_mutex_unlock(&g_sky_mu);
+    say("SKYLIGHT-THREADS BEGIN");
+    long long end = sky_now_ms() + (long long)seconds * 1000LL;
+    while (sky_now_ms() < end)
+        usleep(20000);
+    g_sky_stop = 1;
+    for (int i = 0; i < 2; i++)
+        pthread_join(th[i], NULL);
+    char line[256];
+    snprintf(line, sizeof(line),
+             "SKYLIGHT-THREADS DONE calls0=%d ok0=%d fail0=%d max0=%lld "
+             "calls1=%d ok1=%d fail1=%d max1=%lld",
+             t[0].calls, t[0].ok, t[0].fail, t[0].max_ms, t[1].calls, t[1].ok, t[1].fail,
+             t[1].max_ms);
+    say(line);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc >= 2 && strcmp(argv[1], "--skylight-threads") == 0)
+        return run_skylight_threads(argc >= 3 ? atoi(argv[2]) : 6);
     signal(SIGCHLD, SIG_IGN);
     g_client = IOHIDEventSystemClientCreateWithType(kCFAllocatorDefault,
                                                     kIOHIDEventSystemClientTypeMonitor, NULL);

@@ -218,6 +218,7 @@ private:
     bool                      fUseInterrupts;
     bool                      fUseMsix;
     volatile bool             fControlQDone;
+    volatile bool             fCursorQDone;
     uint64_t                  fNextFenceId;
     uint64_t                  fCompletedFenceId;
 
@@ -244,12 +245,15 @@ private:
 
     // VirtIO-GPU command helpers (caller holds fCmdLock unless noted)
     bool waitControlQCompletionLocked(uint32_t timeoutMs);
+    bool waitCursorQCompletionLocked(uint32_t timeoutMs);
     bool submitControlChainLocked(const VirtIOChainEntry *chain, unsigned count,
                                   uint64_t fenceId, uint32_t timeoutMs);
     bool sendControlCmdLocked(const void *req, uint32_t reqLen,
                               void *resp, uint32_t respLen,
                               uint64_t *outFenceId = NULL);
     bool sendCursorCmdLocked(const struct virtio_gpu_update_cursor *cmd); // caller holds fCursorLock
+    bool cmdTransferAndFlush2DLocked(uint32_t resId, uint32_t x, uint32_t y,
+                                     uint32_t w, uint32_t h, uint64_t offset);
 
     bool cmdGetDisplayInfoLocked(uint32_t *outWidth, uint32_t *outHeight);
     bool cmdGetEdidLocked(uint32_t scanout);

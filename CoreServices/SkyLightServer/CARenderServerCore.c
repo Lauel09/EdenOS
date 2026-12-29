@@ -9,6 +9,7 @@
 #include "CARenderServerCore.h"
 #include "CARenderProto.h"
 #include <eden/HarmonyMetrics.h>
+#include <eden/EdenDisplayVBlank.h>
 #include "SLBackdropBlur.h"
 
 _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
@@ -55,13 +56,6 @@ _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
 #define kVirtIOGPUSelectorSetRefreshSuppression 21u
 #define kVirtIOGPUSelectorSetCursorImage 22u
 
-typedef struct eden_vblank_page {
-    uint64_t magic;
-    _Atomic uint64_t seq;
-    _Atomic uint64_t host_time;
-    _Atomic uint64_t refresh_ns;
-} eden_vblank_page_t;
-
 static eden_vblank_page_t *g_vblank_page = NULL;
 
 static void vblank_page_init_locked(void) {
@@ -70,12 +64,12 @@ static void vblank_page_init_locked(void) {
     int fd = open(EDEN_DISPLAY_VBLANK_PATH, O_CREAT | O_RDWR, 0644);
     if (fd < 0)
         return;
-    if (ftruncate(fd, 4096) == 0) {
-        void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (ftruncate(fd, (off_t)EDEN_DISPLAY_VBLANK_PAGE_SIZE) == 0) {
+        void *p = mmap(NULL, (size_t)EDEN_DISPLAY_VBLANK_PAGE_SIZE, PROT_READ | PROT_WRITE,
+                       MAP_SHARED, fd, 0);
         if (p != MAP_FAILED) {
             eden_vblank_page_t *vb = (eden_vblank_page_t *)p;
-            vb->magic = EDEN_DISPLAY_VBLANK_MAGIC;
-            atomic_store_explicit(&vb->refresh_ns, 16666667ULL, memory_order_relaxed);
+            eden_vblank_page_init(vb, EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS);
             g_vblank_page = vb;
         }
     }
@@ -88,9 +82,7 @@ static void vblank_publish_present_locked(void) {
     if (g_vblank_page == NULL)
         return;
     uint64_t now = mach_absolute_time();
-    atomic_store_explicit(&g_vblank_page->host_time, now, memory_order_relaxed);
-    atomic_store_explicit(&g_vblank_page->refresh_ns, 16666667ULL, memory_order_relaxed);
-    atomic_fetch_add_explicit(&g_vblank_page->seq, 1ULL, memory_order_release);
+    eden_vblank_page_publish(g_vblank_page, now, EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS);
 }
 
 /* Shared SkyLight compositor os_log handle defined in SkyLightServer.c */
@@ -656,6 +648,7 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
                                : compute_default_scale(g_disp.width, g_disp.height);
     if (!g_disp.scale_user_set)
         g_disp.backing_scale = g_disp.default_scale;
+    sl_backdrop_set_display_size(g_disp.width, g_disp.height);
 
     g_disp.comp_surface =
         create_compositor_surface(g_disp.width, g_disp.height, g_disp.depth, g_disp.stride);
@@ -3355,12 +3348,15 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
     size_t occ_idx = 0;
     int has_occ = 0;
     /* Opt-in backdrop blur samples a padded ROI around a blurred window.  An
-     * opaque window above that blurred window can overlap the ROI outside the
-     * blurred window frame; conservative occlusion culling would skip drawing
-     * the lower background/source there before compositing the blurred window,
-     * feeding stale pixels into the blur.  Disable the shortcut while blur is
-     * enabled so the backdrop source remains exact. */
-    for (size_t rev = nwins; rev > 0 && !sl_backdrop_blur_is_enabled(); rev--) {
+     * opaque window above that blurred window must not skip drawing lower
+     * layers inside its blur ROI, so cap culling at the lowest blurred window
+     * whose padded ROI intersects dirty (or nwins when dirty is outside every
+     * blur ROI). */
+    size_t max_occ_idx = ca_occlusion_max_index_for_clip(
+        (ca_dirty_rect_t){dirty.x0, dirty.y0, dirty.x1, dirty.y1}, wins, nwins,
+        sl_backdrop_blur_is_enabled(), ca_scaled_titlebar_h(g_disp.backing_scale),
+        g_disp.backing_scale);
+    for (size_t rev = max_occ_idx; rev > 0; rev--) {
         size_t i = rev - 1;
         if (wins[i].menubar_extra || wins[i].surface == NULL)
             continue;
@@ -3866,10 +3862,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
     ca_publish_stats_snapshot_locked();
     pthread_mutex_unlock(&g_ca_lock);
 
-    for (size_t i = 0; i < nwins; i++) {
-        if (wins[i].surface != NULL)
-            CFRelease(wins[i].surface);
-    }
+    sls_release_visible_windows(wins, nwins);
     if (desk.min_anim_surface != NULL)
         CFRelease(desk.min_anim_surface);
     if (desk.drag_overlay_surface != NULL)

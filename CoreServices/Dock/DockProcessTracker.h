@@ -14,6 +14,7 @@ void dock_note_app_pid_exit(pid_t pid);
 pid_t dock_find_pid_for_app(dock_state_t *dock, const char *app_name, const char *exec_name,
                             char *out_app_path, size_t out_app_sz);
 void dock_save_prefs_locked(const dock_state_t *dock);
+void dock_reload_prefs_locked(dock_state_t *dock);
 int dock_pid_matches_app_path(dock_state_t *dock, pid_t pid, const char *app_path,
                               const char *exec_name);
 int dock_collect_pids_for_app_path(dock_state_t *dock, const char *app_path, const char *exec_name,

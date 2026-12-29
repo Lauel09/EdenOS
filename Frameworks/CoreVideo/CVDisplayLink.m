@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* CVDisplayLink: a 60 Hz dispatch timer that drives the output callback with
+/* CVDisplayLink: a display-refresh dispatch timer that drives the output callback with
    CoreVideo timestamps.  A display link is a CF object; starting it creates a
    dispatch source timer on a private serial queue, so callbacks do not need a
-   run loop and are serialized. */
+   run loop and are serialized.  Screen phase and refresh period come from the
+   shared vblank page published by SkyLightServer. */
 #import <CoreFoundation/CFRuntime.h>
 #import <CoreVideo/CVDisplayLink.h>
 #include <dispatch/dispatch.h>
+#include <eden/EdenDisplayVBlank.h>
 #include <fcntl.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
@@ -14,19 +16,10 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#define EDEN_DISPLAY_VBLANK_PATH  "/tmp/.eden_display_vblank"
-#define EDEN_DISPLAY_VBLANK_MAGIC 0x45445642564C4E4BULL
-
-#define DL_VIDEO_TIME_SCALE       60000
-#define DL_VIDEO_REFRESH_PERIOD   1000
+#define DL_VIDEO_TIME_SCALE       24000000
 #define DL_NOMINAL_PERIOD_NS      (1000000000ULL / 60ULL)
-
-typedef struct eden_vblank_page {
-    uint64_t magic;
-    _Atomic uint64_t seq;
-    _Atomic uint64_t host_time;
-    _Atomic uint64_t refresh_ns;
-} eden_vblank_page_t;
+#define DL_TIMER_LEEWAY_NS        100000ULL
+#define DL_PHASE_CORRECTION_DIV   16.0
 
 static const eden_vblank_page_t *g_vblank_page = NULL;
 static pthread_mutex_t g_vblank_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -42,15 +35,16 @@ static const eden_vblank_page_t *dlMapVBlank(void) {
     if (p == NULL) {
         int fd = open(EDEN_DISPLAY_VBLANK_PATH, O_RDONLY | O_CLOEXEC);
         if (fd >= 0) {
-            void *m = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 0);
+            void *m = mmap(NULL, (size_t)EDEN_DISPLAY_VBLANK_PAGE_SIZE, PROT_READ, MAP_SHARED,
+                           fd, 0);
             close(fd);
             if (m != MAP_FAILED) {
                 const eden_vblank_page_t *cand = (const eden_vblank_page_t *)m;
-                if (cand->magic == EDEN_DISPLAY_VBLANK_MAGIC) {
+                if (eden_vblank_page_valid(cand)) {
                     __atomic_store_n(&g_vblank_page, cand, __ATOMIC_RELEASE);
                     p = cand;
                 } else {
-                    munmap(m, 4096);
+                    munmap(m, (size_t)EDEN_DISPLAY_VBLANK_PAGE_SIZE);
                 }
             }
         }
@@ -76,6 +70,11 @@ typedef struct __CVDisplayLink {
     int64_t lastVideoTime;
     double measuredPeriod;
     mach_timebase_info_data_t timebase;
+    uint64_t refreshNs;
+    int64_t refreshTicks;
+    uint64_t phaseAnchorHost;
+    uint64_t lastVblankSeq;
+    uint64_t timerPeriodNs;
 } CVDisplayLink;
 
 static pthread_once_t dlOnce = PTHREAD_ONCE_INIT;
@@ -105,11 +104,90 @@ static int64_t dlSecToHostTicks(double sec, mach_timebase_info_data_t tb) {
     return dlRoundToInt64(sec * 1e9 * denom / numer);
 }
 
+static uint64_t dlRefreshToHostTicks(uint64_t refresh_ns, mach_timebase_info_data_t tb) {
+    double numer = (double)(tb.numer ? tb.numer : 1);
+    double denom = (double)(tb.denom ? tb.denom : 1);
+    int64_t ticks = dlRoundToInt64((double)refresh_ns * denom / numer);
+    return ticks > 0 ? (uint64_t)ticks : 1ULL;
+}
+
+static uint64_t dlHostTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
+    double numer = (double)(tb.numer ? tb.numer : 1);
+    double denom = (double)(tb.denom ? tb.denom : 1);
+    double ns = (double)ticks * numer / denom;
+    return ns > 0.0 ? (uint64_t)(ns + 0.5) : 0ULL;
+}
+
+static int64_t dlRefreshPeriodTicks(uint64_t refresh_ns) {
+    int64_t ticks = dlRoundToInt64((double)refresh_ns * (double)DL_VIDEO_TIME_SCALE / 1e9);
+    return ticks > 0 ? ticks : 1;
+}
+
+static int64_t dlPhaseError(uint64_t sample_host, uint64_t nominal_host,
+                            uint64_t period_ticks) {
+    int64_t error = (sample_host >= nominal_host)
+                        ? (int64_t)(sample_host - nominal_host)
+                        : -(int64_t)(nominal_host - sample_host);
+    int64_t period = (int64_t)period_ticks;
+    if (period <= 0) {
+        return 0;
+    }
+    int64_t turns = (error >= 0) ? (error + period / 2) / period
+                                 : (error - period / 2) / period;
+    return error - turns * period;
+}
+
 static int64_t dlHostToVideoTime(uint64_t host, uint64_t anchorHost,
                                  mach_timebase_info_data_t tb) {
-    int64_t delta = (int64_t)(host - anchorHost);
+    int64_t delta = (host >= anchorHost) ? (int64_t)(host - anchorHost)
+                                         : -(int64_t)(anchorHost - host);
     double sec = dlHostTicksToSec(delta, tb);
     return dlRoundToInt64(sec * (double)DL_VIDEO_TIME_SCALE);
+}
+
+static int dlReadVBlank(const eden_vblank_page_t *vb, eden_vblank_sample_t *out) {
+    if (vb == NULL || out == NULL) {
+        return 0;
+    }
+    if (!eden_vblank_page_read(vb, out)) {
+        return 0;
+    }
+    if (out->seq == 0 || out->host_time == 0 || !eden_vblank_refresh_valid(out->refresh_ns)) {
+        return 0;
+    }
+    return 1;
+}
+
+static void dlScheduleTimerLocked(CVDisplayLink *dl, uint64_t now_host) {
+    if (dl->timer == NULL) {
+        return;
+    }
+    uint64_t refresh_ns = dl->refreshNs;
+    if (!eden_vblank_refresh_valid(refresh_ns)) {
+        refresh_ns = EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS;
+        dl->refreshNs = refresh_ns;
+    }
+    uint64_t period_ticks = dlRefreshToHostTicks(refresh_ns, dl->timebase);
+    uint64_t anchor = dl->phaseAnchorHost ? dl->phaseAnchorHost : now_host;
+    uint64_t next;
+    if (now_host < anchor) {
+        next = anchor;
+    } else {
+        uint64_t rem = (now_host - anchor) % period_ticks;
+        next = now_host + (period_ticks - rem);
+    }
+    uint64_t delay_ticks = next > now_host ? (next - now_host) : period_ticks;
+    uint64_t delay_ns = dlHostTicksToNs(delay_ticks, dl->timebase);
+    if (delay_ns == 0) {
+        delay_ns = 1;
+    }
+    uint64_t leeway_ns = DL_TIMER_LEEWAY_NS;
+    if (leeway_ns > refresh_ns / 16) {
+        leeway_ns = refresh_ns / 16;
+    }
+    dispatch_source_set_timer(dl->timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay_ns),
+                              refresh_ns, leeway_ns);
+    dl->timerPeriodNs = refresh_ns;
 }
 
 static int dlIsValidDisplay(CGDirectDisplayID displayID) {
@@ -190,6 +268,11 @@ static CVDisplayLink *dlCreate(CGDirectDisplayID display) {
         dl->timebase.denom = 1;
     }
     dl->display = display;
+    dl->refreshNs = EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS;
+    dl->refreshTicks = dlRefreshPeriodTicks(dl->refreshNs);
+    dl->phaseAnchorHost = 0;
+    dl->lastVblankSeq = 0;
+    dl->timerPeriodNs = 0;
     return dl;
 }
 
@@ -201,8 +284,8 @@ static void dlTick(void *ctx) {
 
     const eden_vblank_page_t *vb = dlMapVBlank();
     uint64_t now_host = mach_absolute_time();
-    uint64_t host = now_host;
-    uint64_t vb_ref_ns = 0;
+    eden_vblank_sample_t sample;
+    int have_sample = dlReadVBlank(vb, &sample) && sample.host_time <= now_host;
 
     pthread_mutex_lock(&dl->lock);
     if (!dl->running || !dl->callback ||
@@ -211,27 +294,100 @@ static void dlTick(void *ctx) {
         return;
     }
 
-    if (vb != NULL && vb->magic == EDEN_DISPLAY_VBLANK_MAGIC) {
-        uint64_t seq = atomic_load_explicit(&vb->seq, memory_order_acquire);
-        uint64_t vb_host = atomic_load_explicit(&vb->host_time, memory_order_acquire);
-        uint64_t ref_ns = atomic_load_explicit(&vb->refresh_ns, memory_order_acquire);
-        if (seq > 0 && vb_host > 0 && vb_host <= now_host) {
-            uint64_t age_ticks = now_host - vb_host;
-            uint64_t age_ns =
-                (uint64_t)((double)age_ticks * (double)dl->timebase.numer /
-                           (double)(dl->timebase.denom ? dl->timebase.denom : 1));
-            /* Phase-lock to SkyLightServer's present-completion VBlank timestamp
-             * when it is fresh (< 200 ms) and strictly monotonic. */
-            if (age_ns < 200000000ULL && vb_host > dl->lastHost) {
-                host = vb_host;
+    int reschedule = 0;
+    int refresh_changed = 0;
+    int new_sample = 0;
+    int skip_callback = 0;
+    if (!eden_vblank_refresh_valid(dl->refreshNs)) {
+        dl->refreshNs = EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS;
+        dl->refreshTicks = dlRefreshPeriodTicks(dl->refreshNs);
+        refresh_changed = 1;
+        reschedule = 1;
+    }
+    if (have_sample) {
+        if (sample.seq != dl->lastVblankSeq) {
+            dl->lastVblankSeq = sample.seq;
+            new_sample = 1;
+        }
+        if (sample.refresh_ns != dl->refreshNs) {
+            dl->refreshNs = sample.refresh_ns;
+            dl->refreshTicks = dlRefreshPeriodTicks(sample.refresh_ns);
+            refresh_changed = 1;
+            reschedule = 1;
+        }
+    }
+    if (!dl->phaseAnchorHost) {
+        dl->phaseAnchorHost = dl->startHost ? dl->startHost : now_host;
+    }
+    uint64_t refresh_ns = dl->refreshNs;
+    uint64_t period_ticks = dlRefreshToHostTicks(refresh_ns, dl->timebase);
+    if (refresh_changed) {
+        /* A refresh change is the only time the phase jumps. A link restart
+         * takes a fresh phase in dlStart. */
+        uint64_t jump = have_sample ? sample.host_time : dl->phaseAnchorHost;
+        if (dl->lastHost != 0 && jump <= dl->lastHost) {
+            jump = dl->lastHost + 1;
+        }
+        dl->phaseAnchorHost = jump;
+    }
+
+    uint64_t host;
+    uint64_t anchor = dl->phaseAnchorHost;
+    if (dl->lastHost == 0) {
+        if (now_host <= anchor) {
+            host = anchor;
+        } else {
+            uint64_t k = (now_host - anchor) / period_ticks;
+            host = anchor + k * period_ticks;
+        }
+    } else if (refresh_changed) {
+        host = anchor;
+    } else {
+        uint64_t nominal = dl->lastHost + period_ticks;
+        /* If a callback ran long, dispatch coalesces the timer ticks that
+         * expired meanwhile. Advance over the missed whole periods so inNow
+         * returns to the current time while keeping the same phase. Ordinary
+         * timer jitter stays below half a period and does not move the clock. */
+        int64_t lag = (now_host >= nominal) ? (int64_t)(now_host - nominal)
+                                            : -(int64_t)(nominal - now_host);
+        int64_t half_period = (int64_t)(period_ticks / 2);
+        if (lag < -half_period) {
+            /* A queued timer event can still arrive shortly after the
+             * catch-up callback. Drop that extra event instead of moving the
+             * steady phase clock ahead by another period. */
+            skip_callback = 1;
+        } else {
+            if (lag > half_period) {
+                uint64_t missed = (uint64_t)((lag + half_period) /
+                                             (int64_t)period_ticks);
+                nominal += missed * period_ticks;
             }
-            if (ref_ns >= 4000000ULL && ref_ns <= 100000000ULL) {
-                vb_ref_ns = ref_ns;
+            host = nominal;
+            if (new_sample) {
+                /* Present completion times cluster around the screen grid with
+                 * 2-4 ms latency. Keep the clock steady and take a small part of
+                 * the measured phase error per new sample. */
+                int64_t error = dlPhaseError(sample.host_time, nominal, period_ticks);
+                int64_t correction =
+                    dlRoundToInt64((double)error / DL_PHASE_CORRECTION_DIV);
+                if (correction >= 0) {
+                    host = nominal + (uint64_t)correction;
+                } else {
+                    uint64_t dec = (uint64_t)(-correction);
+                    host = (dec < nominal) ? (nominal - dec) : (dl->lastHost + 1);
+                }
+                if (host <= dl->lastHost) {
+                    host = dl->lastHost + 1;
+                }
             }
         }
     }
-    if (host <= dl->lastHost && dl->lastHost != 0) {
-        host = dl->lastHost + 1;
+    if (reschedule) {
+        dlScheduleTimerLocked(dl, now_host);
+    }
+    if (skip_callback) {
+        pthread_mutex_unlock(&dl->lock);
+        return;
     }
 
     uint64_t frame = dl->frames++;
@@ -239,14 +395,10 @@ static void dlTick(void *ctx) {
         dl->firstHost = host;
     }
     dl->lastHost = host;
-    if (vb_ref_ns > 0) {
-        dl->measuredPeriod = (double)vb_ref_ns / 1e9;
-    } else if (frame > 0 && host > dl->firstHost) {
-        uint64_t delta = host - dl->firstHost;
-        double ns = (double)delta * (double)dl->timebase.numer / (double)dl->timebase.denom;
-        dl->measuredPeriod = ns / 1e9 / (double)frame;
-    }
+    dl->measuredPeriod = (double)refresh_ns / 1e9;
 
+    int64_t refresh_ticks = dlRefreshPeriodTicks(refresh_ns);
+    dl->refreshTicks = refresh_ticks;
     int64_t vtime = dlHostToVideoTime(host, dl->startHost, dl->timebase);
     if (frame > 0 && vtime <= dl->lastVideoTime) {
         vtime = dl->lastVideoTime + 1;
@@ -255,7 +407,6 @@ static void dlTick(void *ctx) {
 
     CVDisplayLinkOutputCallback cb = dl->callback;
     void *info = dl->userInfo;
-    mach_timebase_info_data_t tb = dl->timebase;
 
     /* Retain across callback execution to prevent UAF on concurrent release. */
     CFRetain(dl);
@@ -268,17 +419,11 @@ static void dlTick(void *ctx) {
     now.videoTime = vtime;
     now.hostTime = host;
     now.rateScalar = 1.0;
-    now.videoRefreshPeriod = DL_VIDEO_REFRESH_PERIOD;
+    now.videoRefreshPeriod = refresh_ticks;
     now.flags = kCVTimeStampVideoHostTimeValid | kCVTimeStampVideoRefreshPeriodValid |
                 kCVTimeStampRateScalarValid;
     out = now;
-    out.videoTime = vtime + DL_VIDEO_REFRESH_PERIOD;
-    uint64_t period_ns = (vb_ref_ns > 0) ? vb_ref_ns : DL_NOMINAL_PERIOD_NS;
-    uint64_t period_ticks = (uint64_t)((double)period_ns * (double)(tb.denom ? tb.denom : 1) /
-                                       (double)(tb.numer ? tb.numer : 1));
-    if (period_ticks == 0) {
-        period_ticks = 1;
-    }
+    out.videoTime = vtime + refresh_ticks;
     out.hostTime = host + period_ticks;
     CVOptionFlags flagsOut = 0;
     cb((CVDisplayLinkRef)dl, &now, &out, 0, &flagsOut, info);
@@ -305,18 +450,37 @@ static CVReturn dlStart(CVDisplayLinkRef link) {
         pthread_mutex_unlock(&dl->lock);
         return kCVReturnError;
     }
-    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 0), DL_NOMINAL_PERIOD_NS,
-                              1000000ULL);
-    dispatch_set_context(t, dl);
-    dispatch_source_set_event_handler_f(t, dlTick);
+
+    uint64_t now = mach_absolute_time();
     dl->timer = t;
     dl->running = 1;
     dl->frames = 0;
-    dl->startHost = mach_absolute_time();
+    dl->startHost = now;
     dl->firstHost = 0;
     dl->lastHost = 0;
     dl->lastVideoTime = 0;
     dl->measuredPeriod = 0.0;
+    dl->refreshNs = EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS;
+    dl->refreshTicks = dlRefreshPeriodTicks(dl->refreshNs);
+    dl->phaseAnchorHost = now;
+    dl->lastVblankSeq = 0;
+    dl->timerPeriodNs = 0;
+
+    const eden_vblank_page_t *vb = dlMapVBlank();
+    eden_vblank_sample_t sample;
+    if (dlReadVBlank(vb, &sample)) {
+        dl->refreshNs = sample.refresh_ns;
+        dl->refreshTicks = dlRefreshPeriodTicks(sample.refresh_ns);
+        dl->phaseAnchorHost = sample.host_time;
+        dl->lastVblankSeq = sample.seq;
+        dl->measuredPeriod = (double)sample.refresh_ns / 1e9;
+    } else {
+        dl->measuredPeriod = (double)dl->refreshNs / 1e9;
+    }
+
+    dispatch_set_context(t, dl);
+    dispatch_source_set_event_handler_f(t, dlTick);
+    dlScheduleTimerLocked(dl, now);
     dispatch_resume(t);
     pthread_mutex_unlock(&dl->lock);
     return kCVReturnSuccess;
@@ -453,7 +617,14 @@ CVTime CVDisplayLinkGetNominalOutputVideoRefreshPeriod(CVDisplayLinkRef displayL
     if (!displayLink) {
         return kCVIndefiniteTime;
     }
-    CVTime t = {DL_VIDEO_REFRESH_PERIOD, DL_VIDEO_TIME_SCALE, 0};
+    uint64_t refresh_ns = EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS;
+    const eden_vblank_page_t *vb = dlMapVBlank();
+    eden_vblank_sample_t sample;
+    if (vb != NULL && eden_vblank_page_read(vb, &sample) &&
+        eden_vblank_refresh_valid(sample.refresh_ns)) {
+        refresh_ns = sample.refresh_ns;
+    }
+    CVTime t = {dlRefreshPeriodTicks(refresh_ns), DL_VIDEO_TIME_SCALE, 0};
     return t;
 }
 
@@ -487,9 +658,13 @@ CVReturn CVDisplayLinkGetCurrentTime(CVDisplayLinkRef displayLink, CVTimeStamp *
     pthread_mutex_lock(&dl->lock);
     int running = dl->running;
     uint64_t anchorHost = dl->startHost;
+    int64_t refreshTicks = dl->refreshTicks;
     mach_timebase_info_data_t tb = dl->timebase;
     pthread_mutex_unlock(&dl->lock);
 
+    if (refreshTicks <= 0) {
+        refreshTicks = dlRefreshPeriodTicks(EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS);
+    }
     uint64_t nowHost = mach_absolute_time();
     memset(outTime, 0, sizeof(*outTime));
     outTime->version = 0;
@@ -499,7 +674,7 @@ CVReturn CVDisplayLinkGetCurrentTime(CVDisplayLinkRef displayLink, CVTimeStamp *
         outTime->videoTimeScale = DL_VIDEO_TIME_SCALE;
         outTime->videoTime = dlHostToVideoTime(nowHost, anchorHost, tb);
         outTime->rateScalar = 1.0;
-        outTime->videoRefreshPeriod = DL_VIDEO_REFRESH_PERIOD;
+        outTime->videoRefreshPeriod = refreshTicks;
         outTime->flags |= kCVTimeStampVideoTimeValid | kCVTimeStampVideoRefreshPeriodValid |
                           kCVTimeStampRateScalarValid;
     }
@@ -515,11 +690,15 @@ CVReturn CVDisplayLinkTranslateTime(CVDisplayLinkRef displayLink, const CVTimeSt
     pthread_mutex_lock(&dl->lock);
     int running = dl->running;
     uint64_t anchorHost = dl->startHost;
+    int64_t refreshTicks = dl->refreshTicks;
     mach_timebase_info_data_t tb = dl->timebase;
     pthread_mutex_unlock(&dl->lock);
 
     if (!running) {
         return kCVReturnDisplayLinkNotRunning;
+    }
+    if (refreshTicks <= 0) {
+        refreshTicks = dlRefreshPeriodTicks(EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS);
     }
     int hasHost = (inTime->flags & kCVTimeStampHostTimeValid) != 0;
     int hasVideo = (inTime->flags & kCVTimeStampVideoTimeValid) != 0;
@@ -548,7 +727,7 @@ CVReturn CVDisplayLinkTranslateTime(CVDisplayLinkRef displayLink, const CVTimeSt
     outTime->videoTime = videoTime;
     outTime->hostTime = hostTime;
     outTime->rateScalar = 1.0;
-    outTime->videoRefreshPeriod = DL_VIDEO_REFRESH_PERIOD;
+    outTime->videoRefreshPeriod = refreshTicks;
     outTime->flags = kCVTimeStampVideoHostTimeValid | kCVTimeStampVideoRefreshPeriodValid |
                      kCVTimeStampRateScalarValid;
     return kCVReturnSuccess;

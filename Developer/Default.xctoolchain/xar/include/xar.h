@@ -38,15 +38,21 @@
 #ifndef _XAR_H_
 #define _XAR_H_
 
-#define XAR_VERSION "1"
-#define XAR_VERSION_NUM 1
+#if __cplusplus
+extern "C" {
+#endif
+
+#define XAR_VERSION "1.8dev"
 
 #include <sys/types.h>
-#include <sys/stat.h>
 #include <stdint.h>
+#include <sys/stat.h>
 
-#ifdef __cplusplus
-extern "C" {
+#ifdef __APPLE__
+#import <os/availability.h>
+#else
+#define API_DEPRECATED(...)
+#define API_AVAILABLE(...)
 #endif
 
 #pragma pack(4)
@@ -59,30 +65,19 @@ struct xar_header {
 	uint64_t toc_length_uncompressed;
 	uint32_t cksum_alg;
 };
-
-struct xar_header_ex { /* Only used when cksum_alg == XAR_CKSUM_OTHER */
-	uint32_t magic;
-	uint16_t size;  /* Must be multiple of 4, but may be any multiple ok so long as Nul terminated toc_cksum_name value is included */
-	uint16_t version;
-	uint64_t toc_length_compressed;
-	uint64_t toc_length_uncompressed;
-	uint32_t cksum_alg;
-	char     toc_cksum_name[36];	/* Nul terminated and padded toc checksum style attribute value. */
-					/* Must not be "none" or empty string "" if cksum_alg == XAR_CKSUM_OTHER */
-};
-
 #pragma pack()
-
 typedef struct xar_header xar_header_t;
-typedef struct xar_header_ex xar_header_ex_t;
 
 #define XAR_HEADER_MAGIC 0x78617221
 #define XAR_EA_FORK "ea"
 
+/* NONE is not supported for security reasons, and may not be supported by all implementations */
 #define XAR_CKSUM_NONE   0
 #define XAR_CKSUM_SHA1   1
+/* MD5 is not supported for security reasons, and may not be supported by all implementations */
 #define XAR_CKSUM_MD5    2
-#define XAR_CKSUM_OTHER  3  /* Must not be used for "none", should not be used for "sha1" or "md5" */
+#define XAR_CKSUM_SHA256 3
+#define XAR_CKSUM_SHA512 4
 
 typedef void *xar_errctx_t;
 typedef const struct __xar_file_t *xar_file_t;
@@ -104,6 +99,7 @@ typedef struct {
 typedef int32_t (*err_handler)(int32_t severit, int32_t instance, xar_errctx_t ctx, void *usrctx);
 /* the signed_data must be allocated durring the callback and will be released by the xar lib after the callback */
 typedef int32_t (*xar_signer_callback)(xar_signature_t sig, void *context, uint8_t *data, uint32_t length, uint8_t **signed_data, uint32_t *signed_len);
+typedef void (*xar_progress_callback)(xar_t x, xar_file_t f, size_t sizeread);
 
 #define READ 0
 #define WRITE 1
@@ -118,28 +114,25 @@ typedef int32_t (*xar_signer_callback)(xar_signature_t sig, void *context, uint8
 #define XAR_OPT_VAL_SYMBOLIC "symbolic"   /* set owner/group based on names */
 #define XAR_OPT_VAL_NUMERIC  "numeric"    /* set owner/group based on uid/gid */
 
-#define XAR_OPT_TOCCKSUM	"toc-cksum"	/* set the toc checksum algorithm */
-#define XAR_OPT_FILECKSUM	"file-chksum"	/* set the file checksum algorithm */
+#define XAR_OPT_TOCCKSUM   "toc-cksum"      /* set the toc checksum algorithm */
+#define XAR_OPT_FILECKSUM  "file-chksum"	/* set the file checksum algorithm */
 #define XAR_OPT_VAL_NONE   "none"
-#define XAR_OPT_VAL_MD5    "md5"
 #define XAR_OPT_VAL_SHA1   "sha1"
-#define XAR_OPT_VAL_SHA224 "sha224"
 #define XAR_OPT_VAL_SHA256 "sha256"
-#define XAR_OPT_VAL_SHA384 "sha384"
 #define XAR_OPT_VAL_SHA512 "sha512"
-/* Actually any valid hash function name that returns non-NULL from EVP_get_digestbyname can be used as a value */
+/* MD5 is not recommended for security reasons, and may not be supported by all implementations */
+#define XAR_OPT_VAL_MD5    "md5"
 
 #define XAR_OPT_COMPRESSION    "compression" /* set the file compression type */
 #define XAR_OPT_COMPRESSIONARG "compression-arg" /* set the compression opts */
 #define XAR_OPT_VAL_GZIP       "gzip"
 #define XAR_OPT_VAL_BZIP       "bzip2"
 #define XAR_OPT_VAL_LZMA       "lzma"
-#define XAR_OPT_VAL_XZ         "xz"
 
 #define XAR_OPT_RSIZE          "rsize"       /* Read io buffer size */
 
-#define XAR_OPT_COALESCE       "coalesce"    /* Coalesce identical heap blocks */
-#define XAR_OPT_LINKSAME       "linksame"    /* Hardlink identical files */
+#define XAR_OPT_COALESCE         "coalesce"         /* Coalesce identical heap blocks */
+#define XAR_OPT_LINKSAME         "linksame"         /* Hardlink identical files */
 
 #define XAR_OPT_PROPINCLUDE    "prop-include" /* File property to include */
 #define XAR_OPT_PROPEXCLUDE    "prop-exclude" /* File property to exclude */
@@ -147,19 +140,6 @@ typedef int32_t (*xar_signer_callback)(xar_signature_t sig, void *context, uint8
 #define XAR_OPT_SAVESUID       "savesuid"     /* Preserve setuid/setgid bits */
 #define XAR_OPT_VAL_TRUE       "true"
 #define XAR_OPT_VAL_FALSE      "false"
-
-#define XAR_OPT_RECOMPRESS     "recompress"   /* Allow recompression (true/false) */
-
-#define XAR_OPT_EXTRACTSTDOUT  "extract-stdout" /* Extract data to stdout instead of file (true/false) */
-
-#define XAR_OPT_STRIPCOMPONENTS "strip-components" /* Number of components to strip on extraction (default 0) */
-
-/* Use xar_open("",WRITE) to get an xar_t to use xar_opt_get on to fetch this then xar_close it if an xar_t is not otherwise available */
-/* Older versions will return NULL from xar_open("",WRITE), current versions will not but only xar_opt_get and xar_close should be called on the result */
-#define XAR_OPT_XARLIBVERSION   "xar-library-version" /* Library's XAR_VERSION_NUM (as 0xVALUE string [%i scanf format, strtol base 0], get only) */
-
-/* Note that this option is forced to true whenever XAR_CKSUM_OTHER is in effect */
-#define XAR_OPT_RFC6713FORMAT  "rfc6713-format" /* Generate application/zlib instead of application/x-gzip encoding styles (true/false) */
 
 /* xar signing algorithms */
 #define XAR_SIG_SHA1RSA		1
@@ -176,10 +156,15 @@ typedef int32_t (*xar_signer_callback)(xar_signature_t sig, void *context, uint8
 #define XAR_ERR_ARCHIVE_CREATION   1
 #define XAR_ERR_ARCHIVE_EXTRACTION 2
 
-xar_t xar_open(const char *file, int32_t flags);
-int xar_close(xar_t x);
-xar_file_t xar_add(xar_t x, const char *path);
+xar_t xar_open(const char *file, int32_t flags) API_DEPRECATED("xar is a deprecated file format and should not be used.", macos(10.4,12.0));
+xar_t xar_open_digest_verify(const char *file, int32_t flags, void *expected_toc_digest, size_t expected_toc_digest_len) API_DEPRECATED("xar is a deprecated file format and should not be used.", macos(10.14.4,12.0));
+xar_t xar_fdopen_digest_verify(int fd, int32_t flags, void *expected_toc_digest, size_t expected_toc_digest_len) API_DEPRECATED("xar is a deprecated file format and should not be used.", macos(15.0,15.0));
 
+int xar_close(xar_t x);
+
+xar_header_t xar_header_get(xar_t x);
+
+xar_file_t xar_add(xar_t x, const char *path);
 xar_file_t xar_add_frombuffer(xar_t x, xar_file_t parent, const char *name, char *buffer, size_t length);
 xar_file_t xar_add_folder(xar_t x, xar_file_t f, const char *name, struct stat *info);
 xar_file_t xar_add_frompath(xar_t x, xar_file_t parent, const char *name, const char *realpath);
@@ -195,7 +180,14 @@ int32_t xar_extract_tostream(xar_stream *stream);
 int32_t xar_extract_tostream_end(xar_stream *stream);
 
 int32_t xar_verify(xar_t x, xar_file_t f);
+int32_t xar_verify_progress(xar_t x, xar_file_t f, xar_progress_callback progress);
 
+/* To get the checksum of the table of contents use this function.
+ * The function returns a alloced buffer that caller must free. */
+void* xar_get_toc_checksum(xar_t x, size_t* buffer_size);
+
+/* Returns XAR_CKSUM_* that maps to the type of the checksum. */
+int32_t xar_get_toc_checksum_type(xar_t x);
 
 const char *xar_opt_get(xar_t x, const char *option);
 int32_t xar_opt_set(xar_t x, const char *option, const char *value);
@@ -204,6 +196,7 @@ int32_t xar_opt_unset(xar_t x, const char *option);
 int32_t xar_prop_set(xar_file_t f, const char *key, const char *value);
 int32_t xar_prop_create(xar_file_t f, const char *key, const char *value);
 int32_t xar_prop_get(xar_file_t f, const char *key, const char **value);
+int32_t xar_prop_get_expect_notnull(xar_file_t f, const char *key, const char **value);
 
 xar_iter_t xar_iter_new(void);
 void xar_iter_free(xar_iter_t i);
@@ -234,6 +227,8 @@ void xar_subdoc_remove(xar_subdoc_t s);
 
 /* signature api for adding various signature types */
 xar_signature_t xar_signature_new(xar_t x,const char *type, int32_t length, xar_signer_callback callback, void *callback_context);
+/* extended signatures are ignored by previous versions of xar */
+xar_signature_t xar_signature_new_extended(xar_t x,const char *type, int32_t length, xar_signer_callback callback, void *callback_context);
 
 const char *xar_signature_type(xar_signature_t s);
 
@@ -245,7 +240,7 @@ int32_t xar_signature_add_x509certificate(xar_signature_t sig, const uint8_t *ce
 int32_t xar_signature_get_x509certificate_count(xar_signature_t sig);
 int32_t xar_signature_get_x509certificate_data(xar_signature_t sig, int32_t index, const uint8_t **cert_data, uint32_t *cert_len);
 
-int32_t xar_signature_copy_signed_data(xar_signature_t sig, uint8_t **data, uint32_t *length, uint8_t **signed_data, uint32_t *signed_length, uint64_t *signed_offset);
+uint8_t xar_signature_copy_signed_data(xar_signature_t sig, uint8_t **data, uint32_t *length, uint8_t **signed_data, uint32_t *signed_length, off_t *signed_offset);
 
 /* Helper functions - caller must free returned memory */
 char *xar_get_size(xar_t x, xar_file_t f);
@@ -255,24 +250,30 @@ char *xar_get_owner(xar_t x, xar_file_t f);
 char *xar_get_group(xar_t x, xar_file_t f);
 char *xar_get_mtime(xar_t x, xar_file_t f);
 
+/* For helping calling apps harden against hacked archives that attempt to escape their extraction roots. */
+int xar_path_issane(char* path);
+
 /* These are for xar modules and should never be needed from a calling app */
 void xar_register_errhandler(xar_t x, err_handler callback, void *usrctx);
 xar_t xar_err_get_archive(xar_errctx_t ctx);
 xar_file_t xar_err_get_file(xar_errctx_t ctx);
 const char *xar_err_get_string(xar_errctx_t ctx);
 int xar_err_get_errno(xar_errctx_t ctx);
-void  xar_err_set_file(xar_t x, xar_file_t f);
-void  xar_err_set_string(xar_t x, const char *str);
-void  xar_err_set_errno(xar_t x, int e);
+void xar_err_set_file(xar_t x, xar_file_t f);
+void xar_err_set_formatted_string(xar_t x, const char *format, ...);
+void xar_err_set_string(xar_t x, const char *str);
+void xar_err_set_errno(xar_t x, int e);
 void xar_err_new(xar_t x);
 int32_t xar_err_callback(xar_t x, int32_t sev, int32_t err);
 
 void xar_serialize(xar_t x, const char *file);
-char *xar_get_path(xar_file_t f);
-uint64_t xar_get_heap_offset(xar_t x);
+char *xar_get_path(xar_file_t f) API_DEPRECATED("Use xar_get_safe_path instead", macos(10.4,12.0));
+char *xar_get_safe_path(xar_file_t f) API_AVAILABLE(macos(12.0));
+off_t	xar_get_heap_offset(xar_t x);
 uint64_t xar_ntoh64(uint64_t num);
+int xar_get_archive_fd(xar_t x);
 
-#ifdef __cplusplus
+#if __cplusplus
 }
 #endif
 

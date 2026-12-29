@@ -117,7 +117,6 @@ int32_t xar_fbsdattr_archive(xar_t x, xar_file_t f, const char* file, const char
 	int namespace = EXTATTR_NAMESPACE_USER;
 	struct _fbsdattr_context context;
 	
-	(void)buffer;
 	memset(&context,0,sizeof(struct _fbsdattr_context));
 
 	/* no fbsdattr attributes for data to a buffer */
@@ -244,7 +243,10 @@ TRYAGAIN:
 
 		e = xar_ea_new(f, tempnam);
 		xar_ea_pset(f, e, "fstype", fsname);
-		xar_attrcopy_to_heap(x, f, xar_ea_root(e), xar_fbsdattr_read, &context);
+		if (XAR(x)->attrcopy_to_heap(x, f, xar_ea_root(e), xar_fbsdattr_read, &context) < 0) {
+			ret = -1;
+			goto BAIL;
+		}
 
 		free(FBSDATTR_CONTEXT(&context)->buf);
 		FBSDATTR_CONTEXT(&context)->buf = NULL;
@@ -262,7 +264,6 @@ BAIL:
 	free(buf);
 	return ret;
 #else
-	(void)x; (void)f; (void)file; (void)buffer; (void)len;
 	return 0;
 #endif
 }
@@ -280,7 +281,6 @@ int32_t xar_fbsdattr_extract(xar_t x, xar_file_t f, const char* file, char *buff
 	int eaopt = 0;
 	struct _fbsdattr_context context;
 	
-	(void)buffer;
 	memset(&context,0,sizeof(struct _fbsdattr_context));
 	
 	/* no fbsdattr attributes for data to a buffer */
@@ -334,11 +334,11 @@ int32_t xar_fbsdattr_extract(xar_t x, xar_file_t f, const char* file, char *buff
 		}
 
 		FBSDATTR_CONTEXT(&context)->file = file;
-		xar_attrcopy_from_heap(x, f, p, xar_fbsdattr_write, &context);
+		if (XAR(x)->attrcopy_from_heap(x, f, p, xar_fbsdattr_write, &context) < 0)
+			return -1;
 	}
 
 
 #endif
-	(void)x; (void)f; (void)file; (void)buffer; (void)len;
 	return 0;
 }

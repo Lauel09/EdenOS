@@ -220,7 +220,8 @@ struct swin {
     int accepts_drag;
     uint32_t content_rev; /* bumps when the backing surface content changes */
     char title[CA_TITLE_MAX];
-    IOSurfaceRef surface; /* client IOSurface backing store (retained) */
+    IOSurfaceRef surface;      /* client IOSurface backing store (retained) */
+    IOSurfaceRef prev_surface; /* cached same-size swap partner (avoids remap churn) */
 };
 
 struct sconn {
@@ -613,7 +614,10 @@ static int g_resize_orig_y = 0;
 static int g_resize_orig_w = 0;
 static int g_resize_orig_h = 0;
 static int g_session_ready = 0;
-static int g_login_mode = 0;
+/* A fresh server starts shielded/login-safe until loginwindow sends the first
+ * desktop-control message; after a restart while locked the desktop is never
+ * exposed before the lock shield is rebuilt. */
+static int g_login_mode = 1;
 static char g_active_title_override[CA_TITLE_MAX];
 static uint32_t g_hover_traffic_wid = 0;
 static int g_hover_traffic_part = 0; /* 0=none, 1=close, 2=min, 3=zoom */
@@ -2411,6 +2415,7 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count) 
             memcpy(out[n].title, g_wins[i].title, CA_TITLE_MAX);
             out[n].title[CA_TITLE_MAX - 1] = '\0';
             out[n].surface = (IOSurfaceRef)CFRetain(g_wins[i].surface);
+            IOSurfaceIncrementUseCount(out[n].surface);
             n++;
         }
     }
@@ -2428,6 +2433,23 @@ size_t sls_collect_visible_windows(ca_window_snapshot_t *out, size_t max_count) 
         out[j] = key;
     }
     return n;
+}
+
+void sls_release_visible_windows(ca_window_snapshot_t *wins, size_t nwins) {
+    if (wins == NULL || nwins == 0)
+        return;
+    pthread_mutex_lock(&g_wlock);
+    for (size_t i = 0; i < nwins; i++) {
+        if (wins[i].surface != NULL)
+            IOSurfaceDecrementUseCount(wins[i].surface);
+    }
+    pthread_mutex_unlock(&g_wlock);
+    for (size_t i = 0; i < nwins; i++) {
+        if (wins[i].surface != NULL) {
+            CFRelease(wins[i].surface);
+            wins[i].surface = NULL;
+        }
+    }
 }
 
 void sls_get_desktop_snapshot(ca_desktop_snapshot_t *out) {
@@ -3365,6 +3387,7 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
     memcpy(&place, (uint32_t *)h + 9, sizeof(place));
     memcpy(&other_wid, (uint32_t *)h + 10, sizeof(other_wid));
     int dirty = 0;
+    IOSurfaceRef drop_prev = NULL;
     uint32_t dismissed_grab_wid = 0u;
     uint32_t dismissed_grab_reason = CA_GRAB_DISMISS_NONE;
     pthread_mutex_lock(&g_wlock);
@@ -3383,6 +3406,10 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
             }
             s->onscreen = 0;
             s->hidden_by_app = 0;
+            if (s->prev_surface != NULL) {
+                drop_prev = s->prev_surface;
+                s->prev_surface = NULL;
+            }
             if (g_resize_wid == s->wid) {
                 s->live_resizing = 0;
                 s->resize_blit_latched = 0;
@@ -3519,6 +3546,8 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         sls_window_list_notify_publish();
     if (dismissed_grab_wid != 0u)
         sls_modal_grab_notify_dismissed(dismissed_grab_wid, dismissed_grab_reason);
+    if (drop_prev != NULL)
+        release_win_surface(drop_prev);
     if (dirty)
         ca_damage_notify();
     reply_retcode(reply_port, 30010, ret);
@@ -3715,6 +3744,7 @@ static void handle_30005(mach_port_t reply_port, mach_msg_header_t *h, struct sc
     uint32_t wid;
     memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
     IOSurfaceRef old_surf = NULL;
+    IOSurfaceRef old_prev = NULL;
     IOSurfaceRef anim_surf = NULL;
     int dirty = 0;
     uint32_t dismissed_grab_wid = 0u;
@@ -3730,6 +3760,8 @@ static void handle_30005(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         }
         old_surf = s->surface;
         s->surface = NULL;
+        old_prev = s->prev_surface;
+        s->prev_surface = NULL;
         if (s->port != MACH_PORT_NULL)
             mach_port_mod_refs(mach_task_self(), s->port, MACH_PORT_RIGHT_RECEIVE, -1);
         s->port = MACH_PORT_NULL;
@@ -3772,6 +3804,8 @@ static void handle_30005(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         sls_modal_grab_notify_dismissed(dismissed_grab_wid, CA_GRAB_DISMISS_WINDOW_CLOSED);
     if (old_surf != NULL)
         release_win_surface(old_surf);
+    if (old_prev != NULL)
+        release_win_surface(old_prev);
     if (anim_surf != NULL)
         release_win_surface(anim_surf);
     if (dirty)
@@ -3804,17 +3838,21 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
 
     IOSurfaceRef surf = NULL;
     if (req->surface_port.name != MACH_PORT_NULL) {
-        surf = IOSurfaceLookupFromMachPort(req->surface_port.name);
+        mach_port_t pname = req->surface_port.name;
+        surf = IOSurfaceLookupFromMachPort(pname);
+        mach_port_deallocate(mach_task_self(), pname);
+        req->surface_port.name = MACH_PORT_NULL;
         if (surf == NULL) {
-            fprintf(stderr, "W6SKY set_surface wid=%u lookup port=%u failed\n", req->wid,
-                    req->surface_port.name);
+            fprintf(stderr, "W6SKY set_surface wid=%u lookup port=%u failed\n", req->wid, pname);
             rep.status = 1000;
             send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
             return;
         }
     }
 
-    IOSurfaceRef old_surf = NULL;
+    IOSurfaceRef drop_evict_a = NULL;
+    IOSurfaceRef drop_evict_b = NULL;
+    IOSurfaceRef drop_dup = NULL;
     int dirty = 0;
     uint32_t dismissed_grab_wid = 0u;
     pthread_mutex_lock(&g_wlock);
@@ -3824,6 +3862,22 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
         if (surf != NULL)
             release_win_surface(surf);
         rep.status = 1000;
+        send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
+        return;
+    }
+    if (surf == NULL && h->msgh_size >= sizeof(ca_msg_win_set_surface_req_t) &&
+        (req->flags & CA_WIN_SET_SURFACE_FLAG_DROP_PREV) != 0u) {
+        IOSurfaceRef drop_prev = s->prev_surface;
+        s->prev_surface = NULL;
+        if (s->surface != NULL) {
+            rep.surface_id = (uint32_t)IOSurfaceGetID(s->surface);
+            rep.width = (uint32_t)IOSurfaceGetWidth(s->surface);
+            rep.height = (uint32_t)IOSurfaceGetHeight(s->surface);
+        }
+        pthread_mutex_unlock(&g_wlock);
+        if (drop_prev != NULL)
+            release_win_surface(drop_prev);
+        rep.status = 0;
         send_win_reply(reply_port, CA_MSG_WIN_SET_SURFACE, &rep);
         return;
     }
@@ -3846,27 +3900,52 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     sl_shadow_params_t old_sh;
     int old_has_shadow =
         s->onscreen ? resolve_win_shadow_locked(s, s->wid == g_focused_wid, &old_sh) : 0;
-    old_surf = s->surface;
-    s->surface = surf;
-    if (old_surf != surf)
-        s->content_rev++;
-    if (surf != NULL) {
+    IOSurfaceRef old_surf = s->surface;
+    size_t old_w = (old_surf != NULL) ? IOSurfaceGetWidth(old_surf) : 0;
+    size_t old_h = (old_surf != NULL) ? IOSurfaceGetHeight(old_surf) : 0;
+    int same_size = (surf != NULL && old_surf != NULL && IOSurfaceGetWidth(surf) == old_w &&
+                     IOSurfaceGetHeight(surf) == old_h);
+    if (same_size && !s->live_resizing) {
+        IOSurfaceID new_id = IOSurfaceGetID(surf);
+        if (new_id != 0 && new_id == IOSurfaceGetID(old_surf)) {
+            /* Same surface re-submitted: keep existing wrapper so use-count stays unified. */
+            drop_dup = surf;
+        } else if (s->prev_surface != NULL && new_id != 0 &&
+                   IOSurfaceGetID(s->prev_surface) == new_id) {
+            /* Double-buffer ping-pong hit: swap cached wrapper with zero unmap/remap churn. */
+            IOSurfaceRef reuse = s->prev_surface;
+            s->prev_surface = old_surf;
+            s->surface = reuse;
+            s->content_rev++;
+            drop_dup = surf;
+        } else {
+            drop_evict_a = s->prev_surface;
+            s->prev_surface = old_surf;
+            s->surface = surf;
+            s->content_rev++;
+        }
+    } else {
+        drop_evict_a = old_surf;
+        drop_evict_b = s->prev_surface;
+        s->surface = surf;
+        s->prev_surface = NULL;
+        if (old_surf != surf)
+            s->content_rev++;
+    }
+    IOSurfaceRef active_surf = s->surface;
+    if (active_surf != NULL) {
         /* Keep the resize protection armed for the whole drag: late surfaces
          * arriving mid-drag must not let the remaining drag stretch. After
          * mouse-up, the first new-size surface ends the post-resize guard. */
         if (s->resize_blit_latched && !s->live_resizing) {
-            int new_size = (old_surf == NULL);
-            if (old_surf != NULL && (IOSurfaceGetWidth(surf) != IOSurfaceGetWidth(old_surf) ||
-                                     IOSurfaceGetHeight(surf) != IOSurfaceGetHeight(old_surf))) {
-                new_size = 1;
-            }
+            int new_size = (old_surf == NULL) || !same_size;
             if (new_size)
                 s->resize_blit_latched = 0;
         }
         s->resize_pin_until_ns = 0;
-        rep.surface_id = (uint32_t)IOSurfaceGetID(surf);
-        rep.width = (uint32_t)IOSurfaceGetWidth(surf);
-        rep.height = (uint32_t)IOSurfaceGetHeight(surf);
+        rep.surface_id = (uint32_t)IOSurfaceGetID(active_surf);
+        rep.width = (uint32_t)IOSurfaceGetWidth(active_surf);
+        rep.height = (uint32_t)IOSurfaceGetHeight(active_surf);
         if (!s->titled && s->level == 0 && !s->menubar_extra && s->w >= 160 && s->h >= 100 &&
             s->conn != NULL && strcasestr(s->conn->app_name, "alacritty") != NULL) {
             s->titled = 1;
@@ -3878,12 +3957,32 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
             mark_win_dirty_params_locked(s, old_has_shadow ? &old_sh : NULL);
     }
     if (s->onscreen) {
-        if (s->level >= CA_SHIELDING_WINDOW_LEVEL && surf != NULL)
+        if (s->level >= CA_SHIELDING_WINDOW_LEVEL && active_surf != NULL)
             wm_on_shield_activated_locked(&dismissed_grab_wid);
         wm_recompute_focus_locked();
-        if (old_surf != NULL && surf != NULL && old_titled == s->titled && old_y == s->y &&
+        if (old_surf != NULL && active_surf != NULL && old_titled == s->titled && old_y == s->y &&
             old_fwid == g_focused_wid) {
-            mark_win_content_or_shape_shadow_dirty_locked(s);
+            if (same_size && !win_uses_content_alpha_shape_locked(s) &&
+                h->msgh_size >= sizeof(ca_msg_win_set_surface_req_t) &&
+                (req->flags & CA_WIN_SET_SURFACE_FLAG_DIRTY_RECT) != 0u &&
+                req->dirty_w > 0 && req->dirty_h > 0) {
+                int32_t dx0 = s->x + req->dirty_x;
+                int32_t dy0 = s->y + req->dirty_y;
+                int32_t dx1 = dx0 + req->dirty_w;
+                int32_t dy1 = dy0 + req->dirty_h;
+                if (dx0 < s->x)
+                    dx0 = s->x;
+                if (dy0 < s->y)
+                    dy0 = s->y;
+                if (dx1 > s->x + s->w)
+                    dx1 = s->x + s->w;
+                if (dy1 > s->y + s->h)
+                    dy1 = s->y + s->h;
+                if (dx1 > dx0 && dy1 > dy0)
+                    ca_damage_mark_rect(dx0, dy0, dx1, dy1);
+            } else {
+                mark_win_content_or_shape_shadow_dirty_locked(s);
+            }
         } else if (old_y != s->y) {
             mark_win_move_dirty_locked(s, s->x, old_y, s->w, s->h);
         } else {
@@ -3906,8 +4005,12 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
     if (dismissed_grab_wid != 0u)
         sls_modal_grab_notify_dismissed(dismissed_grab_wid, CA_GRAB_DISMISS_SHIELD);
 
-    if (old_surf != NULL)
-        release_win_surface(old_surf);
+    if (drop_dup != NULL)
+        CFRelease(drop_dup);
+    if (drop_evict_a != NULL)
+        release_win_surface(drop_evict_a);
+    if (drop_evict_b != NULL)
+        release_win_surface(drop_evict_b);
     if (dirty) {
         ca_damage_notify();
     }
@@ -4217,7 +4320,7 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     rep.reduce_motion = reduce_motion;
     rep.increase_contrast = high_contrast;
     rep.blur_cache_bytes = (uint64_t)ca_render_server_get_blur_cache_bytes();
-    rep.blur_cache_cap_bytes = (uint64_t)SL_BACKDROP_CACHE_MAX_BYTES;
+    rep.blur_cache_cap_bytes = (uint64_t)sl_backdrop_cache_max_bytes();
     rep.prefs_seq = seq;
 
     rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
@@ -4244,7 +4347,7 @@ static void handle_get_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
 
     rep.status = 0;
     rep.blur_cache_bytes = (uint64_t)ca_render_server_get_blur_cache_bytes();
-    rep.blur_cache_cap_bytes = (uint64_t)SL_BACKDROP_CACHE_MAX_BYTES;
+    rep.blur_cache_cap_bytes = (uint64_t)sl_backdrop_cache_max_bytes();
 
     rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
     rep.header.msgh_size = sizeof(rep);
@@ -4643,6 +4746,7 @@ static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h) {
             rep.focused = (s->wid == g_focused_wid) ? 1u : 0u;
             rep.closed_by_wm = (uint32_t)s->closed_by_wm;
             rep.z_order = s->z_order;
+            rep.live_resizing = (uint32_t)s->live_resizing;
         }
         uint32_t live_btn = g_cursor_btn;
         if (g_modal_grab.swallow_until_up ||
@@ -5044,6 +5148,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
     int pub_winlist = 0;
     int pub_winlist_force = 0;
     int pub_menubar = 0;
+    IOSurfaceRef drop_prev = NULL;
     struct sconn *wake_conn = NULL;
     uint32_t dismissed_grab_wid = 0u;
     uint32_t dismissed_grab_reason = CA_GRAB_DISMISS_NONE;
@@ -5075,6 +5180,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
         }
         s->onscreen = 0;
         s->minimized = 1;
+        if (s->prev_surface != NULL) {
+            drop_prev = s->prev_surface;
+            s->prev_surface = NULL;
+        }
         if (g_resize_wid == s->wid) {
             s->live_resizing = 0;
             s->resize_blit_latched = 0;
@@ -5316,7 +5425,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
     case CA_WM_ACT_SESSION_RESET: {
         /* Atomic zero-flicker logout teardown: destroy all non-shield user windows
          * and surfaces, dirtying only their bounds (no full-screen black clear). */
-        IOSurfaceRef to_rel[MAX_WIN + 1];
+        IOSurfaceRef to_rel[MAX_WIN * 2 + 1];
         int nrel = 0;
         uint32_t swept = 0;
         if (g_min_anim_active) {
@@ -5368,6 +5477,10 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
             if (g_wins[i].surface != NULL) {
                 to_rel[nrel++] = g_wins[i].surface;
                 g_wins[i].surface = NULL;
+            }
+            if (g_wins[i].prev_surface != NULL) {
+                to_rel[nrel++] = g_wins[i].prev_surface;
+                g_wins[i].prev_surface = NULL;
             }
             if (g_wins[i].port != MACH_PORT_NULL) {
                 mach_port_mod_refs(mach_task_self(), g_wins[i].port, MACH_PORT_RIGHT_RECEIVE, -1);
@@ -5503,6 +5616,8 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
         deliver_event_target(dismiss_wake_conn);
         sconn_release(dismiss_wake_conn);
     }
+    if (drop_prev != NULL)
+        release_win_surface(drop_prev);
 
     if (dirty)
         ca_damage_notify();
@@ -5956,7 +6071,7 @@ static void *cleanup_thread_main(void *arg) {
         free(buf);
     }
     int64_t t0_ns = sky_mono_ns();
-    IOSurfaceRef to_release[MAX_WIN + 2];
+    IOSurfaceRef to_release[MAX_WIN * 2 + 2];
     int nrel = 0;
     int dirty = 0;
     uint32_t rem_wins = 0, rem_surfs = 0;
@@ -5974,6 +6089,10 @@ static void *cleanup_thread_main(void *arg) {
             if (g_wins[i].surface != NULL) {
                 to_release[nrel++] = g_wins[i].surface;
                 g_wins[i].surface = NULL;
+            }
+            if (g_wins[i].prev_surface != NULL) {
+                to_release[nrel++] = g_wins[i].prev_surface;
+                g_wins[i].prev_surface = NULL;
             }
             if (g_min_anim_active && g_min_anim_wid == g_wins[i].wid) {
                 int ax, ay, aw, ah;
@@ -9383,7 +9502,8 @@ int main(int argc, char **argv) {
                                           CA_MENUBAR_STATE_NOTIFY_NAME);
         pthread_mutex_unlock(&g_menubar_pub_lock);
     }
-    fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s\n", ok, carender, g_uuid);
+    fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s t_ms=%lld\n", ok, carender,
+            g_uuid, (long long)(sky_mono_ns() / 1000000LL));
     fflush(stderr);
     (void)notify_post("org.edenos.skylight.serverRestarted");
     {

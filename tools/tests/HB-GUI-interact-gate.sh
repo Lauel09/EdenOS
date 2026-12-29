@@ -1,13 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
 # HB-GUI-interact-gate.sh -- Builds every UI program from the working tree, boots the real
-# desktop at 1x and 2x together, and fails on slow or wrong responses to a real pointer.
+# desktop at 2x, and fails on slow or wrong responses to a real pointer.
+# --all-scales also boots and tests 1x, for laptop images and PRs changing screen size/scaling.
 # A pass is recorded by content (tools/fleet/gui-evidence.sh); the git hooks require it.
 #
 # Everything is built in ../build/gui-gate; the canonical SDKs are only read. After a full pass,
 # gui-programs.sh copies the tested programs to sysroot-arm64 once their sources are on main.
 #
-# Usage: HB-GUI-interact-gate.sh --arch arm64 [--build-only] [--force] [--fresh] [--sysroot DIR]
+# Usage: HB-GUI-interact-gate.sh --arch arm64 [--all-scales] [--build-only] [--force] [--fresh] [--sysroot DIR]
+#   --all-scales   also boot and test 1x (for laptop images and PRs changing screen size/scaling)
 #   --build-only   only prove that every UI program compiles (enough for header changes)
 #   --force        run even if these exact contents already passed
 #   --fresh        rebuild the sysroot copy and disk image from scratch (automatic once a week)
@@ -28,11 +30,19 @@ COORD="$ROOT/../coord"
 W="$BUILD/gui-gate"
 EV="$ROOT/tools/fleet/gui-evidence.sh"
 PROGRAMS="$ROOT/tools/fleet/gui-programs.sh"
-BUILD_ONLY=0 FORCE=0 FRESH=0 GIVEN=""
+BUILD_ONLY=0 FORCE=0 FRESH=0 ALL_SCALES=0 GIVEN=""
 die() { echo "HB-GUI-interact FAIL: $*" >&2; exit 1; }
+gate_scales() {
+    if [ "$ALL_SCALES" = 1 ]; then
+        echo "2 1"
+    else
+        echo "2"
+    fi
+}
 while [ $# -gt 0 ]; do
     case "$1" in
         --arch) [ "${2:-}" = arm64 ] || die "live gates run on arm64 only (AGENTS.md)"; shift 2 ;;
+        --all-scales) ALL_SCALES=1; shift ;;
         --build-only) BUILD_ONLY=1; shift ;;
         --force) FORCE=1; shift ;;
         --fresh) FRESH=1; FORCE=1; shift ;;
@@ -42,6 +52,8 @@ while [ $# -gt 0 ]; do
 done
 [ -z "${EDEN_GUI_BREAK:-}" ] || FORCE=1
 [ "${EDEN_GUI_MACREF:-0}" = 0 ] || FORCE=1
+[ "$ALL_SCALES" = 0 ] || FORCE=1
+SCALES=$(gate_scales)
 cd "$ROOT"
 mkdir -p "$W" "$COORD"
 
@@ -286,6 +298,9 @@ else
                 HSUI_SDKROOT="$SDK" HSUI_OBJ_DIR="$OBJ/harmony-shell-ui" \
                 install > "$T/build-HarmonyShellUI.log" 2>&1 || touch "$T/build-HarmonyShellUI.fail"
         fi
+        bmake -C "$ROOT/Frameworks/Onyx2D" "$@" -j4 all > "$T/build-Onyx2D.log" 2>&1 &&
+            bmake -C "$ROOT/Frameworks/Onyx2D" "$@" fmwk-install-hook >> "$T/build-Onyx2D.log" 2>&1 ||
+            touch "$T/build-Onyx2D.fail"
         for d in Frameworks/AppKit Frameworks/CoreText CoreServices/SkyLightServer CoreServices/Dock CoreServices/SystemUIServer CoreServices/loginwindow; do
             n=$(basename "$d")
             (bmake -C "$ROOT/$d" "$@" -j4 all > "$T/build-$n.log" 2>&1 || touch "$T/build-$n.fail") &
@@ -342,8 +357,8 @@ step "Build guest test programs"
 mkdir -p "$SYS/usr/local/bin"
 PSDK=$SDK
 [ -d "$PSDK" ] || PSDK=$CSDK
-PROBES=agent
-[ "${EDEN_GUI_MACREF:-0}" = 0 ] || PROBES="agent nsevent"
+PROBES="agent dbuf"
+[ "${EDEN_GUI_MACREF:-0}" = 0 ] || PROBES="agent dbuf nsevent"
 # shellcheck disable=SC2086
 sh "$ROOT/tools/tests/desktop-e2e/build-gui-probes.sh" arm64 "$PSDK" "$SYS" "$T/probes" $PROBES \
     > "$T/probes.log" 2>&1 || {
@@ -459,21 +474,25 @@ if command -v mcopy >/dev/null 2>&1; then
     assert_kernelcache_current "$SYS" 0 "$T/esp.kc" "${GIVEN:-$CSYS}"
 fi
 mv -f "$T/img.new" "$IREF"
-mkdir -p "$T/img1"
-cp -c "$IMG/desktop.hfs.img" "$IMG/desktop.esp.img" "$T/img1/"
-if mount_img "$T/img1/desktop.hfs.img"; then
-    plutil -replace EnvironmentVariables.EDEN_HIDPI -string 1 "$MNT/System/Library/LaunchDaemons/com.apple.WindowServer.plist"
-    echo 1280x800@1x > "$MNT/private/etc/eden-display-mode"
-    echo 1280x800@1x > "$T/img1/.display-mode"
-    unmount_img
-else
-    step "Build 1x disk image (no hdiutil)"
-    rm -rf "${T:?}/img1"
-    (desktop 1 --img-dir "$T/img1" --prepare-img) > "$T/image1.log" 2>&1 || {
-        tail -5 "$T/image1.log"
-        die "1x disk image"
-    }
-    rm -f "$T/img1/desktop.img"
+HAS1=0
+case " $SCALES " in *" 1 "*) HAS1=1 ;; esac
+if [ "$HAS1" = 1 ]; then
+    mkdir -p "$T/img1"
+    cp -c "$IMG/desktop.hfs.img" "$IMG/desktop.esp.img" "$T/img1/"
+    if mount_img "$T/img1/desktop.hfs.img"; then
+        plutil -replace EnvironmentVariables.EDEN_HIDPI -string 1 "$MNT/System/Library/LaunchDaemons/com.apple.WindowServer.plist"
+        echo 1280x800@1x > "$MNT/private/etc/eden-display-mode"
+        echo 1280x800@1x > "$T/img1/.display-mode"
+        unmount_img
+    else
+        step "Build 1x disk image (no hdiutil)"
+        rm -rf "${T:?}/img1"
+        (desktop 1 --img-dir "$T/img1" --prepare-img) > "$T/image1.log" 2>&1 || {
+            tail -5 "$T/image1.log"
+            die "1x disk image"
+        }
+        rm -f "$T/img1/desktop.img"
+    fi
 fi
 
 n=0
@@ -490,13 +509,19 @@ while [ -z "$SLOT" ]; do
     sleep 2
 done
 echo "gui-interact $$ boot" > "$COORD/bootslot.$SLOT/owner"
-step "Boot 1x and 2x, then test"
+if [ "$HAS1" = 1 ]; then
+    step "Boot 1x and 2x, then test"
+else
+    step "Boot 2x, then test"
+fi
 desktop 2 --img-dir "$IMG" --qmp "$T/q2" --serial-log "$T/serial2.log" > "$T/qemu2.log" 2>&1 </dev/null &
 VM2=$!
 QPIDS="$VM2"
-desktop 1 --img-dir "$T/img1" --qmp "$T/q1" --serial-log "$T/serial1.log" > "$T/qemu1.log" 2>&1 </dev/null &
-VM1=$!
-QPIDS="$QPIDS $VM1"
+if [ "$HAS1" = 1 ]; then
+    desktop 1 --img-dir "$T/img1" --qmp "$T/q1" --serial-log "$T/serial1.log" > "$T/qemu1.log" 2>&1 </dev/null &
+    VM1=$!
+    QPIDS="$QPIDS $VM1"
+fi
 drive() { # SCALE [args...]
     s=$1
     shift
@@ -504,18 +529,29 @@ drive() { # SCALE [args...]
         --serial "$T/serial$s.log" --shots "$T" "$@" > "$T/result$s" 2>&1
 }
 rc=0
-drive 2 --speed-done "$T/speed" & P2=$!
 MACREF=""
 [ "${EDEN_GUI_MACREF:-0}" = 0 ] || MACREF="--nsevent $T/nsevent-eden.log"
+DRIVE2_MACREF=""
+DRIVE1_MACREF=""
+if [ -n "$MACREF" ]; then
+    if [ "$HAS1" = 1 ]; then DRIVE1_MACREF="$MACREF"; else DRIVE2_MACREF="$MACREF"; fi
+fi
 # shellcheck disable=SC2086
-drive 1 --wait-for "$T/speed" $MACREF & P1=$!
-wait $P2 || rc=1
-wait $P1 || rc=1
-cat "$T/result2" "$T/result1"
+drive 2 --speed-done "$T/speed" $DRIVE2_MACREF & P2=$!
+if [ "$HAS1" = 1 ]; then
+    # shellcheck disable=SC2086
+    drive 1 --wait-for "$T/speed" $DRIVE1_MACREF & P1=$!
+    wait $P2 || rc=1
+    wait $P1 || rc=1
+    cat "$T/result2" "$T/result1"
+else
+    wait $P2 || rc=1
+    cat "$T/result2"
+fi
 
 # A panicked guest is still there: save what it knows before it is stopped.
 PANICKED=""
-for s in 2 1; do
+for s in $SCALES; do
     crc=0
     timeout 300 python3 "$ROOT/tools/tests/desktop-e2e/panic_capture.py" --serial "$T/serial$s.log" \
         --qmp "$T/q$s" --kernel "$SYS/System/Library/Kernels/kernel" \
@@ -525,9 +561,8 @@ for s in 2 1; do
 done
 if [ -n "$PANICKED" ] && [ "${EDEN_KEEP_PANIC_VM:-0}" != 0 ]; then
     held=""
-    for s in 2 1; do
-        p=$VM1
-        [ $s = 1 ] || p=$VM2
+    for s in $SCALES; do
+        if [ "$s" = 1 ]; then p=$VM1; else p=$VM2; fi
         case " $PANICKED " in
             *" $s "*)
                 held="$held $p"

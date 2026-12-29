@@ -66,6 +66,8 @@ void dock_surface_draw_stack_cell_label(HSUICanvas *canvas, const HSUITheme *the
 /* Draw Dock overlay elements (vertical separator, running indicator, badge pill). */
 void dock_surface_draw_separator(HSUICanvas *canvas, const HSUITheme *theme, double x_pt,
                                  double y_pt, double height_pt);
+void dock_surface_draw_separator_h(HSUICanvas *canvas, const HSUITheme *theme, double x_pt,
+                                   double y_pt, double width_pt);
 void dock_surface_draw_running_dot(HSUICanvas *canvas, const HSUITheme *theme, double cx_pt,
                                    double cy_pt);
 void dock_surface_draw_badge(HSUICanvas *canvas, const HSUITheme *theme, const char *badge,
@@ -80,6 +82,11 @@ void dock_surface_draw_icon_pixels(HSUICanvas *canvas, HSUIRectPt dst_pt,
 /* Render continuous squircle fallback icon + CoreUI vector symbol via HSUICanvas. */
 void dock_surface_draw_squircle_icon(HSUICanvas *canvas, const HSUITheme *theme, HSUIRectPt dst_pt,
                                      bool pressed, const dock_squircle_style_t *st);
+
+/* Render an open macOS-style tapered wastebasket without an app squircle tile
+ * (empty or overflowing with crumpled paper when full). */
+void dock_surface_draw_trash_icon(HSUICanvas *canvas, const HSUITheme *theme, HSUIRectPt dst_pt,
+                                  bool full, bool pressed);
 
 #ifdef __cplusplus
 }
