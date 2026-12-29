@@ -6,7 +6,7 @@ These arguments can be specified in `com.ravynos.boot.plist` and on the booter
 **Boot-handoff note (sprint 12, E6):** the UEFI loader reads the long-named
 `\boot-args` file from the ESP, appends it verbatim to its default command line
 in `boot_args.CommandLine`, and publishes the same string as the
-`/chosen/boot-args` IODeviceTree property (`PD-main xnu-loader/src/devtree.c:835`).
+`/chosen/boot-args` IODeviceTree property (`tools/bootloader/uefi_stub.c`).
 `sysctl kern.bootargs` returns that exact command line; the round trip is
 verified by `tools/tests/E6-bootargs-gate.sh` (out dir `out/E6-bootargs`).
 A short 8.3 name such as `BOOT-A~1.TXT` is not read — see
