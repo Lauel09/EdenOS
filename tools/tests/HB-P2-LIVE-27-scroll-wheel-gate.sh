@@ -148,7 +148,7 @@ release_bootslot() {
     fi
 }
 
-eden_qemu_select arm64
+eden_qemu_select arm64 --firmware
 _qbin="$EDEN_QEMU_BIN"
 _edk2="$EDEN_QEMU_FW"
 

@@ -243,7 +243,7 @@ run_gate_arch() {
     mkfifo "${QB}.in" "${QB}.out"
 
     echo "=== [$_arch] Cold-booting QEMU (gui_capture=$_cap_gui) ==="
-    eden_qemu_select "$_arch"
+    eden_qemu_select "$_arch" --firmware
     python3 -u - "$_arch" "$_out" "$_shots" "$_cap_gui" "$QB" << 'PYEOF'
 import hashlib, json, os, re, select, subprocess, sys, time
 

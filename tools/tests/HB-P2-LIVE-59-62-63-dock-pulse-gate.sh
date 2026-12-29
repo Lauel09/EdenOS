@@ -298,12 +298,12 @@ run_guest_gate() {
 
     if [ "$_arch" = "arm64" ]; then
         _mka="arm64"
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         _qbin="$EDEN_QEMU_BIN"
         _edk2="$EDEN_QEMU_FW"
     else
         _mka="x86_64"
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         _qbin="$EDEN_QEMU_BIN"
         _edk2="$EDEN_QEMU_FW"
     fi

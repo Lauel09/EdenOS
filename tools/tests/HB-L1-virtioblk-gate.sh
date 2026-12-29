@@ -83,7 +83,7 @@ dd if=/dev/zero of="$SEC_IMG" bs=1m count=16 >/dev/null 2>&1
 run_qemu_boot() {
     _ser_log="$1" _qemu_log="$2" _cmd="$3" _marker="$4" _timeout="$5" _hard_kill="${6:-0}"
     rm -f "$_ser_log" "$_qemu_log"
-    eden_qemu_select arm64
+    eden_qemu_select arm64 --firmware
     python3 -u - "$_ser_log" "$_qemu_log" "$_cmd" "$_marker" "$_timeout" "$_hard_kill" \
         "$EDEN_QEMU_FW" "$IMG" "$SEC_IMG" "$SMP" << 'PYEOF'
 import os, re, select, signal, subprocess, sys, time

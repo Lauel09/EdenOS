@@ -196,7 +196,7 @@ fi
 # Phase 2: Single-boot QEMU driver
 run_qemu_suite() {
     _arch="$1"; _esp="$2"; _hfs="$3"; _outdir="$4"; _timeout="$5"; shift 5
-    eden_qemu_select "$_arch"
+    eden_qemu_select "$_arch" --firmware
     _qemu="$EDEN_QEMU_BIN"
     _bios="$EDEN_QEMU_FW"
     /usr/bin/python3 - "$_arch" "$_qemu" "$_bios" "$_esp" "$_hfs" \

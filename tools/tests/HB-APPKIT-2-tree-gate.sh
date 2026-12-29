@@ -272,11 +272,11 @@ run_gate() {
     trap cleanup_gate INT TERM EXIT
 
     if [ "$_arch" = "arm64" ]; then
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         _qemu="$EDEN_QEMU_BIN"
         _bios="$EDEN_QEMU_FW"
     else
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         _qemu="$EDEN_QEMU_BIN"
         _bios="$EDEN_QEMU_FW"
     fi

@@ -186,7 +186,7 @@ run_guest_arch() {
 
     if [ "$_arch" = "arm64" ]; then
         TIMEOUT_S="${P7_TIMEOUT_ARM64:-180}"
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         _qbin="$EDEN_QEMU_BIN"
         _qfw="$EDEN_QEMU_FW"
         set -- "$_qbin" \
@@ -205,7 +205,7 @@ run_guest_arch() {
             -display none -monitor none -no-reboot -serial stdio
     else
         TIMEOUT_S="${P7_TIMEOUT_AMD64:-420}"
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         _qbin="$EDEN_QEMU_BIN"
         _qfw="$EDEN_QEMU_FW"
         set -- "$_qbin" \

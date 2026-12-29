@@ -313,7 +313,7 @@ build_and_stage() {
 
 run_qemu_gate() {
     local arch="$1" sr="$2" timeout_s="$3"
-    eden_qemu_select "$arch"
+    eden_qemu_select "$arch" --firmware
     local fw="$EDEN_QEMU_FW"
     local img="$OUT/eden-p8-media3-$arch.img"
     local ser="$OUT/$arch-serial.log"

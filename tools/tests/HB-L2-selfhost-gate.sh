@@ -244,7 +244,7 @@ SERIAL="$OUT/serial.log"; QEMU_LOG="$OUT/qemu.log"; DONE="$OUT/driver.done"
 rm -f "$DONE"; : > "$SERIAL"; : > "$QEMU_LOG"
 
 echo "HB-L2-selfhost: booting qemu-system-aarch64 -smp 2 -m 4G (timeout=${TIMEOUT_S}s)"
-eden_qemu_select arm64
+eden_qemu_select arm64 --firmware
 python3 -u - "$SERIAL" "$QEMU_LOG" "$DONE" "$TIMEOUT_S" \
     "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
     -m 4G -smp 2 -bios "$EDEN_QEMU_FW" \

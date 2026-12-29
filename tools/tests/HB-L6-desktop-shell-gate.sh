@@ -234,7 +234,7 @@ run_gate() {
     python3 "$ROOT/tools/tests/HB-L6-desktop-shell-qmp.py" "$_out" > "$_out/qmp.log" 2>&1 &
     _qpid=$!
 
-    eden_qemu_select "$_arch"
+    eden_qemu_select "$_arch" --firmware
     python3 - "$_arch" "$_out" << 'PYEOF'
 import os, select, subprocess, sys, time
 arch, out = sys.argv[1], sys.argv[2]

@@ -155,7 +155,7 @@ run_qemu_gate() {
     local clean_log="$outdir/serial.clean.log"
     local qerr_log="$outdir/qemu.stderr"
 
-    eden_qemu_select "$arch"
+    eden_qemu_select "$arch" --firmware
     python3 - "$arch" "$esp" "$hfs" "$serial_log" "$clean_log" "$qerr_log" "$timeout_s" "$host_checks" <<'PY'
 import os, re, select, subprocess, sys, time
 

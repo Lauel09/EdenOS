@@ -369,7 +369,7 @@ CMDS
     fi
 
     if [ "$arch_tag" = "arm64" ]; then
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         run_qemu_serial_gate "$serial" "$qerr" "$cmds" "$ARM64_TIMEOUT" "P7_REALAPP_DYLIBS_GATE_DONE" \
             "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp 2 \
             -bios "$EDEN_QEMU_FW" \
@@ -382,7 +382,7 @@ CMDS
             -device ide-hd,drive=root,bus=ahci0.0 \
             -snapshot -serial stdio || true
     else
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         run_qemu_serial_gate "$serial" "$qerr" "$cmds" "$AMD64_TIMEOUT" "P7_REALAPP_DYLIBS_GATE_DONE" \
             "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -m 2G -smp 2 -accel tcg \
             -device virtio-rng-pci \

@@ -339,7 +339,7 @@ run_gate() {
     fi
 
     echo "=== [$_arch] Cold-booting QEMU with QMP screenshot capture ==="
-    eden_qemu_select "$_arch"
+    eden_qemu_select "$_arch" --firmware
     python3 - "$_arch" "$_out" "$_shots" << 'PYEOF'
 import hashlib, json, os, re, select, socket, subprocess, sys, time
 

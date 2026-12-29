@@ -215,13 +215,13 @@ run_arch() {
     _ser="$_out/serial.log"; _qlog="$_out/qemu.log"; _done="$_out/driver.done"
     rm -f "$_done"; : > "$_ser"; : > "$_qlog"
     if [ "$_a" = arm64 ]; then
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         set -- "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 4G -smp 2 -bios "$EDEN_QEMU_FW" \
             -drive "if=none,id=esp,format=raw,file=$_esp" -device virtio-blk-device,drive=esp \
             -device ahci,id=ahci0 -drive "if=none,id=root,format=raw,snapshot=on,file=$_hfs" -device ide-hd,drive=root,bus=ahci0.0 \
             -device virtio-rng-device -display none -serial stdio -monitor none -no-reboot
     else
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         set -- "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -smp 2 -m 4G -accel tcg,thread=multi -device virtio-rng-pci \
             -drive "file=$_esp,format=raw,file.locking=off" -drive "file=$_hfs,format=raw,snapshot=on,file.locking=off" \
             -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW" -display none -monitor none -no-reboot -no-shutdown -serial stdio

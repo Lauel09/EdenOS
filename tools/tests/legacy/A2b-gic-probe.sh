@@ -73,7 +73,7 @@ SMP=${SMP:-1}
 TRACE_EVENTS="hvf_exit hvf_inject_irq hvf_inject_fiq hvf_unhandled_sysreg_read hvf_unhandled_sysreg_write hvf_data_abort hvf_illegal_guest_state hvf_psci_call"
 TRACE_ARGS=""
 for t in $TRACE_EVENTS; do TRACE_ARGS="$TRACE_ARGS -trace $t"; done
-eden_qemu_select arm64
+eden_qemu_select arm64 --firmware
 "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
     -m 2G -smp "$SMP" -bios "$EDEN_QEMU_FW" \
     -drive if=none,id=esp,format=raw,file="$ESP" \

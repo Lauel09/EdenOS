@@ -302,7 +302,7 @@ run_boot_arch() {
 
     local qargs=()
     if [ "$arch_tag" = "arm64" ]; then
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         timeout_s="$ARM64_TIMEOUT"
         budget_s="$ARM64_BOOT_BUDGET_S"
         qargs=("$EDEN_QEMU_BIN"
@@ -313,7 +313,7 @@ run_boot_arch() {
             -device virtio-rng-device
             -display none -monitor none -no-reboot -serial stdio)
     else
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         timeout_s="$AMD64_TIMEOUT"
         budget_s="0"
         qargs=("$EDEN_QEMU_BIN"

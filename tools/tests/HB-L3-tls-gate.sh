@@ -84,7 +84,7 @@ release_lock() { rm -rf "$LOCK" 2>/dev/null || true; }
 run_qemu_check() {
     local arch="$1" esp="$2" hfs="$3" outdir="$4" timeout="$5"
     local serial="$outdir/serial.log" clean="$outdir/serial.clean.log" qerr="$outdir/qemu.stderr"
-    eden_qemu_select "$arch"
+    eden_qemu_select "$arch" --firmware
     python3 - "$arch" "$esp" "$hfs" "$serial" "$qerr" "$timeout" <<'PY'
 import os, re, select, subprocess, sys, time
 arch, esp, hfs, serial_p, qerr_p, tout = sys.argv[1:7]

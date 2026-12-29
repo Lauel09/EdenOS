@@ -417,7 +417,7 @@ run_qemu_probe() {
     _clean="$_outdir/serial.clean.log"
     _qerr="$_outdir/qemu.stderr"
 
-    eden_qemu_select arm64
+    eden_qemu_select arm64 --firmware
     _qemu="$EDEN_QEMU_BIN"
     _bios="$EDEN_QEMU_FW"
 

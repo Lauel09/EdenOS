@@ -119,7 +119,7 @@ run_qemu_probe() {
         gate_die "Refusing to boot non-arm64 VM (got --arch $_arch)"
     fi
 
-    eden_qemu_select arm64
+    eden_qemu_select arm64 --firmware
     _qemu="$EDEN_QEMU_BIN"
     _bios="$EDEN_QEMU_FW"
 

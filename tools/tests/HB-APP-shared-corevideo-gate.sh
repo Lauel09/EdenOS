@@ -122,7 +122,7 @@ run_qemu_probe() {
         gate_die "APP-SHARED-COREVIDEO-1 gate boots arm64 HVF only (refusing $_arch VM)"
     fi
 
-    eden_qemu_select arm64
+    eden_qemu_select arm64 --firmware
     _qemu="$EDEN_QEMU_BIN"
     _bios="$EDEN_QEMU_FW"
 

@@ -192,7 +192,7 @@ GUEST
 
 run_qemu_guest() {
     _arch="$1"; _out="$2"; _to="$3"
-    eden_qemu_select "$_arch"
+    eden_qemu_select "$_arch" --firmware
     python3 - "$_arch" "$_out" "$ROOT/tools/tests/HB-L6-alacritty-qmp.py" "$_to" << 'PY'
 import os, select, signal, socket, subprocess, sys, time
 arch, out_dir, qscr, to_s = sys.argv[1:5]

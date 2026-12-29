@@ -248,7 +248,7 @@ run_gate() {
     release_lock
 
     echo "=== [$_arch] Cold-booting QEMU with virtio-net-pci (SLIRP) ==="
-    eden_qemu_select "$_arch"
+    eden_qemu_select "$_arch" --firmware
     python3 - "$_arch" "$_out" << 'PYEOF'
 import os, select, subprocess, sys, time
 

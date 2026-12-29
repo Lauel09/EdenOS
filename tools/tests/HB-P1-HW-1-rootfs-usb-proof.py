@@ -24,7 +24,7 @@ import zlib
 def _eden_qemu():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     script = (
-        '. "$1/tools/lib/qemu.sh"; eden_qemu_select amd64; '
+        '. "$1/tools/lib/qemu.sh"; eden_qemu_select amd64 --firmware; '
         'printf "%s\\n%s\\n%s\\n" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_FW_VARS"'
     )
     out = subprocess.check_output(

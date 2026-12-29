@@ -14,7 +14,7 @@ OUT_DIR=${2:-"$ROOT/out/amd64-bringup/parity-gate"}
 TIMEOUT=${AMD64_GATE_TIMEOUT:-360}
 WITH_HTTPS=${AMD64_GATE_HTTPS:-1}
 
-eden_qemu_select amd64
+eden_qemu_select amd64 --firmware
 QEMU="$EDEN_QEMU_BIN"
 FW="$EDEN_QEMU_FW"
 ESP="${IMG_BASE}.esp.img"

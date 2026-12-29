@@ -202,7 +202,7 @@ run_qemu_arch() {
     local adir="$OUT/$arch"
     mkdir -p "$adir"
     local sysroot mkarch fw timeout_s
-    eden_qemu_select "$arch"
+    eden_qemu_select "$arch" --firmware
     if [ "$arch" = "arm64" ]; then
         sysroot="$SYSROOT_ARM64"; mkarch="arm64"; fw="$EDEN_QEMU_FW"; timeout_s="$ARM64_TIMEOUT"
     else

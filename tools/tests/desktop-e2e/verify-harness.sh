@@ -178,7 +178,7 @@ run_qemu_smoke() {
 
     if [ "$_arch" = "arm64" ]; then
         TIMEOUT_S="${E2E_SMOKE_TIMEOUT_ARM64:-180}"
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         _qemu_bin="$EDEN_QEMU_BIN"
         _edk2_fd="$EDEN_QEMU_FW"
         set -- "$_qemu_bin" \
@@ -197,7 +197,7 @@ run_qemu_smoke() {
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     else
         TIMEOUT_S="${E2E_SMOKE_TIMEOUT_AMD64:-420}"
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         _qemu_bin="$EDEN_QEMU_BIN"
         _edk2_fd="$EDEN_QEMU_FW"
         set -- "$_qemu_bin" \

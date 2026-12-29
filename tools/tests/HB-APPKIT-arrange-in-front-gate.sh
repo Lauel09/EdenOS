@@ -84,7 +84,7 @@ _ld="$GATE_TC/usr/bin/ld64"
 [ -x "$_clang" ] || gate_die "EdenOS clang missing: $_clang"
 [ -x "$_ld" ] || gate_die "EdenOS ld64 missing: $_ld"
 
-eden_qemu_select arm64
+eden_qemu_select arm64 --firmware
 _qbin="$EDEN_QEMU_BIN"
 _edk2="$EDEN_QEMU_FW"
 

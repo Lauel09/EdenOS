@@ -100,7 +100,7 @@ acquire_bootslot
 SERIAL="$OUT/serial.log"
 : > "$SERIAL"
 
-eden_qemu_select arm64
+eden_qemu_select arm64 --firmware
 /usr/bin/python3 -u - "$SERIAL" "$TIMEOUT_S" \
     "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
     -m 2G -smp 2 -bios "$EDEN_QEMU_FW" \

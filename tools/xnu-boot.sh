@@ -378,7 +378,7 @@ fi
 
 [ -f "$KERNEL" ] || log_fatal "no kernel at $KERNEL (build it: tools/macbuild.sh --stage Kernel)" 2
 if [ "$IMAGE_ONLY" = 0 ]; then
-    eden_qemu_select "$ARCH"
+    eden_qemu_select "$ARCH" --firmware
     [ -f "$EDEN_QEMU_FW" ] || log_fatal "missing firmware $EDEN_QEMU_FW (set EDEN_QEMU_${ARCH} or QEMU_FW_DIR)" 2
     if [ "$ARCH" != arm64 ]; then
         [ -n "$EDEN_QEMU_FW_VARS" ] && [ -f "$EDEN_QEMU_FW_VARS" ] || \
@@ -1197,7 +1197,7 @@ if [ "$ARCH" = arm64 ]; then
     [ "${XNU_BOOT_ACCEL:-}" != "" ] && XNU_ACCEL=$XNU_BOOT_ACCEL
     [ "$XNU_ACCEL" = tcg ] && [ "$CPU_SET" = 0 ] && CPU=max
     log_info "arm64 QEMU accel $XNU_ACCEL cpu $CPU mem ${QEMU_MEM}M machine virt,gic-version=3,highmem=on"
-    eden_qemu_select arm64
+    eden_qemu_select arm64 --firmware
     set -- "$EDEN_QEMU_BIN" -machine virt,gic-version=3,highmem=on \
         -accel "$XNU_ACCEL" -cpu "$CPU" -m "$QEMU_MEM" -smp "$QEMU_SMP" \
         -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
@@ -1205,7 +1205,7 @@ if [ "$ARCH" = arm64 ]; then
         $PFLASH1 $ESPDRIVE \
         -device virtio-rng-device
 else
-    eden_qemu_select amd64
+    eden_qemu_select amd64 --firmware
     set -- "$EDEN_QEMU_BIN" -machine q35 -cpu "$CPU" -m "$QEMU_MEM" -smp "$QEMU_SMP" \
         -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
         -drive if=pflash,format=raw,readonly=on,file="$EDEN_QEMU_FW" \

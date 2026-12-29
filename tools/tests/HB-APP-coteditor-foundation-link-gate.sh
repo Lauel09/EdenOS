@@ -225,7 +225,7 @@ run_qemu_probe() {
         gate_die "HB-APP-coteditor-foundation-link-gate.sh supports arm64 HVF only (got $_arch)"
     fi
 
-    eden_qemu_select arm64
+    eden_qemu_select arm64 --firmware
     _qemu="$EDEN_QEMU_BIN"
     _bios="$EDEN_QEMU_FW"
 

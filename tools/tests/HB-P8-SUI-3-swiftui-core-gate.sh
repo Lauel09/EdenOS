@@ -336,7 +336,7 @@ GUEST
         CREATED_X86_ALLOW=1
     fi
 
-    eden_qemu_select "$_arch"
+    eden_qemu_select "$_arch" --firmware
     python3 - "$_arch" "$_out" "$_shots" << 'PYEOF'
 import hashlib, json, os, re, select, subprocess, sys, time
 

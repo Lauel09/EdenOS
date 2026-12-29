@@ -161,7 +161,7 @@ run_qemu_arm64() {
     gate_release_lock
 
     gate_info "[arm64] Cold-booting QEMU HVF guest"
-    eden_qemu_select arm64
+    eden_qemu_select arm64 --firmware
     python3 - "$_out" << 'PYEOF'
 import os, select, shutil, subprocess, sys, time
 

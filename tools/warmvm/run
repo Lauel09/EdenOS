@@ -32,7 +32,7 @@ _QEMU_SELECTION = {}
 def _eden_qemu(arch):
     if arch not in _QEMU_SELECTION:
         script = (
-            '. "$1/tools/lib/qemu.sh"; eden_qemu_select "$2"; '
+            '. "$1/tools/lib/qemu.sh"; eden_qemu_select "$2" --firmware; '
             'printf "%s\\n%s\\n%s\\n" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_FW_VARS"'
         )
         out = subprocess.check_output(

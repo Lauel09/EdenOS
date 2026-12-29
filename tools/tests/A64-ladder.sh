@@ -60,7 +60,7 @@ set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$GATE_SELF")/../.." && pwd)
 . "$ROOT/tools/lib/qemu.sh"
 cd "$ROOT"
-eden_qemu_select arm64
+eden_qemu_select arm64 --firmware
 COORD="$ROOT/../coord"
 SYSROOT_ARM64="$ROOT/../build/sysroot-arm64"
 P=out/arm64-ladder

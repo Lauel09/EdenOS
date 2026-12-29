@@ -270,7 +270,7 @@ run_arch_gate() {
     local mk_arch sysroot hfs_free fw timeout_s
     local base_img img1 img2 esp_off kernel_tmp
 
-    eden_qemu_select "$a"
+    eden_qemu_select "$a" --firmware
     if [ "$a" = "arm64" ]; then
         mk_arch="arm64"; sysroot="$SYSROOT_ARM64"; hfs_free=256; fw="$EDEN_QEMU_FW"; timeout_s="$ARM64_TIMEOUT"
     else

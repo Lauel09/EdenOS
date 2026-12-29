@@ -133,7 +133,7 @@ run_gate() {
         --root "$_sys" -o "$_out/gate.img" > "$_out/mkimage.log" 2>&1
     gate_release_lock
 
-    eden_qemu_select "$_arch"
+    eden_qemu_select "$_arch" --firmware
     QEMU_BIN="$EDEN_QEMU_BIN"
     EDK2_FW="$EDEN_QEMU_FW"
 

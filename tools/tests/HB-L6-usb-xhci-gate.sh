@@ -82,11 +82,11 @@ run_arch() {
     local sysroot sdk target want_lipo mkarch fw timeout_s
     if [ "$arch" = "arm64" ]; then
         sysroot="$SYSROOT_ARM64"; sdk="$SDK_ARM64"; target="aarch64-apple-darwin19"
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         want_lipo="arm64"; mkarch="arm64"; fw="$EDEN_QEMU_FW"; timeout_s="$ARM64_TIMEOUT"
     else
         sysroot="$SYSROOT_AMD64"; sdk="$SDK_AMD64"; target="x86_64-apple-darwin19"
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         want_lipo="x86_64"; mkarch="x86_64"; fw="$EDEN_QEMU_FW"; timeout_s="$AMD64_TIMEOUT"
     fi
 

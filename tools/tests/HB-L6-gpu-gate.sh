@@ -88,7 +88,7 @@ run_arch_gate() {
         SDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
         CLANG_TARGET="aarch64-apple-darwin19"
         MKIMG_ARCH="arm64"
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         FW="$EDEN_QEMU_FW"
         TIMEOUT_S="${GPU_GATE_TIMEOUT_ARM64:-210}"
     else
@@ -96,7 +96,7 @@ run_arch_gate() {
         SDK="$ROOT/out/amd64-sdk"
         CLANG_TARGET="x86_64-apple-darwin19"
         MKIMG_ARCH="x86_64"
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         FW="$EDEN_QEMU_FW"
         TIMEOUT_S="${GPU_GATE_TIMEOUT_AMD64:-360}"
     fi
@@ -158,7 +158,7 @@ run_arch_gate() {
     release_lock
 
     echo "=== Cold booting $ARCH QEMU with -device virtio-gpu-pci + QMP ==="
-    eden_qemu_select "$ARCH"
+    eden_qemu_select "$ARCH" --firmware
     /usr/bin/python3 - "$ARCH" "$IMG" "$FW" "$AOUT" "$TIMEOUT_S" << 'PYEOF'
 import json, os, re, select, subprocess, sys, time
 

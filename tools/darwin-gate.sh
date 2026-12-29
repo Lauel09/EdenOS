@@ -109,7 +109,7 @@ clang -arch x86_64 -static -nostdlib -Wl,-e,_start \
 otool -l "$STUB" | grep -A3 -E "LC_SEGMENT_64|LC_UNIXTHREAD"
 
 # c. boot twice with the §3 QEMU line; 25 s each, then kill QEMU
-eden_qemu_select amd64
+eden_qemu_select amd64 --firmware
 FW="$EDEN_QEMU_FW"
 FW_VARS="$EDEN_QEMU_FW_VARS"
 [ -n "$FW_VARS" ] && [ -f "$FW_VARS" ] || {

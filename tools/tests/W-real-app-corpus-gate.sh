@@ -253,7 +253,7 @@ run_guest_arch() {
 
     acquire_bootslot
     if [ "$arch" = "arm64" ]; then
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         run_qemu_serial_gate "$ser" "$qerr" "$guest_cmd" "CORPUS-APP10-arm64-DONE" "${ARM64_TIMEOUT:-300}" \
             "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp 2 \
             -bios "$EDEN_QEMU_FW" \
@@ -270,7 +270,7 @@ run_guest_arch() {
         mkdir -p "$FLEET_DIR"
         touch "$FLEET_DIR/x86-boot-allowed"
         X86_FLAG=1
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         run_qemu_serial_gate "$ser" "$qerr" "$guest_cmd" "CORPUS-APP10-amd64-DONE" "${AMD64_TIMEOUT:-540}" \
             "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -m 2G -smp 2 -accel tcg \
             -vga none -device virtio-gpu-pci \

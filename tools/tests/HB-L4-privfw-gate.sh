@@ -187,7 +187,7 @@ SERIAL="$OUT/serial.log"
 : > "$SERIAL"; : > "$OUT/qemu.log"
 
 echo "HB-L4-privfw: 4/4 cold-booting QEMU HVF & verifying R1-R9 + in-guest probe"
-eden_qemu_select arm64
+eden_qemu_select arm64 --firmware
 python3 -u - "$SERIAL" "$OUT/qemu.log" "$TIMEOUT_S" \
     "$COLOR_NAME" "$COLOR_R" "$COLOR_G" "$COLOR_B" "$COLOR_A" \
     "$IMG_NAME" "$IMG_W" "$IMG_H" "$IMG_SCALE" "$HOST_NIB" \

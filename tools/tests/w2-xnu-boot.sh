@@ -102,7 +102,7 @@ TRACE=0
 GDBSTUB=0
 STOP_ON=""
 SCREENDUMPS=""
-eden_qemu_select amd64
+eden_qemu_select amd64 --firmware
 FW="$EDEN_QEMU_FW"
 FW_VARS="$EDEN_QEMU_FW_VARS"
 SYSROOT="$BUILD_DIR/sysroot"

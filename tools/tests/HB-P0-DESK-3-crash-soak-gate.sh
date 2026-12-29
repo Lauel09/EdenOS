@@ -357,11 +357,11 @@ run_gate() {
     fi
 
     if [ "$_arch" = "arm64" ]; then
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         _qemu_bin="$EDEN_QEMU_BIN"
         _qemu_fw="$EDEN_QEMU_FW"
     else
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         _qemu_bin="$EDEN_QEMU_BIN"
         _qemu_fw="$EDEN_QEMU_FW"
     fi

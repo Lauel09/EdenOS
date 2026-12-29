@@ -112,7 +112,7 @@ _out="$GATE_OUT/arm64"
 mkdir -p "$_out/shots"
 gate_arch_vars "arm64"
 _sys_src="$EDEN_SYSROOT"
-eden_qemu_select arm64
+eden_qemu_select arm64 --firmware
 _qbin="$EDEN_QEMU_BIN"
 _edk2="$EDEN_QEMU_FW"
 

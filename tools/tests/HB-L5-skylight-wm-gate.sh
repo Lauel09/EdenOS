@@ -204,7 +204,7 @@ run_arch() {
     acquire_lock; stage_test_bins "$_arch" "$_sys" "$_sdk"
     sh "$ROOT/tools/mkimage.sh" --arch "$_mkarch" --format real --root "$_sys" --output "$_out/gate.img" > "$_out/mkimage.log" 2>&1
     release_lock
-    eden_qemu_select "$_arch"
+    eden_qemu_select "$_arch" --firmware
     python3 - "$_arch" "$_out" "$_to" << 'PY'
 import json, os, re, select, subprocess, sys, time
 arch, out, timeout = sys.argv[1], sys.argv[2], float(sys.argv[3])

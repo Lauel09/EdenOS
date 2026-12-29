@@ -215,7 +215,7 @@ run_arm64() {
     release_buildlock
 
     acquire_bootslot
-    eden_qemu_select arm64
+    eden_qemu_select arm64 --firmware
     run_qemu_probe arm64 "$dir/serial.log" "$dir/qemu.stderr" "$ARM64_TIMEOUT" \
         "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
         -m 2G -smp 2 -bios "$EDEN_QEMU_FW" \
@@ -240,7 +240,7 @@ run_amd64() {
         -o "$dir/corpse-pty-procinfo.img" --verify > "$dir/mkimage.log" 2>&1
 
     acquire_bootslot
-    eden_qemu_select amd64
+    eden_qemu_select amd64 --firmware
     run_qemu_probe amd64 "$dir/serial.log" "$dir/qemu.stderr" "$AMD64_TIMEOUT" \
         "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -smp 2 -m 2G -accel tcg \
         -device virtio-rng-pci \

@@ -178,7 +178,7 @@ run_amd64_gate() {
     mkdir -p "$_out"
     rm -f "$_out/qmp.sock" "$_out/qmp.exit" "$_out/before.png" "$_out/after.png" "$_out/serial.log"
 
-    eden_qemu_select amd64
+    eden_qemu_select amd64 --firmware
     QEMU="$EDEN_QEMU_BIN"
     FW="$EDEN_QEMU_FW"
 

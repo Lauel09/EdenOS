@@ -308,7 +308,7 @@ run_gate() {
     fi
 
     echo "=== [$_arch] Cold-booting QEMU with virtio-gpu-pci + virtio-hid + QMP pipe ==="
-    eden_qemu_select "$_arch"
+    eden_qemu_select "$_arch" --firmware
     python3 - "$_arch" "$_out" << 'PYEOF'
 import json, os, select, subprocess, sys, time
 

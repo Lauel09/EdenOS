@@ -74,7 +74,7 @@ run_qemu_probe() {
     _outdir="$4"
     _timeout="${5:-180}"
 
-    eden_qemu_select "$_arch"
+    eden_qemu_select "$_arch" --firmware
     python3 - "$_arch" "$_esp" "$_hfs" "$_outdir" "$_timeout" "$GATE_ROOT" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" << 'PY'
 import os, re, select, shutil, subprocess, sys, time
 

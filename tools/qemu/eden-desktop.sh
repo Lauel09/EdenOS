@@ -200,14 +200,14 @@ case "$ARCH" in
     arm64)
         MKA="arm64"
         SYSROOT="${EDEN_SYSROOT_ARM64:-$BUILD/sysroot-arm64}"
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         QEMU_BIN="$EDEN_QEMU_BIN"
         FW_PATH="$EDEN_QEMU_FW"
         ;;
     amd64)
         MKA="x86_64"
         SYSROOT="${EDEN_SYSROOT_AMD64:-$BUILD/sysroot-amd64}"
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         QEMU_BIN="$EDEN_QEMU_BIN"
         FW_PATH="$EDEN_QEMU_FW"
         ;;

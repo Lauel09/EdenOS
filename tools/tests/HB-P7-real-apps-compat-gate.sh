@@ -326,7 +326,7 @@ run_live_desktop_gate() {
     mkfifo "${qb}.in" "${qb}.out"
 
     if [ "$arch" = "arm64" ]; then
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         set -- "$EDEN_QEMU_BIN" \
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp 2 -m 2G \
             -bios "$EDEN_QEMU_FW" \
@@ -343,7 +343,7 @@ run_live_desktop_gate() {
             -device ide-hd,drive=root,bus=ahci0.0 \
             -snapshot -display none -monitor none -no-reboot -no-shutdown -serial stdio
     else
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         set -- "$EDEN_QEMU_BIN" \
             -M q35 -cpu Penryn -m 2G -smp 2 -accel tcg \
             -vga none -device VGA,xres=1280,yres=800 \

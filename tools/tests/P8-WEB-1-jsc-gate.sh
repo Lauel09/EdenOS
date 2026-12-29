@@ -497,7 +497,7 @@ EOF
         return 1
     }
 
-    eden_qemu_select arm64
+    eden_qemu_select arm64 --firmware
     local qemu="$EDEN_QEMU_BIN"
     local fw="$EDEN_QEMU_FW"
     local esp="${img_base}.esp.img"
@@ -579,7 +579,7 @@ EOF
         return 1
     }
 
-    eden_qemu_select amd64
+    eden_qemu_select amd64 --firmware
     local qemu="$EDEN_QEMU_BIN"
     local fw="$EDEN_QEMU_FW"
     local esp="${img_base}.esp.img"

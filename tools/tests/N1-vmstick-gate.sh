@@ -52,7 +52,7 @@ SYSROOT=${N1_SYSROOT:-$ROOT/../build/sysroot}
 [ -d "$SYSROOT" ] || fail "sysroot missing at $SYSROOT (set N1_SYSROOT; build it first)"
 [ -f "$SYSROOT/System/Library/Kernels/kernel" ] ||
     fail "no kernel at $SYSROOT/System/Library/Kernels/kernel"
-eden_qemu_select amd64
+eden_qemu_select amd64 --firmware
 command -v mtype >/dev/null 2>&1 ||
     fail "mtools (mtype) not on PATH (needed to read loader.log from the ESP)"
 [ -n "$EDEN_QEMU_FW_VARS" ] && [ -f "$EDEN_QEMU_FW_VARS" ] ||

@@ -67,7 +67,7 @@ run_arch() {
         target="aarch64-apple-darwin19"
         want_lipo="arm64"
         mkarch="arm64"
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         fw="$EDEN_QEMU_FW"
         timeout_s="$ARM64_TIMEOUT"
     else
@@ -76,7 +76,7 @@ run_arch() {
         target="x86_64-apple-darwin19"
         want_lipo="x86_64"
         mkarch="x86_64"
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         fw="$EDEN_QEMU_FW"
         timeout_s="$AMD64_TIMEOUT"
     fi
@@ -131,7 +131,7 @@ PYMBR
     local guest_cmd="/sbin/newfs_hfs -v NVMeTest /dev/rdisk0s3 && mkdir -p /tmp/nvme_mnt && /sbin/mount_hfs /dev/disk0s3 /tmp/nvme_mnt && /usr/local/bin/HB-L6-nvme-probe /tmp/nvme_mnt --unmount && /sbin/fsck_hfs -n /dev/rdisk0s3; printf 'NVME-FSCK-RC=%d\n' \$?; sync; printf 'NVME-GATE-%s\n' 'DONE'"
 
     echo "=== [$arch] Cold booting QEMU with -device nvme,drive=nvme0,serial=eden-nvme0 ==="
-    eden_qemu_select "$arch"
+    eden_qemu_select "$arch" --firmware
     python3 -u - "$arch" "$ser_log" "$qemu_log" "$guest_cmd" "NVME-GATE-DONE" "$timeout_s" "$fw" "$run_img" "$SMP" << 'PYEOF'
 import os, re, select, subprocess, sys, time
 

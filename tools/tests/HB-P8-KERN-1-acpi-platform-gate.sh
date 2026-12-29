@@ -292,7 +292,7 @@ run_boot_arch() {
     local qargs=()
     if [ "$arch_tag" = "arm64" ]; then
         timeout_s="$ARM64_TIMEOUT"
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         qargs=("$EDEN_QEMU_BIN"
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp "$SMP" -m 2G
             -bios "$EDEN_QEMU_FW"
@@ -302,7 +302,7 @@ run_boot_arch() {
             -display none -monitor none -no-reboot -serial stdio)
     else
         timeout_s="$AMD64_TIMEOUT"
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         qargs=("$EDEN_QEMU_BIN"
             -M q35 -cpu Penryn -m 2G -accel tcg
             -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW"

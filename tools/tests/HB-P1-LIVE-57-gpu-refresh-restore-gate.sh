@@ -165,7 +165,7 @@ sh "$GATE_ROOT/tools/mkimage.sh" \
 gate_release_lock
 trap cleanup_all EXIT INT TERM
 
-eden_qemu_select arm64
+eden_qemu_select arm64 --firmware
 QEMU_BIN="$EDEN_QEMU_BIN"
 EDK2_FD="$EDEN_QEMU_FW"
 

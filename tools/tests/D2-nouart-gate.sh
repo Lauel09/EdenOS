@@ -27,7 +27,7 @@ sh tools/xnu-boot.sh --arch x86_64 --laptop --no-build --fast --reuse-image --im
 grep -q 'usbdisk: OK' "$P/image.log" ||
     fail "usb.img did not verify (see $P/image.log)"
 if [ ! -f "$P/img/vars.fd" ]; then
-    eden_qemu_select amd64
+    eden_qemu_select amd64 --firmware
     [ -n "$EDEN_QEMU_FW_VARS" ] && [ -f "$EDEN_QEMU_FW_VARS" ] ||
         fail "OVMF variable store not found for $EDEN_QEMU_FW (set EDEN_FW_VARS_AMD64)"
     cp "$EDEN_QEMU_FW_VARS" "$P/img/vars.fd"

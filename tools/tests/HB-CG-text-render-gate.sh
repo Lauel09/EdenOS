@@ -120,7 +120,7 @@ run_guest_arch() {
 
     acquire_bootslot
     gate_info "[arm64] Cold-booting QEMU (slot=$BOOTSLOT)"
-    eden_qemu_select arm64
+    eden_qemu_select arm64 --firmware
     /usr/bin/python3 - "$_out" << 'PYEOF'
 import os, select, subprocess, sys, time
 out = sys.argv[1]

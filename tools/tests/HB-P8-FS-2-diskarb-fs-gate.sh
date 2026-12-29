@@ -894,7 +894,7 @@ run_arch() {
     local guest_cmd="/bin/sh /usr/local/bin/HB-P8-FS-2-guest.sh"
 
     if [ "$arch_tag" = "arm64" ]; then
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         local qargs=("$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host
             -m 2G -smp "$SMP" -bios "$EDEN_QEMU_FW"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
@@ -905,7 +905,7 @@ run_arch() {
         release_bootslot
         verify_guest_arch arm64 "$ser"
     else
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         local qargs=("$EDEN_QEMU_BIN" -M q35 -cpu Penryn -smp "$SMP" -m 2G -accel tcg
             -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"

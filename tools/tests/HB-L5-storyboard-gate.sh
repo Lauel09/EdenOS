@@ -195,7 +195,7 @@ GUEST
 
     if [ "$_arch" = "arm64" ]; then
         TIMEOUT_S="${STORYBOARD_TIMEOUT_ARM64:-180}"
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         set -- "$EDEN_QEMU_BIN" \
             -M virt,gic-version=3,highmem=on -accel hvf -cpu host -smp 2 -m 2G \
             -bios "$EDEN_QEMU_FW" \
@@ -212,7 +212,7 @@ GUEST
             -display none -monitor none -no-reboot -serial stdio
     else
         TIMEOUT_S="${STORYBOARD_TIMEOUT_AMD64:-420}"
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         set -- "$EDEN_QEMU_BIN" \
             -M q35 -cpu Penryn -m 2G -accel tcg \
             -vga none -device VGA,xres=1280,yres=800 \

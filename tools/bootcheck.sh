@@ -203,11 +203,19 @@ esac
 case $ARCH in
     arm64)
         [ -z "$QEMU" ] || EDEN_QEMU_ARM64="$QEMU"
-        eden_qemu_select arm64
+        if [ "$UEFI" = 1 ]; then
+            eden_qemu_select arm64 --firmware
+        else
+            eden_qemu_select arm64
+        fi
         ;;
     x86_64)
         [ -z "$QEMU" ] || EDEN_QEMU_AMD64="$QEMU"
-        eden_qemu_select amd64
+        if [ "$UEFI" = 1 ]; then
+            eden_qemu_select amd64 --firmware
+        else
+            eden_qemu_select amd64
+        fi
         ;;
 esac
 QEMU=$EDEN_QEMU_BIN

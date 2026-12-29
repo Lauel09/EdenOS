@@ -124,7 +124,7 @@ _sdk="$EDEN_SDK"
 _clang="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang"
 [ -x "$_clang" ] || gate_die "toolchain clang not found: $_clang"
 
-eden_qemu_select arm64
+eden_qemu_select arm64 --firmware
 _qbin="$EDEN_QEMU_BIN"
 _edk2="$EDEN_QEMU_FW"
 

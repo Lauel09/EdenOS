@@ -274,7 +274,7 @@ run_arch() {
     local guest_cmd="mkdir -p /mnt/virtiofs /mnt/edenfuse && /sbin/mount_virtiofs edenhost /mnt/virtiofs && /usr/local/bin/HB-P8-FS-1-vfs-fuse-probe --virtiofs /mnt/virtiofs $bulk_arg && /usr/local/bin/HB-P8-FS-1-vfs-fuse-probe --unmount /mnt/virtiofs; ls -l /dev/fuse; /usr/local/bin/HB-P8-FS-1-memfs -f /mnt/edenfuse & MPID=\$!; sleep 1; /usr/local/bin/HB-P8-FS-1-vfs-fuse-probe --edenfuse /mnt/edenfuse; /usr/local/bin/HB-P8-FS-1-vfs-fuse-probe --unmount /mnt/edenfuse; URC=\$?; wait \$MPID; WRC=\$?; echo EDENFUSE_UMOUNT_RC=\$URC MEMFS_WAIT_RC=\$WRC; RC_CNT=\$(ls /Library/Logs/DiagnosticReports 2>/dev/null | wc -l | tr -d ' '); echo RC_CORPSES=\$RC_CNT; printf 'P8FS1-GATE-%s\n' 'DONE'"
 
     if [ "$arch_tag" = "arm64" ]; then
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         local qargs=("$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host
             -m 2G -smp "$SMP" -bios "$EDEN_QEMU_FW"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"
@@ -286,7 +286,7 @@ run_arch() {
         run_qemu_boot "$ser" "$qlog" "$guest_cmd" "P8FS1-GATE-DONE" "$ARM64_TIMEOUT" "${qargs[@]}" || true
         release_bootslot
     else
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         local qargs=("$EDEN_QEMU_BIN" -M q35 -cpu Penryn -smp "$SMP" -m 2G -accel tcg
             -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW"
             -drive "if=none,id=root,format=raw,cache=writeback,file=$img"

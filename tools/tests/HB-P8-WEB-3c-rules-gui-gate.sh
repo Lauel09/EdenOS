@@ -164,7 +164,7 @@ run_qemu_arch() {
     gate_release_lock
 
     gate_info "[$_arch] Cold-booting QEMU guest"
-    eden_qemu_select "$_arch"
+    eden_qemu_select "$_arch" --firmware
     python3 - "$_arch" "$_out" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" << 'PYEOF'
 import os, select, shutil, subprocess, sys, time
 

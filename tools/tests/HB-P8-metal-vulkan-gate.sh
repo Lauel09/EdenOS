@@ -179,7 +179,7 @@ run_arch_gate() {
         CLANG_TARGET="aarch64-apple-darwin19"
         EXTRA_CFLAGS=""
         MKIMG_ARCH="arm64"
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         FW="$EDEN_QEMU_FW"
         TIMEOUT_S="${METAL_GATE_TIMEOUT_ARM64:-240}"
     else
@@ -188,7 +188,7 @@ run_arch_gate() {
         CLANG_TARGET="x86_64-apple-darwin19"
         EXTRA_CFLAGS="-mno-avx -mno-avx2"
         MKIMG_ARCH="x86_64"
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         FW="$EDEN_QEMU_FW"
         TIMEOUT_S="${METAL_GATE_TIMEOUT_AMD64:-420}"
     fi
@@ -257,7 +257,7 @@ run_arch_gate() {
     release_lock
 
     echo "=== Cold booting $ARCH QEMU ==="
-    eden_qemu_select "$ARCH"
+    eden_qemu_select "$ARCH" --firmware
     /usr/bin/python3 - "$ARCH" "$IMG" "$FW" "$AOUT" "$TIMEOUT_S" << 'PYEOF'
 import os, re, select, subprocess, sys, time
 

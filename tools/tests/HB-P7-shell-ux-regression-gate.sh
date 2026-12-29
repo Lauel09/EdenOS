@@ -826,7 +826,7 @@ run_arm64() {
 
     acquire_bootslot
     local rc=0
-    eden_qemu_select arm64
+    eden_qemu_select arm64 --firmware
     run_qmp_driver arm64 "$dir" "$ARM64_TIMEOUT" \
         "$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on -accel hvf -cpu host \
         -m 2G -smp 2 -bios "$EDEN_QEMU_FW" \
@@ -859,7 +859,7 @@ run_amd64() {
     touch "$FLEET_DIR/x86-boot-allowed"
     acquire_bootslot
     local rc=0
-    eden_qemu_select amd64
+    eden_qemu_select amd64 --firmware
     run_qmp_driver amd64 "$dir" "$AMD64_TIMEOUT" \
         "$EDEN_QEMU_BIN" -M q35 -cpu Penryn -m 2G -accel tcg \
         -device virtio-rng-pci \

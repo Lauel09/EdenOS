@@ -88,7 +88,7 @@ run_qemu_probe() {
     _eden_out="$_outdir/eden.out"
 
     if [ "$_arch" = "arm64" ]; then
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         _qemu="$EDEN_QEMU_BIN"
         _bios="$EDEN_QEMU_FW"
     else

@@ -288,7 +288,7 @@ run_cold_boots() {
             CREATED_X86_ALLOW=1
         fi
 
-        eden_qemu_select "$_arch"
+        eden_qemu_select "$_arch" --firmware
         if /usr/bin/python3 -u - "$_arch" "$_iter" "$_esp" "$_hfs" "$_ser" "$_err" "$_timeout" "$SMP" \
             "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" "$EDEN_QEMU_BIN" "$EDEN_QEMU_FW" <<'PY'
 import os, re, select, subprocess, sys, time

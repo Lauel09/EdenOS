@@ -307,7 +307,7 @@ run_guest_arch() {
 
     acquire_bootslot
     if [ "$arch" = "arm64" ]; then
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         local qbin_arm64="$EDEN_QEMU_BIN"
         local fw_arm64="$EDEN_QEMU_FW"
         run_qemu_serial_gate "$ser" "$qerr" "$guest_cmd" "CORPUS-TUI10-arm64-DONE" "${ARM64_TIMEOUT:-240}" \
@@ -324,7 +324,7 @@ run_guest_arch() {
         mkdir -p "$FLEET_DIR"
         touch "$FLEET_DIR/x86-boot-allowed"
         X86_FLAG=1
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         local qbin_amd64="$EDEN_QEMU_BIN"
         local fw_amd64="$EDEN_QEMU_FW"
         run_qemu_serial_gate "$ser" "$qerr" "$guest_cmd" "CORPUS-TUI10-amd64-DONE" "${AMD64_TIMEOUT:-420}" \

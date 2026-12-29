@@ -1413,7 +1413,7 @@ run_arch() {
         if [ "$arm64_accel" = "hvf" ]; then
             arm64_cpu=(-accel hvf -cpu host)
         fi
-        eden_qemu_select arm64
+        eden_qemu_select arm64 --firmware
         qargs=("$EDEN_QEMU_BIN" -M virt,gic-version=3,highmem=on "${arm64_cpu[@]}"
             -m 3G -smp "$SMP" -bios "$EDEN_QEMU_FW"
             -drive "if=none,id=esp,format=raw,file=$esp_img,file.locking=off"
@@ -1430,7 +1430,7 @@ run_arch() {
         # Keep 4 vCPUs: with 3 the kernel's x86_validate_topology() rejects
         # the MADT/CPUID thread mismatch under TCG.
         local amd64_smp="${P7_AMD64_SMP:-4}"
-        eden_qemu_select amd64
+        eden_qemu_select amd64 --firmware
         qargs=("$EDEN_QEMU_BIN" -M q35 -cpu Penryn -smp "$amd64_smp" -m 4G -accel tcg
             -drive "if=pflash,format=raw,readonly=on,file=$EDEN_QEMU_FW"
             -drive "file=$img,format=raw,file.locking=off"
