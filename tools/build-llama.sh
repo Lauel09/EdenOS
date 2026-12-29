@@ -25,6 +25,7 @@ NINJA_BIN="${NINJA_BIN:-$(command -v ninja || true)}"
 
 ARCH_ARG="both"
 DO_CLEAN=0
+SYSROOT_OVERRIDE=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -42,8 +43,12 @@ while [ $# -gt 0 ]; do
         --from-source)
             EDEN_PREBUILT_FROM_SOURCE=1
             ;;
+        --sysroot)
+            shift
+            SYSROOT_OVERRIDE="${1:-}"
+            ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source]"
+            echo "Usage: $0 [--arch arm64|amd64|both] [--clean] [--from-source] [--sysroot PATH]"
             exit 0
             ;;
         *)
@@ -177,7 +182,7 @@ build_arch() {
     eden_toolchain_init "$arch"
     [ -x "$EDEN_CC" ] || { echo "ERROR: EdenOS toolchain clang not found at $EDEN_CC" >&2; exit 1; }
 
-    local sysroot="$EDEN_SYSROOT" sdk="$EDEN_SDKROOT"
+    local sysroot="${SYSROOT_OVERRIDE:-$EDEN_SYSROOT}" sdk="$EDEN_SDKROOT"
     local cmake_proc="$EDEN_CLANG_ARCH" osx_arch="$EDEN_CLANG_ARCH" lipo_arch="$EDEN_CLANG_ARCH"
     local triple cpu_flags
 
@@ -339,24 +344,34 @@ EOF
     audit_sysroot_arch "$arch" "$lipo_arch" "$sysroot"
 }
 
-RECIPE=$(prebuilt_recipe_hash "@$EDEN_ROOT/tools/build-llama.sh" "$LLAMA_TAG")
-pkg_name() { prebuilt_pkg_name llama "$LLAMA_TAG" "$1" "$RECIPE"; }
-
-prebuilt_restore_arches "$BUILD_ROOT" pkg_name $ARCHES
-if [ -n "$PREBUILT_TODO" ]; then
+if [ -n "$SYSROOT_OVERRIDE" ]; then
+    # Private sysroot slot: build from source straight into the slot, never
+    # touching the shared sysroot or the prebuilt cache (both are keyed to the
+    # canonical sysroot path).
     fetch_llama_src
-fi
-for arch in $PREBUILT_TODO; do
-    build_arch "$arch"
-    pack_files=(
-        "sysroot-$arch/usr/lib/libllama.dylib"
-        "sysroot-$arch/usr/include/llama.h"
-        "sysroot-$arch/usr/lib/pkgconfig/llama.pc"
-    )
-    if [ -f "$BUILD_ROOT/sysroot-$arch/usr/include/llama-cpp.h" ]; then
-        pack_files+=("sysroot-$arch/usr/include/llama-cpp.h")
+    for arch in $ARCHES; do
+        build_arch "$arch"
+    done
+else
+    RECIPE=$(prebuilt_recipe_hash "@$EDEN_ROOT/tools/build-llama.sh" "$LLAMA_TAG")
+    pkg_name() { prebuilt_pkg_name llama "$LLAMA_TAG" "$1" "$RECIPE"; }
+
+    prebuilt_restore_arches "$BUILD_ROOT" pkg_name $ARCHES
+    if [ -n "$PREBUILT_TODO" ]; then
+        fetch_llama_src
     fi
-    prebuilt_pack_paths "$(pkg_name "$arch")" "$BUILD_ROOT" "${pack_files[@]}"
-done
+    for arch in $PREBUILT_TODO; do
+        build_arch "$arch"
+        pack_files=(
+            "sysroot-$arch/usr/lib/libllama.dylib"
+            "sysroot-$arch/usr/include/llama.h"
+            "sysroot-$arch/usr/lib/pkgconfig/llama.pc"
+        )
+        if [ -f "$BUILD_ROOT/sysroot-$arch/usr/include/llama-cpp.h" ]; then
+            pack_files+=("sysroot-$arch/usr/include/llama-cpp.h")
+        fi
+        prebuilt_pack_paths "$(pkg_name "$arch")" "$BUILD_ROOT" "${pack_files[@]}"
+    done
+fi
 
 echo "=== build-llama.sh ($ARCH_ARG) COMPLETE ==="
