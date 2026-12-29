@@ -76,19 +76,19 @@ int main(void) {
     EDEN_ASSERT(fabs(hm_titlebar_height_pt(HM_THEME_FAMILY_CLASSIC) - 24.0) < 1e-6);
     EDEN_ASSERT(fabs(hm_popover_corner_radius_pt(HM_THEME_FAMILY_MODERN) - 12.0) < 1e-6);
     EDEN_ASSERT(fabs(hm_popover_corner_radius_pt(HM_THEME_FAMILY_CLASSIC) - 6.0) < 1e-6);
-    EDEN_ASSERT(fabs(hm_menu_corner_radius_pt(HM_THEME_FAMILY_MODERN) - 10.0) < 1e-6);
+    EDEN_ASSERT(fabs(hm_menu_corner_radius_pt(HM_THEME_FAMILY_MODERN) - 9.0) < 1e-6);
     EDEN_ASSERT(fabs(hm_menu_corner_radius_pt(HM_THEME_FAMILY_CLASSIC) - 5.0) < 1e-6);
-    EDEN_ASSERT(fabs(hm_dock_corner_radius_pt(HM_THEME_FAMILY_MODERN) - 16.0) < 1e-6);
+    EDEN_ASSERT(fabs(hm_dock_corner_radius_pt(HM_THEME_FAMILY_MODERN) - 21.0) < 1e-6);
     EDEN_ASSERT(fabs(hm_dock_corner_radius_pt(HM_THEME_FAMILY_CLASSIC) - 6.0) < 1e-6);
     EDEN_ASSERT(
         fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_DOCK, HM_THEME_FAMILY_MODERN) -
-             16.0) < 1e-6);
+             21.0) < 1e-6);
     EDEN_ASSERT(
         fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_POPOVER, HM_THEME_FAMILY_MODERN) -
              12.0) < 1e-6);
     EDEN_ASSERT(
         fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_MENU, HM_THEME_FAMILY_MODERN) -
-             10.0) < 1e-6);
+             9.0) < 1e-6);
     EDEN_ASSERT(
         fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_TOOLTIP, HM_THEME_FAMILY_MODERN) -
              8.0) < 1e-6);
