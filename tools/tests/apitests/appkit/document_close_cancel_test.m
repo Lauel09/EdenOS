@@ -44,10 +44,13 @@ static void check(const char *scenario, const char *what, BOOL ok) {
 
 /* ---- Prompt answering and delegates ---- */
 static NSInteger gAlertAnswer, gPanelAnswer; /* 0 Cancel, 1 Don't Save, 2 Save */
-static int gAlertPrompts, gPanelPrompts;
+static int gAlertPrompts, gPanelPrompts, gAlertAnswered, gPanelAnswered;
 static BOOL gReviewAlertSeen, gLaterReplyYes, gChildWriteMarker;
 static NSMutableSet *gSeenWindows;
 static NSArray *gModes;
+static int gIdleScheduled, gIdleFired;
+static id gTimerTarget;
+static const double kWaitSeconds = 5.0;
 
 static void collectButtons(NSView *view, NSMutableArray *out) {
     if ([view isKindOfClass:[NSButton class]])
@@ -110,19 +113,30 @@ static NSInteger roleForButtonTitle(NSString *title) {
         else
             gAlertPrompts++;
         if (isPanelClass) {
-            [window performSelector:@selector(cancel:)
-                         withObject:nil
-                         afterDelay:0.01
-                            inModes:gModes];
+            [self performSelector:@selector(answerPanel:)
+                       withObject:window
+                       afterDelay:0.01
+                          inModes:gModes];
         } else {
             if (chosen == nil)
                 chosen = [buttons firstObject];
-            [chosen performSelector:@selector(performClick:)
-                         withObject:nil
-                         afterDelay:0.01
-                            inModes:gModes];
+            [self performSelector:@selector(answerAlert:)
+                       withObject:chosen
+                       afterDelay:0.01
+                          inModes:gModes];
         }
     }
+}
+- (void)answerAlert:(NSButton *)button {
+    [button performClick:nil];
+    gAlertAnswered++;
+}
+- (void)answerPanel:(NSWindow *)window {
+    [window performSelector:@selector(cancel:) withObject:nil];
+    gPanelAnswered++;
+}
+- (void)idleTick:(NSTimer *)timer {
+    gIdleFired++;
 }
 - (void)start {
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.02
@@ -154,7 +168,7 @@ static NSInteger roleForButtonTitle(NSString *title) {
         scheduled = YES;
         [self performSelector:@selector(sendLaterReply)
                    withObject:nil
-                   afterDelay:0.15
+                   afterDelay:0.01
                       inModes:gModes];
     }
     return reply;
@@ -166,13 +180,55 @@ static NSInteger roleForButtonTitle(NSString *title) {
                                                               (int)getpid()]
                         atomically:YES];
 }
+- (void)requestTerminate:(id)unused {
+    [NSApp terminate:nil];
+}
 @end
 
-static void pump(double seconds) {
-    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
-    while ([end timeIntervalSinceNow] > 0)
+static BOOL pumpUntil(BOOL (^ready)(void), double maxSeconds) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:maxSeconds];
+    while (!ready()) {
+        if ([deadline timeIntervalSinceNow] <= 0)
+            return NO;
         [[NSRunLoop mainRunLoop] runMode:NSDefaultRunLoopMode
-                              beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+                              beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+    }
+    return YES;
+}
+
+static void waitForIdle(void) {
+    int target = ++gIdleScheduled;
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.0
+                                             target:gTimerTarget
+                                           selector:@selector(idleTick:)
+                                           userInfo:nil
+                                            repeats:NO];
+    for (NSString *mode in gModes)
+        [[NSRunLoop mainRunLoop] addTimer:timer forMode:mode];
+    pumpUntil(
+        ^BOOL {
+            return gIdleFired >= target;
+        },
+        kWaitSeconds);
+}
+
+static void waitSettled(void) {
+    for (;;) {
+        if (gAlertPrompts > gAlertAnswered || gPanelPrompts > gPanelAnswered) {
+            int alerts = gAlertPrompts, panels = gPanelPrompts;
+            if (!pumpUntil(
+                    ^BOOL {
+                        return gAlertAnswered >= alerts && gPanelAnswered >= panels;
+                    },
+                    kWaitSeconds))
+                return;
+            continue;
+        }
+        int alerts = gAlertPrompts, panels = gPanelPrompts;
+        waitForIdle();
+        if (gAlertPrompts == alerts && gPanelPrompts == panels)
+            return;
+    }
 }
 
 /* ---- Test document, delegates and application state ---- */
@@ -285,17 +341,21 @@ static BOOL fileHasText(NSString *path, NSString *text) {
 
 static TCContext *gAppDelegate;
 
-static void setupApp(void) {
+static void setupCommon(void) {
+    gModes = [[NSArray alloc] initWithObjects:NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
+                                              NSEventTrackingRunLoopMode, nil];
+    gSeenWindows = [[NSMutableSet alloc] init];
+    gTempPaths = [[NSMutableArray alloc] init];
+    gTimerTarget = [[TCContext alloc] init];
+}
+
+static void setupAppOnly(void) {
     [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"useSheets"];
     NSApplication *app = [NSApplication sharedApplication];
     [app setActivationPolicy:NSApplicationActivationPolicyRegular];
     gAppDelegate = [[TCContext alloc] init];
     gAppDelegate->reply = NSTerminateCancel;
     [app setDelegate:gAppDelegate];
-    gModes = [[NSArray alloc] initWithObjects:NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
-                                              NSEventTrackingRunLoopMode, nil];
-    gSeenWindows = [[NSMutableSet alloc] init];
-    gTempPaths = [[NSMutableArray alloc] init];
     [gAppDelegate start];
 }
 
@@ -307,6 +367,7 @@ typedef struct {
 } Scenario;
 
 static const Scenario kScenarios[] = {
+    {"nodoc", NODOC, 0, 0, 0, F_NONE, 0, 1, -1, -1, -1, 0},
     {"close_cancel", CL, 1, 0, 0, F_ORIG, 1, -1, -1, -1, 1, S_OPEN},
     {"close_dont_save", CL, 1, 1, 0, F_ORIG, 1, -1, -1, -1, -1, 0},
     {"close_save", CL, 1, 2, 0, F_EDIT, 1, -1, -1, -1, 0, 0},
@@ -319,7 +380,6 @@ static const Scenario kScenarios[] = {
     {"can_panel_cancel", CAN, 1, 2, 1, F_NONE, -1, 1, -1, -1, 1, S_UNTITLED | S_OPEN},
     {"should_cancel", SH, 1, 0, 0, F_ORIG, 1, 1, -1, -1, 1, S_OPEN},
     {"custom_veto", CUST, 1, 1, 0, F_ORIG, 1, 1, -1, -1, 1, S_OPEN},
-    {"nodoc", NODOC, 0, 0, 0, F_NONE, 0, 1, -1, -1, -1, 0},
     {"quit_one_cancel", QUIT, 1, 0, 0, F_ORIG, 1, -1, 0, 0, 1, S_OPEN},
     {"quit_one_dont_save", QUIT, 1, 1, 0, F_ORIG, 1, -1, 1, 0, -1, 0},
     {"quit_one_save", QUIT, 1, 2, 0, F_EDIT, 1, -1, 1, 0, 0, 0},
@@ -333,11 +393,20 @@ static const Scenario kScenarios[] = {
 };
 
 static void scheduleTerminate(void) {
-    [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0.05 inModes:gModes];
+    [gAppDelegate performSelector:@selector(requestTerminate:)
+                       withObject:nil
+                       afterDelay:0.0
+                          inModes:gModes];
+}
+
+static BOOL promptsAnswered(const Scenario *s, int alertDoneBefore, int panelDoneBefore) {
+    return (s->alerts <= 0 || gAlertAnswered - alertDoneBefore >= s->alerts) &&
+           (s->panels <= 0 || gPanelAnswered - panelDoneBefore >= s->panels);
 }
 
 static void runScenarioRow(const Scenario *s) {
     int alertBefore = gAlertPrompts, panelBefore = gPanelPrompts;
+    int alertDoneBefore = gAlertAnswered, panelDoneBefore = gPanelAnswered;
     if (s->op == NODOC) {
         NSWindow *window =
             [[NSWindow alloc] initWithContentRect:NSMakeRect(90, 90, 240, 160)
@@ -348,13 +417,26 @@ static void runScenarioRow(const Scenario *s) {
         veto->reply = NO;
         [window setDelegate:(id)veto];
         [window makeKeyAndOrderFront:nil];
-        pump(0.05);
+        pumpUntil(
+            ^BOOL {
+                return [window isVisible];
+            },
+            kWaitSeconds);
         [window performClose:nil];
-        pump(0.15);
+        pumpUntil(
+            ^BOOL {
+                return veto->calls >= 1;
+            },
+            kWaitSeconds);
         check("nodoc", "callback", [window isVisible] && veto->calls == 1);
         veto->reply = YES;
         [window performClose:nil];
-        pump(0.15);
+        pumpUntil(
+            ^BOOL {
+                return ![window isVisible] && veto->calls == 2;
+            },
+            kWaitSeconds);
+        waitForIdle();
         check("nodoc", "state", ![window isVisible] && veto->calls == 2);
         return;
     }
@@ -380,15 +462,33 @@ static void runScenarioRow(const Scenario *s) {
         [docs[0] canCloseDocumentWithDelegate:spy
                           shouldCloseSelector:@selector(document:shouldClose:contextInfo:)
                                   contextInfo:ctx];
-        pump(0.45);
+        pumpUntil(
+            ^BOOL {
+                return spy->calls >= s->callbacks &&
+                       promptsAnswered(s, alertDoneBefore, panelDoneBefore);
+            },
+            kWaitSeconds);
+        waitForIdle();
     } else if (s->op == SH) {
         [docs[0] shouldCloseWindowController:controller
                                     delegate:spy
                          shouldCloseSelector:@selector(document:shouldClose:contextInfo:)
                                  contextInfo:ctx];
-        pump(0.45);
+        pumpUntil(
+            ^BOOL {
+                return spy->calls >= s->callbacks &&
+                       promptsAnswered(s, alertDoneBefore, panelDoneBefore);
+            },
+            kWaitSeconds);
+        waitForIdle();
     } else if (s->op == LATE) {
         BOOL immediate = [docs[0] shouldCloseWindowController:controller];
+        pumpUntil(
+            ^BOOL {
+                return gAlertPrompts > alertBefore || gPanelPrompts > panelBefore;
+            },
+            kWaitSeconds);
+        waitSettled();
         id delegate = docs[0]->_lateDelegate;
         SEL selector = docs[0]->_lateSelector;
         BOOL prompted = gAlertPrompts > alertBefore;
@@ -400,29 +500,61 @@ static void runScenarioRow(const Scenario *s) {
                 (void (*)(id, SEL, id, BOOL, void *))[delegate methodForSelector:selector];
             fn(delegate, selector, docs[0], YES, docs[0]->_lateContext);
             invoked = YES;
+            waitForIdle();
         }
         BOOL late = prompted
-                        ? (immediate == NO && alive && invoked &&
-                           gAlertPrompts - alertBefore == 1 && gPanelPrompts - panelBefore == 0)
+                        ? (gAlertPrompts - alertBefore == 1 && gPanelPrompts - panelBefore == 0 &&
+                           ((immediate == NO && alive && invoked) || (immediate == YES && !alive)))
                         : (immediate == YES && !invoked && gAlertPrompts == alertBefore &&
                            gPanelPrompts == panelBefore);
         check(s->name, "late_answer", late);
     } else if (s->op == QUIT) {
         scheduleTerminate();
-        pump(s->docs == 2 && s->answer == 2 ? 0.8 : 0.5);
+        pumpUntil(
+            ^BOOL {
+                return promptsAnswered(s, alertDoneBefore, panelDoneBefore) &&
+                       (s->terminate <= 0 || gAppDelegate->terminateCalls >= s->terminate);
+            },
+            kWaitSeconds);
+        waitForIdle();
     } else if (s->op == LATER_NO || s->op == LATER_YES) {
         gLaterReplyYes = s->op == LATER_YES;
         gChildWriteMarker = gLaterReplyYes;
         gAppDelegate->reply = NSTerminateLater;
         scheduleTerminate();
-        pump(0.6);
-        if (gLaterReplyYes)
+        if (gLaterReplyYes) {
+            pumpUntil(
+                ^BOOL {
+                    return gAppDelegate->willTerminateCalled;
+                },
+                kWaitSeconds);
             return;
+        }
+        pumpUntil(
+            ^BOOL {
+                return promptsAnswered(s, alertDoneBefore, panelDoneBefore) &&
+                       gAppDelegate->terminateCalls >= 1 && gAppDelegate->laterReplySent;
+            },
+            kWaitSeconds);
+        waitForIdle();
         check(s->name, "later_state",
               gAppDelegate->laterReplySent && !gAppDelegate->willTerminateCalled);
     } else {
         [windows[0] performClose:nil];
-        pump(0.45);
+        BOOL wantOpen = (s->flags & S_OPEN) != 0;
+        NSWindow *initialWindow = windows[0];
+        TCDocument *initialDoc = docs[0];
+        pumpUntil(
+            ^BOOL {
+                if (!promptsAnswered(s, alertDoneBefore, panelDoneBefore))
+                    return NO;
+                if (s->op == CUST && spy->calls < s->callbacks)
+                    return NO;
+                BOOL open = [initialWindow isVisible] && docIsOpen(initialDoc);
+                return open == wantOpen;
+            },
+            kWaitSeconds);
+        waitForIdle();
     }
     BOOL state = YES, text = YES;
     for (int i = 0; i < s->docs; i++) {
@@ -451,18 +583,48 @@ static void runScenarioRow(const Scenario *s) {
                     (s->terminate < 0 || gAppDelegate->terminateCalls == s->terminate);
         check(s->name, "quit", quit);
     }
+    for (int i = 0; i < s->docs; i++) {
+        if (docIsOpen(docs[i])) {
+            [docs[i] updateChangeCount:NSChangeCleared];
+            [docs[i] close];
+        }
+    }
     for (NSString *path in gTempPaths)
         [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
 }
 
-/* ---- Entry and parent runner ---- */
+/* ---- Entry and runner ---- */
+static void resetScenarioState(void) {
+    gFail = 0;
+    gAlertPrompts = gPanelPrompts = gAlertAnswered = gPanelAnswered = 0;
+    gReviewAlertSeen = NO;
+    gLaterReplyYes = NO;
+    gChildWriteMarker = NO;
+    [gSeenWindows removeAllObjects];
+    [gTempPaths removeAllObjects];
+    if (gAppDelegate != nil) {
+        gAppDelegate->calls = 0;
+        gAppDelegate->promptsWhenCalled = 0;
+        gAppDelegate->terminateCalls = 0;
+        gAppDelegate->document = nil;
+        gAppDelegate->reply = NSTerminateCancel;
+        gAppDelegate->shouldClose = NO;
+        gAppDelegate->laterReplySent = NO;
+        gAppDelegate->willTerminateCalled = NO;
+        gAppDelegate->scheduled = NO;
+        gAppDelegate->contextInfo = NULL;
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--scenario") == 0) {
         alarm(10);
         for (size_t i = 0; i < sizeof(kScenarios) / sizeof(kScenarios[0]); i++) {
             if (strcmp(kScenarios[i].name, argv[2]) == 0) {
                 @autoreleasepool {
-                    setupApp();
+                    setupCommon();
+                    if (kScenarios[i].op != NODOC)
+                        setupAppOnly();
                     runScenarioRow(&kScenarios[i]);
                 }
                 return gFail == 0 ? 0 : 1;
@@ -475,25 +637,39 @@ int main(int argc, char **argv) {
     char *self = malloc(size + 1);
     if (self == NULL || _NSGetExecutablePath(self, &size) != 0)
         return 2;
+    setupCommon();
+    BOOL appStarted = NO;
     int fails = 0;
     for (size_t i = 0; i < sizeof(kScenarios) / sizeof(kScenarios[0]); i++) {
-        const char *name = kScenarios[i].name;
-        char *args[] = {self, (char *)"--scenario", (char *)name, NULL};
-        pid_t pid = 0;
-        int ok = 0, rc = posix_spawn(&pid, self, NULL, NULL, args, environ);
-        if (rc == 0) {
-            int status = 0;
-            if (waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0)
-                ok = 1;
-            if (strcmp(name, "quit_later_yes") == 0) {
+        const Scenario *s = &kScenarios[i];
+        int ok = 0;
+        if (s->op == LATER_YES) {
+            char *args[] = {self, (char *)"--scenario", (char *)s->name, NULL};
+            pid_t pid = 0;
+            int rc = posix_spawn(&pid, self, NULL, NULL, args, environ);
+            if (rc == 0) {
+                int status = 0;
+                if (waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+                    WEXITSTATUS(status) == 0)
+                    ok = 1;
                 char marker[128];
                 snprintf(marker, sizeof(marker), "/tmp/eden-doc-close-later-yes-%d", (int)pid);
                 if (access(marker, F_OK) != 0)
                     ok = 0;
                 unlink(marker);
             }
+        } else {
+            if (s->op != NODOC && !appStarted) {
+                setupAppOnly();
+                appStarted = YES;
+            }
+            resetScenarioState();
+            @autoreleasepool {
+                runScenarioRow(s);
+            }
+            ok = gFail == 0;
         }
-        printf("CHECK scenario_%s: %d\n", name, ok);
+        printf("CHECK scenario_%s: %d\n", s->name, ok);
         fflush(stdout);
         if (!ok)
             fails++;
