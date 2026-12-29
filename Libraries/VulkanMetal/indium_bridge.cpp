@@ -213,6 +213,11 @@ struct eden_vkm_blit_enc {
     std::shared_ptr<Indium::BlitCommandEncoder> enc;
 };
 
+struct eden_vkm_event {
+    std::shared_ptr<Indium::Event> ev;
+    std::shared_ptr<Indium::SharedEvent> shared;
+};
+
 extern "C" {
 
 eden_vkm_device_t *
@@ -935,6 +940,92 @@ void
 eden_vkm_cmdbuf_wait_until_completed(eden_vkm_cmd_buf_t *cb) {
     if (!cb || !cb->cb) return;
     cb->cb->waitUntilCompleted();
+}
+
+void
+eden_vkm_cmdbuf_encode_signal_event(eden_vkm_cmd_buf_t *cb, eden_vkm_event_t *ev, uint64_t value) {
+    if (!cb || !cb->cb || !ev || !ev->ev) return;
+    try {
+        cb->cb->encodeSignalEvent(ev->ev, value);
+    } catch (const std::exception &e) {
+        fprintf(stderr, "eden_vkm_cmdbuf_encode_signal_event: %s\n", e.what());
+    } catch (...) {
+        fprintf(stderr, "eden_vkm_cmdbuf_encode_signal_event: unknown exception\n");
+    }
+}
+
+void
+eden_vkm_cmdbuf_encode_wait_event(eden_vkm_cmd_buf_t *cb, eden_vkm_event_t *ev, uint64_t value) {
+    if (!cb || !cb->cb || !ev || !ev->ev) return;
+    try {
+        cb->cb->encodeWaitForEvent(ev->ev, value);
+    } catch (const std::exception &e) {
+        fprintf(stderr, "eden_vkm_cmdbuf_encode_wait_event: %s\n", e.what());
+    } catch (...) {
+        fprintf(stderr, "eden_vkm_cmdbuf_encode_wait_event: unknown exception\n");
+    }
+}
+
+eden_vkm_event_t *
+eden_vkm_event_create(eden_vkm_device_t *dev) {
+    if (!dev || !dev->dev) return nullptr;
+    try {
+        auto ev = dev->dev->newEvent();
+        if (!ev) return nullptr;
+        auto *w = new eden_vkm_event();
+        w->ev = std::move(ev);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+eden_vkm_event_t *
+eden_vkm_shared_event_create(eden_vkm_device_t *dev) {
+    if (!dev || !dev->dev) return nullptr;
+    try {
+        auto se = dev->dev->newSharedEvent();
+        if (!se) return nullptr;
+        auto *w = new eden_vkm_event();
+        w->shared = se;
+        w->ev = std::move(se);
+        return w;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void
+eden_vkm_event_destroy(eden_vkm_event_t *ev) {
+    delete ev;
+}
+
+uint64_t
+eden_vkm_shared_event_get_value(eden_vkm_event_t *ev) {
+    if (!ev || !ev->shared) return 0;
+    return ev->shared->signaledValue();
+}
+
+void
+eden_vkm_shared_event_set_value(eden_vkm_event_t *ev, uint64_t value) {
+    if (!ev || !ev->shared) return;
+    ev->shared->setSignaledValue(value);
+}
+
+int
+eden_vkm_shared_event_wait(eden_vkm_event_t *ev, uint64_t value, uint64_t timeout_ms) {
+    if (!ev || !ev->shared) return 0;
+    return ev->shared->waitUntilSignaledValue(value, timeout_ms) ? 1 : 0;
+}
+
+void
+eden_vkm_shared_event_notify(eden_vkm_event_t *ev, uint64_t value,
+                             eden_vkm_event_notify_cb_t cb, void *ctx) {
+    if (!ev || !ev->shared || !cb) return;
+    auto se = ev->shared;
+    se->notify(value, [se, cb, ctx]() {
+        cb(ctx, se->signaledValue());
+    });
 }
 
 /* RenderCommandEncoder */

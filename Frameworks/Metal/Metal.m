@@ -1989,6 +1989,10 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
     [cb release];
 }
 
+@interface NSObject (EdenVkmEventAccessor)
+- (void *)_edenVkmEvent;
+@end
+
 @implementation EdenMTLCommandBuffer
 @synthesize status = _status;
 @synthesize error = _error;
@@ -2115,20 +2119,25 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
 }
 
 - (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value {
-    if (!event) return;
-    if ([event conformsToProtocol:@protocol(MTLSharedEvent)]) {
-        id<MTLSharedEvent> se = [(id<MTLSharedEvent>)event retain];
-        [self addCompletedHandler:^(id<MTLCommandBuffer> cb) {
-            (void)cb;
-            se.signaledValue = value;
-            [se release];
-        }];
+    if (!event || !_vkm) return;
+    if ([(id)event respondsToSelector:@selector(_edenVkmEvent)]) {
+        eden_vkm_event_t *ev = (eden_vkm_event_t *)[(id)event _edenVkmEvent];
+        if (ev) {
+            [_retainedObjects addObject:event];
+            eden_vkm_cmdbuf_encode_signal_event(_vkm, ev, value);
+        }
     }
 }
 
 - (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value {
-    (void)event;
-    (void)value;
+    if (!event || !_vkm) return;
+    if ([(id)event respondsToSelector:@selector(_edenVkmEvent)]) {
+        eden_vkm_event_t *ev = (eden_vkm_event_t *)[(id)event _edenVkmEvent];
+        if (ev) {
+            [_retainedObjects addObject:event];
+            eden_vkm_cmdbuf_encode_wait_event(_vkm, ev, value);
+        }
+    }
 }
 
 - (void)presentDrawable:(id<MTLDrawable>)drawable {
@@ -2676,6 +2685,10 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
 - (id<MTLCounterSampleBuffer>)newCounterSampleBufferWithDescriptor:(MTLCounterSampleBufferDescriptor *)descriptor
                                                              error:(NSError **)error {
     return _EdenMTLCreateCounterSampleBuffer(self, descriptor, error);
+}
+
+- (void *)_edenVkmDevice {
+    return _vkm;
 }
 
 - (id<MTLEvent>)newEvent {

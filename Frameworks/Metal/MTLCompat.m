@@ -14,6 +14,7 @@
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 #include <stdint.h>
+#include "eden_vkmetal.h"
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -589,10 +590,15 @@ BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
 }
 @end
 
+@interface NSObject (EdenVkmDeviceAccessor)
+- (void *)_edenVkmDevice;
+@end
+
 @interface EdenMTLEvent : NSObject <MTLEvent> {
 @public
     id<MTLDevice> _device;
     NSString *_label;
+    eden_vkm_event_t *_vkm;
 }
 @end
 
@@ -600,7 +606,12 @@ BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
 @synthesize device = _device;
 @synthesize label = _label;
 
+- (void *)_edenVkmEvent {
+    return _vkm;
+}
+
 - (void)dealloc {
+    if (_vkm) eden_vkm_event_destroy(_vkm);
     [_label release];
     [_device release];
     [super dealloc];
@@ -623,10 +634,33 @@ BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
 }
 @end
 
+typedef struct {
+    id event;
+    dispatch_queue_t queue;
+    MTLSharedEventNotificationBlock block;
+} eden_mtl_shared_notify_ctx_t;
+
+static void eden_mtl_shared_event_notify_trampoline(void *raw, uint64_t val) {
+    eden_mtl_shared_notify_ctx_t *ctx = (eden_mtl_shared_notify_ctx_t *)raw;
+    if (!ctx) return;
+    dispatch_queue_t q = ctx->queue ? ctx->queue : dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+    id ev = ctx->event;
+    MTLSharedEventNotificationBlock blk = ctx->block;
+    dispatch_queue_t retainedQ = ctx->queue;
+    free(ctx);
+    dispatch_async(q, ^{
+        blk(ev, val);
+        Block_release(blk);
+        [ev release];
+        if (retainedQ) dispatch_release(retainedQ);
+    });
+}
+
 @interface EdenMTLSharedEvent : NSObject <MTLSharedEvent> {
 @public
     id<MTLDevice> _device;
     NSString *_label;
+    eden_vkm_event_t *_vkm;
     uint64_t _signaledValue;
     pthread_mutex_t _lock;
     pthread_cond_t _cond;
@@ -638,10 +672,18 @@ BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
 @synthesize device = _device;
 @synthesize label = _label;
 
+- (void *)_edenVkmEvent {
+    return _vkm;
+}
+
 - (instancetype)initWithDevice:(id<MTLDevice>)device {
     self = [super init];
     if (self) {
         _device = [device retain];
+        if ([device respondsToSelector:@selector(_edenVkmDevice)]) {
+            eden_vkm_device_t *vdev = (eden_vkm_device_t *)[(id)device _edenVkmDevice];
+            if (vdev) _vkm = eden_vkm_shared_event_create(vdev);
+        }
         _signaledValue = 0;
         pthread_mutex_init(&_lock, NULL);
         pthread_cond_init(&_cond, NULL);
@@ -651,6 +693,7 @@ BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
 }
 
 - (uint64_t)signaledValue {
+    if (_vkm) return eden_vkm_shared_event_get_value(_vkm);
     pthread_mutex_lock(&_lock);
     uint64_t v = _signaledValue;
     pthread_mutex_unlock(&_lock);
@@ -669,6 +712,10 @@ BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
 }
 
 - (void)setSignaledValue:(uint64_t)signaledValue {
+    if (_vkm) {
+        eden_vkm_shared_event_set_value(_vkm, signaledValue);
+        return;
+    }
     NSMutableArray *ready = nil;
     pthread_mutex_lock(&_lock);
     if (signaledValue > _signaledValue) {
@@ -698,6 +745,16 @@ BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
                atValue:(uint64_t)value
                  block:(MTLSharedEventNotificationBlock)block {
     if (!block) return;
+    if (_vkm) {
+        eden_mtl_shared_notify_ctx_t *ctx = (eden_mtl_shared_notify_ctx_t *)calloc(1, sizeof(*ctx));
+        if (!ctx) return;
+        ctx->event = [self retain];
+        ctx->queue = listener ? listener.dispatchQueue : NULL;
+        if (ctx->queue) dispatch_retain(ctx->queue);
+        ctx->block = Block_copy(block);
+        eden_vkm_shared_event_notify(_vkm, value, eden_mtl_shared_event_notify_trampoline, ctx);
+        return;
+    }
     EdenMTLSharedEventWaiter *w = [[EdenMTLSharedEventWaiter alloc] init];
     w->_targetValue = value;
     dispatch_queue_t q = listener ? listener.dispatchQueue : NULL;
@@ -725,6 +782,7 @@ BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
 }
 
 - (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)milliseconds {
+    if (_vkm) return eden_vkm_shared_event_wait(_vkm, value, milliseconds) ? YES : NO;
     pthread_mutex_lock(&_lock);
     if (_signaledValue >= value) {
         pthread_mutex_unlock(&_lock);
@@ -749,6 +807,7 @@ BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
 }
 
 - (void)dealloc {
+    if (_vkm) eden_vkm_event_destroy(_vkm);
     pthread_cond_destroy(&_cond);
     pthread_mutex_destroy(&_lock);
     [_waiters release];
@@ -761,6 +820,10 @@ BOOL _EdenMTLConstantValueForIndex(MTLFunctionConstantValues *vals,
 id<MTLEvent> _EdenMTLCreateEvent(id<MTLDevice> device) {
     EdenMTLEvent *ev = [[EdenMTLEvent alloc] init];
     ev->_device = [device retain];
+    if ([device respondsToSelector:@selector(_edenVkmDevice)]) {
+        eden_vkm_device_t *vdev = (eden_vkm_device_t *)[(id)device _edenVkmDevice];
+        if (vdev) ev->_vkm = eden_vkm_event_create(vdev);
+    }
     return ev;
 }
 

@@ -8,3 +8,6 @@ Components: Indium (Vulkan 1.3 Metal runtime), Iridium (Apple AIR/.metallib-to-S
 Notes: Built into libeden_vkmetal.dylib via Libraries/VulkanMetal/Makefile for both arm64 and amd64
        (-DINDIUM_STATIC_LLVM against EdenOS LLVM 17.0.6 and Khronos glslang; zero duplicate vendored libraries).
        Minimal EdenOS cache-path adaptation in src/indium/cache-files.cpp (fallback to eden-metal-cache).
+       Acquire per-texture timeline semaphores per SubmitBatch at submit time in
+       src/indium/command-buffer.cpp so cross-queue and mid-command-buffer event waits on shared
+       textures do not deadlock.
