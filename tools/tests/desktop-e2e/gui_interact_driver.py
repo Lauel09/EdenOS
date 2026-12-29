@@ -991,11 +991,10 @@ class Desktop(Probes):
         t0 = t1 = -1
         detail = ""
         if not break_threads:
-            n_th = len(self.log())
-            self.q.type_text(
-                " /usr/local/bin/guigate-agent --skylight-threads 6 >/dev/console 2>&1 &\n")
-            threads_begun = self.wait_log(
-                r"GUIPROBE SKYLIGHT-THREADS BEGIN", n_th, 8) is not None
+            began_m, _ = self._run_terminal_cmd(
+                "/usr/local/bin/guigate-agent --skylight-threads 6 >/dev/console 2>&1 &",
+                r"GUIPROBE SKYLIGHT-THREADS BEGIN", timeout=3.0)
+            threads_begun = began_m is not None
             if threads_begun:
                 n_stop3 = len(self.log())
                 self.q.type_text("launchctl stop com.apple.WindowServer >/dev/console 2>&1\n")
