@@ -213,7 +213,8 @@ static double BCParseExpr(BCCalcParser *ctx) {
 
 - (instancetype)init {
     return [self initWithAppDirectories:@[
-        @"/Applications", @"/System/Applications", @"/System/Library/CoreServices"
+        @"/Applications", @"/System/Applications", @"/System/Applications/Utilities",
+        @"/System/Library/CoreServices"
     ]
                           homeDirectory:NSHomeDirectory()];
 }
@@ -223,9 +224,11 @@ static double BCParseExpr(BCCalcParser *ctx) {
     self = [super init];
     if (self) {
         _appDirectories =
-            appDirs
-                ? [appDirs copy]
-                : @[ @"/Applications", @"/System/Applications", @"/System/Library/CoreServices" ];
+            appDirs ? [appDirs copy]
+                    : @[
+                          @"/Applications", @"/System/Applications",
+                          @"/System/Applications/Utilities", @"/System/Library/CoreServices"
+                      ];
         _homeDirectory = [homeDir copy] ?: @"";
     }
     return self;
