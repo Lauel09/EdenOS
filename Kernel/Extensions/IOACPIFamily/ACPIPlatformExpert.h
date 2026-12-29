@@ -184,7 +184,6 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
     void runGlobalLockSelfTest(void);
     bool e5CacheFADT(void);
     bool e5EnableSCI(void);
-    void e5SetGPEEnable(UInt32 number, bool enable);
     static void e5SCIHandler(OSObject *target, void *refCon,
                              IOService *nub, int source);
     void runGPESelfTest(void);

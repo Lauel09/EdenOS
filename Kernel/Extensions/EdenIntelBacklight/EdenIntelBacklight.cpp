@@ -32,7 +32,6 @@
 #include <IOKit/acpi/IOACPIPlatformDevice.h>
 
 #include <libkern/OSAtomic.h>
-#include <kern/thread_call.h>
 
 #include "EdenIntelBacklightLogic.h"
 
@@ -66,9 +65,6 @@ private:
     bool fNotifyRegistered = false;
     bool fActive = false;
 
-    thread_call_t fNotifyCall = nullptr;
-    volatile UInt32 fPendingNotify = 0;
-
     UInt32 readReg(UInt32 offset) const
     {
         return OSReadLittleInt32(fMmio, offset);
@@ -88,11 +84,8 @@ private:
     bool applyAcpiLevel(UInt32 level, bool verify);
     bool applyLevel(UInt32 level);
     void attachExistingDisplay(void);
-    void handleAcpiNotify(UInt32 notify);
-    void drainAcpiNotify(void);
     void publishProperties(void);
     static void acpiNotifyCallback(void *context, UInt32 notify);
-    static void notifyTrampoline(thread_call_param_t param0, thread_call_param_t param1);
 
 public:
     virtual IOService *probe(IOService *provider, SInt32 *score) APPLE_KEXT_OVERRIDE;
@@ -326,61 +319,33 @@ bool EdenIntelBacklight::applyLevel(UInt32 level)
     return false;
 }
 
-void EdenIntelBacklight::handleAcpiNotify(UInt32 notify)
+void EdenIntelBacklight::acpiNotifyCallback(void *context, UInt32 notify)
 {
+    int32_t action;
+
+    if (!context)
+        return;
     switch (notify) {
     case EIB_NOTIFY_BRIGHTNESS_CYCLE:
-        (void)IODisplayPerformBrightnessAction(kIODisplayBrightnessActionCycle);
+        action = kIODisplayBrightnessActionCycle;
         break;
     case EIB_NOTIFY_BRIGHTNESS_UP:
-        (void)IODisplayPerformBrightnessAction(kIODisplayBrightnessActionStepUp);
+        action = kIODisplayBrightnessActionStepUp;
         break;
     case EIB_NOTIFY_BRIGHTNESS_DOWN:
-        (void)IODisplayPerformBrightnessAction(kIODisplayBrightnessActionStepDown);
+        action = kIODisplayBrightnessActionStepDown;
         break;
     case EIB_NOTIFY_BRIGHTNESS_ZERO:
-        (void)IODisplayPerformBrightnessAction(kIODisplayBrightnessActionSetMinimum);
+        action = kIODisplayBrightnessActionSetMinimum;
         break;
     case EIB_NOTIFY_DISPLAY_OFF:
         IOLog("EdenIntelBacklight: ACPI display-off notification 0x%02x ignored\n",
               (unsigned)notify);
-        break;
-    default:
-        break;
-    }
-}
-
-void EdenIntelBacklight::drainAcpiNotify(void)
-{
-    UInt32 pending = (UInt32)__sync_lock_test_and_set(&fPendingNotify, 0);
-
-    for (UInt32 code = EIB_NOTIFY_BRIGHTNESS_CYCLE; code <= EIB_NOTIFY_DISPLAY_OFF; code++) {
-        UInt32 bit = 1U << (code - EIB_NOTIFY_BRIGHTNESS_CYCLE);
-        if (pending & bit)
-            handleAcpiNotify(code);
-    }
-}
-
-void EdenIntelBacklight::acpiNotifyCallback(void *context, UInt32 notify)
-{
-    EdenIntelBacklight *me = (EdenIntelBacklight *)context;
-    UInt32 bit;
-
-    if (!me || notify < EIB_NOTIFY_BRIGHTNESS_CYCLE || notify > EIB_NOTIFY_DISPLAY_OFF)
         return;
-    bit = 1U << (notify - EIB_NOTIFY_BRIGHTNESS_CYCLE);
-    OSBitOrAtomic(bit, &me->fPendingNotify);
-    if (me->fNotifyCall)
-        thread_call_enter(me->fNotifyCall);
-}
-
-void EdenIntelBacklight::notifyTrampoline(thread_call_param_t param0,
-                                          thread_call_param_t param1)
-{
-    (void)param1;
-    EdenIntelBacklight *me = (EdenIntelBacklight *)param0;
-    if (me)
-        me->drainAcpiNotify();
+    default:
+        return;
+    }
+    (void)IODisplayEnqueueBrightnessAction(action);
 }
 
 void EdenIntelBacklight::attachExistingDisplay(void)
@@ -478,8 +443,6 @@ bool EdenIntelBacklight::start(IOService *provider)
     fCurrentLevel = 0;
     fNotifyRegistered = false;
     fActive = false;
-    fNotifyCall = NULL;
-    fPendingNotify = 0;
     memset(&fPwmRegs, 0, sizeof(fPwmRegs));
     memset(&fPwmChoice, 0, sizeof(fPwmChoice));
     memset(&fAcpiInfo, 0, sizeof(fAcpiInfo));
@@ -608,10 +571,7 @@ bool EdenIntelBacklight::start(IOService *provider)
     attachExistingDisplay();
 
     if (fAcpiDevice) {
-        fNotifyCall = thread_call_allocate(notifyTrampoline, (thread_call_param_t)this);
-        if (!fNotifyCall)
-            IOLog("EdenIntelBacklight: warning: ACPI notify worker unavailable\n");
-        else if (fAcpiDevice->registerNotifyHandler(acpiNotifyCallback, this) == kIOReturnSuccess)
+        if (fAcpiDevice->registerNotifyHandler(acpiNotifyCallback, this) == kIOReturnSuccess)
             fNotifyRegistered = true;
         else
             IOLog("EdenIntelBacklight: warning: ACPI notify registration failed\n");
@@ -630,11 +590,6 @@ void EdenIntelBacklight::stop(IOService *provider)
     if (fNotifyRegistered && fAcpiDevice) {
         fAcpiDevice->unregisterNotifyHandler(acpiNotifyCallback);
         fNotifyRegistered = false;
-    }
-    if (fNotifyCall) {
-        thread_call_cancel_wait(fNotifyCall);
-        thread_call_free(fNotifyCall);
-        fNotifyCall = NULL;
     }
     if (fDisplay) {
         IODisplay *display = fDisplay;
@@ -666,11 +621,6 @@ void EdenIntelBacklight::free(void)
     if (fNotifyRegistered && fAcpiDevice) {
         fAcpiDevice->unregisterNotifyHandler(acpiNotifyCallback);
         fNotifyRegistered = false;
-    }
-    if (fNotifyCall) {
-        thread_call_cancel_wait(fNotifyCall);
-        thread_call_free(fNotifyCall);
-        fNotifyCall = NULL;
     }
     if (fMap) {
         fMap->release();

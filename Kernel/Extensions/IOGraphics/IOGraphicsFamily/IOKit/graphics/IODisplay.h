@@ -156,6 +156,8 @@ protected:
 public:
     uintptr_t                           fWSAADeferState;
 protected:
+    // 0 or 1; read lock-free by IODisplayBrightnessSupported().
+    volatile SInt32                     fBrightnessSupported;
     // reserved for future expansion
     void *                              _IODisplay_reserved[31];
 
@@ -189,6 +191,7 @@ public:
     virtual bool setProperty(const char* aKey, unsigned long long aValue,
             unsigned int aNumberOfBits) APPLE_KEXT_OVERRIDE;
     virtual bool setProperty(const char* aKey, void *bytes, unsigned int length) APPLE_KEXT_OVERRIDE;
+    virtual void removeProperty(const OSSymbol* aKey) APPLE_KEXT_OVERRIDE;
 
     virtual IOReturn setProperties( OSObject * properties ) APPLE_KEXT_OVERRIDE;
     virtual bool setForKey( OSDictionary * params, const OSSymbol * key,
@@ -246,6 +249,8 @@ private:
     static IOReturn _framebufferEvent( OSObject * osobj, void * ref,
                     IOFramebuffer *framebuffer, IOIndex event, void * info );
 
+    void updateBrightnessSupport( void );
+    void notifyBrightnessChange( void );
     void searchParameterHandlers(IORegistryEntry * entry);
     static bool updateNumber( OSDictionary * params, const OSSymbol * key, SInt32 value );
 };

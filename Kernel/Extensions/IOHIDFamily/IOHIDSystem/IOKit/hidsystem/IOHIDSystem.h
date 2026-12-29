@@ -232,8 +232,6 @@ private:
   static void processKeyboardEQ(IOHIDSystem * self, AbsoluteTime * deadline = 0);
 
   void doProcessNotifications();
-  void enqueueBrightnessAction(SInt32 action);
-  void processBrightnessActions();
   
   bool genericNotificationHandler(void * ref, IOService * newService, IONotifier * notifier );
 

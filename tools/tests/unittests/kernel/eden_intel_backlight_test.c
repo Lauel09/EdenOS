@@ -228,11 +228,56 @@ static void test_acpi_levels(void) {
           "reason_strings_exist");
 }
 
+static void test_action_queue_order(void) {
+    IODisplayBrightnessQueue queue;
+    int32_t action = 0;
+    const int32_t sequence[] = {
+        kIODisplayBrightnessActionStepUp,     kIODisplayBrightnessActionStepDown,
+        kIODisplayBrightnessActionStepUp,     kIODisplayBrightnessActionStepUp,
+        kIODisplayBrightnessActionCycle,      kIODisplayBrightnessActionSetMinimum,
+        kIODisplayBrightnessActionSetMaximum, kIODisplayBrightnessActionStepUp,
+    };
+    const int count = (int)(sizeof(sequence) / sizeof(sequence[0]));
+
+    IODisplayBrightnessQueueInit(&queue);
+    for (int i = 0; i < count; i++)
+        check(IODisplayBrightnessQueuePush(&queue, sequence[i]) == 1, "queue_push");
+    check(queue.count == (unsigned int)count, "queue_count_after_push");
+    for (int i = 0; i < count; i++) {
+        check(IODisplayBrightnessQueuePop(&queue, &action) == 1 && action == sequence[i],
+              "queue_preserves_fifo_order_and_duplicates");
+    }
+    check(IODisplayBrightnessQueuePop(&queue, &action) == 0 && queue.count == 0, "queue_pop_empty");
+
+    for (unsigned int i = 0; i < kIODisplayBrightnessQueueCapacity; i++)
+        IODisplayBrightnessQueuePush(&queue, (int32_t)(i % 3) + 1);
+    check(IODisplayBrightnessQueuePush(&queue, kIODisplayBrightnessActionStepUp) == 0,
+          "queue_rejects_when_full");
+    for (unsigned int i = 0; i < 64; i++) {
+        check(IODisplayBrightnessQueuePop(&queue, &action) == 1 && action == (int32_t)(i % 3) + 1,
+              "queue_pop_before_wrap");
+    }
+    for (unsigned int i = 0; i < 64; i++)
+        IODisplayBrightnessQueuePush(&queue, kIODisplayBrightnessActionCycle);
+    for (unsigned int i = 0; i < 64; i++) {
+        check(IODisplayBrightnessQueuePop(&queue, &action) == 1 &&
+                  action == (int32_t)((i + 64) % 3) + 1,
+              "queue_pop_after_wrap");
+    }
+    for (unsigned int i = 0; i < 64; i++) {
+        check(IODisplayBrightnessQueuePop(&queue, &action) == 1 &&
+                  action == kIODisplayBrightnessActionCycle,
+              "queue_wrapped_actions");
+    }
+    check(queue.count == 0, "queue_empty_after_wrap");
+}
+
 int main(void) {
     test_pwm_math();
     test_key_steps();
     test_pwm_validation_and_choice();
     test_acpi_levels();
+    test_action_queue_order();
     printf("SUMMARY checks=%d fails=%d\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

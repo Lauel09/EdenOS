@@ -1283,22 +1283,14 @@ static uacpi_interrupt_ret e5FixedEventHandler(uacpi_handle ctx)
     return UACPI_INTERRUPT_HANDLED;
 }
 
-void ACPIPlatformExpert::e5SetGPEEnable(UInt32 number, bool enable)
+static uacpi_interrupt_ret e5GPEHandler(uacpi_handle ctx, uacpi_namespace_node *gpeDevice,
+                                        uacpi_u16 idx)
 {
-    if (!_e5FADT.valid)
-        return;
-    UInt32 half = _e5FADT.gpe0BlkLen / 2;
-    if (!half || number >= half * 8) return;
-    IOACPIAddress a;
-    a.addr64 = _e5FADT.gpe0Blk + half + number / 8;
-    UInt64 value = 0;
-    if (readAddressSpace(&value, kIOACPIAddressSpaceIDSystemIO,
-                         a, 8, 0, 0) != kIOReturnSuccess)
-        return;
-    UInt8 mask = (UInt8)(1U << (number % 8));
-    UInt8 en = (UInt8)value;
-    en = enable ? (UInt8)(en | mask) : (UInt8)(en & ~mask);
-    writeAddressSpace(en, kIOACPIAddressSpaceIDSystemIO, a, 8, 0, 0);
+    (void)ctx;
+    (void)gpeDevice;
+    (void)idx;
+    /* uACPI owns the GPE status clear and enable register. */
+    return UACPI_INTERRUPT_HANDLED | UACPI_GPE_REENABLE;
 }
 
 bool ACPIPlatformExpert::e5EnableSCI(void)
@@ -1600,10 +1592,10 @@ SInt32 ACPIPlatformExpert::installDeviceInterruptForGPE(IOService *device,
 {
     (void)gpeBlockDevice;
     (void)options;
-    if (!device || !e5CacheFADT()) return -1;
+    if (!device || !_uacpiReady || !e5CacheFADT()) return -1;
     UInt32 half = _e5FADT.gpe0BlkLen / 2;
     if (!_e5FADT.gpe0Blk || !half || gpeNumber >= half * 8) return -1;
-    if (!e5EnableSCI()) return -1;
+    if (!enableNotifications()) return -1;
 
     for (unsigned i = 0; i < _e5EventCount; ++i) {
         if (_e5EventSources[i].inUse && _e5EventSources[i].isGPE &&
@@ -1613,13 +1605,28 @@ SInt32 ACPIPlatformExpert::installDeviceInterruptForGPE(IOService *device,
     }
     if (_e5EventCount >= kE5MaxEventSources) return -1;
 
+    uacpi_status st = uacpi_install_gpe_handler(NULL, (uacpi_u16)gpeNumber,
+                                                UACPI_GPE_TRIGGERING_LEVEL,
+                                                e5GPEHandler, this);
+    if (uacpi_unlikely_error(st)) {
+        PE_Log("installDeviceInterruptForGPE(%u) install failed: %s",
+               (unsigned)gpeNumber, uacpi_status_to_string(st));
+        return -1;
+    }
+    st = uacpi_enable_gpe(NULL, (uacpi_u16)gpeNumber);
+    if (uacpi_unlikely_error(st)) {
+        (void)uacpi_uninstall_gpe_handler(NULL, (uacpi_u16)gpeNumber, e5GPEHandler);
+        PE_Log("installDeviceInterruptForGPE(%u) enable failed: %s",
+               (unsigned)gpeNumber, uacpi_status_to_string(st));
+        return -1;
+    }
+
     SInt32 index = (SInt32)_e5EventCount++;
     _e5EventSources[index].device = device;
     _e5EventSources[index].number = gpeNumber;
     _e5EventSources[index].isGPE = true;
     _e5EventSources[index].inUse = true;
     device->retain();
-    e5SetGPEEnable(gpeNumber, true);
     return index;
 }
 

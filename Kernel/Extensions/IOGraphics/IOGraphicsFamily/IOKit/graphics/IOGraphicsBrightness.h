@@ -58,10 +58,53 @@ static inline int32_t IODisplayBrightnessStepValue(int32_t value, int32_t min, i
     return (int32_t)((int64_t)min + (step * range + (last / 2)) / last);
 }
 
+/*
+ * Single FIFO for brightness actions from HID keys and ACPI notifications.
+ * The IODisplay code owns the lock and worker; this struct is plain data so
+ * the host test can exercise queue order and wrap-around directly.
+ */
+enum { kIODisplayBrightnessQueueCapacity = 128 };
+
+typedef struct {
+    int32_t actions[kIODisplayBrightnessQueueCapacity];
+    unsigned int head;
+    unsigned int tail;
+    unsigned int count;
+} IODisplayBrightnessQueue;
+
+static inline void IODisplayBrightnessQueueInit(IODisplayBrightnessQueue *queue)
+{
+    queue->head = 0;
+    queue->tail = 0;
+    queue->count = 0;
+}
+
+static inline int IODisplayBrightnessQueuePush(IODisplayBrightnessQueue *queue, int32_t action)
+{
+    if (queue->count >= kIODisplayBrightnessQueueCapacity)
+        return 0;
+    queue->actions[queue->tail] = action;
+    queue->tail = (queue->tail + 1) % kIODisplayBrightnessQueueCapacity;
+    queue->count++;
+    return 1;
+}
+
+static inline int IODisplayBrightnessQueuePop(IODisplayBrightnessQueue *queue, int32_t *action)
+{
+    if (queue->count == 0)
+        return 0;
+    *action = queue->actions[queue->head];
+    queue->head = (queue->head + 1) % kIODisplayBrightnessQueueCapacity;
+    queue->count--;
+    return 1;
+}
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/* Producer side used by HID keys and ACPI notifications; never blocks on display locks. */
+int IODisplayEnqueueBrightnessAction(int32_t action);
 int32_t IODisplayPerformBrightnessAction(int32_t action);
 int IODisplayBrightnessSupported(void);
 

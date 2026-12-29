@@ -16,6 +16,7 @@
 #include "Popups/SUIAppearancePopover.h"
 
 #include <IOKit/IOKitLib.h>
+#include <IOKit/IOMessage.h>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <limits.h>
@@ -46,28 +47,37 @@ extern IOReturn IODisplaySetFloatParameter(io_service_t service, IOOptionBits op
 
 #define SUI_BRIGHTNESS_DOMAIN CFSTR("com.apple.windowserver")
 #define SUI_BRIGHTNESS_KEY CFSTR("EdenDisplayBrightness")
-#define SUI_BRIGHTNESS_INTERVAL_S 0.2
 #define SUI_BRIGHTNESS_SETTLE_S 0.5
 #define SUI_BRIGHTNESS_EPSILON 0.0005f
+#define SUI_BRIGHTNESS_MAX_WATCHED 8
 
 typedef struct {
     io_service_t service;
+    io_object_t interest;
+} SUIWatchedDisplay;
+
+typedef struct {
+    IONotificationPortRef notify_port;
+    CFRunLoopSourceRef notify_source;
+    CFRunLoopRef runloop;
+    io_iterator_t publish_iter;
+    io_iterator_t terminate_iter;
+    SUIWatchedDisplay watched[SUI_BRIGHTNESS_MAX_WATCHED];
+    io_service_t active;
     CFRunLoopTimerRef timer;
     bool applied;
     bool have_value;
     float persisted;
     float last_seen;
-    double last_change;
 } SUIBrightnessState;
 
-static SUIBrightnessState g_brightness = {.service = IO_OBJECT_NULL};
+static SUIBrightnessState g_brightness = {
+    .publish_iter = IO_OBJECT_NULL,
+    .terminate_iter = IO_OBJECT_NULL,
+    .active = IO_OBJECT_NULL,
+};
 
-static double sui_brightness_now(void) {
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
-        return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-    return CFAbsoluteTimeGetCurrent();
-}
+static void sui_brightness_timer_cb(CFRunLoopTimerRef timer, void *info);
 
 static float sui_brightness_clamp(float value) {
     if (value < 0.0f)
@@ -77,31 +87,15 @@ static float sui_brightness_clamp(float value) {
     return value;
 }
 
-static io_service_t sui_brightness_copy_service(float *outValue) {
+static bool sui_brightness_read(io_service_t service, float *outValue) {
+    float value = 0.0f;
+    if (service == IO_OBJECT_NULL)
+        return false;
+    if (IODisplayGetFloatParameter(service, 0, SUI_BRIGHTNESS_KEY, &value) != kIOReturnSuccess)
+        return false;
     if (outValue)
-        *outValue = 0.0f;
-    CFMutableDictionaryRef matching = IOServiceMatching("IOFramebuffer");
-    if (!matching)
-        return IO_OBJECT_NULL;
-    io_iterator_t iter = IO_OBJECT_NULL;
-    if (IOServiceGetMatchingServices(kIOMasterPortDefault, matching, &iter) != KERN_SUCCESS ||
-        iter == IO_OBJECT_NULL)
-        return IO_OBJECT_NULL;
-    io_service_t found = IO_OBJECT_NULL;
-    io_service_t service = IO_OBJECT_NULL;
-    while ((service = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
-        float value = 0.0f;
-        if (IODisplayGetFloatParameter(service, 0, SUI_BRIGHTNESS_KEY, &value) ==
-            kIOReturnSuccess) {
-            found = service;
-            if (outValue)
-                *outValue = sui_brightness_clamp(value);
-            break;
-        }
-        IOObjectRelease(service);
-    }
-    IOObjectRelease(iter);
-    return found;
+        *outValue = sui_brightness_clamp(value);
+    return true;
 }
 
 static bool sui_brightness_load_saved(float *outValue) {
@@ -135,97 +129,268 @@ static void sui_brightness_save(float value) {
     CFRelease(num);
 }
 
-static void sui_brightness_poll(void) {
-    float current = 0.0f;
-    if (g_brightness.service == IO_OBJECT_NULL) {
-        g_brightness.service = sui_brightness_copy_service(&current);
-        if (g_brightness.service == IO_OBJECT_NULL)
-            return;
-    } else if (IODisplayGetFloatParameter(g_brightness.service, 0, SUI_BRIGHTNESS_KEY, &current) !=
-               kIOReturnSuccess) {
-        IOObjectRelease(g_brightness.service);
-        g_brightness.service = sui_brightness_copy_service(&current);
-        if (g_brightness.service == IO_OBJECT_NULL)
-            return;
-    }
-    current = sui_brightness_clamp(current);
-    double now = sui_brightness_now();
-
-    if (!g_brightness.applied) {
-        float saved = 0.0f;
-        if (sui_brightness_load_saved(&saved)) {
-            (void)IODisplaySetFloatParameter(g_brightness.service, 0, SUI_BRIGHTNESS_KEY, saved);
-            g_brightness.persisted = saved;
-            g_brightness.last_seen = saved;
-        } else {
-            g_brightness.persisted = current;
-            g_brightness.last_seen = current;
-        }
-        g_brightness.last_change = now;
-        g_brightness.have_value = true;
-        g_brightness.applied = true;
+static void sui_brightness_cancel_timer(void) {
+    if (g_brightness.timer == NULL)
         return;
-    }
-
-    if (fabsf(current - g_brightness.last_seen) > SUI_BRIGHTNESS_EPSILON) {
-        g_brightness.last_seen = current;
-        g_brightness.last_change = now;
-    } else if (fabsf(g_brightness.last_seen - g_brightness.persisted) > SUI_BRIGHTNESS_EPSILON &&
-               now - g_brightness.last_change >= SUI_BRIGHTNESS_SETTLE_S) {
-        sui_brightness_save(g_brightness.last_seen);
-        g_brightness.persisted = g_brightness.last_seen;
-    }
+    CFRunLoopTimerRef timer = g_brightness.timer;
+    g_brightness.timer = NULL;
+    CFRunLoopTimerInvalidate(timer);
+    if (g_brightness.runloop != NULL)
+        CFRunLoopRemoveTimer(g_brightness.runloop, timer, kCFRunLoopDefaultMode);
+    CFRelease(timer);
 }
 
-static void sui_brightness_timer_cb(CFRunLoopTimerRef timer, void *info) {
-    (void)timer;
-    (void)info;
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    sui_brightness_poll();
-    [pool release];
-}
-
-void sui_start_brightness_persistence(void) {
-    if (g_brightness.timer != NULL)
-        return;
-    sui_brightness_poll();
+static void sui_brightness_arm_timer(void) {
     if (g_sui.main_runloop == NULL)
         return;
-    CFRunLoopTimerRef timer = CFRunLoopTimerCreate(
-        kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + SUI_BRIGHTNESS_INTERVAL_S,
-        SUI_BRIGHTNESS_INTERVAL_S, 0, 0, sui_brightness_timer_cb, NULL);
+    CFAbsoluteTime fire_at = CFAbsoluteTimeGetCurrent() + SUI_BRIGHTNESS_SETTLE_S;
+    if (g_brightness.timer != NULL) {
+        CFRunLoopTimerSetNextFireDate(g_brightness.timer, fire_at);
+        return;
+    }
+    CFRunLoopTimerRef timer =
+        CFRunLoopTimerCreate(kCFAllocatorDefault, fire_at, 0, 0, 0, sui_brightness_timer_cb, NULL);
     if (timer == NULL)
         return;
     CFRunLoopAddTimer(g_sui.main_runloop, timer, kCFRunLoopDefaultMode);
     g_brightness.timer = timer;
 }
 
-void sui_stop_brightness_persistence(void) {
-    if (g_brightness.timer != NULL) {
-        CFRunLoopTimerInvalidate(g_brightness.timer);
-        CFRelease(g_brightness.timer);
+static void sui_brightness_timer_cb(CFRunLoopTimerRef timer, void *info) {
+    (void)info;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    if (g_brightness.timer == timer) {
+        CFRunLoopTimerInvalidate(timer);
+        if (g_brightness.runloop != NULL)
+            CFRunLoopRemoveTimer(g_brightness.runloop, timer, kCFRunLoopDefaultMode);
+        CFRelease(timer);
         g_brightness.timer = NULL;
-    }
-    if (g_brightness.have_value && g_brightness.service != IO_OBJECT_NULL) {
-        float current = 0.0f;
-        if (IODisplayGetFloatParameter(g_brightness.service, 0, SUI_BRIGHTNESS_KEY, &current) ==
-            kIOReturnSuccess)
-            g_brightness.last_seen = sui_brightness_clamp(current);
     }
     if (g_brightness.have_value &&
         fabsf(g_brightness.last_seen - g_brightness.persisted) > SUI_BRIGHTNESS_EPSILON) {
         sui_brightness_save(g_brightness.last_seen);
         g_brightness.persisted = g_brightness.last_seen;
     }
-    if (g_brightness.service != IO_OBJECT_NULL) {
-        IOObjectRelease(g_brightness.service);
-        g_brightness.service = IO_OBJECT_NULL;
+    [pool release];
+}
+
+static void sui_brightness_observe(float current) {
+    if (!g_brightness.have_value)
+        return;
+    current = sui_brightness_clamp(current);
+    if (fabsf(current - g_brightness.last_seen) > SUI_BRIGHTNESS_EPSILON) {
+        g_brightness.last_seen = current;
+        sui_brightness_arm_timer();
     }
+}
+
+static void sui_brightness_unselect(void) {
+    sui_brightness_cancel_timer();
+    if (g_brightness.have_value &&
+        fabsf(g_brightness.last_seen - g_brightness.persisted) > SUI_BRIGHTNESS_EPSILON) {
+        sui_brightness_save(g_brightness.last_seen);
+        g_brightness.persisted = g_brightness.last_seen;
+    }
+    g_brightness.active = IO_OBJECT_NULL;
     g_brightness.applied = false;
     g_brightness.have_value = false;
     g_brightness.persisted = 0.0f;
     g_brightness.last_seen = 0.0f;
-    g_brightness.last_change = 0.0;
+}
+
+static void sui_brightness_select(io_service_t service, float current) {
+    float saved = 0.0f;
+
+    g_brightness.active = service;
+    if (sui_brightness_load_saved(&saved)) {
+        (void)IODisplaySetFloatParameter(service, 0, SUI_BRIGHTNESS_KEY, saved);
+        g_brightness.persisted = saved;
+        g_brightness.last_seen = saved;
+    } else {
+        current = sui_brightness_clamp(current);
+        g_brightness.persisted = current;
+        g_brightness.last_seen = current;
+    }
+    g_brightness.have_value = true;
+    g_brightness.applied = true;
+}
+
+static void sui_brightness_pick_active(void) {
+    if (g_brightness.active != IO_OBJECT_NULL)
+        return;
+    for (unsigned i = 0; i < SUI_BRIGHTNESS_MAX_WATCHED; i++) {
+        float value = 0.0f;
+        if (g_brightness.watched[i].service != IO_OBJECT_NULL &&
+            sui_brightness_read(g_brightness.watched[i].service, &value)) {
+            sui_brightness_select(g_brightness.watched[i].service, value);
+            return;
+        }
+    }
+}
+
+static void sui_brightness_remove_watch(io_service_t service) {
+    if (service == g_brightness.active)
+        sui_brightness_unselect();
+    for (unsigned i = 0; i < SUI_BRIGHTNESS_MAX_WATCHED; i++) {
+        if (g_brightness.watched[i].service != service)
+            continue;
+        if (g_brightness.watched[i].interest != IO_OBJECT_NULL) {
+            IOObjectRelease(g_brightness.watched[i].interest);
+            g_brightness.watched[i].interest = IO_OBJECT_NULL;
+        }
+        IOObjectRelease(g_brightness.watched[i].service);
+        g_brightness.watched[i].service = IO_OBJECT_NULL;
+        break;
+    }
+    sui_brightness_pick_active();
+}
+
+static void sui_brightness_interest_cb(void *refcon, io_service_t service, uint32_t messageType,
+                                       void *messageArgument) {
+    (void)refcon;
+    (void)messageArgument;
+    if (service == IO_OBJECT_NULL)
+        return;
+    if (messageType == kIOMessageServiceIsTerminated) {
+        if (service == g_brightness.active)
+            sui_brightness_unselect();
+        return;
+    }
+    if (messageType != kIOMessageServicePropertyChange)
+        return;
+    if (service == g_brightness.active) {
+        float value = 0.0f;
+        if (sui_brightness_read(service, &value))
+            sui_brightness_observe(value);
+        else {
+            sui_brightness_unselect();
+            sui_brightness_pick_active();
+        }
+    } else if (g_brightness.active == IO_OBJECT_NULL) {
+        float value = 0.0f;
+        if (sui_brightness_read(service, &value))
+            sui_brightness_select(service, value);
+    }
+}
+
+static bool sui_brightness_add_watch(io_service_t service) {
+    if (service == IO_OBJECT_NULL || g_brightness.notify_port == NULL)
+        return false;
+    unsigned slot = SUI_BRIGHTNESS_MAX_WATCHED;
+    for (unsigned i = 0; i < SUI_BRIGHTNESS_MAX_WATCHED; i++) {
+        if (g_brightness.watched[i].service == service)
+            return false;
+        if (g_brightness.watched[i].service == IO_OBJECT_NULL && slot == SUI_BRIGHTNESS_MAX_WATCHED)
+            slot = i;
+    }
+    if (slot == SUI_BRIGHTNESS_MAX_WATCHED)
+        return false;
+    io_object_t interest = IO_OBJECT_NULL;
+    if (IOServiceAddInterestNotification(g_brightness.notify_port, service, kIOGeneralInterest,
+                                         sui_brightness_interest_cb, NULL,
+                                         &interest) != KERN_SUCCESS ||
+        interest == IO_OBJECT_NULL)
+        return false;
+    g_brightness.watched[slot].service = service;
+    g_brightness.watched[slot].interest = interest;
+    if (g_brightness.active == IO_OBJECT_NULL) {
+        float value = 0.0f;
+        if (sui_brightness_read(service, &value))
+            sui_brightness_select(service, value);
+    }
+    return true;
+}
+
+static void sui_brightness_publish_cb(void *refcon, io_iterator_t iterator) {
+    (void)refcon;
+    io_service_t service;
+    while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
+        if (!sui_brightness_add_watch(service))
+            IOObjectRelease(service);
+    }
+    sui_brightness_pick_active();
+}
+
+static void sui_brightness_terminate_cb(void *refcon, io_iterator_t iterator) {
+    (void)refcon;
+    io_service_t service;
+    while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
+        sui_brightness_remove_watch(service);
+        IOObjectRelease(service);
+    }
+}
+
+void sui_start_brightness_persistence(void) {
+    if (g_brightness.notify_port != NULL)
+        return;
+    if (g_sui.main_runloop == NULL)
+        return;
+    IONotificationPortRef port = IONotificationPortCreate(kIOMasterPortDefault);
+    if (port == NULL)
+        return;
+    CFRunLoopSourceRef source = IONotificationPortGetRunLoopSource(port);
+    if (source != NULL)
+        CFRunLoopAddSource(g_sui.main_runloop, source, kCFRunLoopDefaultMode);
+    g_brightness.notify_port = port;
+    g_brightness.notify_source = source;
+    g_brightness.runloop = g_sui.main_runloop;
+
+    CFMutableDictionaryRef match_pub = IOServiceMatching("IODisplay");
+    if (match_pub && IOServiceAddMatchingNotification(port, kIOFirstMatchNotification, match_pub,
+                                                      sui_brightness_publish_cb, NULL,
+                                                      &g_brightness.publish_iter) == KERN_SUCCESS) {
+        sui_brightness_publish_cb(NULL, g_brightness.publish_iter);
+    }
+    CFMutableDictionaryRef match_term = IOServiceMatching("IODisplay");
+    if (match_term && IOServiceAddMatchingNotification(
+                          port, kIOTerminatedNotification, match_term, sui_brightness_terminate_cb,
+                          NULL, &g_brightness.terminate_iter) == KERN_SUCCESS) {
+        sui_brightness_terminate_cb(NULL, g_brightness.terminate_iter);
+    }
+}
+
+void sui_stop_brightness_persistence(void) {
+    sui_brightness_cancel_timer();
+    if (g_brightness.have_value && g_brightness.active != IO_OBJECT_NULL) {
+        float current = 0.0f;
+        if (sui_brightness_read(g_brightness.active, &current))
+            g_brightness.last_seen = current;
+    }
+    if (g_brightness.have_value &&
+        fabsf(g_brightness.last_seen - g_brightness.persisted) > SUI_BRIGHTNESS_EPSILON) {
+        sui_brightness_save(g_brightness.last_seen);
+        g_brightness.persisted = g_brightness.last_seen;
+    }
+    for (unsigned i = 0; i < SUI_BRIGHTNESS_MAX_WATCHED; i++) {
+        if (g_brightness.watched[i].interest != IO_OBJECT_NULL)
+            IOObjectRelease(g_brightness.watched[i].interest);
+        if (g_brightness.watched[i].service != IO_OBJECT_NULL)
+            IOObjectRelease(g_brightness.watched[i].service);
+        g_brightness.watched[i].interest = IO_OBJECT_NULL;
+        g_brightness.watched[i].service = IO_OBJECT_NULL;
+    }
+    if (g_brightness.publish_iter != IO_OBJECT_NULL) {
+        IOObjectRelease(g_brightness.publish_iter);
+        g_brightness.publish_iter = IO_OBJECT_NULL;
+    }
+    if (g_brightness.terminate_iter != IO_OBJECT_NULL) {
+        IOObjectRelease(g_brightness.terminate_iter);
+        g_brightness.terminate_iter = IO_OBJECT_NULL;
+    }
+    if (g_brightness.notify_port != NULL) {
+        if (g_brightness.runloop != NULL && g_brightness.notify_source != NULL)
+            CFRunLoopRemoveSource(g_brightness.runloop, g_brightness.notify_source,
+                                  kCFRunLoopDefaultMode);
+        IONotificationPortDestroy(g_brightness.notify_port);
+        g_brightness.notify_port = NULL;
+        g_brightness.notify_source = NULL;
+        g_brightness.runloop = NULL;
+    }
+    g_brightness.active = IO_OBJECT_NULL;
+    g_brightness.applied = false;
+    g_brightness.have_value = false;
+    g_brightness.persisted = 0.0f;
+    g_brightness.last_seen = 0.0f;
 }
 
 SUIAppState g_sui = {
