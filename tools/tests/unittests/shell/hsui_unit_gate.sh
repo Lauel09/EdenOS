@@ -83,6 +83,9 @@ run_test hsui_surface_window_test \
 run_test hsui_controls_test \
     "-I$LZFSE_DIR" \
     "$HSUI_DIR/HSUITheme.m" \
+    "$HSUI_DIR/HSUIStyleModern.c" \
+    "$HSUI_DIR/HSUIStyleClassic.c" \
+    "$HSUI_DIR/HSUIStyleRegistry.c" \
     "$HSUI_DIR/HSUICanvas.m" \
     "$HSUI_DIR/HSUIControls.m" \
     "$COREUI_DIR/HarmonyTheme.c" \

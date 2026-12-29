@@ -7,6 +7,7 @@
 
 #include "SUIAppearancePopover.h"
 
+#include <HarmonyShellUI/HSUIStyle.h>
 #include <eden/HarmonyMetrics.h>
 #include <math.h>
 #include <pthread.h>
@@ -95,7 +96,7 @@ static void sui_appear_compute_layout(const HSUITheme *theme, SUIAppearanceLayou
 
     out->valid = true;
     out->widthPt = width;
-    out->cornerRadiusPt = hm_popover_corner_radius_pt((uint32_t)theme->family);
+    out->cornerRadiusPt = HSUIThemeCornerRadiusForSurface(theme, HM_SHELL_SURFACE_POPOVER);
     out->paddingXPt = padX;
     out->paddingYPt = padY;
 
@@ -349,11 +350,8 @@ static void sui_appear_draw_card(HSUICanvas *canvas, const HSUITheme *theme, HSU
         fill = HSUIColorWithAlpha(theme->palette.selectedContentBackground, 0.28);
     HSUICanvasFillRoundedRectPt(canvas, rect, rad, fill);
 
-    if (!active && theme->classicBevel && theme->metrics.classicBevelStrength > 0.0) {
-        HSUIColor topHi, botSh;
-        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
-        HSUICanvasDrawClassicBevelPt(canvas, rect, rad, topHi, botSh);
-    }
+    HSUIStyleResolve(theme->styles.buttonStyle)
+        ->drawButtonAccent(canvas, theme, rect, rad, active);
 
     HSUIColor border = active ? theme->palette.accent : theme->palette.separator;
     HSUICanvasStrokeRoundedRectPt(canvas, rect, rad, active ? 1.5 : 1.0, border);
@@ -417,11 +415,8 @@ static void sui_appear_draw(void *ctx, HSUICanvas *canvas, const HSUITheme *them
         bg = HSUIColorWithAlpha(bg, 0.96);
     HSUICanvasFillRoundedRectPt(canvas, bounds, layout.cornerRadiusPt, bg);
 
-    if (theme->classicBevel && theme->metrics.classicBevelStrength > 0.0) {
-        HSUIColor topHi, botSh;
-        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
-        HSUICanvasDrawClassicBevelPt(canvas, bounds, layout.cornerRadiusPt, topHi, botSh);
-    }
+    HSUIStyleResolve(theme->styles.popoverStyle)
+        ->drawSurfaceAccent(canvas, theme, bounds, layout.cornerRadiusPt);
 
     double borderW = theme->metrics.borderWidth > 0.0 ? theme->metrics.borderWidth : 1.0;
     HSUICanvasStrokeRoundedRectPt(canvas, bounds, layout.cornerRadiusPt, borderW,

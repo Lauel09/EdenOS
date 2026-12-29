@@ -57,6 +57,9 @@ LZFSE_DIR="$ROOT/contrib/lzfse/src"
 
 HSUI_CORE_SRCS="
     $HSUI_DIR/HSUITheme.m
+    $HSUI_DIR/HSUIStyleModern.c
+    $HSUI_DIR/HSUIStyleClassic.c
+    $HSUI_DIR/HSUIStyleRegistry.c
     $HSUI_DIR/HSUICanvas.m
     $HSUI_DIR/HSUISurfaceWindow.m
     $HSUI_DIR/HSUIControls.m

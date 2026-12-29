@@ -72,19 +72,50 @@ typedef struct HSUIThemeMetrics {
     double controlCornerRadius;
     double cardCornerRadius;
     double menuCornerRadius;
+    double menuSurfaceCornerRadius;
+    double popoverCornerRadius;
+    double dockCornerRadius;
+    double tooltipCornerRadius;
+    double dockTooltipCornerRadius;
+    double stackCornerRadius;
+    double titlebarHeight;
+    double menuBarHeight;
     double spacingUnit;
     double cardInset;
     double borderWidth;
-    double classicBevelStrength;
+    double bevelStrength;
+    double classicBevelStrength; /* Alias of bevelStrength; removed once all callers migrate */
     double ambientShadowRadius;
     double contactShadowRadius;
     double titlebarFontSize;
     double bodyFontSize;
     double captionFontSize;
+    double dockEdgeMargin;
+    double dockOuterPad;
+    double dockPillExtraCross;
+    double dockBaselineInset;
+    double dockBorderAlphaLight;
+    double dockBorderAlphaDark;
 } HSUIThemeMetrics;
+
+/* Part style identifiers loaded from the active theme file. */
+typedef struct HSUIThemeStyles {
+    char dockShape[CUI_HARMONY_STYLE_NAME_MAX];
+    char dockIndicator[CUI_HARMONY_STYLE_NAME_MAX];
+    char dockReflection[CUI_HARMONY_STYLE_NAME_MAX];
+    char dockSeparator[CUI_HARMONY_STYLE_NAME_MAX];
+    char dockTooltip[CUI_HARMONY_STYLE_NAME_MAX];
+    char dockBadge[CUI_HARMONY_STYLE_NAME_MAX];
+    char menuStyle[CUI_HARMONY_STYLE_NAME_MAX];
+    char popoverStyle[CUI_HARMONY_STYLE_NAME_MAX];
+    char buttonStyle[CUI_HARMONY_STYLE_NAME_MAX];
+    char tooltipStyle[CUI_HARMONY_STYLE_NAME_MAX];
+    char windowStyle[CUI_HARMONY_STYLE_NAME_MAX];
+} HSUIThemeStyles;
 
 /* User preference snapshot driving live theme resolution. */
 typedef struct HSUIThemePreferences {
+    char themeId[CUI_HARMONY_THEME_ID_MAX];
     CUIHarmonyThemeFamily family;
     CUIHarmonyAppearance appearance;
     CUIHarmonyAccent accent;
@@ -95,16 +126,19 @@ typedef struct HSUIThemePreferences {
 /* Immutable snapshot of resolved live theme tokens and metrics. */
 typedef struct HSUITheme {
     bool valid;
+    char themeId[CUI_HARMONY_THEME_ID_MAX];
+    char themeName[CUI_HARMONY_THEME_NAME_MAX];
     CUIHarmonyThemeFamily family;
     CUIHarmonyAppearance appearance;
     CUIHarmonyAccent accent;
     bool dark;
     bool highContrast;
-    bool classicBevel;
+    bool classicBevel; /* Transitional; removed in Dock styles commit */
     bool backdropBlurEnabled;
     bool reduceMotion;
     HSUIThemePalette palette;
     HSUIThemeMetrics metrics;
+    HSUIThemeStyles styles;
 } HSUITheme;
 
 /*
@@ -152,8 +186,51 @@ HSUIColor HSUIThemeContrastingInk(const HSUITheme *theme, HSUIColor background);
  * Keeps Light and Dark Classic bevels consistent across HSUIControls and
  * custom popovers.
  */
+void HSUIThemeGetBevelColors(const HSUITheme *theme, HSUIColor *outTopHighlight,
+                             HSUIColor *outBottomShadow);
 void HSUIThemeGetClassicBevelColors(const HSUITheme *theme, HSUIColor *outTopHighlight,
                                     HSUIColor *outBottomShadow);
+
+/* Resolve surface corner radius in logical points strictly from theme metrics. */
+static inline double HSUIThemeCornerRadiusForSurface(const HSUITheme *theme, uint32_t surfaceKind) {
+    if (!theme || !theme->valid) {
+        switch (surfaceKind) {
+        case 0u: /* HM_SHELL_SURFACE_DOCK */
+            return 16.0;
+        case 2u: /* HM_SHELL_SURFACE_MENU */
+            return 10.0;
+        case 3u: /* HM_SHELL_SURFACE_TOOLTIP */
+            return 8.0;
+        case 4u: /* HM_SHELL_SURFACE_STACK */
+        case 1u: /* HM_SHELL_SURFACE_POPOVER */
+        default:
+            return 12.0;
+        }
+    }
+    switch (surfaceKind) {
+    case 0u: /* HM_SHELL_SURFACE_DOCK */
+        return theme->metrics.dockCornerRadius > 0.0 ? theme->metrics.dockCornerRadius : 16.0;
+    case 2u: /* HM_SHELL_SURFACE_MENU */
+        return theme->metrics.menuSurfaceCornerRadius > 0.0 ? theme->metrics.menuSurfaceCornerRadius
+                                                            : theme->metrics.menuCornerRadius;
+    case 3u: /* HM_SHELL_SURFACE_TOOLTIP */
+        return theme->metrics.tooltipCornerRadius > 0.0 ? theme->metrics.tooltipCornerRadius : 8.0;
+    case 4u: /* HM_SHELL_SURFACE_STACK */
+        return theme->metrics.stackCornerRadius > 0.0 ? theme->metrics.stackCornerRadius
+                                                      : theme->metrics.popoverCornerRadius;
+    case 1u: /* HM_SHELL_SURFACE_POPOVER */
+    default:
+        return theme->metrics.popoverCornerRadius > 0.0 ? theme->metrics.popoverCornerRadius : 12.0;
+    }
+}
+
+/* Populate a valid HSUITheme from the built-in Modern fallback when live load fails. */
+bool HSUIThemeLoadFallback(HSUITheme *outTheme, bool dark, bool backdropBlurOptIn);
+
+/* Load a theme snapshot from live CoreUI by theme id ("modern", "classic", or custom). */
+bool HSUIThemeLoadForId(const char *themeId, CUIHarmonyAppearance appearance,
+                        CUIHarmonyAccent accent, bool backdropBlurOptIn, bool reduceMotion,
+                        HSUITheme *outTheme);
 
 /*
  * Read current system Harmony preferences (SkyLight + org.edenos.Harmony prefs).

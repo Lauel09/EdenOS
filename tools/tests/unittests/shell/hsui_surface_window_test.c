@@ -459,7 +459,7 @@ static void test_continuous_scale_auto_resize_and_theme(void) {
     assert(HSUISurfaceWindowGetWidthPx(win) == 400);
     m.failCreateSurface = false;
 
-    /* Apply Classic Dark theme with blur OFF -> corner radius updates to Classic popover (6pt). */
+    /* Apply Classic Dark theme with blur OFF -> corner radius updates from theme metrics (6pt). */
     HSUITheme theme;
     memset(&theme, 0, sizeof(theme));
     theme.valid = true;
@@ -467,10 +467,9 @@ static void test_continuous_scale_auto_resize_and_theme(void) {
     theme.appearance = CUIHarmonyAppearanceDark;
     theme.dark = true;
     theme.backdropBlurEnabled = false;
+    theme.metrics.popoverCornerRadius = 6.0;
     assert(HSUISurfaceWindowApplyTheme(win, &theme));
-    assert(fabs(HSUISurfaceWindowGetCornerRadiusPt(win) -
-                hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_POPOVER,
-                                                  HM_THEME_FAMILY_CLASSIC)) < 1e-6);
+    assert(fabs(HSUISurfaceWindowGetCornerRadiusPt(win) - 6.0) < 1e-6);
     assert(m.lastAppearance == 2);
     assert(m.lastBlurPx == 0.0f);
     assert(fabsf(m.lastCornerPx - (float)(6.0 * 4.0)) < 1e-3f);

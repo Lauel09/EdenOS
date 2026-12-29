@@ -8,6 +8,7 @@
 #import <Foundation/Foundation.h>
 
 #include "HSUIControls.h"
+#include "HSUIStyle.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -359,11 +360,6 @@ static double hsui_slider_value_from_x(const HSUIPopoverItem *item, HSUIRectPt t
  * Single-Pass Layout Engine (Shared by Drawing & Hit Testing)
  * ========================================================================== */
 
-static uint32_t hsui_hm_family_from_theme(const HSUITheme *theme) {
-    return (theme && theme->family == CUIHarmonyThemeFamilyClassic) ? HM_THEME_FAMILY_CLASSIC
-                                                                    : HM_THEME_FAMILY_MODERN;
-}
-
 bool HSUIPopoverLayoutCompute(const HSUITheme *theme, uint32_t surfaceKind, double widthPt,
                               const HSUIPopoverItem *items, size_t itemCount,
                               HSUILayoutResult *outLayout) {
@@ -388,8 +384,7 @@ bool HSUIPopoverLayoutCompute(const HSUITheme *theme, uint32_t surfaceKind, doub
     outLayout->valid = true;
     outLayout->surfaceKind = surfaceKind;
     outLayout->widthPt = widthPt;
-    outLayout->cornerRadiusPt =
-        hm_shell_surface_corner_radius_pt(surfaceKind, hsui_hm_family_from_theme(theme));
+    outLayout->cornerRadiusPt = HSUIThemeCornerRadiusForSurface(theme, surfaceKind);
     outLayout->paddingXPt = padX;
     outLayout->paddingYPt = padY;
     outLayout->itemCount = itemCount;
@@ -1130,20 +1125,11 @@ static HSUIColor hsui_disabled_color(HSUIColor c, bool enabled) {
 
 static void hsui_draw_popover_chrome(HSUICanvas *canvas, const HSUITheme *theme,
                                      const HSUILayoutResult *layout) {
-    HSUIRectPt bounds = HSUIRectMake(0.0, 0.0, layout->widthPt, layout->totalHeightPt);
-    HSUIColor bg = (layout->surfaceKind == HM_SHELL_SURFACE_MENU) ? theme->palette.menuBackground
-                                                                  : theme->palette.windowBackground;
-    HSUICanvasFillRoundedRectPt(canvas, bounds, layout->cornerRadiusPt, bg);
-
-    double bw = (theme->metrics.borderWidth > 0.0) ? theme->metrics.borderWidth : 1.0;
-    HSUICanvasStrokeRoundedRectPt(canvas, bounds, layout->cornerRadiusPt, bw,
-                                  theme->palette.separator);
-
-    if (theme->classicBevel) {
-        HSUIColor topHi, botSh;
-        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
-        HSUICanvasDrawClassicBevelPt(canvas, bounds, layout->cornerRadiusPt, topHi, botSh);
-    }
+    const char *styleName = (layout->surfaceKind == HM_SHELL_SURFACE_MENU)
+                                ? theme->styles.menuStyle
+                                : theme->styles.popoverStyle;
+    const HSUIStyleOps *style = HSUIStyleResolve(styleName);
+    style->drawSurfaceChrome(canvas, theme, layout);
 }
 
 static void hsui_draw_switch(HSUICanvas *canvas, const HSUITheme *theme,
@@ -1327,15 +1313,8 @@ static void hsui_draw_text_field(HSUICanvas *canvas, const HSUITheme *theme,
         HSUICanvasStrokeRoundedRectPt(canvas, box, ctrlR, bw, theme->palette.separator);
     }
 
-    if (theme->classicBevel) {
-        HSUIColor topSh = theme->dark
-                              ? HSUIColorScaleAlpha(theme->palette.underPageBackground, 0.75)
-                              : HSUIColorScaleAlpha(theme->palette.separator, 0.70);
-        HSUIColor botHi = theme->dark
-                              ? HSUIColorScaleAlpha(theme->palette.label, 0.12)
-                              : HSUIColorScaleAlpha(theme->palette.underPageBackground, 0.50);
-        HSUICanvasDrawClassicBevelPt(canvas, box, ctrlR, topSh, botHi);
-    }
+    const HSUIStyleOps *btnStyle = HSUIStyleResolve(theme->styles.buttonStyle);
+    btnStyle->drawTextFieldAccent(canvas, theme, box, ctrlR);
 
     double textPadX = HM_SPACING_SM_PT;
     double textLeft = box.x + textPadX;

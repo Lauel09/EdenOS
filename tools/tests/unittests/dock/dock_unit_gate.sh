@@ -139,6 +139,9 @@ clang $COMMON_OBJC_FLAGS $COMMON_INCS \
     "$DOCK_DIR/DockLayoutMath.c" \
     "$DOCK_DIR/DockSurfaceDraw.c" \
     "$HSUI_DIR/HSUITheme.m" \
+    "$HSUI_DIR/HSUIStyleModern.c" \
+    "$HSUI_DIR/HSUIStyleClassic.c" \
+    "$HSUI_DIR/HSUIStyleRegistry.c" \
     "$HSUI_DIR/HSUICanvas.m" \
     "$HSUI_DIR/HSUIControls.m" \
     "$COREUI_DIR/HarmonyTheme.c" \

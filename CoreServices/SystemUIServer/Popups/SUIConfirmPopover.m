@@ -8,6 +8,7 @@
  */
 #include "SUIConfirmPopover.h"
 
+#include <HarmonyShellUI/HSUIStyle.h>
 #include <eden/HarmonyMetrics.h>
 #include <math.h>
 #include <pthread.h>
@@ -59,7 +60,7 @@ static void sui_confirm_compute_layout(const HSUITheme *theme, SUIConfirmLayout 
 
     out->valid = true;
     out->widthPt = width;
-    out->cornerRadiusPt = hm_popover_corner_radius_pt((uint32_t)theme->family);
+    out->cornerRadiusPt = HSUIThemeCornerRadiusForSurface(theme, HM_SHELL_SURFACE_POPOVER);
     out->paddingXPt = padX;
     out->paddingYPt = padY;
 
@@ -107,11 +108,8 @@ static void sui_confirm_draw_button(HSUICanvas *canvas, const HSUITheme *theme, 
     if (!primary) {
         HSUICanvasStrokeRoundedRectPt(canvas, rect, rad, 1.0, theme->palette.separator);
     }
-    if (theme->classicBevel && theme->metrics.classicBevelStrength > 0.0) {
-        HSUIColor topHi, botSh;
-        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
-        HSUICanvasDrawClassicBevelPt(canvas, rect, rad, topHi, botSh);
-    }
+    HSUIStyleResolve(theme->styles.buttonStyle)
+        ->drawSurfaceAccent(canvas, theme, rect, rad);
     if (focused) {
         HSUIRectPt focusRect =
             HSUIRectMake(rect.x - 1.5, rect.y - 1.5, rect.width + 3.0, rect.height + 3.0);
@@ -190,11 +188,8 @@ static void sui_confirm_draw(void *ctx, HSUICanvas *canvas, const HSUITheme *the
     if (!theme->backdropBlurEnabled && bg.a < 0.96)
         bg = HSUIColorWithAlpha(bg, 0.96);
     HSUICanvasFillRoundedRectPt(canvas, bounds, layout.cornerRadiusPt, bg);
-    if (theme->classicBevel && theme->metrics.classicBevelStrength > 0.0) {
-        HSUIColor topHi, botSh;
-        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
-        HSUICanvasDrawClassicBevelPt(canvas, bounds, layout.cornerRadiusPt, topHi, botSh);
-    }
+    HSUIStyleResolve(theme->styles.popoverStyle)
+        ->drawSurfaceAccent(canvas, theme, bounds, layout.cornerRadiusPt);
     double borderW = theme->metrics.borderWidth > 0.0 ? theme->metrics.borderWidth : 1.0;
     HSUICanvasStrokeRoundedRectPt(canvas, bounds, layout.cornerRadiusPt, borderW,
                                   theme->palette.separator);
