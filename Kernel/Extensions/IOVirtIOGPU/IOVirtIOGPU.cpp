@@ -22,6 +22,7 @@
  */
 
 #include "IOVirtIOGPU.h"
+#include <eden/EdenGPUInterface.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IODeviceMemory.h>
 #include <kern/clock.h>
@@ -417,6 +418,19 @@ IOVirtIOGPU::start(IOService *provider)
         }
     }
     setProperty("VirtIOGPURefreshSuppressed", false);
+    {
+        uint64_t edenCaps = EDEN_GPU_CAP_MODESET | EDEN_GPU_CAP_FLUSH_RECT |
+                            EDEN_GPU_CAP_HW_CURSOR;
+        if (fHasResourceBlob)
+            edenCaps |= EDEN_GPU_CAP_SCANOUT_BLOB;
+        if (fHasVirgl)
+            edenCaps |= EDEN_GPU_CAP_GEM_MEMORY | EDEN_GPU_CAP_EXECBUF |
+                        EDEN_GPU_CAP_FENCE_SYNC;
+        setProperty("EdenGPUInterfaceVersion", EDEN_GPU_ABI_VERSION, 32);
+        setProperty("EdenGPUPriority", EDEN_GPU_PRIORITY_VIRTIO, 32);
+        setProperty("EdenGPUVendor", (uint32_t)EDEN_GPU_VENDOR_VIRTIO, 32);
+        setProperty("EdenGPUCapabilities", edenCaps, 64);
+    }
 
     setupForCurrentConfig();
     registerService();
@@ -3045,6 +3059,45 @@ dispatchGPUSelector(IOVirtIOGPU *gpu, void *ownerClient, uint32_t selector,
                                                (uint32_t)args->structureInputSize, cw, ch);
         return kIOReturnBadArgument;
     }
+    case kEdenGPUSelectorGetCapabilities: {
+        eden_gpu_capabilities_t caps;
+        memset(&caps, 0, sizeof(caps));
+        caps.abi_version = EDEN_GPU_ABI_VERSION;
+        caps.vendor = EDEN_GPU_VENDOR_VIRTIO;
+        caps.pci_vendor_id = 0x1AF4u;
+        caps.pci_device_id = 0x1050u;
+        caps.priority = EDEN_GPU_PRIORITY_VIRTIO;
+        caps.mode_count = gpu->modeCount();
+        caps.caps = EDEN_GPU_CAP_MODESET | EDEN_GPU_CAP_FLUSH_RECT |
+                    EDEN_GPU_CAP_HW_CURSOR;
+        if (gpu->hasResourceBlob())
+            caps.caps |= EDEN_GPU_CAP_SCANOUT_BLOB;
+        if (gpu->hasVirgl3D())
+            caps.caps |= EDEN_GPU_CAP_GEM_MEMORY | EDEN_GPU_CAP_EXECBUF |
+                         EDEN_GPU_CAP_FENCE_SYNC;
+        caps.active_width = gpu->currentWidth();
+        caps.active_height = gpu->currentHeight();
+        caps.active_stride = gpu->currentPitch();
+        caps.active_bpp = 32u;
+        strlcpy(caps.name, EDEN_GPU_SERVICE_VIRTIO, sizeof(caps.name));
+        if (args->structureOutput && args->structureOutputSize >= sizeof(caps)) {
+            memcpy(args->structureOutput, &caps, sizeof(caps));
+            args->structureOutputSize = sizeof(caps);
+        }
+        if (args->scalarOutputCount >= 6) {
+            args->scalarOutput[0] = caps.vendor;
+            args->scalarOutput[1] = caps.priority;
+            args->scalarOutput[2] = caps.caps;
+            args->scalarOutput[3] = caps.active_width;
+            args->scalarOutput[4] = caps.active_height;
+            args->scalarOutput[5] = caps.active_stride;
+            args->scalarOutputCount = 6;
+        }
+        return kIOReturnSuccess;
+    }
+    case kEdenGPUSelectorGetBrightness:
+    case kEdenGPUSelectorSetBrightness:
+        return kIOReturnUnsupported;
     default:
         return kIOReturnUnsupported;
     }

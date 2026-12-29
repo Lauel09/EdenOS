@@ -14,6 +14,7 @@
 _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
                "HM_WIN_LEVEL_SHIELD must match CA_SHIELDING_WINDOW_LEVEL");
 #include "SLChromeRender.h"
+#include "SLDisplayBackend.h"
 #include "SLVulkanCompositor.h"
 
 #include <stdio.h>
@@ -39,13 +40,6 @@ _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurfaceRef.h>
 #include <IOKit/IOKitLib.h>
-
-#define kVirtIOGPUSelectorSetMode 1u
-#define kVirtIOGPUSelectorFlush 2u
-#define kVirtIOGPUSelectorUpdateCursor 3u
-#define kVirtIOGPUSelectorMoveCursor 4u
-#define kVirtIOGPUSelectorSetRefreshSuppression 21u
-#define kVirtIOGPUSelectorSetCursorImage 22u
 
 typedef struct eden_vblank_page {
     uint64_t magic;
@@ -118,8 +112,7 @@ struct ca_display_state {
     int probed;
     int available;
     int fbfd;
-    io_connect_t gpu_conn;
-    int gpu_probed;
+    sl_display_backend_t backend;
     uint32_t width;
     uint32_t height;
     uint32_t depth;  /* bits per pixel */
@@ -167,8 +160,7 @@ static pthread_mutex_t g_ca_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct ca_context g_contexts[CA_MAX_CONTEXTS];
 static uint32_t g_next_ctx_id = 1;
 static struct ca_display_state g_disp = {.fbfd = -1,
-                                         .gpu_conn = MACH_PORT_NULL,
-                                         .gpu_probed = 0,
+                                         .backend = SL_DISPLAY_BACKEND_INIT,
                                          .backing_scale = 1.0f,
                                          .default_scale = 1.0f,
                                          .last_clock_hour = -1,
@@ -459,53 +451,23 @@ int32_t ca_render_server_get_menubar_height(void) {
     return ca_scaled_menubar_h(g_disp.backing_scale);
 }
 
-static io_connect_t virtiogpu_ensure_conn_locked(void) {
-    if (g_disp.gpu_conn != MACH_PORT_NULL)
-        return g_disp.gpu_conn;
-    if (g_disp.gpu_probed)
-        return MACH_PORT_NULL;
-    g_disp.gpu_probed = 1;
-    CFMutableDictionaryRef match = IOServiceMatching("IOVirtIOGPU");
-    if (match == NULL)
-        return MACH_PORT_NULL;
-    io_service_t svc = IOServiceGetMatchingService(kIOMasterPortDefault, match);
-    if (svc == MACH_PORT_NULL)
-        return MACH_PORT_NULL;
-    io_connect_t conn = MACH_PORT_NULL;
-    kern_return_t kr = IOServiceOpen(svc, mach_task_self(), 2, &conn);
-    IOObjectRelease(svc);
-    if (kr == KERN_SUCCESS && conn != MACH_PORT_NULL) {
-        g_disp.gpu_conn = conn;
-        /* Every composite is flushed explicitly. The driver's own refresh timer would also show
-         * frames that are still being drawn, because they are drawn straight into /dev/fb. */
-        uint64_t suppress = 1, prev = 0;
-        uint32_t prev_cnt = 1;
-        kr = IOConnectCallScalarMethod(conn, kVirtIOGPUSelectorSetRefreshSuppression, &suppress, 1,
-                                       &prev, &prev_cnt);
-        if (kr != KERN_SUCCESS)
-            CA_OSLOG_ERROR("cannot suppress virtio-gpu refresh timer kr=0x%x", kr);
+static io_connect_t display_backend_ensure_conn_locked(void) {
+    int had_conn = sl_display_backend_has_gpu(&g_disp.backend);
+    if (sl_display_backend_ensure_open(&g_disp.backend) == 0) {
+        if (!had_conn && !g_disp.backend.refresh_suppressed) {
+            CA_OSLOG_ERROR("display backend %s refresh timer suppression unavailable",
+                           sl_display_backend_name(&g_disp.backend));
+        }
     }
-    return g_disp.gpu_conn;
+    return sl_display_backend_raw_conn(&g_disp.backend);
 }
 
-static int virtiogpu_set_mode_locked(uint32_t w, uint32_t h) {
-    io_connect_t conn = virtiogpu_ensure_conn_locked();
-    if (conn == MACH_PORT_NULL)
-        return -1;
-    uint64_t in[2] = {(uint64_t)w, (uint64_t)h};
-    uint64_t out[3] = {0, 0, 0};
-    uint32_t out_cnt = 3;
-    kern_return_t kr =
-        IOConnectCallScalarMethod(conn, kVirtIOGPUSelectorSetMode, in, 2, out, &out_cnt);
-    return (kr == KERN_SUCCESS) ? 0 : -1;
+static int display_backend_set_mode_locked(uint32_t w, uint32_t h) {
+    return sl_display_backend_set_mode(&g_disp.backend, w, h, NULL, NULL, NULL);
 }
 
-static void virtiogpu_flush_rect_locked(int x, int y, int w, int h) {
-    if (g_disp.gpu_conn == MACH_PORT_NULL || w <= 0 || h <= 0)
-        return;
-    uint64_t in[4] = {(uint64_t)(x < 0 ? 0 : x), (uint64_t)(y < 0 ? 0 : y), (uint64_t)w,
-                      (uint64_t)h};
-    (void)IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorFlush, in, 4, NULL, NULL);
+static void display_backend_flush_rect_locked(int x, int y, int w, int h) {
+    sl_display_backend_flush_rect(&g_disp.backend, x, y, w, h);
 }
 
 static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h);
@@ -578,7 +540,7 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
             }
         }
         if (fb.fb_width != (int)target_w || fb.fb_height != (int)target_h) {
-            if (virtiogpu_set_mode_locked(target_w, target_h) == 0) {
+            if (display_backend_set_mode_locked(target_w, target_h) == 0) {
                 memset(&fb, 0, sizeof(fb));
                 stride = 0;
                 if (ioctl(fd, FBIOGTYPE, &fb) < 0 || ioctl(fd, FBIO_GETLINEWIDTH, &stride) < 0) {
@@ -588,7 +550,7 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
                 }
             }
         } else {
-            (void)virtiogpu_ensure_conn_locked();
+            (void)display_backend_ensure_conn_locked();
         }
     }
 
@@ -679,7 +641,7 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
     g_disp.hw_cursor_custom = 0;
     g_disp.hw_cursor_hot_x = 0;
     g_disp.hw_cursor_hot_y = 0;
-    if (hwc_allowed && g_disp.gpu_conn != MACH_PORT_NULL) {
+    if (hwc_allowed && sl_display_backend_has_gpu(&g_disp.backend)) {
         g_disp.hw_cursor_ready = 1;
         if (ca_render_server_hw_cursor_set_shape(CA_CURSOR_ARROW, &init_hx, &init_hy) == 0) {
             g_disp.hw_cursor_bitmap_ok = 1;
@@ -690,17 +652,16 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
         ca_hw_cursor_compute_pos((int32_t)(g_disp.width / 2u), (int32_t)(g_disp.height / 2u),
                                  g_disp.hw_cursor_hot_x, g_disp.hw_cursor_hot_y, &init_px,
                                  &init_py);
-        uint64_t cin[5] = {(uint64_t)init_px, (uint64_t)init_py, 0ULL, 0ULL, 1ULL};
-        kern_return_t ckr = IOConnectCallScalarMethod(
-            g_disp.gpu_conn, kVirtIOGPUSelectorUpdateCursor, cin, 5, NULL, NULL);
-        g_disp.hw_cursor_ready = (ckr == KERN_SUCCESS) ? 1 : 0;
+        int crc = sl_display_backend_cursor_update(&g_disp.backend, init_px, init_py, 0u, 0u, 1);
+        g_disp.hw_cursor_ready = (crc == 0) ? 1 : 0;
     } else {
         g_disp.hw_cursor_ready = 0;
     }
 
     /* Initialize or resize direct Vulkan 1.3 compositor backend (P8-GPU-4) */
     if (!g_disp.vk_comp_inited) {
-        (void)sl_vk_comp_init(g_disp.width, g_disp.height, g_disp.gpu_conn);
+        (void)sl_vk_comp_init(g_disp.width, g_disp.height,
+                              sl_display_backend_raw_conn(&g_disp.backend));
         g_disp.vk_comp_inited = 1;
     } else {
         (void)sl_vk_comp_resize(g_disp.width, g_disp.height);
@@ -738,7 +699,7 @@ int ca_render_server_hw_cursor_available(void) {
 }
 
 void ca_render_server_hw_cursor_move(int32_t x, int32_t y) {
-    if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
+    if (!g_disp.hw_cursor_ready || !sl_display_backend_has_gpu(&g_disp.backend))
         return;
     if (x < 0)
         x = 0;
@@ -746,9 +707,7 @@ void ca_render_server_hw_cursor_move(int32_t x, int32_t y) {
         y = 0;
     uint32_t pos_x = 0u, pos_y = 0u;
     ca_hw_cursor_compute_pos(x, y, g_disp.hw_cursor_hot_x, g_disp.hw_cursor_hot_y, &pos_x, &pos_y);
-    uint64_t in[2] = {(uint64_t)pos_x, (uint64_t)pos_y};
-    if (IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorMoveCursor, in, 2, NULL,
-                                  NULL) == KERN_SUCCESS) {
+    if (sl_display_backend_cursor_move(&g_disp.backend, pos_x, pos_y) == 0) {
         __sync_fetch_and_add(&g_disp.hw_cursor_moves, 1ULL);
     }
     if (g_disp.cursor_mirror_fb) {
@@ -767,7 +726,7 @@ void ca_render_server_hw_cursor_move(int32_t x, int32_t y) {
 
 void ca_render_server_hw_cursor_update(int32_t x, int32_t y, int32_t hot_x, int32_t hot_y,
                                        int visible) {
-    if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
+    if (!g_disp.hw_cursor_ready || !sl_display_backend_has_gpu(&g_disp.backend))
         return;
     if (x < 0)
         x = 0;
@@ -781,9 +740,7 @@ void ca_render_server_hw_cursor_update(int32_t x, int32_t y, int32_t hot_x, int3
     g_disp.hw_cursor_hot_y = hot_y;
     uint32_t pos_x = 0u, pos_y = 0u;
     ca_hw_cursor_compute_pos(x, y, hot_x, hot_y, &pos_x, &pos_y);
-    uint64_t in[5] = {(uint64_t)pos_x, (uint64_t)pos_y, 0ULL, 0ULL, visible ? 1ULL : 0ULL};
-    (void)IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorUpdateCursor, in, 5, NULL,
-                                    NULL);
+    (void)sl_display_backend_cursor_update(&g_disp.backend, pos_x, pos_y, 0u, 0u, visible);
 }
 
 /* ---- Crisp 4x4 supersampled 1x/2x Harmony Cursor Rasterizer (P0-DESK-2) ---- */
@@ -1004,15 +961,12 @@ int ca_render_server_hw_cursor_set_shape(uint32_t shape, int32_t *out_hx, int32_
         *out_hy = hy;
     g_disp.hw_cursor_hot_x = (hx > 0) ? hx : 0;
     g_disp.hw_cursor_hot_y = (hy > 0) ? hy : 0;
-    if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
+    if (!g_disp.hw_cursor_ready || !sl_display_backend_has_gpu(&g_disp.backend))
         return -1;
     if (g_disp.hw_cursor_bitmap_ok && !g_disp.hw_cursor_custom && g_disp.hw_cursor_shape == shape &&
         g_disp.hw_cursor_scale == scale)
         return 0;
-    uint64_t in[4] = {64ULL, 64ULL, 0ULL, 0ULL};
-    kern_return_t kr = IOConnectCallMethod(g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage, in, 4,
-                                           buf, sizeof(buf), NULL, NULL, NULL, NULL);
-    if (kr == KERN_SUCCESS) {
+    if (sl_display_backend_cursor_set_image(&g_disp.backend, buf, 64u, 64u) == 0) {
         g_disp.hw_cursor_bitmap_ok = 1;
         g_disp.hw_cursor_shape = shape;
         g_disp.hw_cursor_scale = scale;
@@ -1024,7 +978,7 @@ int ca_render_server_hw_cursor_set_shape(uint32_t shape, int32_t *out_hx, int32_
 
 int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels, uint32_t width,
                                           uint32_t height, int32_t hot_x, int32_t hot_y) {
-    if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
+    if (!g_disp.hw_cursor_ready || !sl_display_backend_has_gpu(&g_disp.backend))
         return -1;
     if (rgba_pixels == NULL || width == 0 || height == 0 || width > 64u || height > 64u)
         return -1;
@@ -1042,10 +996,7 @@ int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels, uint32_t w
         hot_x = 0;
     if (hot_y < 0)
         hot_y = 0;
-    uint64_t in[4] = {64ULL, 64ULL, 0ULL, 0ULL};
-    kern_return_t kr = IOConnectCallMethod(g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage, in, 4,
-                                           buf, sizeof(buf), NULL, NULL, NULL, NULL);
-    if (kr == KERN_SUCCESS) {
+    if (sl_display_backend_cursor_set_image(&g_disp.backend, buf, 64u, 64u) == 0) {
         g_disp.hw_cursor_bitmap_ok = 1;
         g_disp.hw_cursor_custom = 1;
         g_disp.hw_cursor_hot_x = hot_x;
@@ -1193,7 +1144,7 @@ int ca_render_server_set_display_mode(uint32_t width, uint32_t height) {
     int recenter = 0;
     uint32_t new_w = 0, new_h = 0;
     pthread_mutex_lock(&g_ca_lock);
-    if (virtiogpu_set_mode_locked(width, height) == 0) {
+    if (display_backend_set_mode_locked(width, height) == 0) {
         ca_display_probe_internal_locked(1);
         if (g_disp.available && g_disp.width > 0 && g_disp.height > 0) {
             new_w = g_disp.width;
@@ -1602,7 +1553,7 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf, struct ca_clip
         return 0;
     }
 
-    virtiogpu_flush_rect_locked(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    display_backend_flush_rect_locked(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
     vblank_publish_present_locked();
 
     /* Hash cached RAM IOSurface (never uncached VRAM), and skip if dirty rect
@@ -3495,7 +3446,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                                 }
                             }
                         }
-                        virtiogpu_flush_rect_locked(clips[i].x0, clips[i].y0, w_i, h_i);
+                        display_backend_flush_rect_locked(clips[i].x0, clips[i].y0, w_i, h_i);
                         presented = 1;
                         flushed_rects++;
                     }

@@ -30,6 +30,7 @@ CFLAGS = -DKERNEL -DPRIVATE \
         -Wno-implicit-int-conversion -Wno-sign-conversion \
 	-Wno-c++11-narrowing \
         -I${.CURDIR}/IOGraphicsFamily \
+        -I${ROOT_SOURCE_DIR}/include \
         -I${.CURDIR}/IOGraphicsFamily/IOKit/graphics/tl \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/iokit \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \

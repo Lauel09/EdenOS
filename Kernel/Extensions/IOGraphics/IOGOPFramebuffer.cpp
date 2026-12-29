@@ -23,6 +23,7 @@
  */
 
 #include "IOGOPFramebuffer.h"
+#include <eden/EdenGPUInterface.h>
 
 #define kDisplayModeID 1
 #define kDepth         32 /* GOP is always 32 */
@@ -93,6 +94,11 @@ IOGOPFramebuffer::start(IOService *provider)
     } else {
         DEBUG("Kernel graphics console initialized\n");
     }
+
+    setProperty("EdenGPUInterfaceVersion", EDEN_GPU_ABI_VERSION, 32);
+    setProperty("EdenGPUPriority", EDEN_GPU_PRIORITY_FIRMWARE, 32);
+    setProperty("EdenGPUVendor", (uint32_t)EDEN_GPU_VENDOR_FIRMWARE, 32);
+    setProperty("EdenGPUCapabilities", (uint64_t)EDEN_GPU_CAP_FIRMWARE_FB, 64);
 
     setupForCurrentConfig(); // full setup
     registerService();
