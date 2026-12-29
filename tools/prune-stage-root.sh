@@ -79,7 +79,7 @@ PY
         if [ -n "$SYMBOLS_DIR" ]; then
             _rel=${_lib#"$ROOT_DIR"/}
             mkdir -p "$SYMBOLS_DIR/$(dirname "$_rel")"
-            cp -p "$_lib" "$SYMBOLS_DIR/$_rel" || true
+            cp -p "$_lib" "$SYMBOLS_DIR/$_rel" || { echo "prune-stage-root: cannot save symbols for $_rel" >&2; exit 1; }
         fi
         "$STRIP" -S -x "$_lib" 2>/dev/null || true
         if [ -n "$CODESIGN" ]; then
