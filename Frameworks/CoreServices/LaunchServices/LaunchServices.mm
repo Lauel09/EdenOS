@@ -577,7 +577,10 @@ NSArray *_LSCleanFileURLs(NSArray *inItemURLs)
     return outItemURLs;
 }
 
-static OSStatus _LSOpenAllWithSpecifiedApp(const LSLaunchURLSpec *inLaunchSpec, CFURLRef _Nullable *outLaunchedURL)
+static OSStatus _LSOpenAllWithSpecifiedApp(const LSLaunchURLSpec *inLaunchSpec,
+                                            CFArrayRef taskArgs,
+                                            CFDictionaryRef taskEnv,
+                                            CFURLRef _Nullable *outLaunchedURL)
 {
     const NSURL *appURL = (__bridge NSURL *)inLaunchSpec->appURL;
     if([appURL isFileURL] == NO)
@@ -602,13 +605,13 @@ static OSStatus _LSOpenAllWithSpecifiedApp(const LSLaunchURLSpec *inLaunchSpec, 
             *outLaunchedURL = (__bridge_retained CFURLRef)[NSURL fileURLWithPath:[app executablePath]];
 
         NSMutableArray *args = [NSMutableArray new];
-        if(inLaunchSpec->taskArgs)
-            [args addObjectsFromArray:(__bridge NSArray *)inLaunchSpec->taskArgs];
+        if(taskArgs)
+            [args addObjectsFromArray:(__bridge NSArray *)taskArgs];
         else
             [args addObjectsFromArray:[[app infoDictionary] objectForKey:@"ProgramArguments"]];
         [args addObjectsFromArray:_LSCleanFileURLs((__bridge NSArray *)inLaunchSpec->itemURLs)];
         NSTask *task = [NSTask new];
-        [task setEnvironment:(__bridge NSDictionary *)inLaunchSpec->taskEnv];
+        [task setEnvironment:(__bridge NSDictionary *)taskEnv];
         [task setArguments:args];
         [task setLaunchPath:[app executablePath]];
         _LSCheckAndHandleLaunchFlags(task, inLaunchSpec->launchFlags);
@@ -622,8 +625,8 @@ static OSStatus _LSOpenAllWithSpecifiedApp(const LSLaunchURLSpec *inLaunchSpec, 
 
         // Check if we have any stored arguments in the database
         NSMutableArray *args = [NSMutableArray new];
-        if(inLaunchSpec->taskArgs)
-            [args addObjectsFromArray:(__bridge NSArray *)inLaunchSpec->taskArgs];
+        if(taskArgs)
+            [args addObjectsFromArray:(__bridge NSArray *)taskArgs];
 
         LSAppRecord *appRecord;
         if(LSFindRecordInDatabase(appURL, &appRecord) == YES) {
@@ -640,7 +643,7 @@ static OSStatus _LSOpenAllWithSpecifiedApp(const LSLaunchURLSpec *inLaunchSpec, 
                 }
             }
             NSTask *task = [NSTask new];
-            [task setEnvironment:(__bridge NSDictionary*)inLaunchSpec->taskEnv];
+            [task setEnvironment:(__bridge NSDictionary*)taskEnv];
             [task setArguments:args];
             [task setLaunchPath:appPath];
 
@@ -668,7 +671,7 @@ static OSStatus _LSOpenAllWithSpecifiedApp(const LSLaunchURLSpec *inLaunchSpec, 
                 [copyargs addObject:[item path]];
 
             NSTask *task = [NSTask new];
-            [task setEnvironment:(__bridge NSDictionary *)inLaunchSpec->taskEnv];
+            [task setEnvironment:(__bridge NSDictionary *)taskEnv];
             [task setArguments:copyargs];
             [task setLaunchPath:appPath];
 
@@ -743,15 +746,7 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef _Nullab
     _LSInitializeDatabase();
 
     CFArrayRef taskArgs = NULL;
-    CFDictionaryRef taskEnv;
-
-    if(inLaunchSpec->launchFlags & kLSALaunchTaskEnvIsValid)
-        taskEnv = inLaunchSpec->taskEnv;
-    else
-        taskEnv = (__bridge_retained CFDictionaryRef)[[NSPlatform currentPlatform] environment];
-
-    if(inLaunchSpec->launchFlags & kLSALaunchTaskArgsIsValid)
-        taskArgs = inLaunchSpec->taskArgs;
+    CFDictionaryRef taskEnv = NULL;
 
     if(inLaunchSpec->appURL) {
         // We are launching this specific application which must be a file URL
@@ -761,11 +756,7 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef _Nullab
         spec.appURL = inLaunchSpec->appURL;
         spec.itemURLs = inLaunchSpec->itemURLs;
         spec.launchFlags = inLaunchSpec->launchFlags;
-        spec.taskArgs = taskArgs;
-        spec.taskEnv = taskEnv;
-        OSStatus rc = _LSOpenAllWithSpecifiedApp(&spec, outLaunchedURL);
-        if(!(inLaunchSpec->launchFlags & kLSALaunchTaskEnvIsValid))
-            CFRelease(taskEnv);
+        OSStatus rc = _LSOpenAllWithSpecifiedApp(&spec, taskArgs, taskEnv, outLaunchedURL);
         return rc;
     }
 
@@ -785,9 +776,7 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef _Nullab
             spec.appURL = (__bridge_retained CFURLRef)item;
             spec.itemURLs = NULL;
             spec.launchFlags = inLaunchSpec->launchFlags;
-            spec.taskArgs = taskArgs;
-            spec.taskEnv = taskEnv;
-            _LSOpenAllWithSpecifiedApp(&spec, NULL);
+            _LSOpenAllWithSpecifiedApp(&spec, taskArgs, taskEnv, NULL);
             CFRelease(spec.appURL);
         } else if(LSIsAppDir((__bridge CFURLRef)item)) {
             LSLaunchURLSpec spec;
@@ -795,9 +784,7 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef _Nullab
             spec.appURL = (__bridge_retained CFURLRef)([item URLByAppendingPathComponent:@"AppRun"]);
             spec.itemURLs = NULL;
             spec.launchFlags = inLaunchSpec->launchFlags;
-            spec.taskArgs = taskArgs;
-            spec.taskEnv = taskEnv;
-            _LSOpenAllWithSpecifiedApp(&spec, NULL);
+            _LSOpenAllWithSpecifiedApp(&spec, taskArgs, taskEnv, NULL);
             CFRelease(spec.appURL);
         } else {
             NSString *uti = nil;
@@ -824,8 +811,6 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef _Nullab
 #endif // _REWRITE_ME_
 
             if(uti == nil) {
-                if(!(inLaunchSpec->launchFlags & kLSALaunchTaskEnvIsValid))
-                    CFRelease(taskEnv);
                 return kLSApplicationNotFoundErr;
             }
 
@@ -847,17 +832,13 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec, CFURLRef _Nullab
                 spec.appURL = (__bridge_retained CFURLRef)[[appCandidates firstObject] copy];
                 spec.itemURLs = (__bridge_retained CFArrayRef)[NSArray arrayWithObject:item];
                 spec.launchFlags = inLaunchSpec->launchFlags;
-                spec.taskArgs = taskArgs;
-                spec.taskEnv = taskEnv;
-                _LSOpenAllWithSpecifiedApp(&spec, NULL);
+                _LSOpenAllWithSpecifiedApp(&spec, taskArgs, taskEnv, NULL);
                 CFRelease(spec.appURL);
                 CFRelease(spec.itemURLs);
             }
         }    
     }
 
-    if(!(inLaunchSpec->launchFlags & kLSALaunchTaskEnvIsValid))
-        CFRelease(taskEnv);
     return 0;
 }
 

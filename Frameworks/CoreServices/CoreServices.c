@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "CoreServices.h"
+#include "LaunchServices/LaunchServices.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreFoundation/CFRuntime.h>
 #include <dirent.h>
@@ -2051,31 +2052,6 @@ const CFStringRef kMDQueryUpdateAddedItems = CFSTR("kMDQueryUpdateAddedItems");
 const CFStringRef kMDQueryUpdateChangedItems = CFSTR("kMDQueryUpdateChangedItems");
 const CFStringRef kMDQueryUpdateRemovedItems = CFSTR("kMDQueryUpdateRemovedItems");
 
-/* Externs provided by re-exported LaunchServices subframework (LSRegistry.c). */
-extern const CFStringRef kUTTagClassFilenameExtension;
-extern const CFStringRef kUTTagClassMIMEType;
-extern CFStringRef       UTTypeCreatePreferredIdentifierForTag(CFStringRef inTagClass,
-                                                               CFStringRef inTag,
-                                                               CFStringRef inConformingToUTI);
-extern OSStatus          LSFindApplicationForInfo(OSType      inCreator,
-                                                  CFStringRef inBundleID,
-                                                  CFStringRef inName,
-                                                  FSRef      *outAppRef,
-                                                  CFURLRef   *outAppURL);
-
-typedef struct eden_ls_launch_url_spec {
-    CFURLRef        appURL;
-    void           *asyncRefCon;
-    CFArrayRef      itemURLs;
-    OptionBits      launchFlags;
-    const void     *passThruParams;
-    CFArrayRef      taskArgs;
-    CFDictionaryRef taskEnv;
-} eden_ls_launch_url_spec_t;
-
-extern OSStatus LSOpenFromURLSpec(const eden_ls_launch_url_spec_t *inLaunchSpec,
-                                  CFURLRef                        *outLaunchedURL);
-
 OSStatus LSCopyItemAttribute(const FSRef *inItem,
                              OptionBits   inRoles,
                              CFStringRef  inAttributeName,
@@ -2278,7 +2254,7 @@ OSStatus LSOpenFromRefSpec(const LSLaunchFSRefSpec *inLaunchSpec, FSRef *outLaun
         }
     }
 
-    eden_ls_launch_url_spec_t urlSpec;
+    LSLaunchURLSpec urlSpec;
     memset(&urlSpec, 0, sizeof(urlSpec));
     urlSpec.appURL         = appURL;
     urlSpec.itemURLs       = itemURLs;

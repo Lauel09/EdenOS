@@ -5,6 +5,7 @@
  */
 
 #include "LaunchServices.h"
+#include "LaunchServices_private.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -724,22 +725,133 @@ static void ls_record_recent_doc(const char *doc_path) {
     }
 }
 
+static char *ls_cfstring_copy_utf8(CFStringRef str) {
+    if (!str || CFGetTypeID(str) != CFStringGetTypeID()) return NULL;
+    CFIndex len = CFStringGetLength(str);
+    CFIndex max = CFStringGetMaximumSizeForEncoding(len, kCFStringEncodingUTF8) + 1;
+    if (max <= 0) return NULL;
+    char *buf = (char *)malloc((size_t)max);
+    if (!buf) return NULL;
+    if (!CFStringGetCString(str, buf, max, kCFStringEncodingUTF8)) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
+static void ls_free_strv(char **v, size_t count) {
+    if (!v) return;
+    for (size_t i = 0; i < count; i++) free(v[i]);
+    free(v);
+}
+
+static char **ls_build_argv(const char *exec_path, const char *arg1,
+                            CFArrayRef taskArgs, size_t *out_count) {
+    size_t extra = 0;
+    if (taskArgs && CFGetTypeID(taskArgs) == CFArrayGetTypeID()) {
+        extra = (size_t)CFArrayGetCount(taskArgs);
+    }
+    size_t cap = 2 + extra + 1;
+    char **argv = (char **)calloc(cap, sizeof(*argv));
+    if (!argv) return NULL;
+    size_t n = 0;
+    argv[n] = strdup(exec_path);
+    if (!argv[n]) {
+        free(argv);
+        return NULL;
+    }
+    n++;
+    if (arg1 && arg1[0]) {
+        argv[n] = strdup(arg1);
+        if (!argv[n]) {
+            ls_free_strv(argv, n);
+            return NULL;
+        }
+        n++;
+    }
+    for (size_t i = 0; i < extra; i++) {
+        CFStringRef s = (CFStringRef)CFArrayGetValueAtIndex(taskArgs, (CFIndex)i);
+        char *copy = ls_cfstring_copy_utf8(s);
+        if (copy) argv[n++] = copy;
+    }
+    argv[n] = NULL;
+    if (out_count) *out_count = n;
+    return argv;
+}
+
+static char **ls_build_envp(CFDictionaryRef taskEnv, size_t *out_count) {
+    if (!taskEnv || CFGetTypeID(taskEnv) != CFDictionaryGetTypeID()) {
+        if (out_count) *out_count = 0;
+        return NULL;
+    }
+    CFIndex n = CFDictionaryGetCount(taskEnv);
+    if (n <= 0) {
+        char **envp = (char **)calloc(1, sizeof(*envp));
+        if (out_count) *out_count = 0;
+        return envp;
+    }
+    const void **keys = (const void **)calloc((size_t)n, sizeof(*keys));
+    const void **vals = (const void **)calloc((size_t)n, sizeof(*vals));
+    char **envp = (char **)calloc((size_t)n + 1, sizeof(*envp));
+    if (!keys || !vals || !envp) {
+        free(keys);
+        free(vals);
+        free(envp);
+        return NULL;
+    }
+    CFDictionaryGetKeysAndValues(taskEnv, keys, vals);
+    size_t out = 0;
+    for (CFIndex i = 0; i < n; i++) {
+        char *k = ls_cfstring_copy_utf8((CFStringRef)keys[i]);
+        char *v = ls_cfstring_copy_utf8((CFStringRef)vals[i]);
+        if (!k || !v) {
+            free(k);
+            free(v);
+            continue;
+        }
+        size_t need = strlen(k) + 1 + strlen(v) + 1;
+        char *entry = (char *)malloc(need);
+        if (!entry) {
+            free(k);
+            free(v);
+            continue;
+        }
+        snprintf(entry, need, "%s=%s", k, v);
+        free(k);
+        free(v);
+        envp[out++] = entry;
+    }
+    free(keys);
+    free(vals);
+    envp[out] = NULL;
+    if (out_count) *out_count = out;
+    return envp;
+}
+
 static OSStatus ls_spawn_app(const char *app_path, const char *exec_name,
-                             const char *arg1, LSLaunchFlags flags) {
+                             const char *arg1, LSLaunchFlags flags,
+                             CFArrayRef taskArgs, CFDictionaryRef taskEnv,
+                             pid_t *out_pid) {
     char exec_path[PATH_MAX];
     if (!resolve_bundle_executable(app_path, exec_name, exec_path, sizeof(exec_path))) {
         return kLSNoExecutableErr;
     }
-    char *argv[3];
-    argv[0] = exec_path;
-    argv[1] = (char *)arg1;
-    argv[2] = NULL;
+    size_t argc = 0;
+    char **argv = ls_build_argv(exec_path, arg1, taskArgs, &argc);
+    if (!argv) return kLSUnknownErr;
+
+    size_t envc = 0;
+    char **envp = ls_build_envp(taskEnv, &envc);
+    char *const *spawn_env = (taskEnv && envp) ? (char *const *)envp : environ;
 
     pid_t pid = -1;
-    int rc = posix_spawn(&pid, exec_path, NULL, NULL, argv, environ);
+    int rc = posix_spawn(&pid, exec_path, NULL, NULL, argv, spawn_env);
+    ls_free_strv(argv, argc);
+    if (envp) ls_free_strv(envp, envc);
     if (rc != 0) {
         return kLSUnknownErr;
     }
+    if (out_pid) *out_pid = pid;
     if (flags & kLSLaunchAndWaitForExit) {
         int status = 0;
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
@@ -748,8 +860,10 @@ static OSStatus ls_spawn_app(const char *app_path, const char *exec_name,
     return 0;
 }
 
-OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
-                           CFURLRef *outLaunchedURL) {
+static OSStatus ls_open_from_url_spec(const LSLaunchURLSpec *inLaunchSpec,
+                                      CFArrayRef taskArgs,
+                                      CFDictionaryRef taskEnv,
+                                      CFURLRef *outLaunchedURL) {
     if (outLaunchedURL) *outLaunchedURL = NULL;
     if (!inLaunchSpec) return kLSParamErr;
 
@@ -775,7 +889,7 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
             }
         }
         OSStatus rc = ls_spawn_app(entry.path, entry.executable, arg1,
-                                   inLaunchSpec->launchFlags);
+                                   inLaunchSpec->launchFlags, taskArgs, taskEnv, NULL);
         if (rc == 0)
             ls_record_recent_app(entry.path);
         strlist_free(&entry.extensions);
@@ -802,7 +916,7 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
                 return kLSNotAnApplicationErr;
             }
             OSStatus rc = ls_spawn_app(entry.path, entry.executable, NULL,
-                                       inLaunchSpec->launchFlags);
+                                       inLaunchSpec->launchFlags, taskArgs, taskEnv, NULL);
             if (rc == 0)
                 ls_record_recent_app(entry.path);
             strlist_free(&entry.extensions);
@@ -853,7 +967,7 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
 
         if (!matched_path[0]) return kLSApplicationNotFoundErr;
         OSStatus rc = ls_spawn_app(matched_path, matched_exec, path,
-                                   inLaunchSpec->launchFlags);
+                                   inLaunchSpec->launchFlags, taskArgs, taskEnv, NULL);
         if (rc == 0)
             ls_record_recent_doc(path);
         if (rc == 0 && outLaunchedURL) {
@@ -891,7 +1005,7 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
     cfstring_to_cstr(absStr, url_str, sizeof(url_str));
     OSStatus rc = ls_spawn_app(matched_path, matched_exec,
                                url_str[0] ? url_str : NULL,
-                               inLaunchSpec->launchFlags);
+                               inLaunchSpec->launchFlags, taskArgs, taskEnv, NULL);
     if (rc == 0)
         ls_record_recent_app(matched_path);
     if (rc == 0 && outLaunchedURL) {
@@ -900,6 +1014,18 @@ OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
             (CFIndex)strlen(matched_path), true);
     }
     return rc;
+}
+
+OSStatus LSOpenFromURLSpec(const LSLaunchURLSpec *inLaunchSpec,
+                           CFURLRef *outLaunchedURL) {
+    return ls_open_from_url_spec(inLaunchSpec, NULL, NULL, outLaunchedURL);
+}
+
+OSStatus _LSOpenFromURLSpecWithTaskOptions(const LSLaunchURLSpec *inLaunchSpec,
+                                           CFArrayRef taskArgs,
+                                           CFDictionaryRef taskEnv,
+                                           CFURLRef *outLaunchedURL) {
+    return ls_open_from_url_spec(inLaunchSpec, taskArgs, taskEnv, outLaunchedURL);
 }
 
 OSStatus LSOpenCFURLRef(CFURLRef inURL, CFURLRef *outLaunchedURL) {

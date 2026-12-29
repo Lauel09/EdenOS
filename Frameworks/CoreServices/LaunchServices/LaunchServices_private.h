@@ -22,16 +22,32 @@
  * THE SOFTWARE.
  */
 
+#ifdef __OBJC__
 #import <Foundation/Foundation.h>
 #import "LSAppRecord.h"
+#endif
+
+#include "LaunchServices.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+enum {
+    kLSALaunchTaskEnvIsValid = 0x10000000u,
+    kLSALaunchTaskArgsIsValid = 0x20000000u
+};
+
+OSStatus _LSOpenFromURLSpecWithTaskOptions(const LSLaunchURLSpec *inLaunchSpec,
+                                           CFArrayRef taskArgs,
+                                           CFDictionaryRef taskEnv,
+                                           CFURLRef *outLaunchedURL);
+
+#ifdef __OBJC__
 BOOL LSFindRecordInDatabase(const NSURL *appURL, LSAppRecord **appRecord);
 BOOL LSFindRecordInDatabaseByBundleID(const NSString *bundleID, LSAppRecord **appRecord);
 OSStatus LSFindAppsForUTI(NSString *uti, NSMutableArray **outAppURLs);
+#endif
 
 #ifdef __cplusplus
 }
