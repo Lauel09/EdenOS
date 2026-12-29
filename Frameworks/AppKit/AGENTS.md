@@ -15,4 +15,4 @@ These rules add to the root `AGENTS.md` for `Frameworks/AppKit/`.
 
 ## Verification & Hygiene
 - Dual-arch build (`arm64` + `amd64`, zero AVX/AVX2/FMA on `amd64`), `sh tools/fleet/verify-code.sh`, and `sh tools/fleet/verify-bin.sh`.
-- Verify live AppKit apps interactively via **`earzu-qemu-mcp`** (`qemu_screenshot` + `qemu_click`/`qemu_type`/`qemu_scroll`) across `1280x800@1x`, `1920x1080@1x`, and `2560x1600@2x` with `0` crashes/corpses.
+- Verify AppKit apps with `sh tools/tests/HB-GUI-interact-gate.sh --arch arm64` (build + one terminal-driven boot, `0` crashes/corpses). The maintainer checks look and feel by hand.

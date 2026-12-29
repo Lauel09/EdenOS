@@ -91,7 +91,42 @@ staged = subprocess.check_output(
 ).splitlines()
 
 targets = [f for f in staged if is_owned(f)]
+
+# When merging origin/main, files whose staged blob already equals the one in
+# MERGE_HEAD are main's own (already checked) code; do not re-check them.
+skipped = 0
+merge_head = subprocess.run(
+    ["git", "-C", repo, "rev-parse", "--verify", "-q", "MERGE_HEAD"],
+    capture_output=True,
+    text=True,
+).stdout.strip()
+merge_on_main = False
+if merge_head:
+    on_main = subprocess.run(
+        ["git", "-C", repo, "merge-base", "--is-ancestor", merge_head, "origin/main"],
+        capture_output=True,
+    )
+    merge_on_main = on_main.returncode == 0
+kept = []
+for rel in targets:
+    if merge_on_main:
+        staged_blob = subprocess.run(
+            ["git", "-C", repo, "rev-parse", "-q", ":" + rel],
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        merge_blob = subprocess.run(
+            ["git", "-C", repo, "rev-parse", "-q", "MERGE_HEAD:" + rel],
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        if staged_blob and staged_blob == merge_blob:
+            skipped += 1
+            continue
+    kept.append(rel)
+targets = kept
 if not targets:
+    print(f"CHECK-FORMAT: PASS ({skipped} file(s) identical to MERGE_HEAD, none to check)")
     sys.exit(0)
 
 failed = []
@@ -133,7 +168,11 @@ if failed:
     )
     sys.exit(1)
 
-print(f"CHECK-FORMAT: PASS ({len(targets)} staged Eden-owned file(s))")
+print(
+    f"CHECK-FORMAT: PASS ({len(targets)} staged Eden-owned file(s)"
+    + (f", {skipped} identical to MERGE_HEAD" if skipped else "")
+    + ")"
+)
 PY
     exit 0
 fi

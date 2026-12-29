@@ -452,5 +452,32 @@ else
     fail qemu-select-hung-version-timeout "took ${took}s"
 fi
 
+# 10. Finding: check-format.sh --staged skips files identical to MERGE_HEAD
+# when MERGE_HEAD is on origin/main, but still checks the branch's own files.
+setup_repo 10
+mkdir -p CoreServices/App
+printf 'int main(void) { return 0; }\n' > CoreServices/App/main.m
+git add . && git commit -qm base && git push -q origin main && git fetch -q origin
+BASE=$(git rev-parse HEAD)
+printf 'int main(void){return 0;}\n' > CoreServices/App/main.m
+git add . && git commit -qm drift && git push -q origin main && git fetch -q origin
+git checkout -q -b feature "$BASE"
+git merge -q --no-commit --no-ff origin/main
+# A new Eden file of the branch's own, staged alongside the merged main.m.
+printf 'int other(void) { return 1; }\n' > CoreServices/App/other.m
+git add CoreServices/App/other.m
+# A clang-format that rejects everything it is actually asked to check, so the
+# only way this passes is main.m being skipped as identical to MERGE_HEAD.
+mkdir -p "$C/bin"
+printf '#!/bin/sh\nexit 2\n' > "$C/bin/clang-format"
+chmod +x "$C/bin/clang-format"
+if PATH="$C/bin:/usr/bin:/bin" sh tools/fleet/check-format.sh --staged > "$X/out10" 2>&1; then
+    fail finding-10-mergehead-skip "check-format unexpectedly passed (other.m should be checked)"
+elif grep -q 'other\.m' "$X/out10" && ! grep -q 'main\.m' "$X/out10"; then
+    pass finding-10-mergehead-skip
+else
+    fail finding-10-mergehead-skip "$(tail -n 6 "$X/out10" | tr '\n' '|')"
+fi
+
 echo "FAILS=$FAILS"
 [ "$FAILS" -eq 0 ]
