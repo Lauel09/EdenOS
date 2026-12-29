@@ -9,6 +9,7 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$ROOT/tools/lib/qemu.sh"
 BUILD_ROOT=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 FLEET_X86_ALLOW="$ROOT/../fleet/x86-boot-allowed"
 HOST_SDK=${HOST_SDK:-$(xcrun --show-sdk-path)}
@@ -318,8 +319,9 @@ run_guest_arm64() {
         return 1
     }
 
-    local qemu="${QEMU_AARCH64:-/opt/homebrew/bin/qemu-system-aarch64}"
-    local fw="${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}"
+    eden_qemu_select arm64 --firmware
+    local qemu="$EDEN_QEMU_BIN"
+    local fw="$EDEN_QEMU_FW"
     local esp="${img_base}.esp.img"
     local hfs="${img_base}.hfs.img"
     local serial="$WORK/arm64-serial.log"
@@ -391,8 +393,9 @@ run_guest_amd64() {
         return 1
     }
 
-    local qemu="${QEMU:-/opt/homebrew/bin/qemu-system-x86_64}"
-    local fw="${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}"
+    eden_qemu_select amd64 --firmware
+    local qemu="$EDEN_QEMU_BIN"
+    local fw="$EDEN_QEMU_FW"
     local esp="${img_base}.esp.img"
     local hfs="${img_base}.hfs.img"
     local serial="$WORK/amd64-serial.log"

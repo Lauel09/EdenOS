@@ -132,40 +132,6 @@ if [ "$GATE_HOST_ONLY" = "1" ]; then
     exit 0
 fi
 
-find_qemu() {
-    _bin="$1"
-    if command -v "$_bin" >/dev/null 2>&1; then
-        command -v "$_bin"
-        return 0
-    fi
-    _brew_prefix=""
-    if command -v brew >/dev/null 2>&1; then
-        _brew_prefix=$(brew --prefix 2>/dev/null || true)
-    fi
-    for _dir in ${_brew_prefix:+"$_brew_prefix/bin"} /usr/local/bin /usr/bin; do
-        if [ -x "$_dir/$_bin" ]; then
-            echo "$_dir/$_bin"
-            return 0
-        fi
-    done
-    gate_die "QEMU binary not found: $_bin"
-}
-
-find_edk2() {
-    _fd="$1"
-    _brew_prefix=""
-    if command -v brew >/dev/null 2>&1; then
-        _brew_prefix=$(brew --prefix 2>/dev/null || true)
-    fi
-    for _dir in ${_brew_prefix:+"$_brew_prefix/share/qemu"} /usr/local/share/qemu /usr/share/qemu; do
-        if [ -f "$_dir/$_fd" ]; then
-            echo "$_dir/$_fd"
-            return 0
-        fi
-    done
-    gate_die "EDK2 firmware not found: $_fd"
-}
-
 check_required_symbols() {
     _fw="$1"
     gate_info "Checking required SecTransform exports in $_fw"
@@ -214,11 +180,13 @@ run_qemu_probe() {
     _eden_out="$_outdir/eden.out"
 
     if [ "$_arch" = "arm64" ]; then
-        _qemu=$(find_qemu qemu-system-aarch64)
-        _bios=$(find_edk2 edk2-aarch64-code.fd)
+        eden_qemu_select arm64 --firmware
+        _qemu="$EDEN_QEMU_BIN"
+        _bios="$EDEN_QEMU_FW"
     else
-        _qemu=$(find_qemu qemu-system-x86_64)
-        _bios=$(find_edk2 edk2-x86_64-code.fd)
+        eden_qemu_select amd64 --firmware
+        _qemu="$EDEN_QEMU_BIN"
+        _bios="$EDEN_QEMU_FW"
     fi
 
     /usr/bin/python3 - "$_arch" "$_qemu" "$_bios" "$_esp" "$_hfs" "$_serial" "$_clean" "$_qerr" "$_eden_out" "$_timeout" <<'PY'
