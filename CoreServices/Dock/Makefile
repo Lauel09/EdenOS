@@ -2,7 +2,7 @@ PROG = Dock
 MAN =
 MK_WERROR = no
 MK_PIE = no
-SRCS = main.m DockAnim.c DockState.c DockDrag.c DockTrash.c DockLaunchGuard.c DockProcessWatcher.c \
+SRCS = main.m DockAnim.c DockState.c DockDrag.c DockTrash.m DockLaunchGuard.c DockProcessWatcher.c \
 	DockEventLoop.c DockSessionPolicy.c DockLayoutMath.c DockMinimizedMeta.c DockSurfaceDraw.c \
 	DockOverlayBridge.m DockLayout.m DockRenderer.m DockProcessTracker.m DockWindowTracker.m \
 	DockTooltip.m DockContextMenu.m DockStackPopover.m DockDragDrop.m DockIPCServer.m DockInput.m

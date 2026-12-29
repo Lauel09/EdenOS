@@ -8,6 +8,7 @@
 #ifndef DOCK_DRAG_H
 #define DOCK_DRAG_H
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -23,7 +24,11 @@ extern "C" {
 #define DOCK_DRAG_REMOVE_DIST_PT 80.0
 #define DOCK_DRAG_GAP_TAU_SEC 0.040
 #define DOCK_DRAG_SPRING_DWELL_NS 700000000ULL /* 0.7 s hover opens folder stack */
-#define DOCK_DRAG_MAX_PATHS 16
+
+/* NSDragOperation bitmask values shared with SkyLightServer / AppKit. */
+#define DOCK_DRAG_OP_NONE 0u
+#define DOCK_DRAG_OP_COPY 1u
+#define DOCK_DRAG_OP_MOVE 16u
 
 typedef enum dock_drag_mode {
     DOCK_DRAG_NONE = 0,
@@ -39,7 +44,8 @@ typedef enum dock_drag_drop_action {
     DOCK_DROP_PIN_APP = 3,
     DOCK_DROP_OPEN_WITH_APP = 4,
     DOCK_DROP_MOVE_TO_FOLDER = 5,
-    DOCK_DROP_MOVE_TO_TRASH = 6
+    DOCK_DROP_MOVE_TO_TRASH = 6,
+    DOCK_DROP_COPY_TO_FOLDER = 7
 } dock_drag_drop_action_t;
 
 typedef struct dock_drag_tile_ref {
@@ -68,7 +74,7 @@ typedef struct dock_drag_state {
     dock_tile_section_t tile_section;
     int tile_is_pinned;
     uint32_t tile_wid;
-    char tile_path[256];
+    char tile_path[PATH_MAX];
     char tile_name[64];
     int will_remove; /* 1 when dragged >= 80pt outside Dock band */
 
@@ -77,10 +83,10 @@ typedef struct dock_drag_state {
     double gap_axis_current;
     double gap_axis_target;
 
-    /* External drag payload (SkyLightServer SLS_EVT_DRAG_*) */
+    /* External drag payload (SkyLightServer SLS_EVT_DRAG_*, dynamically sized) */
     uint32_t ext_session_id;
     int ext_path_count;
-    char ext_paths[DOCK_DRAG_MAX_PATHS][256];
+    char **ext_paths;
     int ext_all_apps;
     int ext_hover_tile_idx;
     dock_drag_drop_action_t ext_action;
@@ -128,7 +134,8 @@ void dock_drag_begin_external(dock_drag_state_t *d, uint32_t session_id, const c
 dock_drag_drop_action_t dock_drag_update_external(dock_drag_state_t *d, int x_px, int y_px,
                                                   const dock_layout_metrics_t *m,
                                                   const dock_drag_tile_ref_t *tiles, int tile_count,
-                                                  int hit_tile_idx, uint64_t now_ns);
+                                                  int hit_tile_idx, uint32_t allowed_ops,
+                                                  uint64_t now_ns);
 
 /* Advance gap animation and spring-loaded folder dwell using exact dt_sec and
  * monotonic now_ns (called from the single 60 Hz frame clock).

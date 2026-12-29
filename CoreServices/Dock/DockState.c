@@ -37,17 +37,30 @@ bool dock_decode_file_url_path(const char *url_or_path, char *out_path, size_t o
         src += 7;
 
     size_t pos = 0;
-    for (size_t i = 0; src[i] != '\0' && pos + 1 < out_sz; i++) {
-        if (src[i] == '%' && src[i + 1] != '\0' && src[i + 2] != '\0') {
+    size_t i = 0;
+    for (; src[i] != '\0'; i++) {
+        char ch = src[i];
+        if (ch == '%' && src[i + 1] != '\0' && src[i + 2] != '\0') {
             int hi = dock_hex_val(src[i + 1]);
             int lo = dock_hex_val(src[i + 2]);
             if (hi >= 0 && lo >= 0) {
-                out_path[pos++] = (char)((hi << 4) | lo);
+                ch = (char)((hi << 4) | lo);
                 i += 2;
-                continue;
             }
         }
-        out_path[pos++] = src[i];
+        if (pos + 1 >= out_sz) {
+            /* Only allow trailing slashes beyond capacity; never silently truncate a path. */
+            if (ch == '/') {
+                size_t j = i + 1;
+                while (src[j] == '/')
+                    j++;
+                if (src[j] == '\0')
+                    break;
+            }
+            out_path[0] = '\0';
+            return false;
+        }
+        out_path[pos++] = ch;
     }
     while (pos > 1 && out_path[pos - 1] == '/')
         pos--;
@@ -225,12 +238,13 @@ bool dock_press_move(dock_press_state_t *p, int hover_tile_idx, const char *path
                      uint32_t wid) {
     if (!p || !p->active || p->cancelled)
         return false;
-    if (hover_tile_idx < 0 || !dock_press_matches_tile(p, path, name, wid)) {
-        p->cancelled = 1;
-        return true;
-    }
-    p->tile_idx = hover_tile_idx;
-    return false;
+    int new_idx = -1;
+    if (hover_tile_idx >= 0 && dock_press_matches_tile(p, path, name, wid))
+        new_idx = hover_tile_idx;
+    if (new_idx == p->tile_idx)
+        return false;
+    p->tile_idx = new_idx;
+    return true;
 }
 
 int dock_press_release(dock_press_state_t *p, int release_tile_idx, const char *path,

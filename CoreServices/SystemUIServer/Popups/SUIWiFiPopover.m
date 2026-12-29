@@ -448,7 +448,7 @@ static bool sui_wifi_live_disassociate(SUIWiFiPopover *p) {
 
 static void sui_wifi_live_open_settings(SUIWiFiPopover *p) {
     (void)p;
-    (void)sui_open_system_settings();
+    (void)sui_open_system_settings_page("network");
 }
 #endif
 

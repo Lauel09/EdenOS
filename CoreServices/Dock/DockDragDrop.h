@@ -31,8 +31,12 @@ void dock_confirm_handle_click(dock_state_t *dock, int sx, int sy);
 
 /* Open a folder (e.g. ~/.Trash) in Atlas, or open dropped file(s) with an app. */
 void dock_open_folder_in_atlas(dock_state_t *dock, const char *folder_path);
-void dock_open_files_with_app(dock_state_t *dock, const char *app_path,
-                              const char paths[][256], int path_count);
+void dock_open_files_with_app(dock_state_t *dock, const char *app_path, const char *const *paths,
+                              int path_count);
+
+/* Event-driven kqueue/vnode watcher on ~/.Trash (zero polling). */
+void dock_trash_watch_start(dock_state_t *dock);
+void dock_trash_watch_stop(dock_state_t *dock);
 
 /* SkyLightServer cross-process drag-and-drop receiver (SLSDragRegisterPort). */
 void dock_ext_drag_start(dock_state_t *dock);

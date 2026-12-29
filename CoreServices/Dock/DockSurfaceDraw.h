@@ -81,6 +81,11 @@ void dock_surface_draw_icon_pixels(HSUICanvas *canvas, HSUIRectPt dst_pt,
 void dock_surface_draw_squircle_icon(HSUICanvas *canvas, const HSUITheme *theme, HSUIRectPt dst_pt,
                                      bool pressed, const dock_squircle_style_t *st);
 
+/* Render an open macOS-style tapered wastebasket without an app squircle tile
+ * (empty or overflowing with crumpled paper when full). */
+void dock_surface_draw_trash_icon(HSUICanvas *canvas, const HSUITheme *theme, HSUIRectPt dst_pt,
+                                  bool full, bool pressed);
+
 #ifdef __cplusplus
 }
 #endif

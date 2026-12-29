@@ -17,6 +17,7 @@
  */
 
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -269,7 +270,13 @@ static void test_external_drop_and_spring_loaded_folder(void) {
     /* Hover over Downloads folder (index 4) */
     assert(dock_drag_update_external(&d, m.dock_x + refs[4].base_axis_px,
                                      m.dock_y + m.pill_y_local + 24, &m, refs, n, 4,
+                                     DOCK_DRAG_OP_MOVE | DOCK_DRAG_OP_COPY,
                                      t) == DOCK_DROP_MOVE_TO_FOLDER);
+
+    /* Copy-only allowed_ops on folder -> DOCK_DROP_COPY_TO_FOLDER */
+    assert(dock_drag_update_external(&d, m.dock_x + refs[4].base_axis_px,
+                                     m.dock_y + m.pill_y_local + 24, &m, refs, n, 4,
+                                     DOCK_DRAG_OP_COPY, t) == DOCK_DROP_COPY_TO_FOLDER);
 
     int spring_idx = -1;
     (void)dock_drag_step(&d, 0.016, t + 300000000ULL, &spring_idx);
@@ -281,11 +288,13 @@ static void test_external_drop_and_spring_loaded_folder(void) {
     /* Hover over Trash (index 5) -> DOCK_DROP_MOVE_TO_TRASH */
     assert(dock_drag_update_external(&d, m.dock_x + refs[5].base_axis_px,
                                      m.dock_y + m.pill_y_local + 24, &m, refs, n, 5,
+                                     DOCK_DRAG_OP_MOVE,
                                      t + 800000000ULL) == DOCK_DROP_MOVE_TO_TRASH);
 
     /* Hover over Atlas app (index 0) -> DOCK_DROP_OPEN_WITH_APP */
     assert(dock_drag_update_external(&d, m.dock_x + refs[0].base_axis_px,
                                      m.dock_y + m.pill_y_local + 24, &m, refs, n, 0,
+                                     DOCK_DRAG_OP_COPY,
                                      t + 900000000ULL) == DOCK_DROP_OPEN_WITH_APP);
 
     /* External .app bundle drag -> DOCK_DROP_PIN_APP */
@@ -293,8 +302,124 @@ static void test_external_drop_and_spring_loaded_folder(void) {
     dock_drag_begin_external(&d, 43, apps, 1, true);
     assert(dock_drag_update_external(&d, m.dock_x + refs[1].base_axis_px,
                                      m.dock_y + m.pill_y_local + 24, &m, refs, n, 1,
+                                     DOCK_DRAG_OP_COPY,
                                      t + 1000000000ULL) == DOCK_DROP_PIN_APP);
+    dock_drag_cancel(&d);
     printf("PASS test_external_drop_and_spring_loaded_folder\n");
+}
+
+static void test_long_path_decode_never_truncates(void) {
+    /* Review #2: a 263+ byte file:// URL must NEVER return true with a truncated path. */
+    char long_path[400];
+    snprintf(long_path, sizeof(long_path),
+             "/Users/test/Documents/very_long_directory_name_0123456789/"
+             "another_very_long_subdirectory_name_0123456789/"
+             "yet_another_deeply_nested_folder_0123456789/"
+             "still_more_nested_directories_0123456789/"
+             "extra_deep_nested_directory_level_0123456789/"
+             "final_parent_folder_0123456789/target_document_name.txt");
+    assert(strlen(long_path) > 263);
+
+    char url[440];
+    snprintf(url, sizeof(url), "file://%s", long_path);
+
+    char small_buf[256];
+    bool small_ok = dock_decode_file_url_path(url, small_buf, sizeof(small_buf));
+    assert(!small_ok);
+    assert(small_buf[0] == '\0');
+
+    char full_buf[PATH_MAX];
+    bool full_ok = dock_decode_file_url_path(url, full_buf, sizeof(full_buf));
+    assert(full_ok);
+    assert(strcmp(full_buf, long_path) == 0);
+    printf("PASS test_long_path_decode_never_truncates\n");
+}
+
+static void test_drop_same_folder_and_already_in_trash_noop(void) {
+    /* Review #3: dropping a file on its own folder or an item already in Trash must do nothing. */
+    char base_dir[128];
+    snprintf(base_dir, sizeof(base_dir), "/tmp/dock_same_dir_test_%d", (int)getpid());
+    char trash_dir[160];
+    snprintf(trash_dir, sizeof(trash_dir), "%s/Trash", base_dir);
+    assert(mkdir(base_dir, 0700) == 0);
+    assert(mkdir(trash_dir, 0700) == 0);
+
+    char note[192], note2[192];
+    snprintf(note, sizeof(note), "%s/note.txt", base_dir);
+    snprintf(note2, sizeof(note2), "%s/note 2.txt", base_dir);
+    FILE *fp = fopen(note, "w");
+    assert(fp != NULL);
+    fputs("stay", fp);
+    fclose(fp);
+
+    char out[PATH_MAX];
+    assert(dock_move_item_to_dir(note, base_dir, out, sizeof(out)));
+    assert(access(note, F_OK) == 0);
+    assert(access(note2, F_OK) != 0);
+
+    char titem[192], titem2[192];
+    snprintf(titem, sizeof(titem), "%s/old.txt", trash_dir);
+    snprintf(titem2, sizeof(titem2), "%s/old 2.txt", trash_dir);
+    fp = fopen(titem, "w");
+    assert(fp != NULL);
+    fputs("trashed", fp);
+    fclose(fp);
+
+    assert(dock_trash_move_item(titem, trash_dir, out, sizeof(out)));
+    assert(access(titem, F_OK) == 0);
+    assert(access(titem2, F_OK) != 0);
+    assert(dock_trash_count_items(trash_dir) == 1);
+
+    (void)unlink(note);
+    (void)unlink(note2);
+    (void)unlink(titem);
+    (void)unlink(titem2);
+    (void)rmdir(trash_dir);
+    (void)rmdir(base_dir);
+    printf("PASS test_drop_same_folder_and_already_in_trash_noop\n");
+}
+
+static void test_external_drag_many_items(void) {
+    /* Review #4: more than 16 dragged items must all be retained (no silent drop). */
+    char storage[24][64];
+    const char *ptrs[24];
+    for (int i = 0; i < 24; i++) {
+        snprintf(storage[i], sizeof(storage[i]), "/tmp/drag_item_%02d.txt", i);
+        ptrs[i] = storage[i];
+    }
+
+    dock_drag_state_t d;
+    dock_drag_init(&d);
+    dock_drag_begin_external(&d, 77, ptrs, 24, false);
+    assert(d.ext_path_count == 24);
+    assert(strcmp(d.ext_paths[0], "/tmp/drag_item_00.txt") == 0);
+    int last_idx = d.ext_path_count - 1;
+    assert(strcmp(d.ext_paths[last_idx], "/tmp/drag_item_23.txt") == 0);
+    dock_drag_cancel(&d);
+
+    /* Partial failure: 1 valid + 1 missing file must report false (not true). */
+    char base_dir[128], dst_dir[160], good_file[192], bad_file[192];
+    snprintf(base_dir, sizeof(base_dir), "/tmp/dock_batch_test_%d", (int)getpid());
+    snprintf(dst_dir, sizeof(dst_dir), "%s/dst", base_dir);
+    snprintf(good_file, sizeof(good_file), "%s/good.txt", base_dir);
+    snprintf(bad_file, sizeof(bad_file), "%s/missing.txt", base_dir);
+    assert(mkdir(base_dir, 0700) == 0);
+    assert(mkdir(dst_dir, 0700) == 0);
+    FILE *fp = fopen(good_file, "w");
+    assert(fp != NULL);
+    fputs("ok", fp);
+    fclose(fp);
+
+    const char *mixed[2] = {good_file, bad_file};
+    assert(!dock_trash_transfer_items(mixed, 2, dst_dir, false, false));
+
+    char moved_good[192];
+    snprintf(moved_good, sizeof(moved_good), "%s/good.txt", dst_dir);
+    (void)unlink(moved_good);
+    (void)unlink(good_file);
+    (void)rmdir(dst_dir);
+    (void)rmdir(base_dir);
+    printf("PASS test_external_drag_many_items\n");
 }
 
 int main(void) {
@@ -303,6 +428,9 @@ int main(void) {
     test_app_quits_mid_drag();
     test_drop_on_trash_and_confirmed_empty();
     test_external_drop_and_spring_loaded_folder();
+    test_long_path_decode_never_truncates();
+    test_drop_same_folder_and_already_in_trash_noop();
+    test_external_drag_many_items();
     printf("ALL dock_drag_pr2_test PASSED\n");
     return 0;
 }

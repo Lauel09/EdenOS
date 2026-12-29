@@ -22,15 +22,26 @@ bool dock_trash_dir_path(char *out, size_t out_sz);
  * Returns 0 when empty or inaccessible. */
 int dock_trash_count_items(const char *trash_dir);
 
-/* Safely move src_path into dst_dir (never deletes directly, never overwrites
- * an existing entry — appends " 2", " 3", ... before the file extension on
- * collision). Handles EXDEV via copy-then-remove fallback. */
+/* Safely move src_path into dst_dir using NSFileManager (no-op if already in
+ * dst_dir; never overwrites an existing entry — appends " 2", " 3", ... on
+ * collision and retries on EEXIST). */
 bool dock_move_item_to_dir(const char *src_path, const char *dst_dir, char *out_dest,
                            size_t out_dest_sz);
 
-/* Move src_path into trash_dir (never deletes directly). */
+/* Safely copy src_path into dst_dir using NSFileManager (preserves dates,
+ * extended attributes, and special mode bits; collision-safe unique name). */
+bool dock_copy_item_to_dir(const char *src_path, const char *dst_dir, char *out_dest,
+                           size_t out_dest_sz);
+
+/* Move src_path into trash_dir using NSFileManager trashItemAtURL: (or
+ * moveItemAtPath: for custom test trash directories). No-op if already in Trash. */
 bool dock_trash_move_item(const char *src_path, const char *trash_dir, char *out_dest,
                           size_t out_dest_sz);
+
+/* Move/copy/trash every path in paths[0..count-1]. Returns true ONLY if all
+ * items succeed; continues through all items and returns false if any fails. */
+bool dock_trash_transfer_items(const char *const *paths, int count, const char *dst_dir,
+                               bool is_copy, bool is_trash);
 
 /* Permanently erase all items inside trash_dir. MUST ONLY be called after
  * explicit user confirmation in the Empty Trash dialog. Never removes trash_dir itself. */

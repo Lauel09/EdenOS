@@ -39,7 +39,7 @@ int dock_build_drag_tile_refs_locked(const dock_state_t *dock, dock_drag_tile_re
 void dock_refresh_trash_count(dock_state_t *dock) {
     if (!dock)
         return;
-    char tdir[256];
+    char tdir[PATH_MAX];
     pthread_mutex_lock(&dock->lock);
     if (!dock->trash_dir[0])
         (void)dock_trash_dir_path(dock->trash_dir, sizeof(dock->trash_dir));
@@ -353,7 +353,7 @@ void dock_confirm_handle_click(dock_state_t *dock, int sx, int sy) {
     if (!dock)
         return;
     int btn = 0;
-    char tdir[256] = "";
+    char tdir[PATH_MAX] = "";
     pthread_mutex_lock(&dock->lock);
     btn = dock_confirm_hit_button_locked(dock, sx, sy);
     snprintf(tdir, sizeof(tdir), "%s", dock->trash_dir);
@@ -361,22 +361,147 @@ void dock_confirm_handle_click(dock_state_t *dock, int sx, int sy) {
 
     dock_close_empty_trash_confirm(dock);
     if (btn == 2 && tdir[0]) {
-        bool ok = dock_trash_empty_dir(tdir);
-        dock_refresh_trash_count(dock);
-        fprintf(stderr, "DOCK: confirmed Empty Trash dir=%s ok=%d\n", tdir, (int)ok);
+        char *dir_copy = strdup(tdir);
+        if (!dir_copy)
+            return;
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            bool ok = dock_trash_empty_dir(dir_copy);
+            dock_refresh_trash_count(dock);
+            fprintf(stderr, "DOCK: confirmed Empty Trash dir=%s ok=%d\n", dir_copy, (int)ok);
+            free(dir_copy);
+        });
     }
 }
 
-/* ---- Open Folder in Atlas / Open Dropped Files with App ---- */
+/* ---- Event-Driven ~/.Trash Vnode Watcher (kqueue via libdispatch, zero polling) ---- */
+
+void dock_trash_watch_start(dock_state_t *dock) {
+    if (!dock || !dock->notify_q || dock->trash_watch_src != NULL)
+        return;
+    char tdir[PATH_MAX];
+    pthread_mutex_lock(&dock->lock);
+    if (!dock->trash_dir[0])
+        (void)dock_trash_dir_path(dock->trash_dir, sizeof(dock->trash_dir));
+    snprintf(tdir, sizeof(tdir), "%s", dock->trash_dir);
+    pthread_mutex_unlock(&dock->lock);
+    if (!tdir[0])
+        return;
+
+    int flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
+#ifdef O_EVTONLY
+    flags = O_EVTONLY | O_CLOEXEC;
+#endif
+    int fd = open(tdir, flags);
+    if (fd < 0)
+        return;
+
+    dispatch_source_t src = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd,
+        DISPATCH_VNODE_WRITE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_LINK,
+        dock->notify_q);
+    if (!src) {
+        close(fd);
+        return;
+    }
+    dock->trash_watch_fd = fd;
+    dock->trash_watch_src = src;
+    dispatch_source_set_event_handler(src, ^{
+        dock_refresh_trash_count(dock);
+    });
+    dispatch_source_set_cancel_handler(src, ^{
+        close(fd);
+    });
+    dispatch_resume(src);
+}
+
+void dock_trash_watch_stop(dock_state_t *dock) {
+    if (!dock || !dock->trash_watch_src)
+        return;
+    dispatch_source_t src = dock->trash_watch_src;
+    dock->trash_watch_src = NULL;
+    dock->trash_watch_fd = -1;
+    dispatch_source_cancel(src);
+    dispatch_release(src);
+}
+
+/* ---- Send Files / Folders to Already-Running App or Launch ---- */
+
+static pid_t dock_find_running_app_pid(dock_state_t *dock, const char *app_path,
+                                       uint32_t *out_wid) {
+    if (out_wid)
+        *out_wid = 0;
+    if (!dock || !app_path || !app_path[0])
+        return 0;
+    pid_t found = 0;
+    uint32_t wid = 0;
+    pthread_mutex_lock(&dock->lock);
+    for (int i = 0; i < dock->tile_count; i++) {
+        const dock_tile_t *t = &dock->tiles[i];
+        if ((t->type == DOCK_TILE_APP || t->type == DOCK_TILE_RECENT_APP) && t->is_running &&
+            t->pid > 1 && t->app_path[0] && strcmp(t->app_path, app_path) == 0) {
+            found = t->pid;
+            wid = t->wid;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&dock->lock);
+    if (found > 1 && kill(found, 0) != 0)
+        return 0;
+    if (out_wid)
+        *out_wid = wid;
+    return found;
+}
+
+static bool dock_send_files_to_running_app(dock_state_t *dock, const char *app_path,
+                                           const char *const *paths, int path_count) {
+    if (!dock || !app_path || !app_path[0] || !paths || path_count <= 0)
+        return false;
+    uint32_t wid = 0;
+    pid_t pid = dock_find_running_app_pid(dock, app_path, &wid);
+    if (pid <= 1)
+        return false;
+
+    char list_path[128], tmp_path[160];
+    snprintf(list_path, sizeof(list_path), "/tmp/eden-open-files-%d.txt", (int)pid);
+    snprintf(tmp_path, sizeof(tmp_path), "/tmp/eden-open-files-%d.tmp.%d", (int)pid, (int)getpid());
+    FILE *f = fopen(tmp_path, "w");
+    if (!f)
+        return false;
+    for (int i = 0; i < path_count; i++) {
+        if (paths[i] && paths[i][0])
+            fprintf(f, "%s\n", paths[i]);
+    }
+    int ok = (ferror(f) == 0);
+    if (fclose(f) != 0)
+        ok = 0;
+    if (!ok || rename(tmp_path, list_path) != 0) {
+        (void)unlink(tmp_path);
+        return false;
+    }
+
+    if (wid != 0)
+        (void)dock_sls_activate(dock, wid, NULL);
+    char topic[96];
+    snprintf(topic, sizeof(topic), "org.edenos.appkit.openFiles.%d", (int)pid);
+    (void)notify_post(topic);
+    fprintf(stderr, "DOCK: sent %d item(s) to running app %s pid=%d\n", path_count, app_path,
+            (int)pid);
+    return true;
+}
 
 void dock_open_folder_in_atlas(dock_state_t *dock, const char *folder_path) {
     if (!dock || !folder_path || !folder_path[0])
         return;
-    const char *atlas = "/System/Library/CoreServices/Atlas.app/Contents/MacOS/Atlas";
-    if (access(atlas, X_OK) == 0) {
-        char *const argv[] = {(char *)atlas, (char *)folder_path, NULL};
+    const char *atlas_app = "/System/Library/CoreServices/Atlas.app";
+    const char *one_path[1] = {folder_path};
+    if (dock_send_files_to_running_app(dock, atlas_app, one_path, 1))
+        return;
+
+    const char *atlas_bin = "/System/Library/CoreServices/Atlas.app/Contents/MacOS/Atlas";
+    if (access(atlas_bin, X_OK) == 0) {
+        char *const argv[] = {(char *)atlas_bin, (char *)folder_path, NULL};
         pid_t pid = 0;
-        if (posix_spawn(&pid, atlas, NULL, NULL, argv, environ) == 0) {
+        if (posix_spawn(&pid, atlas_bin, NULL, NULL, argv, environ) == 0) {
             fprintf(stderr, "DOCK: opened folder %s in Atlas pid=%d\n", folder_path, (int)pid);
             return;
         }
@@ -389,12 +514,15 @@ void dock_open_folder_in_atlas(dock_state_t *dock, const char *folder_path) {
     }
 }
 
-void dock_open_files_with_app(dock_state_t *dock, const char *app_path,
-                              const char paths[][256], int path_count) {
-    if (!dock || !app_path || !app_path[0] || path_count <= 0)
+void dock_open_files_with_app(dock_state_t *dock, const char *app_path, const char *const *paths,
+                              int path_count) {
+    if (!dock || !app_path || !app_path[0] || !paths || path_count <= 0)
         return;
-    /* Resolve executable inside .app bundle and pass dropped file paths as arguments. */
-    char exe[512] = "";
+    if (dock_send_files_to_running_app(dock, app_path, paths, path_count))
+        return;
+
+    /* App not running yet: resolve executable inside .app bundle and pass paths as arguments. */
+    char exe[PATH_MAX] = "";
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSString *plistPath = [NSString stringWithFormat:@"%s/Contents/Info.plist", app_path];
     NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:plistPath];
@@ -405,19 +533,23 @@ void dock_open_files_with_app(dock_state_t *dock, const char *app_path,
     [pool release];
 
     if (exe[0] && access(exe, X_OK) == 0) {
-        char *argv[DOCK_DRAG_MAX_PATHS + 2];
-        int argc = 0;
-        argv[argc++] = exe;
-        for (int i = 0; i < path_count && argc < DOCK_DRAG_MAX_PATHS + 1; i++) {
-            if (paths[i][0])
-                argv[argc++] = (char *)paths[i];
-        }
-        argv[argc] = NULL;
-        pid_t pid = 0;
-        if (posix_spawn(&pid, exe, NULL, NULL, argv, environ) == 0) {
-            fprintf(stderr, "DOCK: opened %d file(s) with %s pid=%d\n", path_count, app_path,
-                    (int)pid);
-            return;
+        char **argv = (char **)calloc((size_t)path_count + 2u, sizeof(char *));
+        if (argv) {
+            int argc = 0;
+            argv[argc++] = exe;
+            for (int i = 0; i < path_count; i++) {
+                if (paths[i] && paths[i][0])
+                    argv[argc++] = (char *)paths[i];
+            }
+            argv[argc] = NULL;
+            pid_t pid = 0;
+            int rc = posix_spawn(&pid, exe, NULL, NULL, argv, environ);
+            free(argv);
+            if (rc == 0) {
+                fprintf(stderr, "DOCK: opened %d file(s) with %s pid=%d\n", path_count, app_path,
+                        (int)pid);
+                return;
+            }
         }
     }
     /* Fallback: launch the app bundle via LaunchServices */
@@ -431,9 +563,18 @@ void dock_open_files_with_app(dock_state_t *dock, const char *app_path,
 
 /* ---- SkyLightServer External Drag Pasteboard & Receiver ---- */
 
-static int dock_read_pboard_file_paths(const char *pboard_name, char out_paths[][256],
-                                       int max_paths) {
-    if (!pboard_name || !pboard_name[0] || !out_paths || max_paths <= 0)
+static void dock_free_path_list(char **paths, int count) {
+    if (!paths)
+        return;
+    for (int i = 0; i < count; i++)
+        free(paths[i]);
+    free(paths);
+}
+
+static int dock_read_pboard_file_paths(const char *pboard_name, char ***out_paths) {
+    if (out_paths)
+        *out_paths = NULL;
+    if (!pboard_name || !pboard_name[0] || !out_paths)
         return 0;
     mach_port_t pb = MACH_PORT_NULL;
     if (pboard_client_connect(&pb) != KERN_SUCCESS || pb == MACH_PORT_NULL)
@@ -451,8 +592,14 @@ static int dock_read_pboard_file_paths(const char *pboard_name, char out_paths[]
     }
 
     uint32_t item_count = rep.u32_val;
+    char **list = (char **)calloc((size_t)item_count, sizeof(char *));
+    if (!list) {
+        mach_port_deallocate(mach_task_self(), pb);
+        return 0;
+    }
+
     int got = 0;
-    for (uint32_t idx = 0; idx < item_count && got < max_paths; idx++) {
+    for (uint32_t idx = 0; idx < item_count; idx++) {
         memset(&req, 0, sizeof(req));
         memset(&rep, 0, sizeof(rep));
         req.op = PB_OP_GET_ITEM_ID;
@@ -472,18 +619,32 @@ static int dock_read_pboard_file_paths(const char *pboard_name, char out_paths[]
         strncpy(req.uti, "public.file-url", sizeof(req.uti) - 1);
         if (pboard_call(pb, &req, NULL, 0, &rep, &data, &data_len) == PB_OK && data &&
             data_len > 0) {
-            char raw[512];
-            size_t clen = (data_len < sizeof(raw) - 1) ? data_len : (sizeof(raw) - 1);
-            memcpy(raw, data, clen);
-            raw[clen] = '\0';
+            char *raw = (char *)malloc(data_len + 1u);
+            if (raw) {
+                memcpy(raw, data, data_len);
+                raw[data_len] = '\0';
+                char decoded[PATH_MAX];
+                if (dock_decode_file_url_path(raw, decoded, sizeof(decoded))) {
+                    char *dup = strdup(decoded);
+                    if (dup)
+                        list[got++] = dup;
+                } else {
+                    fprintf(stderr, "DOCK: rejected overlong or invalid dragged file URL (len=%zu)\n",
+                            data_len);
+                }
+                free(raw);
+            }
             free(data);
-            if (dock_decode_file_url_path(raw, out_paths[got], 256))
-                got++;
         } else if (data) {
             free(data);
         }
     }
     mach_port_deallocate(mach_task_self(), pb);
+    if (got == 0) {
+        free(list);
+        return 0;
+    }
+    *out_paths = list;
     return got;
 }
 
@@ -491,12 +652,13 @@ static uint32_t dock_drag_op_for_action(dock_drag_drop_action_t act) {
     switch (act) {
     case DOCK_DROP_PIN_APP:
     case DOCK_DROP_OPEN_WITH_APP:
-        return 1u; /* NSDragOperationCopy */
+    case DOCK_DROP_COPY_TO_FOLDER:
+        return DOCK_DRAG_OP_COPY;
     case DOCK_DROP_MOVE_TO_FOLDER:
     case DOCK_DROP_MOVE_TO_TRASH:
-        return 16u; /* NSDragOperationMove */
+        return DOCK_DRAG_OP_MOVE;
     default:
-        return 0u; /* NSDragOperationNone */
+        return DOCK_DRAG_OP_NONE;
     }
 }
 
@@ -522,26 +684,26 @@ static void *dock_ext_drag_thread(void *arg) {
         uint64_t now_ns = dock_anim_now_ns();
 
         if (id == SLS_EVT_DRAG_ENTER) {
-            char paths[DOCK_DRAG_MAX_PATHS][256];
-            int pc = dock_read_pboard_file_paths(ev->pboard_name, paths, DOCK_DRAG_MAX_PATHS);
-            const char *ptrs[DOCK_DRAG_MAX_PATHS];
+            char **paths = NULL;
+            int pc = dock_read_pboard_file_paths(ev->pboard_name, &paths);
             bool all_apps = (pc > 0);
             for (int i = 0; i < pc; i++) {
-                ptrs[i] = paths[i];
                 if (!dock_trash_path_is_app_bundle(paths[i]))
                     all_apps = false;
             }
             dock_drag_drop_action_t act = DOCK_DROP_NONE;
             pthread_mutex_lock(&dock->lock);
-            dock_drag_begin_external(&dock->drag, ev->session_id, ptrs, pc, all_apps);
+            dock_drag_begin_external(&dock->drag, ev->session_id, (const char *const *)paths, pc,
+                                     all_apps);
             dock_drag_tile_ref_t refs[DOCK_MAX_TILES];
             int rn = dock_build_drag_tile_refs_locked(dock, refs, DOCK_MAX_TILES);
             int hit = dock_in_band_locked(dock, ev->x, ev->y)
                           ? dock_hit_tile_locked(dock, ev->x, ev->y)
                           : -1;
             act = dock_drag_update_external(&dock->drag, ev->x, ev->y, &dock->metrics, refs, rn,
-                                            hit, now_ns);
+                                            hit, ev->allowed_ops, now_ns);
             pthread_mutex_unlock(&dock->lock);
+            dock_free_path_list(paths, pc);
             (void)SLSDragReply(dock->cid, ev->session_id, ev->wid, dock_drag_op_for_action(act));
             dock_signal_event(dock, DOCK_DIRTY_RENDER);
         } else if (id == SLS_EVT_DRAG_MOVE) {
@@ -553,18 +715,20 @@ static void *dock_ext_drag_thread(void *arg) {
                           ? dock_hit_tile_locked(dock, ev->x, ev->y)
                           : -1;
             act = dock_drag_update_external(&dock->drag, ev->x, ev->y, &dock->metrics, refs, rn,
-                                            hit, now_ns);
+                                            hit, ev->allowed_ops, now_ns);
             pthread_mutex_unlock(&dock->lock);
             (void)SLSDragReply(dock->cid, ev->session_id, ev->wid, dock_drag_op_for_action(act));
             dock_signal_event(dock, DOCK_DIRTY_HOVER);
         } else if (id == SLS_EVT_DRAG_DROP) {
             dock_drag_drop_action_t act = DOCK_DROP_NONE;
             int pc = 0;
-            char paths[DOCK_DRAG_MAX_PATHS][256];
+            char **paths = NULL;
             int hover_idx = -1, insert_idx = -1;
             dock_tile_t tgt;
             memset(&tgt, 0, sizeof(tgt));
-            char tdir[256] = "";
+            char tdir[PATH_MAX] = "";
+            uint32_t session_id = ev->session_id;
+            uint32_t target_wid = ev->wid;
 
             pthread_mutex_lock(&dock->lock);
             dock_drag_tile_ref_t refs[DOCK_MAX_TILES];
@@ -573,12 +737,12 @@ static void *dock_ext_drag_thread(void *arg) {
                           ? dock_hit_tile_locked(dock, ev->x, ev->y)
                           : -1;
             act = dock_drag_update_external(&dock->drag, ev->x, ev->y, &dock->metrics, refs, rn,
-                                            hit, now_ns);
+                                            hit, ev->allowed_ops, now_ns);
+            /* Transfer ownership of ext_paths so we can run file I/O in the background. */
             pc = dock->drag.ext_path_count;
-            if (pc > DOCK_DRAG_MAX_PATHS)
-                pc = DOCK_DRAG_MAX_PATHS;
-            for (int i = 0; i < pc; i++)
-                memcpy(paths[i], dock->drag.ext_paths[i], 256);
+            paths = dock->drag.ext_paths;
+            dock->drag.ext_paths = NULL;
+            dock->drag.ext_path_count = 0;
             hover_idx = dock->drag.ext_hover_tile_idx;
             insert_idx = dock->drag.insert_idx;
             if (hover_idx >= 0 && hover_idx < dock->tile_count)
@@ -587,57 +751,82 @@ static void *dock_ext_drag_thread(void *arg) {
             dock_drag_cancel(&dock->drag);
             pthread_mutex_unlock(&dock->lock);
 
-            bool ok = false;
-            if (act == DOCK_DROP_PIN_APP && pc > 0) {
+            if (act == DOCK_DROP_PIN_APP && pc > 0 && paths) {
+                bool all_ok = true;
+                bool changed = false;
                 pthread_mutex_lock(&dock->lock);
                 for (int i = 0; i < pc; i++) {
-                    if (dock->pinned_count < DOCK_MAX_PINNED) {
-                        int exists = 0;
-                        for (int j = 0; j < dock->pinned_count; j++) {
-                            if (strcmp(dock->pinned_paths[j], paths[i]) == 0) {
-                                exists = 1;
-                                break;
-                            }
-                        }
-                        if (!exists) {
-                            int pos = (insert_idx >= 0 && insert_idx <= dock->pinned_count)
-                                          ? insert_idx
-                                          : dock->pinned_count;
-                            for (int j = dock->pinned_count; j > pos; j--)
-                                memcpy(dock->pinned_paths[j], dock->pinned_paths[j - 1], 256);
-                            snprintf(dock->pinned_paths[pos], 256, "%s", paths[i]);
-                            dock->pinned_count++;
-                            ok = true;
+                    if (!paths[i] || strlen(paths[i]) >= 256) {
+                        all_ok = false;
+                        continue;
+                    }
+                    int exists = 0;
+                    for (int j = 0; j < dock->pinned_count; j++) {
+                        if (strcmp(dock->pinned_paths[j], paths[i]) == 0) {
+                            exists = 1;
+                            break;
                         }
                     }
+                    if (!exists) {
+                        if (dock->pinned_count >= DOCK_MAX_PINNED) {
+                            all_ok = false;
+                            continue;
+                        }
+                        int pos = (insert_idx >= 0 && insert_idx <= dock->pinned_count)
+                                      ? insert_idx
+                                      : dock->pinned_count;
+                        for (int j = dock->pinned_count; j > pos; j--)
+                            memcpy(dock->pinned_paths[j], dock->pinned_paths[j - 1], 256);
+                        snprintf(dock->pinned_paths[pos], 256, "%s", paths[i]);
+                        dock->pinned_count++;
+                        insert_idx = pos + 1;
+                        changed = true;
+                    }
                 }
-                if (ok) {
+                if (changed) {
                     dock_save_prefs_locked(dock);
-                    dock_rebuild_tiles_locked(dock,
-                                              dock->has_last_win_list ? &dock->last_win_list
-                                                                      : NULL);
+                    dock_rebuild_tiles_locked(
+                        dock, dock->has_last_win_list ? &dock->last_win_list : NULL);
                 }
                 pthread_mutex_unlock(&dock->lock);
-            } else if (act == DOCK_DROP_OPEN_WITH_APP && tgt.app_path[0] && pc > 0) {
-                dock_open_files_with_app(dock, tgt.app_path, paths, pc);
-                ok = true;
-            } else if (act == DOCK_DROP_MOVE_TO_FOLDER && tgt.app_path[0] && pc > 0) {
-                for (int i = 0; i < pc; i++) {
-                    if (dock_move_item_to_dir(paths[i], tgt.app_path, NULL, 0))
+                dock_free_path_list(paths, pc);
+                (void)SLSDragDropResult(dock->cid, session_id, target_wid, all_ok ? 1u : 0u,
+                                        all_ok ? dock_drag_op_for_action(act) : 0u);
+                dock_signal_event(dock, DOCK_DIRTY_RENDER);
+            } else if ((act == DOCK_DROP_OPEN_WITH_APP || act == DOCK_DROP_MOVE_TO_FOLDER ||
+                        act == DOCK_DROP_COPY_TO_FOLDER || act == DOCK_DROP_MOVE_TO_TRASH) &&
+                       pc > 0 && paths) {
+                char *tgt_app_copy = strdup(tgt.app_path);
+                char *tdir_copy = strdup(tdir);
+                dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                    bool ok = false;
+                    if (act == DOCK_DROP_OPEN_WITH_APP && tgt_app_copy && tgt_app_copy[0]) {
+                        dock_open_files_with_app(dock, tgt_app_copy, (const char *const *)paths,
+                                                 pc);
                         ok = true;
-                }
-            } else if (act == DOCK_DROP_MOVE_TO_TRASH && tdir[0] && pc > 0) {
-                for (int i = 0; i < pc; i++) {
-                    if (dock_trash_move_item(paths[i], tdir, NULL, 0))
-                        ok = true;
-                }
-                if (ok)
-                    dock_refresh_trash_count(dock);
+                    } else if (act == DOCK_DROP_MOVE_TO_FOLDER && tgt_app_copy && tgt_app_copy[0]) {
+                        ok = dock_trash_transfer_items((const char *const *)paths, pc, tgt_app_copy,
+                                                       false, false);
+                    } else if (act == DOCK_DROP_COPY_TO_FOLDER && tgt_app_copy && tgt_app_copy[0]) {
+                        ok = dock_trash_transfer_items((const char *const *)paths, pc, tgt_app_copy,
+                                                       true, false);
+                    } else if (act == DOCK_DROP_MOVE_TO_TRASH && tdir_copy && tdir_copy[0]) {
+                        ok = dock_trash_transfer_items((const char *const *)paths, pc, tdir_copy,
+                                                       false, true);
+                        dock_refresh_trash_count(dock);
+                    }
+                    (void)SLSDragDropResult(dock->cid, session_id, target_wid, ok ? 1u : 0u,
+                                            ok ? dock_drag_op_for_action(act) : 0u);
+                    dock_signal_event(dock, DOCK_DIRTY_RENDER);
+                    free(tgt_app_copy);
+                    free(tdir_copy);
+                    dock_free_path_list(paths, pc);
+                });
+            } else {
+                dock_free_path_list(paths, pc);
+                (void)SLSDragDropResult(dock->cid, session_id, target_wid, 0u, 0u);
+                dock_signal_event(dock, DOCK_DIRTY_RENDER);
             }
-
-            (void)SLSDragDropResult(dock->cid, ev->session_id, ev->wid, ok ? 1u : 0u,
-                                    ok ? dock_drag_op_for_action(act) : 0u);
-            dock_signal_event(dock, DOCK_DIRTY_RENDER);
         } else if (id == SLS_EVT_DRAG_LEAVE || id == SLS_EVT_DRAG_END) {
             pthread_mutex_lock(&dock->lock);
             dock_drag_cancel(&dock->drag);

@@ -411,7 +411,7 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
     _styleMask=styleMask;
     _hasShadow=sl_window_default_has_shadow([self isKindOfClass:[NSPanel class]] ? 1 : 0,
                                             (uint32_t)styleMask) ? YES : NO;
-    _preferredScreen = screen;
+    _preferredScreen = [screen retain];
     _frame=[self frameRectForContentRect:contentRect];
     if((_styleMask & NSAppKitPrivateWindow) == 0)
         _frame=[self constrainFrameRect: _frame toScreen: [NSScreen mainScreen]];
@@ -585,6 +585,8 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
     [_undoManager release];
     [_colorSpace release];
     _colorSpace = nil;
+    [_preferredScreen release];
+    _preferredScreen = nil;
     [NSApp _removeWindow:self];
 
     [super dealloc];
@@ -3590,7 +3592,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
    [self orderWindow:NSWindowOut relativeTo:0];
 }
 
--(void)performClose:sender
+-(void)_edenCloseWindowIfAllowed
 {
   if([_delegate respondsToSelector:@selector(windowShouldClose:)])
     {
@@ -3603,23 +3605,28 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
         return;
     }
 
+  // Clicking the close button on a Window generates a performClose:, in a non-modal case we just close the window. If the window is a modal window, we abort the session, but do not close the window. So far it looks like we should not close the window too.
+
+  if([NSApp modalWindow]==self)
+    [NSApp abortModal];
+  else
+    [self close];
+}
+
+-(void)performClose:sender
+{
+  // NSWindow asks the document first, then the window delegate.
   NSDocument * document = [_windowController document];
-  if (document)
+  if (document != nil)
     {
       [document shouldCloseWindowController:_windowController
                                    delegate:self
                         shouldCloseSelector:@selector(_document:shouldClose:contextInfo:)
                                 contextInfo:NULL];
+      return;
     }
-  else
-    {
-    // Clicking the close button on a Window generates a performClose:, in a non-modal case we just close the window. If the window is a modal window, we abort the session, but do not close the window. So far it looks like we should not close the window too.
 
-        if([NSApp modalWindow]==self)
-            [NSApp abortModal];
-        else
-           [self close];
-    }
+  [self _edenCloseWindowIfAllowed];
 }
 
 -(void)_document:(NSDocument *)document shouldClose:(BOOL)shouldClose contextInfo:(void *)context
@@ -3627,7 +3634,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
   // Callback used by performClose:
   if (shouldClose)
     {
-      [self close];
+      [self _edenCloseWindowIfAllowed];
     }
 }
 

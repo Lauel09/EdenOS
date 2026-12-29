@@ -28,6 +28,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSCell
 
+-(void)_edenUpdateControlView {
+   NSView *controlView = [self controlView];
+   if ([controlView respondsToSelector:@selector(updateCell:)])
+      [(NSControl *)controlView updateCell:self];
+   else
+      [controlView setNeedsDisplay:YES];
+}
+
 #pragma mark -
 #pragma mark Class Methods
 
@@ -623,7 +631,7 @@ static const NSEventMask kNSCellSupportedActionMask =
    image=[image retain];
    [_image release];
    _image=image;
-   [(NSControl *)[self controlView] updateCell:self];
+   [self _edenUpdateControlView];
 }
 
 -(void)setAlignment:(NSTextAlignment)alignment {
@@ -731,7 +739,7 @@ static const NSEventMask kNSCellSupportedActionMask =
     _hasValidObjectValue = YES;
     [[self controlView] didChangeValueForKey:@"objectValue"];
 
-    [(NSControl *)[self controlView] updateCell:self];
+    [self _edenUpdateControlView];
 }
 
 -(void)setStringValue:(NSString *)value {
@@ -786,7 +794,7 @@ static const NSEventMask kNSCellSupportedActionMask =
 
 -(void)setControlSize:(NSControlSize)size {
    _controlSize = size;
-   [(NSControl *)[self controlView] updateCell:self];
+   [self _edenUpdateControlView];
 }
 
 -(void)setFocusRingType:(NSFocusRingType)focusRingType {

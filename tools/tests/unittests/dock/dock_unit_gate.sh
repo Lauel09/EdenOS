@@ -169,12 +169,16 @@ run_c_test dock_core_pr1_test \
     "$TEST_DIR/dock_core_pr1_test.c" \
     -lm
 
-run_c_test dock_drag_pr2_test \
+echo "--- [dock_unit_gate] building dock_drag_pr2_test ---"
+clang $COMMON_OBJC_FLAGS -I"$ROOT/include" -I"$DOCK_DIR" \
     "$DOCK_DIR/DockDrag.c" \
-    "$DOCK_DIR/DockTrash.c" \
+    "$DOCK_DIR/DockTrash.m" \
     "$DOCK_DIR/DockLayoutMath.c" \
     "$DOCK_DIR/DockState.c" \
     "$TEST_DIR/dock_drag_pr2_test.c" \
-    -lm
+    -framework Foundation -lm \
+    -o "$OUT_DIR/dock_drag_pr2_test"
+echo "--- [dock_unit_gate] running dock_drag_pr2_test ---"
+"$OUT_DIR/dock_drag_pr2_test"
 
 echo "PASS: dock_unit_gate (10/10 Dock host ASan/UBSan unit tests)"

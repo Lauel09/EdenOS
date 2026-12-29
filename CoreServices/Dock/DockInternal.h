@@ -213,8 +213,10 @@ typedef struct dock_state {
     dock_drag_state_t drag;
     HSUISurfaceWindow *drag_win;
     mach_port_t drag_port;
-    char trash_dir[256];
+    char trash_dir[PATH_MAX];
     int trash_item_count;
+    int trash_watch_fd;
+    dispatch_source_t trash_watch_src;
 
     /* Empty Trash confirmation dialog */
     HSUISurfaceWindow *confirm_win;
@@ -298,6 +300,8 @@ typedef struct dock_state {
     uint64_t pending_dismiss_ctx_gen;
     uint64_t pending_dismiss_stack_gen;
     int pending_dismiss_tip;
+    int pending_dismiss_confirm;
+    int pending_dismiss_drag;
 
     /* Event loop, process watcher, overlay bridge, and IPC badges */
     dock_event_loop_t event_loop;

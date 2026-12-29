@@ -663,6 +663,13 @@ static const CGFloat kBCFooterHeight = 32.0;
     return NO;
 }
 
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
+    (void)sender;
+    (void)flag;
+    [self showAndFocusPanel];
+    return NO;
+}
+
 - (void)buildWindow {
     CGFloat scale = hm_clamp_scale([[NSScreen mainScreen] backingScaleFactor]);
     CGFloat winW = hm_pixel_align(640.0, scale);
@@ -1085,6 +1092,11 @@ static const CGFloat kBCFooterHeight = 32.0;
 
 @end
 
+/* Declared for the --self-test reopen check; implemented by BCAppController. */
+@interface BCAppController (BCReopenTest)
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)application hasVisibleWindows:(BOOL)visible;
+@end
+
 /* =========================================================================
  * Deterministic Headless --self-test Mode
  * ========================================================================= */
@@ -1416,6 +1428,57 @@ static int BCRunSelfTest(NSString *sysrootOverride) {
         if (!calcRenderOk) {
             fails++;
         }
+    }
+
+    /* 13. #411: Reopen after hiding restores the panel and accepts typing, 5 times */
+    {
+        BOOL reopenOk = YES;
+        SEL reopenSel = @selector(applicationShouldHandleReopen:hasVisibleWindows:);
+        for (int i = 0; i < 5 && reopenOk; i++) {
+            [ctrl dismissPanel];
+            if ([ctrl.window isVisible]) {
+                reopenOk = NO;
+                break;
+            }
+            if (![ctrl respondsToSelector:reopenSel]) {
+                reopenOk = NO;
+                break;
+            }
+            BOOL handled = [ctrl applicationShouldHandleReopen:NSApp hasVisibleWindows:NO];
+            NSText *ed = [ctrl.searchField currentEditor];
+            BOOL visible = [ctrl.window isVisible] && handled == NO && ed != nil;
+            if (visible) {
+                if ([ed isKindOfClass:[NSTextView class]]) {
+                    [(NSTextView *)ed insertText:@"2+2"];
+                } else {
+                    NSRange sel = [ed selectedRange];
+                    [ed replaceCharactersInRange:sel withString:@"2+2"];
+                    [ed setSelectedRange:NSMakeRange(sel.location + 3, 0)];
+                    NSNotification *note =
+                        [NSNotification notificationWithName:NSControlTextDidChangeNotification
+                                                      object:ctrl.searchField];
+                    [ctrl controlTextDidChange:note];
+                }
+            }
+            NSString *text = ed ? (ed.string ?: @"") : @"";
+            BOOL calc = (ctrl.resultsView.results.count > 0 &&
+                         ctrl.resultsView.results[0].category == BCResultCategoryCalc &&
+                         [ctrl.resultsView.results[0].calcValueString isEqualToString:@"4"]);
+            if (!visible || ![text isEqualToString:@"2+2"] || !calc)
+                reopenOk = NO;
+        }
+        [ctrl dismissPanel];
+        [ctrl togglePanel];
+        BOOL toggleOn = [ctrl.window isVisible];
+        [ctrl togglePanel];
+        BOOL toggleOff = ![ctrl.window isVisible];
+        BOOL toggleOk = toggleOn && toggleOff;
+        printf("CHECK BEACON_REOPEN_OK: %d\n", reopenOk ? 1 : 0);
+        printf("CHECK BEACON_TOGGLE_OK: %d\n", toggleOk ? 1 : 0);
+        if (!reopenOk)
+            fails++;
+        if (!toggleOk)
+            fails++;
     }
 
     [ctrl dismissPanel];

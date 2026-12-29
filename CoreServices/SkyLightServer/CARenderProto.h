@@ -9,6 +9,7 @@
 #ifndef _CA_RENDER_PROTO_H_
 #define _CA_RENDER_PROTO_H_
 
+#include <stddef.h>
 #include <stdint.h>
 #include <mach/mach.h>
 
@@ -208,6 +209,7 @@
 #define CA_DESKTOP_ACT_TICK 2u
 #define CA_DESKTOP_ACT_QUERY 3u
 #define CA_DESKTOP_ACT_LOGIN_SCREEN 4u
+#define CA_DESKTOP_ACT_INPUT_STATE 5u
 
 /* Display properties actions (CA_MSG_DISPLAY_PROPERTIES) */
 #define CA_DISP_PROP_GET 0u
@@ -435,7 +437,22 @@ typedef struct ca_msg_desktop_ctrl_rep {
     uint32_t focused_wid;
     uint32_t present_seq;
     uint32_t frame_crc;
+    /* Global hardware input state (pressed buttons and keys).  Buttons use
+     * the HID/CGMouseButton bit order (bit 0 left, 1 right, 2 center).  Keys
+     * are a 128-bit bitset indexed by macOS virtual keycode (kVK). */
+    uint32_t input_buttons;
+    uint64_t input_flags;
+    uint64_t input_keys[2];
 } ca_msg_desktop_ctrl_rep_t;
+
+_Static_assert(offsetof(ca_msg_desktop_ctrl_rep_t, input_buttons) == 60u,
+               "ca_msg_desktop_ctrl_rep_t.input_buttons offset changed");
+_Static_assert(offsetof(ca_msg_desktop_ctrl_rep_t, input_flags) == 64u,
+               "ca_msg_desktop_ctrl_rep_t.input_flags offset changed");
+_Static_assert(offsetof(ca_msg_desktop_ctrl_rep_t, input_keys) == 72u,
+               "ca_msg_desktop_ctrl_rep_t.input_keys offset changed");
+_Static_assert(sizeof(ca_msg_desktop_ctrl_rep_t) == 88u,
+               "ca_msg_desktop_ctrl_rep_t layout changed");
 
 /* Cursor bitmap (CA_MSG_CURSOR_SET, one-way): premultiplied RGBA rows,
  * top-left origin, drawn with (hot_x,hot_y) at the pointer.  visible is a

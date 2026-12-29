@@ -813,7 +813,7 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
     }
 
     /* 4. Pinned folder tiles in DOCK_SECTION_OTHERS (unified DOCK_TILE_FOLDER, no special cases) */
-    for (int i = 0; i < dock->pinned_folder_count && dock->tile_count < DOCK_MAX_TILES - 1; i++) {
+    for (int i = 0; i < dock->pinned_folder_count && dock->tile_count < DOCK_MAX_TILES; i++) {
         dock_tile_t *ft = &dock->tiles[dock->tile_count++];
         memset(ft, 0, sizeof(*ft));
         ft->used = 1;
@@ -825,19 +825,18 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
         dock_color_for_name(ft->name, &ft->cr, &ft->cg, &ft->cb);
     }
 
-    /* 4b. Dedicated Trash tile anchored at far right of DOCK_SECTION_OTHERS */
+    /* 4b. Trash tile anchored at the far end of DOCK_SECTION_OTHERS */
     if (dock->tile_count < DOCK_MAX_TILES) {
-        if (!dock->trash_dir[0])
-            (void)dock_trash_dir_path(dock->trash_dir, sizeof(dock->trash_dir));
-        dock_tile_t *tt = &dock->tiles[dock->tile_count++];
-        memset(tt, 0, sizeof(*tt));
-        tt->used = 1;
-        tt->type = DOCK_TILE_TRASH;
-        tt->section = DOCK_SECTION_OTHERS;
-        tt->is_pinned = 0;
-        tt->icon_src = (dock->trash_item_count > 0) ? 1 : 0;
-        snprintf(tt->name, sizeof(tt->name), "Trash");
-        snprintf(tt->app_path, sizeof(tt->app_path), "%s", dock->trash_dir);
+        dock_tile_t *tr = &dock->tiles[dock->tile_count++];
+        memset(tr, 0, sizeof(*tr));
+        tr->used = 1;
+        tr->type = DOCK_TILE_TRASH;
+        tr->section = DOCK_SECTION_OTHERS;
+        tr->is_pinned = 1;
+        snprintf(tr->name, sizeof(tr->name), "Trash");
+        snprintf(tr->app_path, sizeof(tr->app_path), "%s", dock->trash_dir);
+        tr->icon_src = (dock->trash_item_count > 0) ? 1 : 0;
+        dock_color_for_name(tr->name, &tr->cr, &tr->cg, &tr->cb);
     }
 
     /* 5. Smoothly finish each app's launch bounce once its window is running */
@@ -873,15 +872,29 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
     }
     if (dock->press_state.active && !dock->press_state.cancelled) {
         int pidx = dock->press_state.tile_idx;
-        bool still_same = false;
-        if (pidx >= 0 && pidx < dock->tile_count) {
-            const dock_tile_t *pt = &dock->tiles[pidx];
+        int match_idx = -1;
+        int visual = -1;
+        for (int i = 0; i < dock->tile_count; i++) {
+            const dock_tile_t *pt = &dock->tiles[i];
             uint32_t pwid = (pt->type == DOCK_TILE_MINIMIZED) ? pt->wid : 0u;
-            still_same = dock_press_matches_tile(&dock->press_state, pt->app_path, pt->name, pwid);
+            if (!dock_press_matches_tile(&dock->press_state, pt->app_path, pt->name, pwid))
+                continue;
+            if (match_idx < 0)
+                match_idx = i;
+            if (i == pidx) {
+                visual = i;
+                break;
+            }
         }
-        if (!still_same) {
+        if (match_idx < 0) {
             dock->press_state.cancelled = 1;
+            dock->press_state.tile_idx = -1;
             dock->press_idx = -1;
+        } else {
+            if (visual < 0 && dock->hover_idx == match_idx)
+                visual = match_idx;
+            dock->press_state.tile_idx = visual;
+            dock->press_idx = dock_press_visual_idx(&dock->press_state);
         }
     } else if (dock->press_idx >= dock->tile_count) {
         dock->press_idx = -1;

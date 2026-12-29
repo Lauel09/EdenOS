@@ -538,9 +538,18 @@ void dock_draw_app_icon_canvas(dock_state_t *dock, HSUICanvas *canvas, const HSU
         return;
     bool is_classic = (theme->family == CUIHarmonyThemeFamilyClassic);
 
-    if (type == DOCK_TILE_FOLDER || type == DOCK_TILE_TRASH) {
+    if (type == DOCK_TILE_TRASH) {
+        dock_surface_draw_trash_icon(canvas, theme, dst_pt, false, pressed);
+        return;
+    }
+    if (type == DOCK_TILE_FOLDER) {
+        /* Inset folder squircle (~8.5% per side) to match standard Harmony app icon optical size. */
+        double inset = dst_pt.width * 0.085;
+        HSUIRectPt inset_pt = HSUIRectMake(dst_pt.x + inset, dst_pt.y + inset,
+                                           fmax(4.0, dst_pt.width - inset * 2.0),
+                                           fmax(4.0, dst_pt.height - inset * 2.0));
         dock_squircle_style_t st = dock_style_for_app(name, bundle_id, type, theme->dark);
-        dock_surface_draw_squircle_icon(canvas, theme, dst_pt, pressed, &st);
+        dock_surface_draw_squircle_icon(canvas, theme, inset_pt, pressed, &st);
         return;
     }
 
@@ -579,21 +588,7 @@ void dock_draw_tile_icon_canvas(dock_state_t *dock, HSUICanvas *canvas, const HS
     if (!t)
         return;
     if (t->type == DOCK_TILE_TRASH) {
-        bool full = (t->icon_src > 0);
-        dock_squircle_style_t st =
-            full ? (dock_squircle_style_t){154, 166, 184, 88, 98, 114, 255, 255, 255, "trash.fill",
-                                           0}
-                 : (dock_squircle_style_t){188, 196, 208, 128, 136, 150, 255, 255, 255, "trash", 0};
-        dock_surface_draw_squircle_icon(canvas, theme, dst_pt, pressed, &st);
-        if (full) {
-            /* Subtle white paper fill indicator inside top of full Trash tile */
-            double pw = dst_pt.width * 0.40;
-            double ph = dst_pt.height * 0.14;
-            HSUIRectPt paper = {dst_pt.x + (dst_pt.width - pw) * 0.5,
-                                dst_pt.y + dst_pt.height * 0.16, pw, ph};
-            HSUICanvasFillRoundedRectPt(canvas, paper, ph * 0.45,
-                                        HSUIColorFromRGBA8(246, 248, 252, 232));
-        }
+        dock_surface_draw_trash_icon(canvas, theme, dst_pt, t->icon_src > 0, pressed);
         return;
     }
     const char *icon_name =
