@@ -356,10 +356,6 @@ static inline int ca_should_use_fast_sw_shadow(int interactive_drag_resize, floa
     return 0;
 }
 
-/* Shared present-completion VBlank page for CoreVideo CVDisplayLink pacing. */
-#define EDEN_DISPLAY_VBLANK_PATH "/tmp/.eden_display_vblank"
-#define EDEN_DISPLAY_VBLANK_MAGIC 0x45445642564C4E4BULL /* "EDVBVLNK" */
-
 #if __has_include(<eden/HarmonyMetrics.h>)
 #include <eden/HarmonyMetrics.h>
 
