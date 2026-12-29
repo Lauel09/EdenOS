@@ -7,6 +7,8 @@
 #include <indium/buffer.private.hpp>
 #include <indium/dynamic-vk.hpp>
 #include <algorithm>
+#include <stdexcept>
+#include <limits>
 
 namespace {
 	// copies, fills and blits are transfer operations
@@ -257,11 +259,38 @@ void Indium::PrivateBlitCommandEncoder::copy(const std::shared_ptr<Texture>& sou
 	destinationLevel += privateDest->imageBaseLevel();
 	destinationSlice += privateDest->imageBaseLayer();
 
+	// The extent of each level copied. A level is at least one texel in each dimension, and a 2D or array image has a
+	// depth of one at every level, whatever depth the size gives. Nothing is copied when the size has no texels: Vulkan
+	// allows no empty copy.
+	bool volume = privateSource->textureType() == TextureType::e3D;
+	auto levelExtent = [&](size_t i) {
+		VkExtent3D extent;
+		extent.width = static_cast<uint32_t>(std::max<size_t>(1, size.width >> i));
+		extent.height = static_cast<uint32_t>(std::max<size_t>(1, size.height >> i));
+		extent.depth = volume ? static_cast<uint32_t>(std::max<size_t>(1, size.depth >> i)) : 1;
+		return extent;
+	};
+	if (size.width == 0 || size.height == 0 || (volume && size.depth == 0) || sliceCount == 0 || levelCount == 0) {
+		return;
+	}
+
+	// A copy of a texture's region onto itself changes nothing, and Vulkan allows no copy whose source and destination
+	// overlap.
+	bool sameImage = privateSource->image() == privateDest->image();
+	if (sameImage && sourceLevel == destinationLevel && sourceSlice == destinationSlice
+		&& sourceOrigin.x == destinationOrigin.x && sourceOrigin.y == destinationOrigin.y && sourceOrigin.z == destinationOrigin.z) {
+		return;
+	}
+
 	useTexture(*cmdbuf, privateSource, false);
 	useTexture(*cmdbuf, privateDest, true);
 	flushUses(*cmdbuf);
 
-	// first, transition the images to the optimal layouts for transfers (one as the source, the other as the destination)
+	// first, transition the images to the optimal layouts for transfers (one as the source, the other as the destination).
+	// A copy between parts of one image uses the general layout for both: the parts may share levels and slices, which
+	// can only be in one layout, and Vulkan requires the general layout where they do.
+	VkImageLayout sourceLayout = sameImage ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	VkImageLayout destinationLayout = sameImage ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 
 	VkImageMemoryBarrier barriers[2] = {};
 
@@ -270,7 +299,7 @@ void Indium::PrivateBlitCommandEncoder::copy(const std::shared_ptr<Texture>& sou
 	barriers[0].srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
 	barriers[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
 	barriers[0].oldLayout = privateSource->imageLayout();
-	barriers[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	barriers[0].newLayout = sourceLayout;
 	barriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	barriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	barriers[0].image = privateSource->image();
@@ -283,13 +312,25 @@ void Indium::PrivateBlitCommandEncoder::copy(const std::shared_ptr<Texture>& sou
 	barriers[1] = barriers[0];
 	barriers[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 	barriers[1].oldLayout = privateDest->imageLayout();
-	barriers[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+	barriers[1].newLayout = destinationLayout;
 	barriers[1].image = privateDest->image();
 	// the levels and slices the copy writes, which need not be those it reads
 	barriers[1].subresourceRange.baseMipLevel = destinationLevel;
 	barriers[1].subresourceRange.baseArrayLayer = destinationSlice;
 
-	DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, sizeof(barriers) / sizeof(*barriers), barriers);
+	// one image is transitioned once, over the levels and slices both parts span
+	uint32_t barrierCount = 2;
+	if (sameImage) {
+		auto lowLevel = std::min(sourceLevel, destinationLevel), lowSlice = std::min(sourceSlice, destinationSlice);
+		barriers[0].subresourceRange.baseMipLevel = lowLevel;
+		barriers[0].subresourceRange.levelCount = std::max(sourceLevel, destinationLevel) + levelCount - lowLevel;
+		barriers[0].subresourceRange.baseArrayLayer = lowSlice;
+		barriers[0].subresourceRange.layerCount = std::max(sourceSlice, destinationSlice) + sliceCount - lowSlice;
+		barriers[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+		barrierCount = 1;
+	}
+
+	DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, barrierCount, barriers);
 
 	// now encode the copy
 
@@ -311,28 +352,26 @@ void Indium::PrivateBlitCommandEncoder::copy(const std::shared_ptr<Texture>& sou
 		copyInfo.dstOffset.x = destinationOrigin.x;
 		copyInfo.dstOffset.y = destinationOrigin.y;
 		copyInfo.dstOffset.z = destinationOrigin.z;
-		copyInfo.extent.width = size.width / (1ull << i);
-		copyInfo.extent.height = size.height / (1ull << i);
-		copyInfo.extent.depth = size.depth / (1ull << i);
+		copyInfo.extent = levelExtent(i);
 	}
 
-	DynamicVK::vkCmdCopyImage(cmdbuf->commandBuffer(), privateSource->image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, privateDest->image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copyInfos.size(), copyInfos.data());
+	DynamicVK::vkCmdCopyImage(cmdbuf->commandBuffer(), privateSource->image(), sourceLayout, privateDest->image(), destinationLayout, copyInfos.size(), copyInfos.data());
 
 	// finally, transition the images back to their original layouts
 
-	barriers[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	barriers[0].oldLayout = sourceLayout;
 	barriers[0].newLayout = privateSource->imageLayout();
-	barriers[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+	barriers[0].srcAccessMask = sameImage ? (VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT) : VK_ACCESS_TRANSFER_READ_BIT;
 	// TODO: relax this mask if possible
 	barriers[0].dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
 
-	barriers[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+	barriers[1].oldLayout = destinationLayout;
 	barriers[1].newLayout = privateDest->imageLayout();
 	barriers[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 	// TODO: relax this mask if possible
 	barriers[1].dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
 
-	DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, sizeof(barriers) / sizeof(*barriers), barriers);
+	DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, barrierCount, barriers);
 	releaseTexture(*cmdbuf, privateSource);
 	releaseTexture(*cmdbuf, privateDest);
 };
@@ -398,8 +437,16 @@ void Indium::PrivateBlitCommandEncoder::copy(const std::shared_ptr<Texture>& sou
 };
 
 void Indium::PrivateBlitCommandEncoder::fillBuffer(const std::shared_ptr<Buffer>& buffer, Range<size_t> range, uint8_t value) {
-	auto cmdbuf = _privateCommandBuffer.lock();
 	auto privateBuffer = std::dynamic_pointer_cast<PrivateBuffer>(buffer);
+	if (!privateBuffer || privateBuffer->device() != _privateDevice) return;
+	if (range.length > std::numeric_limits<size_t>::max() - range.start) {
+		throw std::invalid_argument("the fill range overflows");
+	}
+	// The range in the Metal encoder is clipped before it reaches Vulkan.
+	if (range.start >= privateBuffer->length()) return;
+	range.length = std::min(range.length, privateBuffer->length() - range.start);
+	if (!range.length) return;
+	auto cmdbuf = _privateCommandBuffer.lock();
 	cmdbuf->retainResource(privateBuffer);
 	uint32_t value32 =
 		((uint32_t)value << 24) |
@@ -604,9 +651,9 @@ void Indium::PrivateBlitCommandEncoder::generateMipmapsForTexture(const std::sha
 		DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 	}
 
-	// finally, transition the last level into the image's original layout
+	// finally, transition the last level into the image's original layout. No blit read it: the last blit wrote it.
 	barrier.subresourceRange.baseMipLevel = baseLevel + privateTexture->mipmapLevelCount() - 1;
-	barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+	barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 	// TODO: relax dstAccessMask
 	barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
 	barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -631,6 +678,7 @@ void Indium::PrivateBlitCommandEncoder::waitForFence(const std::shared_ptr<Fence
 
 void Indium::PrivateBlitCommandEncoder::endEncoding() {
 	if (auto commandBuffer = _privateCommandBuffer.lock()) {
+		commandBuffer->endEncoderDebugGroups();
 		for (const auto& [index, attachment]: _descriptor.sampleBufferAttachments) {
 			PrivateCounterSampleBuffer::record(attachment.sampleBuffer, commandBuffer->commandBuffer(), attachment.endOfEncoderSampleIndex, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
 		}
@@ -642,9 +690,67 @@ void Indium::PrivateBlitCommandEncoder::endEncoding() {
 	}
 };
 
+void Indium::PrivateBlitCommandEncoder::insertDebugSignpost(const std::string& string) {
+	if (auto commandBuffer = _privateCommandBuffer.lock()) commandBuffer->encoderInsertDebugSignpost(string);
+}
+
+void Indium::PrivateBlitCommandEncoder::pushDebugGroup(const std::string& string) {
+	if (auto commandBuffer = _privateCommandBuffer.lock()) commandBuffer->encoderPushDebugGroup(string);
+}
+
+void Indium::PrivateBlitCommandEncoder::popDebugGroup() {
+	if (auto commandBuffer = _privateCommandBuffer.lock()) commandBuffer->encoderPopDebugGroup();
+}
+
 void Indium::PrivateBlitCommandEncoder::sampleCounters(const std::shared_ptr<CounterSampleBuffer>& sampleBuffer, size_t sampleIndex, bool barrier) {
 	if (auto commandBuffer = _privateCommandBuffer.lock()) {
 		// the sample is taken once the commands before it have finished, whether or not a barrier was asked for
 		PrivateCounterSampleBuffer::record(sampleBuffer, commandBuffer->commandBuffer(), sampleIndex, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
 	}
+};
+
+void Indium::PrivateBlitCommandEncoder::resolveCounters(const std::shared_ptr<CounterSampleBuffer>& sampleBuffer, Range<size_t> range, const std::shared_ptr<Buffer>& destination, size_t destinationOffset) {
+	auto samples = std::dynamic_pointer_cast<PrivateCounterSampleBuffer>(sampleBuffer);
+	auto privateDest = std::dynamic_pointer_cast<PrivateBuffer>(destination);
+	if (!samples || samples->device() != _privateDevice || !privateDest) {
+		return;
+	}
+	if (range.length == 0 || range.start >= samples->sampleCount() || range.length > samples->sampleCount() - range.start) {
+		return;
+	}
+	if (destinationOffset % 4 != 0 || destinationOffset > privateDest->length() || range.length > (privateDest->length() - destinationOffset) / sizeof(uint64_t)) {
+		return;
+	}
+	writeNanoseconds(std::dynamic_pointer_cast<PrivateBuffer>(samples->ticks()), range.start * sizeof(uint64_t), privateDest, destinationOffset, range.length,
+		_privateDevice->timestampPeriod(), _privateDevice->timestampValidBits());
+};
+
+void Indium::PrivateBlitCommandEncoder::writeNanoseconds(const std::shared_ptr<PrivateBuffer>& source, size_t sourceOffset, const std::shared_ptr<PrivateBuffer>& destination, size_t destinationOffset, size_t count, double period, uint32_t validBits) {
+	auto cmdbuf = _privateCommandBuffer.lock();
+	if (!cmdbuf) {
+		return;
+	}
+	cmdbuf->retainResource(source);
+	cmdbuf->retainResource(destination);
+
+	const size_t size = count * sizeof(uint64_t);
+
+	// ticks that are nanoseconds already are copied
+	if (period == 1.0 && validBits >= 64) {
+		VkBufferCopy info {};
+		info.srcOffset = sourceOffset + source->bufferOffset();
+		info.dstOffset = destinationOffset + destination->bufferOffset();
+		info.size = size;
+		useBuffer(*cmdbuf, destination, destinationOffset, size, true);
+		flushUses(*cmdbuf);
+		DynamicVK::vkCmdCopyBuffer(cmdbuf->commandBuffer(), source->buffer(), destination->buffer(), 1, &info);
+		return;
+	}
+
+	if (cmdbuf->hazardsTracked() && isTracked(destination)) {
+		cmdbuf->hazards().use(destination->hazardRange(destinationOffset, size), VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+	}
+	flushUses(*cmdbuf);
+	_privateDevice->timestampConvertKernel().record(cmdbuf->commandBuffer(), source->gpuAddress() + sourceOffset, destination->gpuAddress() + destinationOffset,
+		static_cast<uint32_t>(count), period, validBits);
 };

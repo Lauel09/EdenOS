@@ -1,0 +1,15 @@
+Upstream: darlinghq/mslc
+Repository: https://github.com/darlinghq/mslc
+Commit: 62d7cb873abc8200fd6dec67282692e6903b3fd7
+License: MIT (see LICENSE; zero GPL/LGPL/AGPL)
+Copyright: Copyright (c) 2026 Cristian Magherusan-Stanciu; parts Copyright (C) 2026 Lubos Dolezel
+Vendored By: EdenOS #449
+Components: include/, src/ (without src/main.cpp), and LICENSE.
+Excluded: src/main.cpp, CMakeLists.txt, sources.cmake, README.md, docs/, scripts/, tests/, third_party/, tools/.
+Notes: Compiles Metal source text to SPIR-V for newLibraryWithSource:. Built into libeden_vkmetal.dylib
+       via Libraries/VulkanMetal/Makefile for both arm64 and amd64.
+       EdenOS additions:
+       - [[depth(mode)]] gated by [[function_constant]] (when off, writes FragCoord.z):
+         src/parser/functions.cpp, src/sema/{emitter.h,module.cpp,parameters.cpp,stage_entry.cpp,stage_in_out.cpp}.
+       - numeric_limits of vector types (element limits broadcast to vector components):
+         src/parser/templates_class.cpp.

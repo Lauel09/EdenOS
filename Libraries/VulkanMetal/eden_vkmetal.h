@@ -40,6 +40,7 @@ typedef struct eden_vkm_cmd_buf         eden_vkm_cmd_buf_t;
 typedef struct eden_vkm_render_enc      eden_vkm_render_enc_t;
 typedef struct eden_vkm_compute_enc     eden_vkm_compute_enc_t;
 typedef struct eden_vkm_blit_enc        eden_vkm_blit_enc_t;
+typedef struct eden_vkm_event           eden_vkm_event_t;
 
 typedef enum {
     EDEN_VKM_STAGE_VERTEX   = 1,
@@ -135,12 +136,22 @@ typedef struct {
     uint32_t step_rate;
 } eden_vkm_vertex_layout_t;
 
+#define EDEN_VKM_MAX_COLOR_ATTACHMENTS 8
+
+/* Blend factors, operations and the write mask are Metal enum values. */
+typedef struct {
+    eden_vkm_format_t format;   /* EDEN_VKM_FMT_INVALID: no attachment */
+    int               blend_enable;
+    uint32_t          src_rgb, dst_rgb, op_rgb;
+    uint32_t          src_alpha, dst_alpha, op_alpha;
+    uint32_t          write_mask;
+} eden_vkm_pipe_color_t;
+
 typedef struct {
     eden_vkm_function_t *vs_fn;
     eden_vkm_function_t *fs_fn;
-    eden_vkm_format_t    color_fmt;
+    eden_vkm_pipe_color_t colors[EDEN_VKM_MAX_COLOR_ATTACHMENTS];
     eden_vkm_format_t    depth_fmt;
-    int                  blend_enable;
     uint32_t             attr_count;
     const eden_vkm_vertex_attr_t   *attrs;
     uint32_t             layout_count;
@@ -148,10 +159,14 @@ typedef struct {
 } eden_vkm_render_pipe_desc_t;
 
 typedef struct {
-    eden_vkm_texture_t      *color_target;
-    eden_vkm_load_action_t   color_load;
-    eden_vkm_store_action_t  color_store;
-    double                   clear_color[4];
+    eden_vkm_texture_t      *target;    /* NULL: no attachment */
+    eden_vkm_load_action_t   load;
+    eden_vkm_store_action_t  store;
+    double                   clear[4];
+} eden_vkm_pass_color_t;
+
+typedef struct {
+    eden_vkm_pass_color_t    colors[EDEN_VKM_MAX_COLOR_ATTACHMENTS];
 
     eden_vkm_texture_t      *depth_target;
     eden_vkm_load_action_t   depth_load;
@@ -222,8 +237,9 @@ eden_vkm_texture_t *eden_vkm_heap_new_texture(eden_vkm_device_t *dev, eden_vkm_h
 eden_vkm_library_t  *eden_vkm_library_create_from_metallib(eden_vkm_device_t *dev,
                                                            const void *data, size_t len,
                                                            char *err_buf, size_t err_cap);
-eden_vkm_library_t  *eden_vkm_library_create_from_source(eden_vkm_device_t *dev,
-                                                         const char *source,
+eden_vkm_library_t  *eden_vkm_library_create_from_source(eden_vkm_device_t *dev, const char *source,
+                                                         const char *const *macro_names,
+                                                         const char *const *macro_values, size_t macro_count,
                                                          char *err_buf, size_t err_cap);
 void                 eden_vkm_library_destroy(eden_vkm_library_t *lib);
 size_t               eden_vkm_library_function_count(eden_vkm_library_t *lib);
@@ -231,6 +247,17 @@ const char          *eden_vkm_library_function_name_at(eden_vkm_library_t *lib, 
 eden_vkm_function_t *eden_vkm_library_new_function(eden_vkm_library_t *lib,
                                                    const char *name,
                                                    char *err_buf, size_t err_cap);
+
+/* A function constant's value. name NULL: set by index. type is an MTLDataType, bytes holds a value of it. */
+typedef struct {
+    const char *name;
+    size_t      index;
+    uint32_t    type;
+    const void *bytes;
+} eden_vkm_constant_t;
+eden_vkm_function_t *eden_vkm_library_new_function_with_constants(eden_vkm_library_t *lib, const char *name,
+                                                                  const eden_vkm_constant_t *constants, size_t count,
+                                                                  char *err_buf, size_t err_cap);
 void                 eden_vkm_function_destroy(eden_vkm_function_t *fn);
 const char          *eden_vkm_function_name(eden_vkm_function_t *fn);
 eden_vkm_stage_t     eden_vkm_function_stage(eden_vkm_function_t *fn);
@@ -273,6 +300,25 @@ void                  eden_vkm_cmdbuf_add_completed_handler(eden_vkm_cmd_buf_t *
                                                             void *ctx);
 void                  eden_vkm_cmdbuf_commit(eden_vkm_cmd_buf_t *cb);
 void                  eden_vkm_cmdbuf_wait_until_completed(eden_vkm_cmd_buf_t *cb);
+int                   eden_vkm_cmdbuf_encode_signal_event(eden_vkm_cmd_buf_t *cb,
+                                                          eden_vkm_event_t *ev,
+                                                          uint64_t value,
+                                                          char *err_buf, size_t err_cap);
+int                   eden_vkm_cmdbuf_encode_wait_event(eden_vkm_cmd_buf_t *cb,
+                                                        eden_vkm_event_t *ev,
+                                                        uint64_t value,
+                                                        char *err_buf, size_t err_cap);
+
+/* Events & SharedEvents (Vulkan timeline semaphores) */
+typedef void (*eden_vkm_event_notify_cb_t)(void *ctx, uint64_t value);
+eden_vkm_event_t *eden_vkm_event_create(eden_vkm_device_t *dev);
+eden_vkm_event_t *eden_vkm_shared_event_create(eden_vkm_device_t *dev);
+void              eden_vkm_event_destroy(eden_vkm_event_t *ev);
+uint64_t          eden_vkm_shared_event_get_value(eden_vkm_event_t *ev);
+void              eden_vkm_shared_event_set_value(eden_vkm_event_t *ev, uint64_t value);
+int               eden_vkm_shared_event_wait(eden_vkm_event_t *ev, uint64_t value, uint64_t timeout_ms);
+void              eden_vkm_shared_event_notify(eden_vkm_event_t *ev, uint64_t value,
+                                               eden_vkm_event_notify_cb_t cb, void *ctx);
 
 /* RenderCommandEncoder */
 eden_vkm_render_enc_t *eden_vkm_render_enc_begin(eden_vkm_cmd_buf_t *cb,
@@ -298,11 +344,12 @@ void eden_vkm_render_enc_set_fragment_texture(eden_vkm_render_enc_t *enc,
 void eden_vkm_render_enc_set_fragment_sampler(eden_vkm_render_enc_t *enc,
                                               eden_vkm_sampler_t *samp, size_t index);
 void eden_vkm_render_enc_draw(eden_vkm_render_enc_t *enc, eden_vkm_prim_t prim,
-                              size_t vertex_start, size_t vertex_count, size_t instance_count);
+                              size_t vertex_start, size_t vertex_count, size_t instance_count,
+                              size_t base_instance);
 void eden_vkm_render_enc_draw_indexed(eden_vkm_render_enc_t *enc, eden_vkm_prim_t prim,
                                       size_t index_count, eden_vkm_index_type_t index_type,
                                       eden_vkm_buffer_t *index_buf, size_t index_offset,
-                                      size_t instance_count);
+                                      size_t instance_count, int64_t base_vertex, size_t base_instance);
 void eden_vkm_render_enc_end(eden_vkm_render_enc_t *enc);
 
 /* ComputeCommandEncoder */

@@ -38,6 +38,8 @@ namespace Indium {
 	 * allocation, per draw or dispatch. Every chunk goes into the encoder's keep-alive list, so it
 	 * lives until the command buffer has completed; allocations never overlap, so data written for
 	 * one draw is never overwritten by a later one.
+	 *
+	 * The address tables have chunks of their own, in memory that holds nothing else (see MemoryPool::Kind).
 	 */
 	struct ScratchArena {
 		static constexpr size_t chunkSize = 256 * 1024;
@@ -47,29 +49,48 @@ namespace Indium {
 		// larger requests get a buffer of their own
 		static constexpr size_t maxScratchAllocation = chunkSize / 8;
 
-		std::shared_ptr<Buffer> chunk;
-		size_t used = 0;
+		struct Chunk {
+			std::shared_ptr<Buffer> buffer;
+			size_t used = 0;
+		};
+		Chunk constants;
+		Chunk addressTables;
 
 		// the resources of the argument buffers the draws and dispatches used, which stay alive with the encoder
 		ArgumentRetention arguments;
 
-		std::pair<std::shared_ptr<Buffer>, size_t> allocate(const std::shared_ptr<Device>& device, const void* bytes, size_t length, std::vector<std::shared_ptr<Buffer>>& keepAlive) {
+		std::pair<std::shared_ptr<Buffer>, size_t> allocateConstants(const std::shared_ptr<Device>& device, const void* bytes, size_t length, std::vector<std::shared_ptr<Buffer>>& keepAlive) {
+			return allocate(constants, [&](size_t size) {
+				return device->newBuffer(size, ResourceOptions::StorageModeShared);
+			}, bytes, length, keepAlive);
+		};
+
+		std::pair<std::shared_ptr<Buffer>, size_t> allocateAddressTable(const std::shared_ptr<PrivateDevice>& device, const void* bytes, size_t length, std::vector<std::shared_ptr<Buffer>>& keepAlive) {
+			return allocate(addressTables, [&](size_t size) -> std::shared_ptr<Buffer> {
+				return std::make_shared<PrivateBuffer>(device, size, ResourceOptions::StorageModeShared, PrivateBuffer::Contents::Zeroed, MemoryPool::Kind::BufferAddresses);
+			}, bytes, length, keepAlive);
+		};
+
+	private:
+		template<typename NewBuffer>
+		static std::pair<std::shared_ptr<Buffer>, size_t> allocate(Chunk& chunk, NewBuffer newBuffer, const void* bytes, size_t length, std::vector<std::shared_ptr<Buffer>>& keepAlive) {
 			if (length > maxScratchAllocation) {
-				auto buffer = device->newBuffer(bytes, length, ResourceOptions::StorageModeShared);
+				auto buffer = newBuffer(length);
 				keepAlive.push_back(buffer);
+				std::memcpy(buffer->contents(), bytes, length);
 				return { buffer, 0 };
 			}
 
-			size_t offset = (used + alignment - 1) & ~(alignment - 1);
-			if (!chunk || offset + length > chunkSize) {
-				chunk = device->newBuffer(chunkSize, ResourceOptions::StorageModeShared);
-				keepAlive.push_back(chunk);
+			size_t offset = (chunk.used + alignment - 1) & ~(alignment - 1);
+			if (!chunk.buffer || offset + length > chunkSize) {
+				chunk.buffer = newBuffer(chunkSize);
+				keepAlive.push_back(chunk.buffer);
 				offset = 0;
 			}
 
-			std::memcpy(static_cast<char*>(chunk->contents()) + offset, bytes, length);
-			used = offset + length;
-			return { chunk, offset };
+			std::memcpy(static_cast<char*>(chunk.buffer->contents()) + offset, bytes, length);
+			chunk.used = offset + length;
+			return { chunk.buffer, offset };
 		};
 	};
 
@@ -98,7 +119,7 @@ namespace Indium {
 
 		void setBytes(const std::shared_ptr<Device>& device, ScratchArena& scratch, std::vector<std::shared_ptr<Buffer>>& keepAlive, const void* bytes, size_t length, size_t index) {
 			// Metal copies the bytes at the time of the call
-			auto allocation = scratch.allocate(device, bytes, length, keepAlive);
+			auto allocation = scratch.allocateConstants(device, bytes, length, keepAlive);
 
 			if (buffers.size() <= index) {
 				buffers.resize(index + 1);
@@ -201,15 +222,15 @@ namespace Indium {
 	}
 
 	/**
-	 * What an ArgumentEncoder recorded for the argument buffer that is bound at its index, or nullptr when the
-	 * buffer bound there (or its offset) was never encoded into.
+	 * What an ArgumentEncoder recorded for, or the app wrote to, the argument buffer that is bound at its index, or
+	 * nullptr when the buffer bound there (or its offset) was never encoded into and holds nothing.
 	 */
 	inline std::shared_ptr<ArgumentTable> argumentTableOf(const FunctionResources& resources, const ArgumentBufferInfo& argumentBuffer) {
 		if (argumentBuffer.index >= resources.buffers.size()) {
 			return nullptr;
 		}
 		auto buffer = std::dynamic_pointer_cast<PrivateBuffer>(resources.buffers[argumentBuffer.index].first);
-		return buffer ? buffer->existingArgumentTable(resources.buffers[argumentBuffer.index].second) : nullptr;
+		return buffer ? syncedArgumentTable(*buffer, resources.buffers[argumentBuffer.index].second, argumentBuffer) : nullptr;
 	}
 
 	/**
@@ -236,30 +257,32 @@ namespace Indium {
 				}
 				fn(buffer->hazardRange(resources.buffers[binding.index].second), VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
 			} else if (binding.type == BindingType::Texture) {
-				if (binding.index >= resources.textures.size()) {
-					continue;
+				for (size_t index = binding.index; index < resources.textures.size() && index - binding.index < binding.arrayLength; ++index) {
+					auto texture = std::dynamic_pointer_cast<PrivateTexture>(resources.textures[index]);
+					if (!texture || !textureFitsBinding(info, binding, *texture)) {
+						continue;
+					}
+					if (texture->hazardTrackingMode() == HazardTrackingMode::HazardTrackingModeUntracked) {
+						untracked = true;
+						continue;
+					}
+					VkAccessFlags2 access = textureAccessFlags(binding.textureAccessType);
+					fn(texture->hazardRange(), access);
 				}
-				auto texture = std::dynamic_pointer_cast<PrivateTexture>(resources.textures[binding.index]);
-				if (!texture || !textureFitsBinding(info, binding, *texture)) {
-					continue;
-				}
-				if (texture->hazardTrackingMode() == HazardTrackingMode::HazardTrackingModeUntracked) {
-					untracked = true;
-					continue;
-				}
-				VkAccessFlags2 access = textureAccessFlags(binding.textureAccessType);
-				fn(texture->hazardRange(), access);
 			}
 		}
 
 		// the resources recorded for the argument buffers are reached like the ones bound by index
 		for (const auto& argumentBuffer: info.argumentBuffers) {
+			if (info.usesResourceHeap || !argumentBuffer.membersHaveBindings) {
+				continue;
+			}
 			auto table = argumentTableOf(resources, argumentBuffer);
 			if (!table) {
 				continue;
 			}
 			for (const auto& member: argumentBuffer.members) {
-				if (member.kind == ArgumentBufferMemberKind::Sampler) {
+				if (member.kind == ArgumentBufferMemberKind::Sampler || member.kind == ArgumentBufferMemberKind::Data) {
 					continue;
 				}
 				for (size_t element = 0; element < member.arrayLength; ++element) {
@@ -444,16 +467,19 @@ namespace Indium {
 			}
 			for (const auto& binding: info.bindings) {
 				if (binding.type == BindingType::Texture) {
-					totals[textureDescriptorType(binding)] += 1;
+					totals[textureDescriptorType(binding)] += binding.arraySize * binding.arrayLength;
 				} else if (binding.type == BindingType::Sampler) {
-					totals[VK_DESCRIPTOR_TYPE_SAMPLER] += 1;
+					totals[VK_DESCRIPTOR_TYPE_SAMPLER] += binding.arrayLength;
 				} else if (binding.type == BindingType::InputAttachment) {
 					totals[VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT] += 1;
 				}
 			}
 			for (const auto& argumentBuffer: info.argumentBuffers) {
+				if (info.usesResourceHeap || !argumentBuffer.membersHaveBindings) {
+					continue;
+				}
 				for (const auto& member: argumentBuffer.members) {
-					if (member.kind == ArgumentBufferMemberKind::Pointer) {
+					if (member.kind == ArgumentBufferMemberKind::Pointer || member.kind == ArgumentBufferMemberKind::Data) {
 						continue;
 					}
 					auto type = member.kind == ArgumentBufferMemberKind::Sampler ? VK_DESCRIPTOR_TYPE_SAMPLER : textureDescriptorType(bindingOfMember(member));
@@ -484,25 +510,27 @@ namespace Indium {
 		uint32_t* nullBits = block.data() + (flags.nullMaskOffset - flags.pushConstantOffset) / 4;
 		uint32_t* srgbBits = block.data() + (flags.srgbWriteMaskOffset - flags.pushConstantOffset) / 4;
 		for (const auto& binding: info.bindings) {
-			if (binding.type != BindingType::Texture || binding.index >= 128) {
+			if (binding.type != BindingType::Texture) {
 				continue;
 			}
-			std::shared_ptr<PrivateTexture> texture;
-			if (binding.index < resources.textures.size()) {
-				texture = std::dynamic_pointer_cast<PrivateTexture>(resources.textures[binding.index]);
-			}
-			const uint32_t bit = 1u << (binding.index % 32);
-			if (!texture || !textureFitsBinding(info, binding, *texture)) {
-				nullBits[binding.index / 32] |= bit;
-			} else if ((binding.textureAccessType == TextureAccessType::Write || binding.textureAccessType == TextureAccessType::ReadWrite) && texture->storesSrgb()) {
-				srgbBits[binding.index / 32] |= bit;
+			for (size_t index = binding.index; index < 128 && index - binding.index < binding.arrayLength; ++index) {
+				std::shared_ptr<PrivateTexture> texture;
+				if (index < resources.textures.size()) {
+					texture = std::dynamic_pointer_cast<PrivateTexture>(resources.textures[index]);
+				}
+				const uint32_t bit = 1u << (index % 32);
+				if (!texture || !textureFitsBinding(info, binding, *texture)) {
+					nullBits[index / 32] |= bit;
+				} else if ((binding.textureAccessType == TextureAccessType::Write || binding.textureAccessType == TextureAccessType::ReadWrite) && texture->storesSrgb()) {
+					srgbBits[index / 32] |= bit;
+				}
 			}
 		}
 		DynamicVK::vkCmdPushConstants(commandBuffer, layout, stage, flags.pushConstantOffset, flags.pushConstantSize, block.data());
 	}
 
 	template<size_t setCount>
-	std::array<VkDescriptorSet, setCount> createDescriptorSets(std::array<VkDescriptorSetLayout, setCount>& setLayouts, DescriptorPoolChain& pools, std::shared_ptr<PrivateDevice> privateDevice, const std::array<std::reference_wrapper<const FunctionResources>, setCount>& funcResources, const std::array<std::reference_wrapper<const FunctionInfo>, setCount>& functionInfos, std::vector<std::shared_ptr<Buffer>>& keepAliveBuffers, ScratchArena& scratch, const std::vector<std::shared_ptr<Texture>>* inputAttachments = nullptr) {
+	std::array<VkDescriptorSet, setCount> createDescriptorSets(std::array<VkDescriptorSetLayout, setCount>& setLayouts, DescriptorPoolChain& pools, std::shared_ptr<PrivateDevice> privateDevice, const std::array<std::reference_wrapper<const FunctionResources>, setCount>& funcResources, const std::array<std::reference_wrapper<const FunctionInfo>, setCount>& functionInfos, std::vector<std::shared_ptr<Buffer>>& keepAliveBuffers, ScratchArena& scratch, const std::vector<std::shared_ptr<Texture>>* inputAttachments = nullptr, VkFormatFeatureFlags2 imageblockStorageRequirements = 0) {
 		std::array<VkDescriptorSet, setCount> descriptorSets {};
 
 		pools.allocate(setLayouts.data(), descriptorSets.size(), descriptorSets.data(), descriptorCounts(functionInfos));
@@ -518,7 +546,9 @@ namespace Indium {
 
 			size_t blockSize = addressBlockSize(funcInfo);
 
-			if (functionResources.buffers.size() > 0 && blockSize > 0) {
+			// The block is written even when no buffer at all is bound for the stage: a uniform buffer descriptor that
+			// is never written is undefined, and drivers read the addresses through a null pointer (lavapipe faults).
+			if (blockSize > 0) {
 				// a member the function has no buffer for would dereference address 0
 				auto fallback = std::dynamic_pointer_cast<PrivateBuffer>(privateDevice->fallbackBuffer());
 				std::vector<uint64_t> addresses(blockSize, fallback->gpuAddress());
@@ -550,18 +580,19 @@ namespace Indium {
 						continue;
 					}
 					for (const auto& member: argumentBuffer.members) {
-						if (member.kind != ArgumentBufferMemberKind::Pointer) {
+						// one read from the argument buffer's memory has no member of the block
+						if (member.kind != ArgumentBufferMemberKind::Pointer || !member.addressBlockMember) {
 							continue;
 						}
 						auto entry = table->buffer(member.id);
 						if (auto privateBuf = std::dynamic_pointer_cast<PrivateBuffer>(entry.buffer)) {
-							addresses[member.addressBlockMember] = privateBuf->gpuAddress() + entry.offset;
+							addresses[*member.addressBlockMember] = privateBuf->gpuAddress() + entry.offset;
 						}
 					}
 				}
 
 				// the arena keeps the table alive until the operation is completed
-				auto table = scratch.allocate(privateDevice, addresses.data(), addresses.size() * sizeof(uint64_t), keepAliveBuffers);
+				auto table = scratch.allocateAddressTable(privateDevice, addresses.data(), addresses.size() * sizeof(uint64_t), keepAliveBuffers);
 				auto privateAddrBuf = static_cast<PrivateBuffer*>(table.first.get());
 
 				auto& info = bufInfos.emplace_front();
@@ -626,13 +657,46 @@ namespace Indium {
 					// through). A texture of the other kind has no such view, which is left unwritten like an unbound one.
 					bool sampled = bindingInfo.textureAccessType == TextureAccessType::Sample
 						|| bindingInfo.textureAccessType == TextureAccessType::Fetch;
+					if (imageblockStorageRequirements && privateTexture && !sampled && !bindingInfo.texelBuffer) {
+						auto access = bindingInfo.textureAccessType;
+						auto reads = access == TextureAccessType::Read || access == TextureAccessType::ReadWrite;
+						auto writes = access == TextureAccessType::Write || access == TextureAccessType::ReadWrite;
+						VkFormatFeatureFlags2 required = 0;
+						if (reads) required |= VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT;
+						if (writes) required |= VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT;
+						required &= imageblockStorageRequirements;
+						if (required) privateTexture->requireFormatlessStorageAccess(required);
+					}
 					VkImageView imageView = VK_NULL_HANDLE;
 					VkBufferView bufferView = VK_NULL_HANDLE;
+					if (bindingInfo.arraySize > 1 && (privateTexture || bindingInfo.arrayLength > 1)) {
+						// one image per level; a level the texture does not have repeats its last one, which a descriptor
+						// that the shader may index has to be (the level is the shader's to keep in range)
+						auto& infos = arrayImageInfos.emplace_front();
+						for (uint32_t level = 0; level < bindingInfo.arraySize; ++level) {
+							auto& info = infos.emplace_back();
+							info.imageView = privateTexture ? privateTexture->storageLevelImageView(level) : VK_NULL_HANDLE;
+							info.imageLayout = privateTexture ? privateTexture->imageLayout() : VK_IMAGE_LAYOUT_GENERAL;
+						}
+						auto& descSet = writeDescSet.emplace_back();
+						descSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+						descSet.dstSet = descriptorSets[i];
+						descSet.dstBinding = bindingInfo.internalIndex;
+						descSet.dstArrayElement = element * bindingInfo.arraySize;
+						descSet.descriptorType = textureDescriptorType(bindingInfo);
+						descSet.descriptorCount = bindingInfo.arraySize;
+						descSet.pImageInfo = infos.data();
+						return;
+					}
 					if (privateTexture) {
 						if (bindingInfo.texelBuffer) {
 							bufferView = privateTexture->bufferView();
+						} else if (funcInfo.atomic64ImageBindings.count(bindingInfo.internalIndex)) {
+							imageView = privateTexture->atomic64ImageView();
+							if (!imageView) throw std::runtime_error("A ulong texture atomic binding requires an RG32Uint texture with ShaderAtomic usage and an R64_UINT view");
 						} else {
 							imageView = bindingInfo.textureAccessType == TextureAccessType::Fetch ? privateTexture->fetchImageView()
+								: bindingInfo.pixelSampled ? privateTexture->pixelSampledImageView()
 								: sampled ? privateTexture->sampledImageView() : privateTexture->storageImageView();
 						}
 						if (bufferView == VK_NULL_HANDLE && imageView == VK_NULL_HANDLE && !privateDevice->nullDescriptorEnabled()) {
@@ -668,7 +732,8 @@ namespace Indium {
 					auto& info = imageInfos.emplace_front();
 					bool comparison = funcInfo.comparisonSamplerBindings.count(internalIndex) != 0
 						|| (funcInfo.comparisonSamplersUntraced && privateSampler->hasCompareFunction());
-					info.sampler = comparison ? privateSampler->comparisonSampler() : privateSampler->sampler();
+					info.sampler = funcInfo.lodQuerySamplerBindings.count(internalIndex) ? privateSampler->lodQuerySampler()
+						: comparison ? privateSampler->comparisonSampler() : privateSampler->sampler();
 
 					auto& descSet = writeDescSet.emplace_back();
 					descSet.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -684,11 +749,13 @@ namespace Indium {
 				auto& bindingInfo = funcInfo.bindings[j];
 
 				if (bindingInfo.type == BindingType::Texture) {
-					std::shared_ptr<PrivateTexture> privateTexture;
-					if (bindingInfo.index < functionResources.textures.size()) {
-						privateTexture = std::dynamic_pointer_cast<PrivateTexture>(functionResources.textures[bindingInfo.index]);
+					for (uint32_t element = 0; element < bindingInfo.arrayLength; ++element) {
+						std::shared_ptr<PrivateTexture> privateTexture;
+						if (bindingInfo.index + element < functionResources.textures.size()) {
+							privateTexture = std::dynamic_pointer_cast<PrivateTexture>(functionResources.textures[bindingInfo.index + element]);
+						}
+						writeTexture(bindingInfo, std::move(privateTexture), element);
 					}
-					writeTexture(bindingInfo, std::move(privateTexture), 0);
 				} else if (bindingInfo.type == BindingType::InputAttachment) {
 					// the texture is the render pass's color attachment, set up by the encoder
 					std::shared_ptr<PrivateTexture> privateTexture;
@@ -714,13 +781,15 @@ namespace Indium {
 					descSet.pImageInfo = &info;
 				} else if (bindingInfo.type == BindingType::Sampler) {
 					// an index of SIZE_MAX means this binding uses an embedded sampler
-					std::shared_ptr<SamplerState> sampler;
-					if (bindingInfo.index == SIZE_MAX) {
-						sampler = funcInfo.embeddedSamplerStates[bindingInfo.embeddedSamplerIndex];
-					} else if (bindingInfo.index < functionResources.samplers.size()) {
-						sampler = functionResources.samplers[bindingInfo.index];
+					for (uint32_t element = 0; element < bindingInfo.arrayLength; ++element) {
+						std::shared_ptr<SamplerState> sampler;
+						if (bindingInfo.index == SIZE_MAX) {
+							sampler = funcInfo.embeddedSamplerStates[bindingInfo.embeddedSamplerIndex];
+						} else if (bindingInfo.index + element < functionResources.samplers.size()) {
+							sampler = functionResources.samplers[bindingInfo.index + element];
+						}
+						writeSampler(bindingInfo.internalIndex, std::move(sampler), element);
 					}
-					writeSampler(bindingInfo.internalIndex, std::move(sampler), 0);
 				}
 			}
 
@@ -731,9 +800,12 @@ namespace Indium {
 				if (table) {
 					scratch.arguments.retain(table);
 				}
+				if (funcInfo.usesResourceHeap || !argumentBuffer.membersHaveBindings) {
+					continue;
+				}
 
 				for (const auto& member: argumentBuffer.members) {
-					if (member.kind == ArgumentBufferMemberKind::Pointer) {
+					if (member.kind == ArgumentBufferMemberKind::Pointer || member.kind == ArgumentBufferMemberKind::Data) {
 						continue;
 					}
 					const auto binding = bindingOfMember(member);

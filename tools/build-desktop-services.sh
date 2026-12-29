@@ -54,6 +54,13 @@ $CC -O2 -std=c11 -Wno-nullability-completeness -o "$OBJ/eden-auth" \
 place "$OBJ/eden-auth" eden-auth
 
 # shellcheck disable=SC2086
+$CC -O2 -std=c11 -Wno-nullability-completeness -o "$OBJ/eden-rootgrow" \
+    -F"$SDK/System/Library/Frameworks" \
+    "$ROOT/BSD/libexec/eden-rootgrow/eden-rootgrow.c" \
+    -framework IOKit -framework CoreFoundation
+place "$OBJ/eden-rootgrow" eden-rootgrow
+
+# shellcheck disable=SC2086
 $CC -O2 -std=c11 -Wno-nullability-completeness -I"$ROOT/CoreServices/cfprefsd" \
     -F"$SYSROOT/System/Library/Frameworks" -o "$OBJ/eden-wallpaper" \
     "$ROOT/BSD/libexec/eden-wallpaper/eden-wallpaper.c" \
