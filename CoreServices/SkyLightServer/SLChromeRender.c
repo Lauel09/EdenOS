@@ -722,35 +722,36 @@ void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride, sl_clip
         return;
 
     const float s = (backing_scale >= 1.5f) ? 2.0f : 1.0f;
+    const int glossy = (sl_backdrop_get_theme_data()->bevel_strength > 0.0f) ? 1 : 0;
     uint8_t fr, fg, fb, sr, sg, sb, gr, gg, gb;
     if (focused) {
         if (button_kind == 1) {
-            fr = 0xFF;
-            fg = 0x5F;
-            fb = 0x57; /* #FF5F57 close */
-            sr = 0xE0;
-            sg = 0x44;
-            sb = 0x3E;
+            fr = glossy ? 0xFA : 0xFF;
+            fg = glossy ? 0x55 : 0x5F;
+            fb = glossy ? 0x4C : 0x57; /* #FA554C Mavericks / #FF5F57 Modern close */
+            sr = glossy ? 0x6D : 0xE0;
+            sg = glossy ? 0x1B : 0x44;
+            sb = glossy ? 0x16 : 0x3E;
             gr = 0x4D;
             gg = 0x00;
             gb = 0x00;
         } else if (button_kind == 2) {
-            fr = 0xFF;
-            fg = 0xBD;
-            fb = 0x2E; /* #FFBD2E minimize */
-            sr = 0xDF;
-            sg = 0x9F;
-            sb = 0x20;
+            fr = glossy ? 0xF9 : 0xFF;
+            fg = glossy ? 0xC7 : 0xBD;
+            fb = glossy ? 0x61 : 0x2E; /* #F9C761 Mavericks / #FFBD2E Modern minimize */
+            sr = glossy ? 0x99 : 0xDF;
+            sg = glossy ? 0x57 : 0x9F;
+            sb = glossy ? 0x00 : 0x20;
             gr = 0x99;
             gg = 0x57;
             gb = 0x00;
         } else {
-            fr = 0x28;
-            fg = 0xC8;
-            fb = 0x40; /* #28C840 zoom */
-            sr = 0x1A;
-            sg = 0xAB;
-            sb = 0x2B;
+            fr = glossy ? 0x9C : 0x28;
+            fg = glossy ? 0xD5 : 0xC8;
+            fb = glossy ? 0x73 : 0x40; /* #9CD573 Mavericks / #28C840 Modern zoom */
+            sr = glossy ? 0x24 : 0x1A;
+            sg = glossy ? 0x6A : 0xAB;
+            sb = glossy ? 0x1B : 0x2B;
             gr = 0x00;
             gg = 0x65;
             gb = 0x00;
@@ -842,7 +843,25 @@ void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride, sl_clip
             }
             if (inner_cov > 0.0f) {
                 float cr = (float)fr, cg = (float)fg, cb = (float)fb;
-                if (focused && fdy < -1.2f * s) {
+                if (focused && glossy) {
+                    /* Mavericks Aqua gel orb: bright upper specular crescent + lower glass bounce. */
+                    float ny = fdy / inner_r; /* -1 top .. +1 bottom */
+                    float nx = fdx / inner_r;
+                    if (ny < -0.15f) {
+                        float sp_x = 1.0f - sl_clampf(fabsf(nx) / 0.72f, 0.0f, 1.0f);
+                        float sp_y = 1.0f - sl_clampf(fabsf(ny + 0.52f) / 0.36f, 0.0f, 1.0f);
+                        float sp = sp_x * sp_y * 0.85f;
+                        cr += (255.0f - cr) * sp;
+                        cg += (255.0f - cg) * sp;
+                        cb += (255.0f - cb) * sp;
+                    } else if (ny > 0.15f) {
+                        float bo = sl_clampf((ny - 0.15f) / 0.85f, 0.0f, 1.0f) *
+                                   (1.0f - sl_clampf(fabsf(nx) * 0.55f, 0.0f, 1.0f)) * 0.55f;
+                        cr += (255.0f - cr) * bo;
+                        cg += (255.0f - cg) * bo;
+                        cb += (255.0f - cb) * bo;
+                    }
+                } else if (focused && fdy < -1.2f * s) {
                     float hi = sl_clampf((-fdy / s - 1.2f) / 3.8f, 0.0f, 1.0f);
                     float sheen = hi * 0.12f;
                     if (fdy > -2.4f * s) { /* keep canonical orb color at center */

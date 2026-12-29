@@ -483,6 +483,7 @@ def emit_fallback_header(out_path: Path, accents_spec: dict, modern_theme: dict)
             ("windowTitlebarBottomFocused", "TB_BOT_FOC"),
             ("windowTitlebarTopUnfocused", "TB_TOP_UNF"),
             ("windowTitlebarBottomUnfocused", "TB_BOT_UNF"),
+            ("separatorColor", "TB_SEP"),
         ):
             r, g, b, _ = parse_hex_rgba(app[key])
             lines.append(f"#define HARMONY_FALLBACK_{prefix}_{suf} {{ {_u8(r)}, {_u8(g)}, {_u8(b)} }}")

@@ -95,6 +95,7 @@ typedef struct sl_harmony_theme_data {
     uint8_t titlebar_wash_unfocused[4];
     uint8_t titlebar_crown_focused_a[2];
     uint8_t titlebar_crown_unfocused_a[2];
+    uint8_t titlebar_sep[2][3];
 } sl_harmony_theme_data_t;
 
 /* Load theme materials and window colors from CoreUI once per theme change. */

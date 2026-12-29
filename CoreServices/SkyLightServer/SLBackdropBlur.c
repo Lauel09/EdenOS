@@ -83,6 +83,10 @@ static void sl_backdrop_init_fallback_theme_data(sl_harmony_theme_data_t *td, in
     memcpy(td->titlebar_bot_unfocused[1], kDarkBotUnf, 3);
     memcpy(td->titlebar_wash_focused, kWashFoc, 4);
     memcpy(td->titlebar_wash_unfocused, kWashUnf, 4);
+    static const uint8_t kLightSep[3] = HARMONY_FALLBACK_LIGHT_TB_SEP;
+    static const uint8_t kDarkSep[3] = HARMONY_FALLBACK_DARK_TB_SEP;
+    memcpy(td->titlebar_sep[0], kLightSep, 3);
+    memcpy(td->titlebar_sep[1], kDarkSep, 3);
     td->titlebar_crown_focused_a[0] = HARMONY_FALLBACK_LIGHT_CROWN_FOC_A;
     td->titlebar_crown_unfocused_a[0] = HARMONY_FALLBACK_LIGHT_CROWN_UNF_A;
     td->titlebar_crown_focused_a[1] = HARMONY_FALLBACK_DARK_CROWN_FOC_A;
@@ -186,6 +190,8 @@ void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
                        td.titlebar_wash_focused);
     sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarBackdropWashUnfocused",
                        td.titlebar_wash_unfocused);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceLight, "separatorColor", td.titlebar_sep[0]);
+    sl_load_rgb_token(resolved, CUIHarmonyAppearanceDark, "separatorColor", td.titlebar_sep[1]);
     uint8_t crown[4];
     sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "windowTitlebarCrownHighlightFocused",
                        crown);
