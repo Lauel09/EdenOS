@@ -185,15 +185,26 @@
 #include <string.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
-#include <mach/i386/thread_status.h>
-#undef MACHINE_THREAD_STATE
+#include <mach/m68k/thread_status.h>
+#undef MACHINE_THREAD_STATE	/* need to undef these to avoid warnings */
 #undef MACHINE_THREAD_STATE_COUNT
+#undef THREAD_STATE_NONE
+#undef VALID_THREAD_STATE_FLAVOR
+#include <mach/ppc/thread_status.h>
+#undef MACHINE_THREAD_STATE	/* need to undef these to avoid warnings */
+#undef MACHINE_THREAD_STATE_COUNT
+#undef THREAD_STATE_NONE
+#undef VALID_THREAD_STATE_FLAVOR
+#include <mach/m88k/thread_status.h>
+#include <mach/i860/thread_status.h>
+#include <mach/i386/thread_status.h>
+#include <mach/hppa/thread_status.h>
+#include <mach/sparc/thread_status.h>
 #include <mach/arm/thread_status.h>
 #include <mach-o/nlist.h>
 #include <mach-o/reloc.h>
 #include <mach-o/ranlib.h>
-#include "xar/xar.h" /* cctools-port: 
-				   force the use of the bundled xar header */
+#include <xar/xar.h>
 #include "stuff/bool.h"
 #include "stuff/bytesex.h"
 
@@ -710,6 +721,655 @@ enum byte_sex target_byte_sex)
 #endif
 	ut->cmd = SWAP_INT(ut->cmd);
 	ut->cmdsize = SWAP_INT(ut->cmdsize);
+}
+
+__private_extern__
+void
+swap_m68k_thread_state_regs(
+struct m68k_thread_state_regs *cpu,
+enum byte_sex target_byte_sex)
+{
+    uint32_t i;
+#ifdef __MWERKS__
+    enum byte_sex dummy;
+        dummy = target_byte_sex;
+#endif
+
+	for(i = 0; i < 8; i++)
+	    cpu->dreg[i] = SWAP_INT(cpu->dreg[i]);
+	for(i = 0; i < 8; i++)
+	    cpu->areg[i] = SWAP_INT(cpu->areg[i]);
+	cpu->pad0 = SWAP_SHORT(cpu->pad0);
+	cpu->sr = SWAP_SHORT(cpu->sr);
+	cpu->pc = SWAP_INT(cpu->pc);
+}
+
+__private_extern__
+void
+swap_m68k_thread_state_68882(
+struct m68k_thread_state_68882 *fpu,
+enum byte_sex target_byte_sex)
+{
+    uint32_t i, tmp;
+#ifdef __MWERKS__
+    enum byte_sex dummy;
+        dummy = target_byte_sex;
+#endif
+
+	for(i = 0; i < 8; i++){
+	                   tmp = SWAP_INT(fpu->regs[i].fp[0]);
+	    fpu->regs[i].fp[1] = SWAP_INT(fpu->regs[i].fp[1]);
+	    fpu->regs[i].fp[0] = SWAP_INT(fpu->regs[i].fp[2]);
+	    fpu->regs[i].fp[2] = tmp;
+	}
+	fpu->cr = SWAP_INT(fpu->cr);
+	fpu->sr = SWAP_INT(fpu->sr);
+	fpu->iar = SWAP_INT(fpu->iar);
+	fpu->state = SWAP_INT(fpu->state);
+}
+
+__private_extern__
+void
+swap_m68k_thread_state_user_reg(
+struct m68k_thread_state_user_reg *user_reg,
+enum byte_sex target_byte_sex)
+{
+#ifdef __MWERKS__
+    enum byte_sex dummy;
+        dummy = target_byte_sex;
+#endif
+	user_reg->user_reg = SWAP_INT(user_reg->user_reg);
+}
+
+__private_extern__
+void
+swap_ppc_thread_state_t(
+ppc_thread_state_t *cpu,
+enum byte_sex target_byte_sex)
+{
+	cpu->srr0 = SWAP_INT(cpu->srr0);
+	cpu->srr1 = SWAP_INT(cpu->srr1);
+	cpu->r0 = SWAP_INT(cpu->r0);
+	cpu->r1 = SWAP_INT(cpu->r1);
+	cpu->r2 = SWAP_INT(cpu->r2);
+	cpu->r3 = SWAP_INT(cpu->r3);
+	cpu->r4 = SWAP_INT(cpu->r4);
+	cpu->r5 = SWAP_INT(cpu->r5);
+	cpu->r6 = SWAP_INT(cpu->r6);
+	cpu->r7 = SWAP_INT(cpu->r7);
+	cpu->r8 = SWAP_INT(cpu->r8);
+	cpu->r9 = SWAP_INT(cpu->r9);
+	cpu->r10 = SWAP_INT(cpu->r10);
+	cpu->r11 = SWAP_INT(cpu->r11);
+	cpu->r12 = SWAP_INT(cpu->r12);
+	cpu->r13 = SWAP_INT(cpu->r13);
+	cpu->r14 = SWAP_INT(cpu->r14);
+	cpu->r15 = SWAP_INT(cpu->r15);
+	cpu->r16 = SWAP_INT(cpu->r16);
+	cpu->r17 = SWAP_INT(cpu->r17);
+	cpu->r18 = SWAP_INT(cpu->r18);
+	cpu->r19 = SWAP_INT(cpu->r19);
+	cpu->r20 = SWAP_INT(cpu->r20);
+	cpu->r21 = SWAP_INT(cpu->r21);
+	cpu->r22 = SWAP_INT(cpu->r22);
+	cpu->r23 = SWAP_INT(cpu->r23);
+	cpu->r24 = SWAP_INT(cpu->r24);
+	cpu->r25 = SWAP_INT(cpu->r25);
+	cpu->r26 = SWAP_INT(cpu->r26);
+	cpu->r27 = SWAP_INT(cpu->r27);
+	cpu->r28 = SWAP_INT(cpu->r28);
+	cpu->r29 = SWAP_INT(cpu->r29);
+	cpu->r30 = SWAP_INT(cpu->r30);
+	cpu->r31 = SWAP_INT(cpu->r31);
+	cpu->cr  = SWAP_INT(cpu->cr);
+	cpu->xer = SWAP_INT(cpu->xer);
+	cpu->lr  = SWAP_INT(cpu->lr);
+	cpu->ctr = SWAP_INT(cpu->ctr);
+	cpu->mq =  SWAP_INT(cpu->mq);
+	cpu->vrsave = SWAP_INT(cpu->vrsave);
+}
+
+__private_extern__
+void
+swap_ppc_thread_state64_t(
+ppc_thread_state64_t *cpu,
+enum byte_sex target_byte_sex)
+{
+	cpu->srr0 = SWAP_LONG_LONG(cpu->srr0);
+	cpu->srr1 = SWAP_LONG_LONG(cpu->srr1);
+	cpu->r0 = SWAP_LONG_LONG(cpu->r0);
+	cpu->r1 = SWAP_LONG_LONG(cpu->r1);
+	cpu->r2 = SWAP_LONG_LONG(cpu->r2);
+	cpu->r3 = SWAP_LONG_LONG(cpu->r3);
+	cpu->r4 = SWAP_LONG_LONG(cpu->r4);
+	cpu->r5 = SWAP_LONG_LONG(cpu->r5);
+	cpu->r6 = SWAP_LONG_LONG(cpu->r6);
+	cpu->r7 = SWAP_LONG_LONG(cpu->r7);
+	cpu->r8 = SWAP_LONG_LONG(cpu->r8);
+	cpu->r9 = SWAP_LONG_LONG(cpu->r9);
+	cpu->r10 = SWAP_LONG_LONG(cpu->r10);
+	cpu->r11 = SWAP_LONG_LONG(cpu->r11);
+	cpu->r12 = SWAP_LONG_LONG(cpu->r12);
+	cpu->r13 = SWAP_LONG_LONG(cpu->r13);
+	cpu->r14 = SWAP_LONG_LONG(cpu->r14);
+	cpu->r15 = SWAP_LONG_LONG(cpu->r15);
+	cpu->r16 = SWAP_LONG_LONG(cpu->r16);
+	cpu->r17 = SWAP_LONG_LONG(cpu->r17);
+	cpu->r18 = SWAP_LONG_LONG(cpu->r18);
+	cpu->r19 = SWAP_LONG_LONG(cpu->r19);
+	cpu->r20 = SWAP_LONG_LONG(cpu->r20);
+	cpu->r21 = SWAP_LONG_LONG(cpu->r21);
+	cpu->r22 = SWAP_LONG_LONG(cpu->r22);
+	cpu->r23 = SWAP_LONG_LONG(cpu->r23);
+	cpu->r24 = SWAP_LONG_LONG(cpu->r24);
+	cpu->r25 = SWAP_LONG_LONG(cpu->r25);
+	cpu->r26 = SWAP_LONG_LONG(cpu->r26);
+	cpu->r27 = SWAP_LONG_LONG(cpu->r27);
+	cpu->r28 = SWAP_LONG_LONG(cpu->r28);
+	cpu->r29 = SWAP_LONG_LONG(cpu->r29);
+	cpu->r30 = SWAP_LONG_LONG(cpu->r30);
+	cpu->r31 = SWAP_LONG_LONG(cpu->r31);
+	cpu->cr  = SWAP_INT(cpu->cr);
+	cpu->xer = SWAP_LONG_LONG(cpu->xer);
+	cpu->lr  = SWAP_LONG_LONG(cpu->lr);
+	cpu->ctr = SWAP_LONG_LONG(cpu->ctr);
+	cpu->vrsave =  SWAP_INT(cpu->vrsave);
+}
+
+__private_extern__
+void
+swap_ppc_float_state_t(
+ppc_float_state_t *fpu,
+enum byte_sex target_byte_sex)
+{
+    uint32_t i;
+#ifdef __MWERKS__
+    enum byte_sex dummy;
+        dummy = target_byte_sex;
+#endif
+	
+	for(i = 0; i < 32; i++)
+	    fpu->fpregs[i] = SWAP_DOUBLE(fpu->fpregs[i]);
+
+	fpu->fpscr_pad = SWAP_INT(fpu->fpscr_pad);
+	fpu->fpscr = SWAP_INT(fpu->fpscr);
+}
+
+__private_extern__
+void
+swap_ppc_exception_state_t(
+ppc_exception_state_t *state,
+enum byte_sex target_byte_sex)
+{
+    uint32_t i;
+#ifdef __MWERKS__
+    enum byte_sex dummy;
+        dummy = target_byte_sex;
+#endif
+	
+	state->dar = SWAP_INT(state->dar);
+	state->dsisr = SWAP_INT(state->dsisr);
+	state->exception = SWAP_INT(state->exception);
+	state->pad0 = SWAP_INT(state->pad0);
+
+	for(i = 0; i < 4; i++)
+	    state->pad1[i] = SWAP_INT(state->pad1[i]);
+}
+
+__private_extern__
+void
+swap_m88k_thread_state_grf_t(
+m88k_thread_state_grf_t *cpu,
+enum byte_sex target_byte_sex)
+{
+#ifdef __MWERKS__
+    enum byte_sex dummy;
+        dummy = target_byte_sex;
+#endif
+	cpu->r1 = SWAP_INT(cpu->r1);
+	cpu->r2 = SWAP_INT(cpu->r2);
+	cpu->r3 = SWAP_INT(cpu->r3);
+	cpu->r4 = SWAP_INT(cpu->r4);
+	cpu->r5 = SWAP_INT(cpu->r5);
+	cpu->r6 = SWAP_INT(cpu->r6);
+	cpu->r7 = SWAP_INT(cpu->r7);
+	cpu->r8 = SWAP_INT(cpu->r8);
+	cpu->r9 = SWAP_INT(cpu->r9);
+	cpu->r10 = SWAP_INT(cpu->r10);
+	cpu->r11 = SWAP_INT(cpu->r11);
+	cpu->r12 = SWAP_INT(cpu->r12);
+	cpu->r13 = SWAP_INT(cpu->r13);
+	cpu->r14 = SWAP_INT(cpu->r14);
+	cpu->r15 = SWAP_INT(cpu->r15);
+	cpu->r16 = SWAP_INT(cpu->r16);
+	cpu->r17 = SWAP_INT(cpu->r17);
+	cpu->r18 = SWAP_INT(cpu->r18);
+	cpu->r19 = SWAP_INT(cpu->r19);
+	cpu->r20 = SWAP_INT(cpu->r20);
+	cpu->r21 = SWAP_INT(cpu->r21);
+	cpu->r22 = SWAP_INT(cpu->r22);
+	cpu->r23 = SWAP_INT(cpu->r23);
+	cpu->r24 = SWAP_INT(cpu->r24);
+	cpu->r25 = SWAP_INT(cpu->r25);
+	cpu->r26 = SWAP_INT(cpu->r26);
+	cpu->r27 = SWAP_INT(cpu->r27);
+	cpu->r28 = SWAP_INT(cpu->r28);
+	cpu->r29 = SWAP_INT(cpu->r29);
+	cpu->r30 = SWAP_INT(cpu->r30);
+	cpu->r31 = SWAP_INT(cpu->r31);
+	cpu->xip = SWAP_INT(cpu->xip);
+	cpu->xip_in_bd = SWAP_INT(cpu->xip_in_bd);
+	cpu->nip = SWAP_INT(cpu->nip);
+}
+
+__private_extern__
+void
+swap_m88k_thread_state_xrf_t(
+m88k_thread_state_xrf_t *fpu,
+enum byte_sex target_byte_sex)
+{
+    enum byte_sex host_byte_sex;
+
+    struct swapped_m88k_fpsr {
+	union {
+	    struct {
+		unsigned	afinx:BIT_WIDTH(0);
+		unsigned	afovf:BIT_WIDTH(1);
+		unsigned	afunf:BIT_WIDTH(2);
+		unsigned	afdvz:BIT_WIDTH(3);
+		unsigned	afinv:BIT_WIDTH(4);
+		unsigned	:BITS_WIDTH(15,5);
+		unsigned	xmod:BIT_WIDTH(16);
+		unsigned	:BITS_WIDTH(31,17);
+	    } fields;
+	    uint32_t word;
+	} u;
+    } ssr;
+    struct swapped_m88k_fpcr {
+	union {
+	    struct {
+		unsigned	efinx:BIT_WIDTH(0);
+		unsigned	efovf:BIT_WIDTH(1);
+		unsigned	efunf:BIT_WIDTH(2);
+		unsigned	efdvz:BIT_WIDTH(3);
+		unsigned	efinv:BIT_WIDTH(4);
+		unsigned	:BITS_WIDTH(13,5);
+		m88k_fpcr_rm_t	rm:BITS_WIDTH(15,14);
+		unsigned	:BITS_WIDTH(31,16);
+	    } fields;
+	    uint32_t word;
+	} u;
+    } scr;
+
+	host_byte_sex = get_host_byte_sex();
+
+	fpu->x1.x[0] = SWAP_INT(fpu->x1.x[0]);
+	fpu->x1.x[1] = SWAP_INT(fpu->x1.x[1]);
+	fpu->x1.x[2] = SWAP_INT(fpu->x1.x[2]);
+	fpu->x1.x[3] = SWAP_INT(fpu->x1.x[3]);
+	fpu->x2.x[0] = SWAP_INT(fpu->x2.x[0]);
+	fpu->x2.x[1] = SWAP_INT(fpu->x2.x[1]);
+	fpu->x2.x[2] = SWAP_INT(fpu->x2.x[2]);
+	fpu->x2.x[3] = SWAP_INT(fpu->x2.x[3]);
+	fpu->x3.x[0] = SWAP_INT(fpu->x3.x[0]);
+	fpu->x3.x[1] = SWAP_INT(fpu->x3.x[1]);
+	fpu->x3.x[2] = SWAP_INT(fpu->x3.x[2]);
+	fpu->x3.x[3] = SWAP_INT(fpu->x3.x[3]);
+	fpu->x4.x[0] = SWAP_INT(fpu->x4.x[0]);
+	fpu->x4.x[1] = SWAP_INT(fpu->x4.x[1]);
+	fpu->x4.x[2] = SWAP_INT(fpu->x4.x[2]);
+	fpu->x4.x[3] = SWAP_INT(fpu->x4.x[3]);
+	fpu->x5.x[0] = SWAP_INT(fpu->x5.x[0]);
+	fpu->x5.x[1] = SWAP_INT(fpu->x5.x[1]);
+	fpu->x5.x[2] = SWAP_INT(fpu->x5.x[2]);
+	fpu->x5.x[3] = SWAP_INT(fpu->x5.x[3]);
+	fpu->x6.x[0] = SWAP_INT(fpu->x6.x[0]);
+	fpu->x6.x[1] = SWAP_INT(fpu->x6.x[1]);
+	fpu->x6.x[2] = SWAP_INT(fpu->x6.x[2]);
+	fpu->x6.x[3] = SWAP_INT(fpu->x6.x[3]);
+	fpu->x7.x[0] = SWAP_INT(fpu->x7.x[0]);
+	fpu->x7.x[1] = SWAP_INT(fpu->x7.x[1]);
+	fpu->x7.x[2] = SWAP_INT(fpu->x7.x[2]);
+	fpu->x7.x[3] = SWAP_INT(fpu->x7.x[3]);
+	fpu->x8.x[0] = SWAP_INT(fpu->x8.x[0]);
+	fpu->x8.x[1] = SWAP_INT(fpu->x8.x[1]);
+	fpu->x8.x[2] = SWAP_INT(fpu->x8.x[2]);
+	fpu->x8.x[3] = SWAP_INT(fpu->x8.x[3]);
+	fpu->x9.x[0] = SWAP_INT(fpu->x9.x[0]);
+	fpu->x9.x[1] = SWAP_INT(fpu->x9.x[1]);
+	fpu->x9.x[2] = SWAP_INT(fpu->x9.x[2]);
+	fpu->x9.x[3] = SWAP_INT(fpu->x9.x[3]);
+	fpu->x10.x[0] = SWAP_INT(fpu->x10.x[0]);
+	fpu->x10.x[1] = SWAP_INT(fpu->x10.x[1]);
+	fpu->x10.x[2] = SWAP_INT(fpu->x10.x[2]);
+	fpu->x10.x[3] = SWAP_INT(fpu->x10.x[3]);
+	fpu->x11.x[0] = SWAP_INT(fpu->x11.x[0]);
+	fpu->x11.x[1] = SWAP_INT(fpu->x11.x[1]);
+	fpu->x11.x[2] = SWAP_INT(fpu->x11.x[2]);
+	fpu->x11.x[3] = SWAP_INT(fpu->x11.x[3]);
+	fpu->x12.x[0] = SWAP_INT(fpu->x12.x[0]);
+	fpu->x12.x[1] = SWAP_INT(fpu->x12.x[1]);
+	fpu->x12.x[2] = SWAP_INT(fpu->x12.x[2]);
+	fpu->x12.x[3] = SWAP_INT(fpu->x12.x[3]);
+	fpu->x13.x[0] = SWAP_INT(fpu->x13.x[0]);
+	fpu->x13.x[1] = SWAP_INT(fpu->x13.x[1]);
+	fpu->x13.x[2] = SWAP_INT(fpu->x13.x[2]);
+	fpu->x13.x[3] = SWAP_INT(fpu->x13.x[3]);
+	fpu->x14.x[0] = SWAP_INT(fpu->x14.x[0]);
+	fpu->x14.x[1] = SWAP_INT(fpu->x14.x[1]);
+	fpu->x14.x[2] = SWAP_INT(fpu->x14.x[2]);
+	fpu->x14.x[3] = SWAP_INT(fpu->x14.x[3]);
+	fpu->x15.x[0] = SWAP_INT(fpu->x15.x[0]);
+	fpu->x15.x[1] = SWAP_INT(fpu->x15.x[1]);
+	fpu->x15.x[2] = SWAP_INT(fpu->x15.x[2]);
+	fpu->x15.x[3] = SWAP_INT(fpu->x15.x[3]);
+	fpu->x16.x[0] = SWAP_INT(fpu->x16.x[0]);
+	fpu->x16.x[1] = SWAP_INT(fpu->x16.x[1]);
+	fpu->x16.x[2] = SWAP_INT(fpu->x16.x[2]);
+	fpu->x16.x[3] = SWAP_INT(fpu->x16.x[3]);
+	fpu->x17.x[0] = SWAP_INT(fpu->x17.x[0]);
+	fpu->x17.x[1] = SWAP_INT(fpu->x17.x[1]);
+	fpu->x17.x[2] = SWAP_INT(fpu->x17.x[2]);
+	fpu->x17.x[3] = SWAP_INT(fpu->x17.x[3]);
+	fpu->x18.x[0] = SWAP_INT(fpu->x18.x[0]);
+	fpu->x18.x[1] = SWAP_INT(fpu->x18.x[1]);
+	fpu->x18.x[2] = SWAP_INT(fpu->x18.x[2]);
+	fpu->x18.x[3] = SWAP_INT(fpu->x18.x[3]);
+	fpu->x19.x[0] = SWAP_INT(fpu->x19.x[0]);
+	fpu->x19.x[1] = SWAP_INT(fpu->x19.x[1]);
+	fpu->x19.x[2] = SWAP_INT(fpu->x19.x[2]);
+	fpu->x19.x[3] = SWAP_INT(fpu->x19.x[3]);
+	fpu->x20.x[0] = SWAP_INT(fpu->x20.x[0]);
+	fpu->x20.x[1] = SWAP_INT(fpu->x20.x[1]);
+	fpu->x20.x[2] = SWAP_INT(fpu->x20.x[2]);
+	fpu->x20.x[3] = SWAP_INT(fpu->x20.x[3]);
+	fpu->x21.x[0] = SWAP_INT(fpu->x21.x[0]);
+	fpu->x21.x[1] = SWAP_INT(fpu->x21.x[1]);
+	fpu->x21.x[2] = SWAP_INT(fpu->x21.x[2]);
+	fpu->x21.x[3] = SWAP_INT(fpu->x21.x[3]);
+	fpu->x22.x[0] = SWAP_INT(fpu->x22.x[0]);
+	fpu->x22.x[1] = SWAP_INT(fpu->x22.x[1]);
+	fpu->x22.x[2] = SWAP_INT(fpu->x22.x[2]);
+	fpu->x22.x[3] = SWAP_INT(fpu->x22.x[3]);
+	fpu->x23.x[0] = SWAP_INT(fpu->x23.x[0]);
+	fpu->x23.x[1] = SWAP_INT(fpu->x23.x[1]);
+	fpu->x23.x[2] = SWAP_INT(fpu->x23.x[2]);
+	fpu->x23.x[3] = SWAP_INT(fpu->x23.x[3]);
+	fpu->x24.x[0] = SWAP_INT(fpu->x24.x[0]);
+	fpu->x24.x[1] = SWAP_INT(fpu->x24.x[1]);
+	fpu->x24.x[2] = SWAP_INT(fpu->x24.x[2]);
+	fpu->x24.x[3] = SWAP_INT(fpu->x24.x[3]);
+	fpu->x25.x[0] = SWAP_INT(fpu->x25.x[0]);
+	fpu->x25.x[1] = SWAP_INT(fpu->x25.x[1]);
+	fpu->x25.x[2] = SWAP_INT(fpu->x25.x[2]);
+	fpu->x25.x[3] = SWAP_INT(fpu->x25.x[3]);
+	fpu->x26.x[0] = SWAP_INT(fpu->x26.x[0]);
+	fpu->x26.x[1] = SWAP_INT(fpu->x26.x[1]);
+	fpu->x26.x[2] = SWAP_INT(fpu->x26.x[2]);
+	fpu->x26.x[3] = SWAP_INT(fpu->x26.x[3]);
+	fpu->x27.x[0] = SWAP_INT(fpu->x27.x[0]);
+	fpu->x27.x[1] = SWAP_INT(fpu->x27.x[1]);
+	fpu->x27.x[2] = SWAP_INT(fpu->x27.x[2]);
+	fpu->x27.x[3] = SWAP_INT(fpu->x27.x[3]);
+	fpu->x28.x[0] = SWAP_INT(fpu->x28.x[0]);
+	fpu->x28.x[1] = SWAP_INT(fpu->x28.x[1]);
+	fpu->x28.x[2] = SWAP_INT(fpu->x28.x[2]);
+	fpu->x28.x[3] = SWAP_INT(fpu->x28.x[3]);
+	fpu->x29.x[0] = SWAP_INT(fpu->x29.x[0]);
+	fpu->x29.x[1] = SWAP_INT(fpu->x29.x[1]);
+	fpu->x29.x[2] = SWAP_INT(fpu->x29.x[2]);
+	fpu->x29.x[3] = SWAP_INT(fpu->x29.x[3]);
+	fpu->x30.x[0] = SWAP_INT(fpu->x30.x[0]);
+	fpu->x30.x[1] = SWAP_INT(fpu->x30.x[1]);
+	fpu->x30.x[2] = SWAP_INT(fpu->x30.x[2]);
+	fpu->x30.x[3] = SWAP_INT(fpu->x30.x[3]);
+	fpu->x31.x[0] = SWAP_INT(fpu->x31.x[0]);
+	fpu->x31.x[1] = SWAP_INT(fpu->x31.x[1]);
+	fpu->x31.x[2] = SWAP_INT(fpu->x31.x[2]);
+	fpu->x31.x[3] = SWAP_INT(fpu->x31.x[3]);
+
+	if(target_byte_sex == host_byte_sex){
+	    memcpy(&ssr, &(fpu->fpsr), sizeof(struct swapped_m88k_fpsr));
+	    ssr.u.word = SWAP_INT(ssr.u.word);
+	    fpu->fpsr.afinx = ssr.u.fields.afinx;
+	    fpu->fpsr.afovf = ssr.u.fields.afovf;
+	    fpu->fpsr.afunf = ssr.u.fields.afunf;
+	    fpu->fpsr.afdvz = ssr.u.fields.afdvz;
+	    fpu->fpsr.afinv = ssr.u.fields.afinv;
+	    fpu->fpsr.xmod = ssr.u.fields.xmod;
+
+	    memcpy(&scr, &(fpu->fpcr), sizeof(struct swapped_m88k_fpcr));
+	    scr.u.word = SWAP_INT(scr.u.word);
+	    fpu->fpcr.efinx = scr.u.fields.efinx;
+	    fpu->fpcr.efovf = scr.u.fields.efovf;
+	    fpu->fpcr.efunf = scr.u.fields.efunf;
+	    fpu->fpcr.efdvz = scr.u.fields.efdvz;
+	    fpu->fpcr.efinv = scr.u.fields.efinv;
+	    fpu->fpcr.rm = scr.u.fields.rm;
+	}
+	else{
+	    ssr.u.fields.afinx = fpu->fpsr.afinx;
+	    ssr.u.fields.afovf = fpu->fpsr.afovf;
+	    ssr.u.fields.afunf = fpu->fpsr.afunf;
+	    ssr.u.fields.afdvz = fpu->fpsr.afdvz;
+	    ssr.u.fields.afinv = fpu->fpsr.afinv;
+	    ssr.u.fields.xmod = fpu->fpsr.xmod;
+	    ssr.u.word = SWAP_INT(ssr.u.word);
+	    memcpy(&(fpu->fpsr), &ssr, sizeof(struct swapped_m88k_fpsr));
+
+	    scr.u.fields.efinx = fpu->fpcr.efinx;
+	    scr.u.fields.efovf = fpu->fpcr.efovf;
+	    scr.u.fields.efunf = fpu->fpcr.efunf;
+	    scr.u.fields.efdvz = fpu->fpcr.efdvz;
+	    scr.u.fields.efinv = fpu->fpcr.efinv;
+	    scr.u.fields.rm = fpu->fpcr.rm;
+	    scr.u.word = SWAP_INT(scr.u.word);
+	    memcpy(&(fpu->fpcr), &scr, sizeof(struct swapped_m88k_fpcr));
+	}
+}
+
+__private_extern__
+void
+swap_m88k_thread_state_user_t(
+m88k_thread_state_user_t *user,
+enum byte_sex target_byte_sex)
+{
+#ifdef __MWERKS__
+    enum byte_sex dummy;
+        dummy = target_byte_sex;
+#endif
+	user->user = SWAP_INT(user->user);
+}
+
+__private_extern__
+void
+swap_m88110_thread_state_impl_t(
+m88110_thread_state_impl_t *spu,
+enum byte_sex target_byte_sex)
+{
+    uint32_t i;
+    enum byte_sex host_byte_sex;
+
+    struct swapped_m88110_bp_ctrl {
+	union {
+	    struct {
+		unsigned	v:BIT_WIDTH(0);
+		m88110_match_t	addr_match:BITS_WIDTH(12,1);
+		unsigned	:BITS_WIDTH(26,13);
+		unsigned	rwm:BIT_WIDTH(27);
+		unsigned	rw:BIT_WIDTH(28);
+		unsigned	:BITS_WIDTH(31,29);
+	    } fields;
+	    uint32_t word;
+	} u;
+    } sbpc;
+
+    struct swap_m88110_psr {
+	union {
+	    struct {
+		unsigned	:BITS_WIDTH(1,0);
+		unsigned	mxm_dis:BIT_WIDTH(2);
+		unsigned	sfu1dis:BIT_WIDTH(3);
+		unsigned	:BITS_WIDTH(22,4);
+		unsigned	trace:BIT_WIDTH(23);
+		unsigned	:BIT_WIDTH(24);
+		unsigned	sm:BIT_WIDTH(25);
+		unsigned	sgn_imd:BIT_WIDTH(26);
+		unsigned	:BIT_WIDTH(27);
+		unsigned	c:BIT_WIDTH(28);
+		unsigned	se:BIT_WIDTH(29);
+		unsigned	le:BIT_WIDTH(30);
+		unsigned	supr:BIT_WIDTH(31);
+	    } fields;
+	    uint32_t word;
+	} u;
+    } spsr;
+
+    struct swapped_m88110_fp_trap_status {
+	union {
+	    struct {
+		unsigned	efinx:BIT_WIDTH(0);
+		unsigned	efovf:BIT_WIDTH(1);
+		unsigned	efunf:BIT_WIDTH(2);
+		unsigned	efdvz:BIT_WIDTH(3);
+		unsigned	efinv:BIT_WIDTH(4);
+		unsigned	priv:BIT_WIDTH(5);
+		unsigned	unimp:BIT_WIDTH(6);
+		unsigned	int:BIT_WIDTH(7);
+		unsigned	sfu1_disabled:BIT_WIDTH(8);
+		unsigned	:BITS_WIDTH(13,9);
+		m88110_iresult_size_t	iresult_size:BITS_WIDTH(15,14);
+		unsigned	:BITS_WIDTH(31,16);
+	    } fields;
+	    uint32_t word;
+	} u;
+    } sfps;
+
+	host_byte_sex = get_host_byte_sex();
+
+	if(target_byte_sex == host_byte_sex){
+	    for(i = 0; i < M88110_N_DATA_BP; i++){
+		spu->data_bp[i].addr = SWAP_INT(spu->data_bp[i].addr);
+		memcpy(&sbpc, &(spu->data_bp[i].ctrl),
+		       sizeof(struct swapped_m88110_bp_ctrl));
+		sbpc.u.word = SWAP_INT(sbpc.u.word);
+		spu->data_bp[i].ctrl.v = sbpc.u.fields.v;
+		spu->data_bp[i].ctrl.addr_match = sbpc.u.fields.addr_match;
+		spu->data_bp[i].ctrl.rwm = sbpc.u.fields.rwm;
+		spu->data_bp[i].ctrl.rw = sbpc.u.fields.rw;
+	    }
+
+	    memcpy(&spsr, &(spu->psr), sizeof(struct swap_m88110_psr));
+	    spsr.u.word = SWAP_INT(spsr.u.word);
+	    spu->psr.mxm_dis = spsr.u.fields.mxm_dis;
+	    spu->psr.sfu1dis = spsr.u.fields.sfu1dis;
+	    spu->psr.trace = spsr.u.fields.trace;
+	    spu->psr.sm = spsr.u.fields.sm;
+	    spu->psr.sgn_imd = spsr.u.fields.sgn_imd;
+	    spu->psr.c = spsr.u.fields.c;
+	    spu->psr.se = spsr.u.fields.se;
+	    spu->psr.le = spsr.u.fields.le;
+	    spu->psr.supr = spsr.u.fields.supr;
+
+	    memcpy(&sfps, &(spu->fp_trap_status),
+		   sizeof(struct swapped_m88110_fp_trap_status));
+	    sfps.u.word = SWAP_INT(sfps.u.word);
+	    spu->fp_trap_status.efinx = sfps.u.fields.efinx;
+	    spu->fp_trap_status.efovf = sfps.u.fields.efovf;
+	    spu->fp_trap_status.efunf = sfps.u.fields.efunf;
+	    spu->fp_trap_status.efdvz = sfps.u.fields.efdvz;
+	    spu->fp_trap_status.efinv = sfps.u.fields.efinv;
+	    spu->fp_trap_status.priv = sfps.u.fields.priv;
+	    spu->fp_trap_status.unimp = sfps.u.fields.unimp;
+	    spu->fp_trap_status.sfu1_disabled = sfps.u.fields.sfu1_disabled;
+	    spu->fp_trap_status.iresult_size = sfps.u.fields.iresult_size;
+	}
+	else{
+	    for(i = 0; i < M88110_N_DATA_BP; i++){
+		spu->data_bp[i].addr = SWAP_INT(spu->data_bp[i].addr);
+		sbpc.u.fields.v = spu->data_bp[i].ctrl.v;
+		sbpc.u.fields.addr_match = spu->data_bp[i].ctrl.addr_match;
+		sbpc.u.fields.rwm = spu->data_bp[i].ctrl.rwm;
+		sbpc.u.fields.rw = spu->data_bp[i].ctrl.rw;
+		sbpc.u.word = SWAP_INT(sbpc.u.word);
+		memcpy(&(spu->data_bp[i].ctrl), &sbpc,
+		       sizeof(struct swapped_m88110_bp_ctrl));
+	    }
+
+	    spsr.u.fields.mxm_dis = spu->psr.mxm_dis;
+	    spsr.u.fields.sfu1dis = spu->psr.sfu1dis;
+	    spsr.u.fields.trace = spu->psr.trace;
+	    spsr.u.fields.sm = spu->psr.sm;
+	    spsr.u.fields.sgn_imd = spu->psr.sgn_imd;
+	    spsr.u.fields.c = spu->psr.c;
+	    spsr.u.fields.se = spu->psr.se;
+	    spsr.u.fields.le = spu->psr.le;
+	    spsr.u.fields.supr = spu->psr.supr;
+	    spsr.u.word = SWAP_INT(spsr.u.word);
+	    memcpy(&(spu->psr), &spsr, sizeof(struct swap_m88110_psr));
+
+	    sfps.u.fields.efinx = spu->fp_trap_status.efinx;
+	    sfps.u.fields.efovf = spu->fp_trap_status.efovf;
+	    sfps.u.fields.efunf = spu->fp_trap_status.efunf;
+	    sfps.u.fields.efdvz = spu->fp_trap_status.efdvz;
+	    sfps.u.fields.efinv = spu->fp_trap_status.efinv;
+	    sfps.u.fields.priv = spu->fp_trap_status.priv;
+	    sfps.u.fields.unimp = spu->fp_trap_status.unimp;
+	    sfps.u.fields.sfu1_disabled = spu->fp_trap_status.sfu1_disabled;
+	    sfps.u.fields.iresult_size = spu->fp_trap_status.iresult_size;
+	    sfps.u.word = SWAP_INT(sfps.u.word);
+	    memcpy(&(spu->fp_trap_status), &sfps,
+		   sizeof(struct swapped_m88110_fp_trap_status));
+	}
+	spu->intermediate_result.x[0] =
+	    SWAP_INT(spu->intermediate_result.x[0]);
+	spu->intermediate_result.x[1] =
+	    SWAP_INT(spu->intermediate_result.x[1]);
+	spu->intermediate_result.x[2] =
+	    SWAP_INT(spu->intermediate_result.x[2]);
+	spu->intermediate_result.x[3] =
+	    SWAP_INT(spu->intermediate_result.x[3]);
+}
+
+__private_extern__
+void
+swap_i860_thread_state_regs(
+struct i860_thread_state_regs *cpu,
+enum byte_sex target_byte_sex)
+{
+    uint32_t i;
+#ifdef __MWERKS__
+    enum byte_sex dummy;
+        dummy = target_byte_sex;
+#endif
+
+	for(i = 0; i < 31; i++)
+	    cpu->ireg[i] = SWAP_INT(cpu->ireg[i]);
+	for(i = 0; i < 30; i++)
+	    cpu->freg[i] = SWAP_INT(cpu->freg[i]);
+	cpu->psr = SWAP_INT(cpu->psr);
+	cpu->epsr = SWAP_INT(cpu->epsr);
+	cpu->db = SWAP_INT(cpu->db);
+	cpu->pc = SWAP_INT(cpu->pc);
+	cpu->_padding_ = SWAP_INT(cpu->_padding_);
+	cpu->Mres3 = SWAP_DOUBLE(cpu->Mres3);
+	cpu->Ares3 = SWAP_DOUBLE(cpu->Ares3);
+	cpu->Mres2 = SWAP_DOUBLE(cpu->Mres2);
+	cpu->Ares2 = SWAP_DOUBLE(cpu->Ares2);
+	cpu->Mres1 = SWAP_DOUBLE(cpu->Mres1);
+	cpu->Ares1 = SWAP_DOUBLE(cpu->Ares1);
+	cpu->Ires1 = SWAP_DOUBLE(cpu->Ires1);
+	cpu->Lres3m = SWAP_DOUBLE(cpu->Lres3m);
+	cpu->Lres2m = SWAP_DOUBLE(cpu->Lres2m);
+	cpu->Lres1m = SWAP_DOUBLE(cpu->Lres1m);
+	cpu->KR = SWAP_DOUBLE(cpu->KR);
+	cpu->KI = SWAP_DOUBLE(cpu->KI);
+	cpu->T = SWAP_DOUBLE(cpu->T);
+	cpu->Fsr3 = SWAP_INT(cpu->Fsr3);
+	cpu->Fsr2 = SWAP_INT(cpu->Fsr2);
+	cpu->Fsr1 = SWAP_INT(cpu->Fsr1);
+	cpu->Mergelo32 = SWAP_INT(cpu->Mergelo32);
+	cpu->Mergehi32 = SWAP_INT(cpu->Mergehi32);
 }
 
 __private_extern__
@@ -1429,6 +2089,269 @@ enum byte_sex target_byte_sex)
 }
 #endif /* i386_THREAD_STATE == -1 */
 
+__private_extern__
+void
+swap_hppa_integer_thread_state(
+struct hp_pa_integer_thread_state *regs,
+enum byte_sex target_byte_sex)
+{
+#ifdef __MWERKS__
+    enum byte_sex dummy;
+        dummy = target_byte_sex;
+#endif
+	regs->ts_gr1 = SWAP_INT(regs->ts_gr1);
+	regs->ts_gr2 = SWAP_INT(regs->ts_gr2);
+	regs->ts_gr3 = SWAP_INT(regs->ts_gr3);
+	regs->ts_gr4 = SWAP_INT(regs->ts_gr4);
+	regs->ts_gr5 = SWAP_INT(regs->ts_gr5);
+	regs->ts_gr6 = SWAP_INT(regs->ts_gr6);
+	regs->ts_gr7 = SWAP_INT(regs->ts_gr7);
+	regs->ts_gr8 = SWAP_INT(regs->ts_gr8);
+	regs->ts_gr9 = SWAP_INT(regs->ts_gr9);
+	regs->ts_gr10 = SWAP_INT(regs->ts_gr10);
+	regs->ts_gr11 = SWAP_INT(regs->ts_gr11);
+	regs->ts_gr12 = SWAP_INT(regs->ts_gr12);
+	regs->ts_gr13 = SWAP_INT(regs->ts_gr13);
+	regs->ts_gr14 = SWAP_INT(regs->ts_gr14);
+	regs->ts_gr15 = SWAP_INT(regs->ts_gr15);
+	regs->ts_gr16 = SWAP_INT(regs->ts_gr16);
+	regs->ts_gr17 = SWAP_INT(regs->ts_gr17);
+	regs->ts_gr18 = SWAP_INT(regs->ts_gr18);
+	regs->ts_gr19 = SWAP_INT(regs->ts_gr19);
+	regs->ts_gr20 = SWAP_INT(regs->ts_gr20);
+	regs->ts_gr21 = SWAP_INT(regs->ts_gr21);
+	regs->ts_gr22 = SWAP_INT(regs->ts_gr22);
+	regs->ts_gr23 = SWAP_INT(regs->ts_gr23);
+	regs->ts_gr24 = SWAP_INT(regs->ts_gr24);
+	regs->ts_gr25 = SWAP_INT(regs->ts_gr25);
+	regs->ts_gr26 = SWAP_INT(regs->ts_gr26);
+	regs->ts_gr27 = SWAP_INT(regs->ts_gr27);
+	regs->ts_gr28 = SWAP_INT(regs->ts_gr28);
+	regs->ts_gr29 = SWAP_INT(regs->ts_gr29);
+	regs->ts_gr30 = SWAP_INT(regs->ts_gr30);
+	regs->ts_gr31 = SWAP_INT(regs->ts_gr31);
+	regs->ts_sr0 = SWAP_INT(regs->ts_sr0);
+	regs->ts_sr1 = SWAP_INT(regs->ts_sr1);
+	regs->ts_sr2 = SWAP_INT(regs->ts_sr2);
+	regs->ts_sr3 = SWAP_INT(regs->ts_sr3);
+	regs->ts_sar = SWAP_INT(regs->ts_sar);
+}
+
+__private_extern__
+void swap_hppa_frame_thread_state(
+struct hp_pa_frame_thread_state *frame,
+enum byte_sex target_byte_sex)
+{
+#ifdef __MWERKS__
+    enum byte_sex dummy;
+        dummy = target_byte_sex;
+#endif
+	frame->ts_pcsq_front = SWAP_INT(frame->ts_pcsq_front);
+	frame->ts_pcsq_back = SWAP_INT(frame->ts_pcsq_back);
+	frame->ts_pcoq_front = SWAP_INT(frame->ts_pcoq_front);
+	frame->ts_pcoq_back = SWAP_INT(frame->ts_pcoq_back);
+	frame->ts_psw = SWAP_INT(frame->ts_psw);
+	frame->ts_unaligned_faults = SWAP_INT(frame->ts_unaligned_faults);
+	frame->ts_fault_address = SWAP_INT(frame->ts_fault_address);
+	frame->ts_step_range_start = SWAP_INT(frame->ts_step_range_start);
+	frame->ts_step_range_stop = SWAP_INT(frame->ts_step_range_stop);
+}
+
+__private_extern__
+void swap_hppa_fp_thread_state(
+struct hp_pa_fp_thread_state *fp,
+enum byte_sex target_byte_sex)
+{
+#ifdef __MWERKS__
+    enum byte_sex dummy;
+        dummy = target_byte_sex;
+#endif
+	fp->ts_fp0 = SWAP_DOUBLE(fp->ts_fp0);
+	fp->ts_fp1 = SWAP_DOUBLE(fp->ts_fp1);
+	fp->ts_fp2 = SWAP_DOUBLE(fp->ts_fp2);
+	fp->ts_fp3 = SWAP_DOUBLE(fp->ts_fp3);
+	fp->ts_fp4 = SWAP_DOUBLE(fp->ts_fp4);
+	fp->ts_fp5 = SWAP_DOUBLE(fp->ts_fp5);
+	fp->ts_fp6 = SWAP_DOUBLE(fp->ts_fp6);
+	fp->ts_fp7 = SWAP_DOUBLE(fp->ts_fp7);
+	fp->ts_fp8 = SWAP_DOUBLE(fp->ts_fp8);
+	fp->ts_fp9 = SWAP_DOUBLE(fp->ts_fp9);
+	fp->ts_fp10 = SWAP_DOUBLE(fp->ts_fp10);
+	fp->ts_fp11 = SWAP_DOUBLE(fp->ts_fp11);
+	fp->ts_fp12 = SWAP_DOUBLE(fp->ts_fp12);
+	fp->ts_fp13 = SWAP_DOUBLE(fp->ts_fp13);
+	fp->ts_fp14 = SWAP_DOUBLE(fp->ts_fp14);
+	fp->ts_fp15 = SWAP_DOUBLE(fp->ts_fp15);
+	fp->ts_fp16 = SWAP_DOUBLE(fp->ts_fp16);
+	fp->ts_fp17 = SWAP_DOUBLE(fp->ts_fp17);
+	fp->ts_fp18 = SWAP_DOUBLE(fp->ts_fp18);
+	fp->ts_fp19 = SWAP_DOUBLE(fp->ts_fp19);
+	fp->ts_fp20 = SWAP_DOUBLE(fp->ts_fp20);
+	fp->ts_fp21 = SWAP_DOUBLE(fp->ts_fp21);
+	fp->ts_fp22 = SWAP_DOUBLE(fp->ts_fp22);
+	fp->ts_fp23 = SWAP_DOUBLE(fp->ts_fp23);
+	fp->ts_fp24 = SWAP_DOUBLE(fp->ts_fp24);
+	fp->ts_fp25 = SWAP_DOUBLE(fp->ts_fp25);
+	fp->ts_fp26 = SWAP_DOUBLE(fp->ts_fp26);
+	fp->ts_fp27 = SWAP_DOUBLE(fp->ts_fp27);
+	fp->ts_fp28 = SWAP_DOUBLE(fp->ts_fp28);
+	fp->ts_fp29 = SWAP_DOUBLE(fp->ts_fp29);
+	fp->ts_fp30 = SWAP_DOUBLE(fp->ts_fp30);
+	fp->ts_fp31 = SWAP_DOUBLE(fp->ts_fp31);
+}
+
+__private_extern__
+void
+swap_sparc_thread_state_regs(
+struct sparc_thread_state_regs *cpu,
+enum byte_sex target_byte_sex)
+{
+    struct swapped_psr {
+	union {
+	    struct {
+		unsigned int 
+		cwp:BITS_WIDTH(4,0),
+		et:BIT_WIDTH(5),
+		ps:BIT_WIDTH(6),
+		s:BIT_WIDTH(7),
+		pil:BITS_WIDTH(11,8),
+		ef:BIT_WIDTH(12),
+		ec:BIT_WIDTH(13),
+		reserved:BITS_WIDTH(19,14),
+		icc:BITS_WIDTH(23,20),
+		ver:BITS_WIDTH(27,24),
+		impl:BITS_WIDTH(31,28);
+	    } fields;
+	    unsigned int word;
+	} u;
+    } spsr;
+    struct p_status *pr_status;
+    enum byte_sex host_byte_sex;
+
+	host_byte_sex = get_host_byte_sex();
+
+	cpu->regs.r_pc = SWAP_INT(cpu->regs.r_pc);
+	cpu->regs.r_npc = SWAP_INT(cpu->regs.r_npc);
+	cpu->regs.r_y = SWAP_INT(cpu->regs.r_y);
+	cpu->regs.r_g1 = SWAP_INT(cpu->regs.r_g1);
+	cpu->regs.r_g2 = SWAP_INT(cpu->regs.r_g2);
+	cpu->regs.r_g3 = SWAP_INT(cpu->regs.r_g3);
+	cpu->regs.r_g4 = SWAP_INT(cpu->regs.r_g4);
+	cpu->regs.r_g5 = SWAP_INT(cpu->regs.r_g5);
+	cpu->regs.r_g6 = SWAP_INT(cpu->regs.r_g6);
+	cpu->regs.r_g7 = SWAP_INT(cpu->regs.r_g7);
+	cpu->regs.r_o0 = SWAP_INT(cpu->regs.r_o0);
+	cpu->regs.r_o1 = SWAP_INT(cpu->regs.r_o1);
+	cpu->regs.r_o2 = SWAP_INT(cpu->regs.r_o2);
+	cpu->regs.r_o3 = SWAP_INT(cpu->regs.r_o3);
+	cpu->regs.r_o4 = SWAP_INT(cpu->regs.r_o4);
+	cpu->regs.r_o5 = SWAP_INT(cpu->regs.r_o5);
+	cpu->regs.r_o6 = SWAP_INT(cpu->regs.r_o6);
+	cpu->regs.r_o7 = SWAP_INT(cpu->regs.r_o7);
+
+    	pr_status = (struct p_status *) &(cpu->regs.r_psr);
+	if(target_byte_sex == host_byte_sex){
+	    memcpy(&spsr, &(cpu->regs.r_psr), sizeof(struct swapped_psr));
+	    spsr.u.word = SWAP_INT(spsr.u.word);
+	    pr_status->PSRREG.psr_bits.cwp = spsr.u.fields.cwp;
+	    pr_status->PSRREG.psr_bits.ps = spsr.u.fields.ps;
+	    pr_status->PSRREG.psr_bits.s = spsr.u.fields.s;
+	    pr_status->PSRREG.psr_bits.pil = spsr.u.fields.pil;
+	    pr_status->PSRREG.psr_bits.ef = spsr.u.fields.ef;
+	    pr_status->PSRREG.psr_bits.ec = spsr.u.fields.ec;
+	    pr_status->PSRREG.psr_bits.reserved = spsr.u.fields.reserved;
+	    pr_status->PSRREG.psr_bits.icc = spsr.u.fields.icc;
+	    pr_status->PSRREG.psr_bits.et = spsr.u.fields.ver;
+	    pr_status->PSRREG.psr_bits.impl = spsr.u.fields.impl;
+	}
+	else{
+	    spsr.u.fields.cwp = pr_status->PSRREG.psr_bits.cwp;
+	    spsr.u.fields.ps = pr_status->PSRREG.psr_bits.ps;
+	    spsr.u.fields.s = pr_status->PSRREG.psr_bits.s;
+	    spsr.u.fields.pil = pr_status->PSRREG.psr_bits.pil;
+	    spsr.u.fields.ef = pr_status->PSRREG.psr_bits.ef;
+	    spsr.u.fields.ec = pr_status->PSRREG.psr_bits.ec;
+	    spsr.u.fields.reserved = pr_status->PSRREG.psr_bits.reserved;
+	    spsr.u.fields.icc = pr_status->PSRREG.psr_bits.icc;
+	    spsr.u.fields.ver = pr_status->PSRREG.psr_bits.et;
+	    spsr.u.fields.impl = pr_status->PSRREG.psr_bits.impl;
+	    spsr.u.word = SWAP_INT(spsr.u.word);
+	    memcpy(&(cpu->regs.r_psr), &spsr, sizeof(struct swapped_psr));
+	}
+}
+
+__private_extern__
+void
+swap_sparc_thread_state_fpu(
+struct sparc_thread_state_fpu *fpu,
+enum byte_sex target_byte_sex)
+{
+    struct swapped_fsr {
+	union {
+	    struct {
+		unsigned int
+		cexc:BITS_WIDTH(4,0),
+		aexc:BITS_WIDTH(9,5),
+		fcc:BITS_WIDTH(11,10),
+		pr:BIT_WIDTH(12),
+		qne:BIT_WIDTH(13),
+		ftt:BITS_WIDTH(16,14),
+		res:BITS_WIDTH(22,17),
+		tem:BITS_WIDTH(27,23),
+		rp:BITS_WIDTH(29,28),
+		rd:BITS_WIDTH(31,30);
+	    } fields;
+	    unsigned int word;
+	} u;
+    } sfsr;
+    uint32_t i;
+    struct f_status *fpu_status;
+    enum byte_sex host_byte_sex;
+
+	host_byte_sex = get_host_byte_sex();
+
+	
+	/* floating point registers */
+	for(i = 0; i < 16; i++)		/* 16 doubles */
+	    fpu->fpu.fpu_fr.Fpu_dregs[i] =
+		SWAP_DOUBLE(fpu->fpu.fpu_fr.Fpu_dregs[i]);
+
+	fpu->fpu.Fpu_q[0].FQu.whole = SWAP_DOUBLE(fpu->fpu.Fpu_q[0].FQu.whole);
+	fpu->fpu.Fpu_q[1].FQu.whole = SWAP_DOUBLE(fpu->fpu.Fpu_q[1].FQu.whole);
+	fpu->fpu.Fpu_flags = SWAP_INT(fpu->fpu.Fpu_flags);
+	fpu->fpu.Fpu_extra = SWAP_INT(fpu->fpu.Fpu_extra);
+	fpu->fpu.Fpu_qcnt = SWAP_INT(fpu->fpu.Fpu_qcnt);
+
+	fpu_status = (struct f_status *) &(fpu->fpu.Fpu_fsr);
+	if(target_byte_sex == host_byte_sex){
+	    memcpy(&sfsr, &(fpu->fpu.Fpu_fsr), sizeof(unsigned int));
+	    sfsr.u.word = SWAP_INT(sfsr.u.word);
+	    fpu_status->FPUREG.Fpu_fsr_bits.rd = sfsr.u.fields.rd;
+	    fpu_status->FPUREG.Fpu_fsr_bits.rp = sfsr.u.fields.rp;
+	    fpu_status->FPUREG.Fpu_fsr_bits.tem = sfsr.u.fields.tem;
+	    fpu_status->FPUREG.Fpu_fsr_bits.res = sfsr.u.fields.res;
+	    fpu_status->FPUREG.Fpu_fsr_bits.ftt = sfsr.u.fields.ftt;
+	    fpu_status->FPUREG.Fpu_fsr_bits.qne = sfsr.u.fields.qne;
+	    fpu_status->FPUREG.Fpu_fsr_bits.pr = sfsr.u.fields.pr;
+	    fpu_status->FPUREG.Fpu_fsr_bits.fcc = sfsr.u.fields.fcc;
+	    fpu_status->FPUREG.Fpu_fsr_bits.aexc = sfsr.u.fields.aexc;
+	    fpu_status->FPUREG.Fpu_fsr_bits.cexc = sfsr.u.fields.cexc;
+	}
+	else{
+	    sfsr.u.fields.rd = fpu_status->FPUREG.Fpu_fsr_bits.rd;
+	    sfsr.u.fields.rp = fpu_status->FPUREG.Fpu_fsr_bits.rp;
+	    sfsr.u.fields.tem = fpu_status->FPUREG.Fpu_fsr_bits.tem;
+	    sfsr.u.fields.res = fpu_status->FPUREG.Fpu_fsr_bits.res;
+	    sfsr.u.fields.ftt = fpu_status->FPUREG.Fpu_fsr_bits.ftt;
+	    sfsr.u.fields.qne = fpu_status->FPUREG.Fpu_fsr_bits.qne;
+	    sfsr.u.fields.pr = fpu_status->FPUREG.Fpu_fsr_bits.pr;
+	    sfsr.u.fields.fcc = fpu_status->FPUREG.Fpu_fsr_bits.fcc;
+	    sfsr.u.fields.aexc = fpu_status->FPUREG.Fpu_fsr_bits.aexc;
+	    sfsr.u.fields.cexc = fpu_status->FPUREG.Fpu_fsr_bits.cexc;
+	    sfsr.u.word = SWAP_INT(sfsr.u.word);
+	    memcpy(&(fpu->fpu.Fpu_fsr), &sfsr, sizeof(struct swapped_fsr));
+	}
+}
 
 __private_extern__
 void
@@ -1779,6 +2702,20 @@ enum byte_sex target_byte_sex)
 	nc->cmdsize = SWAP_INT(nc->cmdsize);
 	nc->offset = SWAP_LONG_LONG(nc->offset);
 	nc->size = SWAP_LONG_LONG(nc->size);
+}
+
+__private_extern__
+void
+swap_fileset_entry_command(
+struct fileset_entry_command *lc,
+enum byte_sex target_byte_sex)
+{
+	lc->cmd = SWAP_INT(lc->cmd);
+	lc->cmdsize = SWAP_INT(lc->cmdsize);
+	lc->vmaddr = SWAP_LONG_LONG(lc->vmaddr);
+	lc->fileoff = SWAP_LONG_LONG(lc->fileoff);
+	lc->entry_id.offset = SWAP_INT(lc->entry_id.offset);
+	lc->reserved = SWAP_INT(lc->reserved);
 }
 
 __private_extern__
