@@ -70,33 +70,99 @@ with EdenVM(img, str(out)) as vm:
     vm.check("fbdev-access", stopped and rc == 0 and line.startswith("FBDEV-ACCESS PASS"),
              f"stopped={stopped} pid={pid} rc={rc} {line or output}")
 
-    # Query while the server is up, stop it, then query again in the same process.
+    # Query while the server is up, stop it, query again in the same process,
+    # then restart SkyLightServer, change its scale, and query again in that
+    # same process so the answer must come from the new server, not the cache.
     time.sleep(0.5)
-    vm.run("rm -f /tmp/fbdev-access-go /tmp/fbdev-access-cache.out")
+    vm.run("rm -f /tmp/fbdev-access-go /tmp/fbdev-access-go2 /tmp/fbdev-access-cache.out")
     probe_pid = vm.start("/usr/local/bin/fbdev-access-probe --cache",
                          "/tmp/fbdev-access-cache.out")
     ready = vm.wait_until(
         lambda: "FBDEV-CACHE FIRST " in vm.read("/tmp/fbdev-access-cache.out"), 10)
     cache_pid = server_pid(vm) if ready else ""
     cache_stopped = bool(cache_pid) and vm.run(f"kill -STOP {cache_pid}")[0] == 0
+    cache_stop_ok = cache_stopped
+    second_seen = False
+    restarted = False
+    scale_set = False
+    new_pid = ""
     finished = False
+    restart_rc = -1
     try:
-        vm.run("touch /tmp/fbdev-access-go")
-        finished = vm.wait_exit(probe_pid, 10)
+        if cache_stopped:
+            vm.run("touch /tmp/fbdev-access-go")
+            second_seen = vm.wait_until(
+                lambda: "FBDEV-CACHE SECOND " in vm.read("/tmp/fbdev-access-cache.out"), 10)
+        if cache_stopped:
+            vm.run(f"kill -CONT {cache_pid}", 5)
+            cache_stopped = False
+
+        if ready and second_seen:
+            time.sleep(0.5)
+            restart_rc, _ = vm.run("launchctl stop com.apple.WindowServer", 10)
+            for _ in range(100):
+                p = server_pid(vm)
+                if p and p != cache_pid:
+                    new_pid = p
+                    break
+                time.sleep(0.1)
+            restarted = bool(new_pid)
+
+        if restarted:
+            cache_out = vm.read("/tmp/fbdev-access-cache.out")
+            first = re.search(
+                r"FBDEV-CACHE FIRST display=\d+ bounds=\S+ mode=\S+ scale=([0-9.]+)",
+                cache_out)
+            first_scale = float(first.group(1)) if first else 0.0
+            if first_scale > 0.0:
+                target = 1.0 if first_scale >= 1.5 else 2.0
+                for _ in range(20):
+                    src_rc, src_out = vm.run(
+                        f"/usr/local/bin/fbdev-access-probe --set-scale {target:.0f}", 20)
+                    if src_rc == 0 and "FBDEV-SCALE PASS" in src_out:
+                        scale_set = True
+                        break
+                    time.sleep(0.2)
+
+        if ready and restarted and scale_set:
+            vm.run("touch /tmp/fbdev-access-go2")
+            finished = vm.wait_exit(probe_pid, 15)
     finally:
         if cache_stopped:
             vm.run(f"kill -CONT {cache_pid}", 5)
-    cache_out = vm.read("/tmp/fbdev-access-cache.out")
-    first = re.search(r"FBDEV-CACHE FIRST display=(\d+) bounds=(\S+)", cache_out)
-    second = re.search(
-        r"FBDEV-CACHE SECOND display=(\d+) bounds=(\S+) elapsed_ms=([0-9.]+)",
+        if not finished:
+            vm.run("touch /tmp/fbdev-access-go /tmp/fbdev-access-go2")
+            vm.wait_exit(probe_pid, 5)
+        cache_out = vm.read("/tmp/fbdev-access-cache.out")
+
+    first = re.search(
+        r"FBDEV-CACHE FIRST display=(\d+) bounds=(\S+) mode=(\S+) scale=([0-9.]+)",
         cache_out)
-    same = bool(first and second and first.group(1) == second.group(1) and
-                first.group(2) == second.group(2))
-    elapsed = float(second.group(3)) if second else 1e9
+    second = re.search(
+        r"FBDEV-CACHE SECOND display=(\d+) bounds=(\S+) mode=(\S+) scale=([0-9.]+) "
+        r"elapsed_ms=([0-9.]+)", cache_out)
+    restart = re.search(
+        r"FBDEV-CACHE RESTART display=(\d+) bounds=(\S+) mode=(\S+) scale=([0-9.]+) "
+        r"elapsed_ms=([0-9.]+)", cache_out)
+    same = bool(first and second and first.group(1, 2, 3, 4) == second.group(1, 2, 3, 4))
+    elapsed = float(second.group(5)) if second else 1e9
     vm.check("display-cache",
-             ready and cache_stopped and finished and same and elapsed <= 250.0,
-             f"ready={ready} stopped={cache_stopped} finished={finished} same={same} "
-             f"elapsed_ms={elapsed:.1f} {cache_out.replace(chr(10), ' | ')}")
+             ready and cache_stop_ok and second_seen and finished and
+             same and elapsed <= 250.0,
+             f"ready={ready} stopped={cache_stop_ok} second_seen={second_seen} "
+             f"finished={finished} same={same} elapsed_ms={elapsed:.1f} "
+             f"{cache_out.replace(chr(10), ' | ')}")
+    refreshed = bool(
+        first and restart and first.group(1, 2) == restart.group(1, 2) and
+        abs(float(first.group(4)) - float(restart.group(4))) >= 0.5 and
+        first.group(3) != restart.group(3))
+    restart_elapsed = float(restart.group(5)) if restart else 1e9
+    vm.check("display-restart",
+             ready and restart_rc == 0 and restarted and scale_set and finished and
+             refreshed and restart_elapsed <= 250.0,
+             f"restart_rc={restart_rc} old_pid={cache_pid} new_pid={new_pid} "
+             f"restarted={restarted} scale_set={scale_set} finished={finished} "
+             f"refreshed={refreshed} restart_ms={restart_elapsed:.1f} "
+             f"{cache_out.replace(chr(10), ' | ')}")
     sys.exit(vm.finish())
 PY
