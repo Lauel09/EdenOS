@@ -20,8 +20,9 @@
  *      does, sized from the post-grow partition size.  This runs before any
  *      GPT write so a power cut during the grow still mounts and replays.
  *   4. GPT grow (disk bigger than partition): backup array + backup header
- *      at the new end first, then the new primary array at LBA 34, then the
- *      primary header last; both new headers set FirstUsableLBA = 66.
+ *      at the new end first, then the new primary array at LBA 34 (or LBA 2
+ *      if the old array was at LBA 34), then the primary header last; both
+ *      new headers set FirstUsableLBA = 66.
  *      Each raw write is followed by DKIOCSYNCHRONIZE.  Then
  *      IOServiceRequestProbe on IOGUIDPartitionScheme and wait for the root
  *      IOMedia to report the new size.  Then fsctl(HFSIOC_RESIZE_VOLUME).
@@ -205,7 +206,8 @@ static bool bootarg_present(const char *args, const char *tok)
     return false;
 }
 
-static const char *bootarg_value(const char *args, const char *prefix)
+static bool bootarg_value(const char *args, const char *prefix,
+                          char *out, size_t outsz)
 {
     size_t pl = strlen(prefix);
     const char *p = args;
@@ -213,10 +215,15 @@ static const char *bootarg_value(const char *args, const char *prefix)
         while (*p == ' ' || *p == '\t' || *p == '\n') p++;
         const char *start = p;
         while (*p && *p != ' ' && *p != '\t' && *p != '\n') p++;
-        if ((size_t)(p - start) > pl && strncmp(start, prefix, pl) == 0)
-            return start + pl;
+        if ((size_t)(p - start) > pl && strncmp(start, prefix, pl) == 0) {
+            size_t n = (size_t)(p - start) - pl;
+            if (n >= outsz) return false;
+            memcpy(out, start + pl, n);
+            out[n] = '\0';
+            return true;
+        }
     }
-    return NULL;
+    return false;
 }
 
 static bool read_boot_uuid(char *out, size_t outsz)
@@ -235,9 +242,9 @@ static bool read_boot_uuid(char *out, size_t outsz)
     } else if (CFGetTypeID(prop) == CFDataGetTypeID()) {
         /* The loader publishes boot-uuid as an OSData C string (bytes + NUL). */
         CFIndex len = CFDataGetLength((CFDataRef)prop);
-        if (len > 0 && (size_t)len <= outsz) {
+        if (len > 0 && (size_t)len < outsz) {
             CFDataGetBytes((CFDataRef)prop, CFRangeMake(0, len), (UInt8 *)out);
-            out[(size_t)len - 1] = '\0';
+            out[(size_t)len] = '\0';
             ok = true;
         }
     }
@@ -449,6 +456,8 @@ static const char *parse_gpt(int fd, uint64_t total_sectors, struct gpt_state *g
     if (g->entries_bytes % 512 != 0)
         return "entry array not sector aligned";
     uint64_t array_sectors = g->entries_bytes / 512;
+    if (array_sectors > 32)
+        return "entry array larger than 32 sectors";
     if (g->entries_lba < 2 || g->entries_lba > total_sectors ||
         array_sectors > total_sectors - g->entries_lba)
         return "entry array outside disk";
@@ -466,13 +475,11 @@ static const char *parse_gpt(int fd, uint64_t total_sectors, struct gpt_state *g
         return "entry array CRC";
     }
 
-    int last_used = -1;
     int found = -1;
     uint64_t min_start = UINT64_MAX;
     for (uint32_t i = 0; i < g->num_entries; i++) {
         const uint8_t *e = g->entries + (size_t)i * g->entry_size;
         if (entry_type_all_zero(e)) continue;
-        last_used = (int)i;
         uint64_t start = rd64le(e + 32);
         uint64_t end = rd64le(e + 40);
         if (start > end || end >= total_sectors) {
@@ -491,9 +498,14 @@ static const char *parse_gpt(int fd, uint64_t total_sectors, struct gpt_state *g
         free(g->entries); g->entries = NULL;
         return "no RAVYNROOT partition";
     }
-    if (found != last_used) {
-        free(g->entries); g->entries = NULL;
-        return "RAVYNROOT is not the last partition";
+    for (uint32_t i = 0; i < g->num_entries; i++) {
+        if ((int)i == found) continue;
+        const uint8_t *e = g->entries + (size_t)i * g->entry_size;
+        if (entry_type_all_zero(e)) continue;
+        if (rd64le(e + 40) >= g->root_start) {
+            free(g->entries); g->entries = NULL;
+            return "RAVYNROOT is not the last partition";
+        }
     }
     if (min_start < GPT_FIRST_USABLE) {
         free(g->entries); g->entries = NULL;
@@ -615,7 +627,7 @@ static int enable_journal(uint64_t target_bytes, uint32_t block_size,
         fst.fst_length = (off_t)jsize;
         fst.fst_posmode = F_PEOFPOSMODE;
         if (fcntl(jfd, F_PREALLOCATE, &fst) >= 0) break;
-        if (jsize >= 2ULL * 1024 * 1024) {
+        if (jsize >= 4ULL * 1024 * 1024) {
             jsize /= 2;
             jsize -= jsize % block_size;
             if (ftruncate(jfd, 0) != 0) {
@@ -815,7 +827,11 @@ int main(void)
         finish("stopped: no_rootgrow boot-arg");
         return 0;
     }
-    const char *powercut = bootarg_value(bootargs, "-rootgrow_powercut=");
+    char powercut_buf[64];
+    const char *powercut = NULL;
+    if (bootarg_value(bootargs, "-rootgrow_powercut=", powercut_buf,
+                      sizeof(powercut_buf)))
+        powercut = powercut_buf;
 
     struct statfs sfs;
     if (statfs("/", &sfs) != 0) {
@@ -938,6 +954,7 @@ int main(void)
     }
 
     uint64_t array_sectors = g.entries_bytes / 512;
+    uint64_t primary_entries_lba = (g.entries_lba == 34) ? 2 : 34;
     uint64_t new_last_lba = total_sectors - 1;
     uint64_t new_backup_entries_lba = new_last_lba - array_sectors;
     uint64_t new_last_usable = new_backup_entries_lba - 1;
@@ -1039,8 +1056,10 @@ int main(void)
             free(new_entries); free(g.entries); close(fd); return 0;
         }
 
-        /* New primary partition array at LBA 34 (old table at LBA 2). */
-        if (pwrite_full(fd, new_entries, g.entries_bytes, 34 * 512) != 0 ||
+        /* New primary partition array, ping-ponging between LBA 34 and
+         * LBA 2 so the old array stays intact until the header flips. */
+        if (pwrite_full(fd, new_entries, g.entries_bytes,
+                        primary_entries_lba * 512) != 0 ||
             flush_disk(fd) != 0) {
             finish("stopped: writing primary array failed: %s", strerror(errno));
             free(new_entries); free(g.entries); close(fd); return 0;
@@ -1058,7 +1077,7 @@ int main(void)
         wr64le(phdr + 32, new_last_lba);
         wr64le(phdr + 40, GPT_FIRST_USABLE);
         wr64le(phdr + 48, new_last_usable);
-        wr64le(phdr + 72, 34);
+        wr64le(phdr + 72, primary_entries_lba);
         wr32le(phdr + 88, new_entries_crc);
         wr32le(phdr + 16, crc32_buf(phdr, g.hdr_size));
         if (pwrite_full(fd, phdr, 512, 512) != 0 || flush_disk(fd) != 0) {
