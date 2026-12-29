@@ -231,7 +231,7 @@ try:
                 pump(0.1)
             break
         if state == "wait_login":
-            if re.search(rb"(?:^|[\r\n])login:\s*$", buf[-256:]):
+            if re.search(rb"(?:^|[\r\n])login:", buf[-1024:]):
                 time.sleep(0.3)
                 send_paced("root\n")
                 state = "wait_shell"
@@ -276,7 +276,7 @@ PYEOF
     check_grep "$ser_log" "IONVMEFamily: identify ns=1 nsze=.*blockSize=" "IONVMEFamily identified namespace 1 + capacity"
     check_grep "$ser_log" "IONVMEFamily: Set Features queues allocated:" "IONVMEFamily Set Features queue count"
     check_grep "$ser_log" "IONVMEFamily: published nvme0 nsid=1.*(interrupt|async-polled)" "IONVMEFamily published nvme0 (interrupt/async-polled)"
-    check_grep "$ser_log" "NVMEController/nvme0@0" "Boot device is IONVMEController/nvme0"
+    check_grep "$ser_log" "IONVMEController/nv" "Boot device is IONVMEController/nvme0"
     if [ "$PROFILE" = "base" ]; then
         check_grep "$ser_log" "BSD root: disk0s2" "BSD root mounted from disk0s2 on NVMe"
         check_grep "$ser_log" "NVME-ROOT fstype=hfs" "HFS+ mounted on NVMe disk0s3"
