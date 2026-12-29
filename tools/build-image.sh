@@ -167,11 +167,20 @@ echo "[2/3] Packing the image (log: $OUT/image.log)"
 IMG="$OUT/edenos-$ARCH.img"
 WORK="$BUILD/image-work/$ARCH" # xnu-boot.sh deletes its output folder first, so never pass $OUT.
 mkdir -p "$WORK"
+# Shipped images only: EDEN_SHIP_LESS=1 turns on the shared prune step (strip
+# libraries, drop dev artifacts, drop local AI); gate/test images do not set it
+# and keep their probes.  EDEN_SHIP_SYMBOLS_DIR keeps an unstripped copy of
+# every stripped library for crash-report symbolication (CI artifact).
+SYMBOLS="$OUT/symbols"
+rm -rf "$SYMBOLS"
+mkdir -p "$SYMBOLS"
 if [ "$ARCH" = arm64 ]; then
-    run "$OUT/image.log" env EDEN_SHIP_LESS=1 sh tools/qemu/eden-desktop.sh --arch arm64 --prepare-img --img-dir "$WORK"
+    run "$OUT/image.log" env EDEN_SHIP_LESS=1 EDEN_SHIP_SYMBOLS_DIR="$SYMBOLS" \
+        sh tools/qemu/eden-desktop.sh --arch arm64 --prepare-img --img-dir "$WORK"
     MADE=$(find "$WORK" -maxdepth 1 -name '*.img' -size +50M | head -1)
 else
-    run "$OUT/image.log" sh tools/xnu-boot.sh --arch x86_64 --laptop --build-only --no-reuse-image --out "$WORK"
+    run "$OUT/image.log" env EDEN_SHIP_LESS=1 EDEN_SHIP_SYMBOLS_DIR="$SYMBOLS" \
+        sh tools/xnu-boot.sh --arch x86_64 --laptop --build-only --no-reuse-image --out "$WORK"
     MADE="$WORK/usb.img"
 fi
 [ -n "$MADE" ] && [ -f "$MADE" ] || die "no image was produced; see $OUT/image.log"

@@ -885,11 +885,15 @@ if [ "$USE_ROOT" = 1 ]; then
                 done
             fi
         fi
-        # One shared "ship less" step for every image (root, laptop, ramdisk):
-        # strip debug/local symbols from libraries, drop build/dev/test
-        # artifacts, and drop the local-AI stack.  Runs on the staged copy only,
-        # so the shared sysroot is never mutated.
-        sh "$ROOT/tools/prune-stage-root.sh" "$ROOT_STAGE"
+        # One shared "ship less" step for every shipped image: strip
+        # debug/local symbols from libraries, drop build/dev/test artifacts,
+        # and drop the local-AI stack.  Opt-in via EDEN_SHIP_LESS=1 (set by
+        # tools/build-image.sh for the shipped arm64 and amd64 images), so
+        # gate/test images built directly with xnu-boot.sh keep their probes.
+        # Runs on the staged copy only; the shared sysroot is never mutated.
+        if [ "${EDEN_SHIP_LESS:-0}" = 1 ]; then
+            sh "$ROOT/tools/prune-stage-root.sh" "$ROOT_STAGE"
+        fi
         # The staged executables must not reference a library the image
         # lacks: symaudit's MISSING LIBS section must be empty.
         # Z8: the old loop forked `file -b` once per staged binary (~124 on a

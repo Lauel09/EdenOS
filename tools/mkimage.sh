@@ -782,10 +782,11 @@ case $MODE in
     root)                 stage_root ;;
 esac
 
-# "Ship less": the shipped image (build-image.sh sets EDEN_SHIP_LESS=1) drops
-# debug/local symbols, build/dev/test artifacts, and the local-AI stack from the
-# staged root before it is packed.  Gate and test images built with mkimage
-# directly (or via eden-desktop.sh) leave the flag unset and keep their probes.
+# "Ship less": the shipped image (build-image.sh sets EDEN_SHIP_LESS=1 for both
+# arm64 and amd64) drops debug/local symbols, build/dev/test artifacts, and the
+# local-AI stack from the staged root before it is packed.  Gate and test
+# images built with mkimage directly (or via eden-desktop.sh) leave the flag
+# unset and keep their probes.
 if [ "${EDEN_SHIP_LESS:-0}" = 1 ]; then
     sh "$SCRIPT_DIR/prune-stage-root.sh" "$STAGE/root"
 fi

@@ -13,7 +13,10 @@
 #      libraries (filetype MH_DYLIB), keeping exported symbols unchanged, then
 #      re-sign each file (strip invalidates the code signature).  Apple's
 #      library strip.  Biggest wins: libWPEWebKit, libJavaScriptCore,
-#      libvk_swiftshader, libeden_vkmetal.
+#      libvk_swiftshader, libeden_vkmetal.  When EDEN_SHIP_SYMBOLS_DIR is set
+#      (build-image.sh points it at $OUT/symbols), the unstripped original of
+#      every stripped library is copied there, keeping its relative path, so
+#      crash reports from the shipped image can be symbolicated.
 #   2. drop build/dev/test artifacts: *.a, *.dSYM, *.swiftmodule, framework
 #      Headers/PrivateHeaders/Modules, and gate/test programs.
 #   3. drop the local-AI stack (usr/lib/ggml, libggml*, libllama*, eden-modeld,
@@ -25,10 +28,13 @@ set -eu
 
 ROOT_DIR=${1:?usage: sh tools/prune-stage-root.sh <staged-root>}
 [ -d "$ROOT_DIR" ] || { echo "prune-stage-root: not a directory: $ROOT_DIR" >&2; exit 2; }
+ROOT_DIR=${ROOT_DIR%/}
 
 PYTHON=$(command -v python3 2>/dev/null || true)
 STRIP="${EDEN_STRIP:-$(command -v strip 2>/dev/null || true)}"
 CODESIGN="${EDEN_CODESIGN:-$(command -v codesign 2>/dev/null || true)}"
+SYMBOLS_DIR="${EDEN_SHIP_SYMBOLS_DIR:-}"
+[ -z "$SYMBOLS_DIR" ] || mkdir -p "$SYMBOLS_DIR"
 
 # --- 1. strip debug + local symbols from Mach-O libraries, then re-sign ------
 # Detect thin/fat Mach-O shared libraries (filetype MH_DYLIB) and strip each in
@@ -70,6 +76,11 @@ for dp, dirs, files in os.walk(root):
             print(p)
 PY
         [ -f "$_lib" ] || continue
+        if [ -n "$SYMBOLS_DIR" ]; then
+            _rel=${_lib#"$ROOT_DIR"/}
+            mkdir -p "$SYMBOLS_DIR/$(dirname "$_rel")"
+            cp -p "$_lib" "$SYMBOLS_DIR/$_rel" || true
+        fi
         "$STRIP" -S -x "$_lib" 2>/dev/null || true
         if [ -n "$CODESIGN" ]; then
             "$CODESIGN" -f -s - "$_lib" >/dev/null 2>&1 || true
