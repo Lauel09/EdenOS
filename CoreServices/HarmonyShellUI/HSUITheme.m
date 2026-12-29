@@ -350,8 +350,11 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
     memset(&hp, 0, sizeof(hp));
     CGSConnectionID cid = SLSMainConnectionID();
     if (cid != 0 && SLSGetHarmonyPreferences(cid, &hp) == 0) {
-        family = hsui_sanitize_family(hp.theme_family);
-        if (strcmp(themeId, "modern") == 0 || strcmp(themeId, "classic") == 0) {
+        if (hp.theme_id[0] != '\0') {
+            snprintf(themeId, sizeof(themeId), "%s", hp.theme_id);
+            family = CUIHarmonyThemeLegacyFamilyFromId(themeId);
+        } else {
+            family = hsui_sanitize_family(hp.theme_family);
             snprintf(themeId, sizeof(themeId), "%s", CUIHarmonyThemeIdFromLegacyFamily(family));
         }
         accent = hsui_sanitize_accent(hp.accent_color);
