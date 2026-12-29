@@ -47,6 +47,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <mach/mach.h>
+#include <mach/notify.h>
 #include <servers/bootstrap.h>
 #include <notify.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -75,6 +76,7 @@ extern void _os_log_error(void *dso, eden_os_log_t log, const char *fmt, ...);
 
 #define LW_CTRL_SOCK_PATH "/var/run/eden-loginwindow.sock"
 #define LW_LOCK_NOTIFY_NAME "org.edenos.loginwindow.lockScreen"
+#define LW_SKYLIGHT_STATE_NOTIFY "org.edenos.loginwindow.skyLightState"
 #define LW_EDEN_AUTH_BIN "/usr/libexec/eden-auth"
 #define LW_LAUNCHCTL_BIN "/bin/launchctl"
 #define LW_REBOOT_BIN "/sbin/reboot"
@@ -152,6 +154,27 @@ static int g_ctrl_listen_fd = -1;
 static int g_lock_notify_tok = -1;
 static uint32_t g_last_disp_w = 0;
 static uint32_t g_last_disp_h = 0;
+
+/* SkyLightServer death notification, recovery owner state and crash backoff.
+ * loginwindow is the one recovery owner: it watches the server's Mach service
+ * send right with a dead-name notification, waits backoff when the server
+ * keeps dying early, then sends the first desktop-control message to make
+ * launchd start the fresh job. */
+static mach_port_t g_srv_notify_port = MACH_PORT_NULL;
+static pthread_mutex_t g_srv_mu = PTHREAD_MUTEX_INITIALIZER;
+static mach_port_t g_srv_watched = MACH_PORT_NULL;
+static int g_srv_dead = 0;
+static int64_t g_srv_dead_ms = 0;
+static int64_t g_srv_last_ready_ms = 0;
+static int64_t g_srv_backoff_ms = 0;
+static int g_srv_watcher_started = 0;
+static int g_srv_state_tok = -1;
+static uint64_t g_srv_state_gen = 0;
+
+static void lw_server_publish_state(uint64_t state) {
+    if (g_srv_state_tok >= 0)
+        (void)notify_set_state(g_srv_state_tok, state);
+}
 
 static void lw_drain_lock_notify(void) {
     if (g_lock_notify_tok >= 0) {
@@ -649,6 +672,200 @@ static int lw_wait_desktop_session_ready(mach_port_t *carender_io,
     return st;
 }
 
+static void *lw_server_watch_thread(void *arg) {
+    (void)arg;
+    for (;;) {
+        union {
+            mach_msg_header_t hdr;
+            mach_dead_name_notification_t dn;
+            unsigned char raw[128];
+        } msg;
+        memset(&msg, 0, sizeof(msg));
+        kern_return_t kr = mach_msg(&msg.hdr, MACH_RCV_MSG, 0, sizeof(msg.raw), g_srv_notify_port,
+                                    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+        if (kr != KERN_SUCCESS) {
+            if (g_stop)
+                break;
+            usleep(10000);
+            continue;
+        }
+        if (msg.hdr.msgh_id != MACH_NOTIFY_DEAD_NAME)
+            continue;
+        mach_port_t dead = msg.dn.not_port;
+        int64_t now = lw_now_ms();
+        int hit = 0;
+        pthread_mutex_lock(&g_srv_mu);
+        if (dead == g_srv_watched && !g_srv_dead) {
+            g_srv_dead = 1;
+            g_srv_dead_ms = now;
+            hit = 1;
+        }
+        pthread_mutex_unlock(&g_srv_mu);
+        if (dead != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), dead);
+        if (hit) {
+            lw_server_publish_state(0);
+            fprintf(stderr, "LOGINWINDOW: SkyLightServer port=%u died t_ms=%lld\n", dead,
+                    (long long)now);
+            LW_LOG_ERROR("SkyLightServer port died t_ms=%lld", (long long)now);
+            lw_wake_main();
+        }
+    }
+    return NULL;
+}
+
+static int lw_server_watch_attach(mach_port_t p) {
+    if (p == MACH_PORT_NULL)
+        return 0;
+    pthread_mutex_lock(&g_srv_mu);
+    if (!g_srv_watcher_started) {
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &g_srv_notify_port) !=
+            KERN_SUCCESS) {
+            pthread_mutex_unlock(&g_srv_mu);
+            return 0;
+        }
+        pthread_t th;
+        if (pthread_create(&th, NULL, lw_server_watch_thread, NULL) != 0) {
+            mach_port_mod_refs(mach_task_self(), g_srv_notify_port, MACH_PORT_RIGHT_RECEIVE, -1);
+            g_srv_notify_port = MACH_PORT_NULL;
+            pthread_mutex_unlock(&g_srv_mu);
+            return 0;
+        }
+        pthread_detach(th);
+        g_srv_watcher_started = 1;
+    }
+    mach_port_t prev = MACH_PORT_NULL;
+    kern_return_t kr =
+        mach_port_request_notification(mach_task_self(), p, MACH_NOTIFY_DEAD_NAME, 0,
+                                       g_srv_notify_port, MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+    if (prev != MACH_PORT_NULL)
+        mach_port_deallocate(mach_task_self(), prev);
+    g_srv_watched = p;
+    if (kr != KERN_SUCCESS) {
+        g_srv_dead = 1;
+        g_srv_dead_ms = lw_now_ms();
+    } else {
+        g_srv_dead = 0;
+    }
+    pthread_mutex_unlock(&g_srv_mu);
+    if (kr != KERN_SUCCESS)
+        fprintf(stderr, "LOGINWINDOW: SkyLightServer watch port=%u failed kr=%d\n", p, (int)kr);
+    return kr == KERN_SUCCESS;
+}
+
+static int lw_server_dead_pending(void) {
+    int dead;
+    pthread_mutex_lock(&g_srv_mu);
+    dead = g_srv_dead;
+    pthread_mutex_unlock(&g_srv_mu);
+    return dead;
+}
+
+/* Recover the SkyLightServer after its Mach service port died.
+ * mode: 0 = login screen, 1 = lock screen, 2 = active desktop session.
+ * Returns 0 and updates *carender_io when the fresh server answered the first
+ * contact (which is also what makes launchd start it). */
+static int lw_server_recover(mach_port_t *carender_io, int mode) {
+    int64_t dead_ms;
+    pthread_mutex_lock(&g_srv_mu);
+    dead_ms = g_srv_dead_ms;
+    pthread_mutex_unlock(&g_srv_mu);
+    int64_t now = lw_now_ms();
+    if (dead_ms == 0 || dead_ms > now)
+        dead_ms = now;
+    int64_t uptime = 0;
+    if (g_srv_last_ready_ms != 0 && dead_ms >= g_srv_last_ready_ms)
+        uptime = dead_ms - g_srv_last_ready_ms;
+    int64_t wait_ms;
+    if (uptime >= 10000) {
+        g_srv_backoff_ms = 0;
+        wait_ms = 0;
+    } else if (g_srv_backoff_ms <= 0) {
+        g_srv_backoff_ms = 1000;
+        wait_ms = g_srv_backoff_ms;
+    } else {
+        g_srv_backoff_ms *= 2;
+        if (g_srv_backoff_ms > 30000)
+            g_srv_backoff_ms = 30000;
+        wait_ms = g_srv_backoff_ms;
+    }
+    fprintf(stderr,
+            "LOGINWINDOW: SkyLightServer died t_ms=%lld uptime_ms=%lld wait_ms=%lld mode=%d\n",
+            (long long)dead_ms, (long long)uptime, (long long)wait_ms, mode);
+    if (wait_ms > 0)
+        LW_LOG_ERROR("SkyLightServer died; waiting %lldms before recovery", (long long)wait_ms);
+    else
+        LW_LOG_INFO("SkyLightServer died after a healthy run; recovering immediately");
+    /* Only a successful recovery arms the healthy-uptime reset again; repeated
+     * starts that die before answering must keep doubling the backoff. */
+    g_srv_last_ready_ms = 0;
+    int64_t until = lw_now_ms() + wait_ms;
+    while (!g_stop && wait_ms > 0) {
+        int64_t left = until - lw_now_ms();
+        if (left <= 0)
+            break;
+        if (left > 20)
+            left = 20;
+        usleep((useconds_t)(left * 1000));
+    }
+    if (g_stop)
+        return -1;
+
+    mach_port_t old = *carender_io;
+    mach_port_t fresh = MACH_PORT_NULL;
+    if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &fresh) != KERN_SUCCESS ||
+        fresh == MACH_PORT_NULL) {
+        fprintf(stderr, "LOGINWINDOW: SkyLightServer lookup failed t_ms=%lld\n",
+                (long long)lw_now_ms());
+        LW_LOG_ERROR("SkyLightServer lookup failed");
+        pthread_mutex_lock(&g_srv_mu);
+        g_srv_dead = 1;
+        g_srv_dead_ms = lw_now_ms();
+        pthread_mutex_unlock(&g_srv_mu);
+        return -1;
+    }
+    /* Keep the old right until the new one has a different port name, so a
+     * stale dead-name notification cannot match the new server port. */
+    (void)lw_server_watch_attach(fresh);
+    *carender_io = fresh;
+    if (old != MACH_PORT_NULL && old != fresh)
+        mach_port_deallocate(mach_task_self(), old);
+
+    uint32_t action = (mode == 2) ? CA_DESKTOP_ACT_SESSION_READY : CA_DESKTOP_ACT_LOGIN_SCREEN;
+    const char *label = (mode == 2) ? "Desktop" : (mode == 1 ? "Lock" : "Login");
+    ca_msg_desktop_ctrl_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    int port_dead = 0;
+    int64_t contact_ms = lw_now_ms();
+    int st = send_desktop_control_ex(fresh, action, label, &rep, &port_dead);
+    if (st != 0) {
+        fprintf(stderr,
+                "LOGINWINDOW: SkyLightServer recovery contact failed mode=%d action=%u st=%d "
+                "port_dead=%d t_ms=%lld\n",
+                mode, action, st, port_dead, (long long)lw_now_ms());
+        LW_LOG_ERROR("SkyLightServer recovery contact failed mode=%d st=%d", mode, st);
+        pthread_mutex_lock(&g_srv_mu);
+        if (!g_srv_dead) {
+            g_srv_dead = 1;
+            g_srv_dead_ms = lw_now_ms();
+        }
+        pthread_mutex_unlock(&g_srv_mu);
+        return -1;
+    }
+    if (g_srv_state_tok >= 0) {
+        g_srv_state_gen++;
+        lw_server_publish_state(g_srv_state_gen);
+    }
+    g_srv_last_ready_ms = lw_now_ms();
+    fprintf(stderr,
+            "LOGINWINDOW: SkyLightServer recovered mode=%d action=%u st=%d disp=%ux%u "
+            "contact_ms=%lld t_ms=%lld\n",
+            mode, action, st, rep.disp_width, rep.disp_height,
+            (long long)(g_srv_last_ready_ms - contact_ms), (long long)g_srv_last_ready_ms);
+    LW_LOG_INFO("SkyLightServer recovered mode=%d t_ms=%lld", mode, (long long)g_srv_last_ready_ms);
+    return 0;
+}
+
 static int lw_win_set_surface(mach_port_t srv, uint32_t wid, IOSurfaceRef surf) {
     mach_port_t sport = IOSurfaceCreateMachPort(surf);
     if (sport == MACH_PORT_NULL)
@@ -1134,6 +1351,8 @@ static int lw_ui_paint_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int 
 static void lw_ui_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int ry1) {
     if (!lw_ui_paint_region(ui, rx0, ry0, rx1, ry1))
         return;
+    if (ui->wid == 0)
+        return;
     int W = ui->disp_w, H = ui->disp_h;
     if (rx0 < 0)
         rx0 = 0;
@@ -1530,8 +1749,41 @@ static void lw_lock_cache_reset(void) {
     memset(&g_lock_cache, 0, sizeof(g_lock_cache));
 }
 
-static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
+static int lw_ui_create_window(lw_ui_state_t *ui, mach_port_t carender) {
+    ui->carender = carender;
+    ui->wid = 0;
+    ui->cid = SLSMainConnectionID();
+    CGRect localR = CGRectMake(0, 0, ui->phys_w, ui->phys_h);
+    CGSRegionRef rgn = NULL;
+    if (ui->cid == 0 || SLSNewRegionWithRect(&localR, &rgn) != kSLSErrorSuccess || !rgn) {
+        fprintf(stderr, "LOGINWINDOW: failed to create SkyLight region\n");
+        return -1;
+    }
+    CGSWindowID wid = 0;
+    if (SLSNewWindow(ui->cid, 2, 0.0f, 0.0f, rgn, &wid) != kSLSErrorSuccess || wid == 0) {
+        SLSReleaseRegion(rgn);
+        fprintf(stderr, "LOGINWINDOW: failed to create SkyLight window\n");
+        return -1;
+    }
+    SLSReleaseRegion(rgn);
+    ui->wid = wid;
+    if (lw_win_set_surface(carender, wid, ui->surf) != 0) {
+        fprintf(stderr, "LOGINWINDOW: failed to attach IOSurface after restart\n");
+        SLSReleaseWindow(ui->cid, wid);
+        ui->wid = 0;
+        return -1;
+    }
+    lw_win_set_level(carender, wid, ui->is_lock ? LW_SHIELDING_LEVEL : LW_LOGIN_LEVEL, 1);
+    (void)SLSWindowSetBackdropMaterial(ui->cid, wid, SLBackdropMaterialNone,
+                                       SLBackdropAppearanceDark, 0.0f, 0.0f, 0.0f);
+    SLSOrderWindow(ui->cid, wid, kCGSOrderAbove, 0);
+    lw_win_flush_rect(carender, wid, 0, 0, ui->phys_w, ui->phys_h);
+    return 0;
+}
+
+static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
                                       lw_user_info_t *user_inout) {
+    mach_port_t carender = *carender_io;
     ca_msg_desktop_ctrl_rep_t rep;
     memset(&rep, 0, sizeof(rep));
     send_desktop_control(carender, CA_DESKTOP_ACT_LOGIN_SCREEN, is_lock ? "Lock" : "Login", &rep);
@@ -1743,9 +1995,43 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
 
     int64_t last_blink_ms = lw_now_ms();
     int64_t last_clock_ms = last_blink_ms;
+    int need_rebuild = 0;
 
     while (ui.result == LW_ACTION_NONE && !g_stop) {
         lw_drain_wake_pipe();
+        if (lw_server_dead_pending()) {
+            if (lw_server_recover(carender_io, is_lock ? 1 : 0) != 0)
+                continue;
+            carender = *carender_io;
+            ui.carender = carender;
+            ui.wid = 0;
+            need_rebuild = 1;
+        }
+        if (need_rebuild) {
+            (void)lw_ui_paint_region(&ui, 0, 0, ui.disp_w, ui.disp_h);
+            int rebuilt = lw_ui_create_window(&ui, carender) == 0;
+            if (!rebuilt) {
+                fprintf(stderr, "LOGINWINDOW: retrying %s window rebuild after restart\n",
+                        is_lock ? "lock" : "login");
+                usleep(20000);
+                continue;
+            }
+            need_rebuild = 0;
+            last_blink_ms = lw_now_ms();
+            last_clock_ms = last_blink_ms;
+            if (is_lock) {
+                fprintf(stderr,
+                        "LOGINWINDOW: lock screen restored after SkyLightServer restart user=%s "
+                        "level=%d rect=(0,0 %dx%d @%dx)\n",
+                        ui.user.username, LW_SHIELDING_LEVEL, dw, dh, scale_i);
+                LW_LOG_INFO("lock screen restored after SkyLightServer restart");
+            } else {
+                fprintf(stderr,
+                        "LOGINWINDOW: login screen restored after SkyLightServer restart user=%s\n",
+                        ui.user.username);
+                LW_LOG_INFO("login screen restored after SkyLightServer restart");
+            }
+        }
         lw_process_ui_commands(&ui);
         if (ui.result != LW_ACTION_NONE || g_stop)
             break;
@@ -1794,8 +2080,10 @@ static lw_action_t lw_run_auth_screen(mach_port_t carender, int is_lock,
         IOHIDEventSystemClientUnscheduleWithRunLoop(hid, ui.runloop, kCFRunLoopDefaultMode);
         CFRelease(hid);
     }
-    SLSOrderWindow(ui.cid, ui.wid, kCGSOrderOut, 0);
-    SLSReleaseWindow(ui.cid, ui.wid);
+    if (ui.wid != 0 && !lw_server_dead_pending()) {
+        SLSOrderWindow(ui.cid, ui.wid, kCGSOrderOut, 0);
+        SLSReleaseWindow(ui.cid, ui.wid);
+    }
     if (!use_lock_cache) {
         if (ui.surf)
             CFRelease(ui.surf);
@@ -1960,6 +2248,16 @@ static pid_t spawn_session_agent(const char *path, const char *log_path,
     }
     fprintf(stderr, "LOGINWINDOW: failed to launch %s rc=%d\n", path, rc);
     return -1;
+}
+
+static void lw_ensure_session_agent(pid_t *pid, pid_t *shared_pid, const char *path,
+                                    const char *log_path, const lw_user_info_t *uinfo) {
+    if (*pid > 1 && kill(*pid, 0) == 0)
+        return;
+    *pid = spawn_session_agent(path, log_path, uinfo);
+    pthread_mutex_lock(&g_state_mu);
+    *shared_pid = *pid;
+    pthread_mutex_unlock(&g_state_mu);
 }
 
 static pid_t launch_default_terminal(const lw_user_info_t *uinfo) {
@@ -2322,6 +2620,16 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    if (notify_register_check(LW_SKYLIGHT_STATE_NOTIFY, &g_srv_state_tok) == NOTIFY_STATUS_OK) {
+        g_srv_state_gen = 1;
+        lw_server_publish_state(g_srv_state_gen);
+    } else {
+        g_srv_state_tok = -1;
+        fprintf(stderr, "LOGINWINDOW: notify_register_check(%s) failed\n",
+                LW_SKYLIGHT_STATE_NOTIFY);
+    }
+    (void)lw_server_watch_attach(carender);
+    g_srv_last_ready_ms = lw_now_ms();
     int first_boot = 1;
 
     while (!g_stop) {
@@ -2342,7 +2650,7 @@ int main(int argc, char **argv) {
             LW_LOG_INFO("opt-in auto-login active");
         } else {
             first_boot = 0;
-            lw_action_t act = lw_run_auth_screen(carender, 0, &uinfo);
+            lw_action_t act = lw_run_auth_screen(&carender, 0, &uinfo);
             if (g_stop)
                 break;
             if (act == LW_ACTION_RESTART) {
@@ -2424,6 +2732,15 @@ int main(int argc, char **argv) {
 
         while (!g_stop && session_exit_action == LW_ACTION_NONE) {
             lw_drain_wake_pipe();
+
+            if (lw_server_dead_pending()) {
+                if (lw_server_recover(&carender, 2) == 0) {
+                    last_tick_ms = lw_now_ms();
+                    fprintf(stderr,
+                            "LOGINWINDOW: desktop session restored after SkyLightServer restart\n");
+                    LW_LOG_INFO("desktop session restored after SkyLightServer restart");
+                }
+            }
 
             /* Handle control socket commands */
             lw_cmd_req_t *req;
@@ -2541,7 +2858,7 @@ int main(int argc, char **argv) {
                 if (hid != NULL) {
                     IOHIDEventSystemClientUnscheduleWithRunLoop(hid, srl, kCFRunLoopDefaultMode);
                 }
-                lw_action_t lact = lw_run_auth_screen(carender, 1, &uinfo);
+                lw_action_t lact = lw_run_auth_screen(&carender, 1, &uinfo);
                 lw_drain_lock_notify();
                 shid.ctrl_down = 0;
                 shid.cmd_down = 0;
@@ -2553,6 +2870,13 @@ int main(int argc, char **argv) {
                 if (lact == LW_ACTION_AUTH_OK) {
                     lw_set_state(LW_STATE_SESSION);
                     send_desktop_control(carender, CA_DESKTOP_ACT_SESSION_READY, "Desktop", NULL);
+                    /* Dock and SystemUIServer exit after a server restart and are
+                     * reaped while the shield is up; bring them back on unlock. */
+                    lw_ensure_session_agent(&dock_pid, &g_dock_pid, LW_DOCK_BIN, "/tmp/dock.log",
+                                            &uinfo);
+                    lw_ensure_session_agent(&sui_pid, &g_sui_pid, LW_SUI_BIN,
+                                            "/tmp/systemuiserver.log", &uinfo);
+                    last_tick_ms = lw_now_ms();
                 } else if (lact == LW_ACTION_LOGOUT || lact == LW_ACTION_RESTART ||
                            lact == LW_ACTION_SHUTDOWN) {
                     session_exit_action = lact;
