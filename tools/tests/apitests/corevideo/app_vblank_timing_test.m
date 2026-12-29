@@ -132,10 +132,18 @@ static void *page_writer(void *arg) {
     mach_timebase_info(&tb);
     uint64_t period_ticks = ns_to_host_ticks(TEST_REFRESH_NS, tb);
     uint64_t deadline = mach_absolute_time();
+    uint32_t tick = 0;
     while (atomic_load_explicit(&g_page_writer_running, memory_order_relaxed)) {
         mach_wait_until(deadline);
-        eden_vblank_page_publish(g_shared_page, deadline, TEST_REFRESH_NS);
+        /* SkyLightServer publishes when a present finishes, not at the screen
+         * tick: timestamp with mach_absolute_time() after 2-4 ms of varying
+         * present latency. */
+        uint32_t r = (tick * 2654435761u) >> 16;
+        uint64_t latency_ns = 2000000ULL + (uint64_t)r * 2000000ULL / 65536ULL;
+        mach_wait_until(deadline + ns_to_host_ticks(latency_ns, tb));
+        eden_vblank_page_publish(g_shared_page, mach_absolute_time(), TEST_REFRESH_NS);
         deadline += period_ticks;
+        tick++;
     }
     return NULL;
 }
@@ -228,12 +236,38 @@ static double average_cv_interval(int first, int count, mach_timebase_info_data_
     return b > a ? host_ticks_to_sec(b - a, tb) / (double)(count - 1) : 0.0;
 }
 
+static int cv_intervals_within(int first, int count, double expected, double percent,
+                               mach_timebase_info_data_t tb) {
+    if (count < 2 || expected <= 0.0)
+        return 0;
+    for (int i = first + 1; i < first + count; i++) {
+        uint64_t a = g_cv_samples[i - 1].in_host;
+        uint64_t b = g_cv_samples[i].in_host;
+        if (b <= a)
+            return 0;
+        if (!within_percent(host_ticks_to_sec(b - a, tb), expected, percent))
+            return 0;
+    }
+    return 1;
+}
+
 static double average_cad_interval(int first, int count) {
     if (count < 2)
         return 0.0;
     double a = g_cad_samples[first].timestamp;
     double b = g_cad_samples[first + count - 1].timestamp;
     return (b - a) / (double)(count - 1);
+}
+
+static int cad_intervals_within(int first, int count, double expected, double percent) {
+    if (count < 2 || expected <= 0.0)
+        return 0;
+    for (int i = first + 1; i < first + count; i++) {
+        double dt = g_cad_samples[i].timestamp - g_cad_samples[i - 1].timestamp;
+        if (dt <= 0.0 || !within_percent(dt, expected, percent))
+            return 0;
+    }
+    return 1;
 }
 
 static int cv_phase_aligned(int count, double period, mach_timebase_info_data_t tb) {
@@ -399,7 +433,9 @@ int main(void) {
         check("cv_callbacks_ok", cv_count >= 15);
         check("cv_monotonic", cv_mono);
         double cv_avg = average_cv_interval(0, cv_count, tb);
-        check("cv_refresh_period", within_percent(cv_avg, expected_period, 0.10));
+        check("cv_refresh_period",
+              within_percent(cv_avg, expected_period, 0.10) &&
+                  cv_intervals_within(0, cv_count, expected_period, 0.10, tb));
         check("cv_video_period", cv_video_period);
         check("cv_out_video_step", cv_out_step);
         int cv_tail = 10;
@@ -407,7 +443,8 @@ int main(void) {
             cv_tail = cv_count;
         double cv_idle_avg = average_cv_interval(cv_count - cv_tail, cv_tail, tb);
         check("cv_idle_steady",
-              cv_tail >= 5 && within_percent(cv_idle_avg, expected_period, 0.10));
+              cv_tail >= 5 && within_percent(cv_idle_avg, expected_period, 0.10) &&
+                  cv_intervals_within(cv_count - cv_tail, cv_tail, expected_period, 0.10, tb));
         check("cv_phase_aligned", cv_phase_aligned(cv_count, expected_period, tb));
 
         int cad_mono = cad_count >= 2;
@@ -424,14 +461,17 @@ int main(void) {
         check("cad_callbacks_ok", cad_count >= 15);
         check("cad_monotonic", cad_mono);
         double cad_avg = average_cad_interval(0, cad_count);
-        check("cad_period", within_percent(cad_avg, expected_period, 0.10));
+        check("cad_period",
+              within_percent(cad_avg, expected_period, 0.10) &&
+                  cad_intervals_within(0, cad_count, expected_period, 0.10));
         check("cad_duration", cad_duration);
         int cad_tail = 10;
         if (cad_count < cad_tail)
             cad_tail = cad_count;
         double cad_idle_avg = average_cad_interval(cad_count - cad_tail, cad_tail);
         check("cad_idle_steady",
-              cad_tail >= 5 && within_percent(cad_idle_avg, expected_period, 0.10));
+              cad_tail >= 5 && within_percent(cad_idle_avg, expected_period, 0.10) &&
+                  cad_intervals_within(cad_count - cad_tail, cad_tail, expected_period, 0.10));
         check("cad_phase_aligned", cad_phase_aligned(cad_count, expected_period));
 
         CVDisplayLinkRelease(dl);

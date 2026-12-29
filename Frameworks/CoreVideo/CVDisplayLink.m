@@ -19,6 +19,7 @@
 #define DL_VIDEO_TIME_SCALE       24000000
 #define DL_NOMINAL_PERIOD_NS      (1000000000ULL / 60ULL)
 #define DL_TIMER_LEEWAY_NS        100000ULL
+#define DL_PHASE_CORRECTION_DIV   16.0
 
 static const eden_vblank_page_t *g_vblank_page = NULL;
 static pthread_mutex_t g_vblank_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -74,7 +75,6 @@ typedef struct __CVDisplayLink {
     uint64_t phaseAnchorHost;
     uint64_t lastVblankSeq;
     uint64_t timerPeriodNs;
-    int phaseFromPage;
 } CVDisplayLink;
 
 static pthread_once_t dlOnce = PTHREAD_ONCE_INIT;
@@ -121,6 +121,20 @@ static uint64_t dlHostTicksToNs(uint64_t ticks, mach_timebase_info_data_t tb) {
 static int64_t dlRefreshPeriodTicks(uint64_t refresh_ns) {
     int64_t ticks = dlRoundToInt64((double)refresh_ns * (double)DL_VIDEO_TIME_SCALE / 1e9);
     return ticks > 0 ? ticks : 1;
+}
+
+static int64_t dlPhaseError(uint64_t sample_host, uint64_t nominal_host,
+                            uint64_t period_ticks) {
+    int64_t error = (sample_host >= nominal_host)
+                        ? (int64_t)(sample_host - nominal_host)
+                        : -(int64_t)(nominal_host - sample_host);
+    int64_t period = (int64_t)period_ticks;
+    if (period <= 0) {
+        return 0;
+    }
+    int64_t turns = (error >= 0) ? (error + period / 2) / period
+                                 : (error - period / 2) / period;
+    return error - turns * period;
 }
 
 static int64_t dlHostToVideoTime(uint64_t host, uint64_t anchorHost,
@@ -259,7 +273,6 @@ static CVDisplayLink *dlCreate(CGDirectDisplayID display) {
     dl->phaseAnchorHost = 0;
     dl->lastVblankSeq = 0;
     dl->timerPeriodNs = 0;
-    dl->phaseFromPage = 0;
     return dl;
 }
 
@@ -282,18 +295,23 @@ static void dlTick(void *ctx) {
     }
 
     int reschedule = 0;
+    int refresh_changed = 0;
+    int new_sample = 0;
+    if (!eden_vblank_refresh_valid(dl->refreshNs)) {
+        dl->refreshNs = EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS;
+        dl->refreshTicks = dlRefreshPeriodTicks(dl->refreshNs);
+        refresh_changed = 1;
+        reschedule = 1;
+    }
     if (have_sample) {
-        if (sample.seq != dl->lastVblankSeq || !dl->phaseFromPage) {
+        if (sample.seq != dl->lastVblankSeq) {
             dl->lastVblankSeq = sample.seq;
-            dl->phaseAnchorHost = sample.host_time;
-            if (!dl->phaseFromPage) {
-                dl->phaseFromPage = 1;
-                reschedule = 1;
-            }
+            new_sample = 1;
         }
         if (sample.refresh_ns != dl->refreshNs) {
             dl->refreshNs = sample.refresh_ns;
             dl->refreshTicks = dlRefreshPeriodTicks(sample.refresh_ns);
+            refresh_changed = 1;
             reschedule = 1;
         }
     }
@@ -301,31 +319,47 @@ static void dlTick(void *ctx) {
         dl->phaseAnchorHost = dl->startHost ? dl->startHost : now_host;
     }
     uint64_t refresh_ns = dl->refreshNs;
-    if (!eden_vblank_refresh_valid(refresh_ns)) {
-        refresh_ns = EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS;
-        dl->refreshNs = refresh_ns;
-        dl->refreshTicks = dlRefreshPeriodTicks(refresh_ns);
-        reschedule = 1;
+    uint64_t period_ticks = dlRefreshToHostTicks(refresh_ns, dl->timebase);
+    if (refresh_changed) {
+        /* A refresh change is the only time the phase jumps. A link restart
+         * takes a fresh phase in dlStart. */
+        uint64_t jump = have_sample ? sample.host_time : dl->phaseAnchorHost;
+        if (dl->lastHost != 0 && jump <= dl->lastHost) {
+            jump = dl->lastHost + 1;
+        }
+        dl->phaseAnchorHost = jump;
     }
 
-    uint64_t period_ticks = dlRefreshToHostTicks(refresh_ns, dl->timebase);
-    uint64_t anchor = dl->phaseAnchorHost;
     uint64_t host;
-    if (now_host <= anchor) {
+    uint64_t anchor = dl->phaseAnchorHost;
+    if (dl->lastHost == 0) {
+        if (now_host <= anchor) {
+            host = anchor;
+        } else {
+            uint64_t k = (now_host - anchor) / period_ticks;
+            host = anchor + k * period_ticks;
+        }
+    } else if (refresh_changed) {
         host = anchor;
     } else {
-        uint64_t k = (now_host - anchor) / period_ticks;
-        host = anchor + k * period_ticks;
-    }
-    if (dl->lastHost != 0 && host <= dl->lastHost) {
-        if (dl->lastHost >= anchor) {
-            uint64_t lastk = (dl->lastHost - anchor) / period_ticks;
-            host = anchor + (lastk + 1) * period_ticks;
-        } else {
-            host = anchor;
-        }
-        if (host <= dl->lastHost) {
-            host = dl->lastHost + period_ticks;
+        uint64_t nominal = dl->lastHost + period_ticks;
+        host = nominal;
+        if (new_sample) {
+            /* Present completion times cluster around the screen grid with
+             * 2-4 ms latency. Keep the clock steady and take a small part of
+             * the measured phase error per new sample. */
+            int64_t error = dlPhaseError(sample.host_time, nominal, period_ticks);
+            int64_t correction =
+                dlRoundToInt64((double)error / DL_PHASE_CORRECTION_DIV);
+            if (correction >= 0) {
+                host = nominal + (uint64_t)correction;
+            } else {
+                uint64_t dec = (uint64_t)(-correction);
+                host = (dec < nominal) ? (nominal - dec) : (dl->lastHost + 1);
+            }
+            if (host <= dl->lastHost) {
+                host = dl->lastHost + 1;
+            }
         }
     }
     if (reschedule) {
@@ -407,7 +441,6 @@ static CVReturn dlStart(CVDisplayLinkRef link) {
     dl->phaseAnchorHost = now;
     dl->lastVblankSeq = 0;
     dl->timerPeriodNs = 0;
-    dl->phaseFromPage = 0;
 
     const eden_vblank_page_t *vb = dlMapVBlank();
     eden_vblank_sample_t sample;
@@ -416,7 +449,6 @@ static CVReturn dlStart(CVDisplayLinkRef link) {
         dl->refreshTicks = dlRefreshPeriodTicks(sample.refresh_ns);
         dl->phaseAnchorHost = sample.host_time;
         dl->lastVblankSeq = sample.seq;
-        dl->phaseFromPage = 1;
         dl->measuredPeriod = (double)sample.refresh_ns / 1e9;
     } else {
         dl->measuredPeriod = (double)dl->refreshNs / 1e9;
