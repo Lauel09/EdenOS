@@ -524,3 +524,6 @@ tier1 | SUI-settings-pages | arm64 | sh tools/tests/HB-SUI-settings-pages-gate.s
 
 # --- AppKit relative mouse position (#410) ---
 tier1 | APPKIT-issue410-relative-mouse | arm64 | sh tools/tests/HB-APPKIT-issue410-relative-mouse-gate.sh --arch {ARCH}
+
+# --- FSEvents synchronous flush (#352 #353) ---
+tier1 | FSEVENTS-FLUSH-1 | arm64 | sh tools/tests/HB-FSEVENTS-flush-gate.sh --arch {ARCH}

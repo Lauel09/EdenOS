@@ -284,20 +284,16 @@ dispatch_batch(FSEventStreamRef s, fse_batch_t *b, int sync)
             FSEventStreamRelease(s);
         });
     } else if (s->runloop && s->runloopMode) {
-        if (sync) {
+        CFRunLoopRef rl = (CFRunLoopRef)CFRetain(s->runloop);
+        CFStringRef mode = CFStringCreateCopy(NULL, s->runloopMode);
+        FSEventStreamRetain(s);
+        CFRunLoopPerformBlock(rl, mode, ^{
             invoke_callback(s, b);
-        } else {
-            CFRunLoopRef rl = (CFRunLoopRef)CFRetain(s->runloop);
-            CFStringRef mode = CFStringCreateCopy(NULL, s->runloopMode);
-            FSEventStreamRetain(s);
-            CFRunLoopPerformBlock(rl, mode, ^{
-                invoke_callback(s, b);
-                FSEventStreamRelease(s);
-            });
-            CFRunLoopWakeUp(rl);
-            CFRelease(mode);
-            CFRelease(rl);
-        }
+            FSEventStreamRelease(s);
+        });
+        CFRunLoopWakeUp(rl);
+        CFRelease(mode);
+        CFRelease(rl);
     } else {
         invoke_callback(s, b);
     }

@@ -291,8 +291,9 @@ static void wait_flag(test_ctx_t *c, int *flag) {
 
 static int run_all(const char *self) {
     static const char *modes[] = {
-        "queue-other", "queue-inside",  "queue-pending",
-        "queue-order", "queue-inside2", "queue-wait",
+        "queue-other",     "queue-inside",  "queue-pending", "queue-order",
+        "queue-inside2",   "queue-wait",    "runloop-other", "runloop-inside",
+        "runloop-pending", "runloop-order", "runloop-wait",  "runloop-stopped",
     };
     int fails = 0;
     for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
