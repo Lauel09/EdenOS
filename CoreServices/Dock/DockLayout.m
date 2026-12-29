@@ -27,9 +27,23 @@ void dock_update_metrics_locked(dock_state_t *dock) {
 
     dock_layout_metrics_t old_m = dock->metrics;
     dock_layout_metrics_t m;
-    dock_layout_compute_metrics_orient(dock->orientation, dock->disp_w, dock->disp_h,
-                                       dock->backing_scale, is_classic, count, sep_count, 0.0,
-                                       DOCK_LAYOUT_MAG_BOOST, &m);
+    dock->orientation = dock->prefs.orientation;
+    float mag_boost = dock_prefs_mag_boost(&dock->prefs);
+    dock_layout_compute_metrics_orient(dock->prefs.orientation, dock->disp_w, dock->disp_h,
+                                       dock->backing_scale, is_classic, count, sep_count,
+                                       dock->prefs.tile_size_pt, mag_boost, &m);
+
+    /* Apply auto-hide slide offset along the cross axis (no second timer). */
+    if (dock->prefs.autohide) {
+        int slide = dock_autohide_offset_px(m.orientation, dock->autohide.reveal_current,
+                                            m.cross_len_px);
+        if (m.orientation == DOCK_ORIENT_BOTTOM)
+            m.dock_y += slide;
+        else
+            m.dock_x += slide;
+        /* When auto-hide is enabled, report zero reserved dock rect so windows use full screen. */
+        m.dock_rect = (dock_layout_rect_t){0, 0, 0, 0};
+    }
     dock->metrics = m;
 
     if (m.dock_w != old_m.dock_w || m.dock_h != old_m.dock_h || m.dock_x != old_m.dock_x ||
@@ -275,6 +289,12 @@ uint64_t dock_layout_hash_locked(const dock_state_t *dock) {
     h = dock_fnv1a_u64(h, (uint64_t)(int64_t)llround(dock->drag.gap_progress * 100.0));
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->drag.ext_hover_tile_idx);
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->trash_item_count);
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->prefs.orientation);
+    h = dock_fnv1a_u64(h, (uint64_t)(int64_t)llround(dock->prefs.tile_size_pt * 10.0));
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->prefs.magnification);
+    h = dock_fnv1a_u64(h, (uint64_t)(int64_t)llround(dock->prefs.large_size_pt * 10.0));
+    h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->prefs.autohide);
+    h = dock_fnv1a_u64(h, (uint64_t)(int64_t)llround(dock->autohide.reveal_current * 100.0));
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock_anim_has_active_bounce(&dock->anim));
     h = dock_fnv1a_u64(h, (uint64_t)dock->theme_gen);
     h = dock_fnv1a_u64(h, (uint64_t)(uint32_t)dock->tile_count);

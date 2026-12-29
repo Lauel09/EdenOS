@@ -26,7 +26,8 @@ void dock_update_tooltip(dock_state_t *dock, int show, const char *text, int anc
 
     int ctx_open = 0, stack_open = 0, screen_locked = 0;
     double raw_scale = 1.0;
-    int dock_x = 0, dock_y = 0, disp_w = 0;
+    int dock_x = 0, dock_y = 0, dock_w = 0, disp_w = 0, disp_h = 0;
+    dock_orientation_t orient = DOCK_ORIENT_BOTTOM;
     HSUITheme theme_snap;
     uint32_t theme_gen = 0;
 
@@ -37,7 +38,10 @@ void dock_update_tooltip(dock_state_t *dock, int show, const char *text, int anc
     raw_scale = dock->backing_scale;
     dock_x = dock->metrics.dock_x;
     dock_y = dock->metrics.dock_y;
+    dock_w = dock->metrics.dock_w;
     disp_w = dock->disp_w;
+    disp_h = dock->disp_h;
+    orient = dock->metrics.orientation;
     theme_snap = dock->theme;
     theme_gen = dock->theme_gen;
     pthread_mutex_unlock(&dock->lock);
@@ -64,14 +68,27 @@ void dock_update_tooltip(dock_state_t *dock, int show, const char *text, int anc
     int w = hm_pt_to_px(w_pt, sc);
     int h = hm_pt_to_px(h_pt, sc);
     int edge_pad = hm_pt_to_px(8.0, sc);
-    int sx = dock_x + anchor_local_x - w / 2;
+    int gap_px = hm_pt_to_px(10.0, sc);
+    int sx = 0, sy = 0;
+    if (orient == DOCK_ORIENT_LEFT) {
+        sx = dock_x + dock_w + gap_px;
+        sy = dock_y + anchor_local_x - h / 2;
+    } else if (orient == DOCK_ORIENT_RIGHT) {
+        sx = dock_x - w - gap_px;
+        sy = dock_y + anchor_local_x - h / 2;
+    } else {
+        sx = dock_x + anchor_local_x - w / 2;
+        sy = dock_y + tile_top_y - h - gap_px;
+    }
     if (sx < edge_pad)
         sx = edge_pad;
     if (sx + w > disp_w - edge_pad)
         sx = disp_w - edge_pad - w;
-    int sy = dock_y + tile_top_y - h - hm_pt_to_px(10.0, sc);
-    if (sy < hm_pt_to_px(HM_MENUBAR_HEIGHT_PT + 4.0, sc))
-        sy = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT + 4.0, sc);
+    int min_y = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT + 4.0, sc);
+    if (sy < min_y)
+        sy = min_y;
+    if (sy + h > disp_h - edge_pad)
+        sy = disp_h - edge_pad - h;
     if (sy < 0)
         sy = 0;
 

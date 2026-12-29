@@ -793,6 +793,8 @@ static void dock_state_init_instance(dock_state_t *dock) {
     dock->press_idx = -1;
     dock_press_reset(&dock->press_state);
     dock_drag_init(&dock->drag);
+    dock_prefs_init_defaults(&dock->prefs);
+    dock_autohide_init(&dock->autohide, 0);
     (void)dock_trash_dir_path(dock->trash_dir, sizeof(dock->trash_dir));
     dock->trash_item_count = dock_trash_count_items(dock->trash_dir);
     dock->ctx_tile_idx = -1;
@@ -974,6 +976,7 @@ int main(int argc, char **argv) {
     int tok_display = NOTIFY_TOKEN_INVALID;
     int tok_theme = NOTIFY_TOKEN_INVALID;
     int tok_restart = NOTIFY_TOKEN_INVALID;
+    int tok_prefs = NOTIFY_TOKEN_INVALID;
 
     if (dock->notify_q != NULL) {
         (void)notify_register_dispatch(CA_WINDOW_LIST_NOTIFY_NAME, &tok_winlist, dock->notify_q,
@@ -1004,6 +1007,17 @@ int main(int argc, char **argv) {
                                            (void)tok;
                                            dock_signal_event(dock, DOCK_DIRTY_RESTART);
                                        });
+        (void)notify_register_dispatch(DOCK_PREFS_CHANGED_NOTIFY, &tok_prefs, dock->notify_q,
+                                       ^(int tok) {
+                                           (void)tok;
+                                           pthread_mutex_lock(&dock->lock);
+                                           dock_reload_prefs_locked(dock);
+                                           dock_rebuild_tiles_locked(
+                                               dock, dock->has_last_win_list ? &dock->last_win_list
+                                                                             : NULL);
+                                           pthread_mutex_unlock(&dock->lock);
+                                           dock_signal_event(dock, DOCK_DIRTY_RENDER);
+                                       });
         dispatch_sync(dock->notify_q, ^{
             dock->overlay_bridge = dock_overlay_bridge_create(
                 dock->notify_q, NULL, HSUI_OVERLAY_OPENED_TOPIC, CA_SHIELD_STATE_NOTIFY_NAME,
@@ -1024,6 +1038,9 @@ int main(int argc, char **argv) {
     memset(&wl, 0, sizeof(wl));
     int init_wl_ok = (dock_sls_win_list(dock, &wl) == 0);
     (void)dock_apply_win_list_query(dock, init_wl_ok, &wl, 0, 1, NULL);
+    pthread_mutex_lock(&dock->lock);
+    dock_autohide_init(&dock->autohide, dock->prefs.autohide);
+    pthread_mutex_unlock(&dock->lock);
     if (init_wl_ok)
         dock_watch_running_tiles(dock);
     dock_render(dock);
@@ -1088,7 +1105,8 @@ int main(int argc, char **argv) {
             pthread_mutex_lock(&dock->lock);
             double anim_t = dock_anim_next_timeout_sec(&dock->anim, now_ns);
             frame_timeout = anim_t;
-            if (dock->pointer_dirty || dock_drag_is_active(&dock->drag)) {
+            if (dock->pointer_dirty || dock_drag_is_active(&dock->drag) ||
+                dock_autohide_is_active(&dock->autohide)) {
                 double ptr_t = 0.0;
                 if (dock->next_frame_tick_ns != 0 && now_ns < dock->next_frame_tick_ns) {
                     ptr_t = (double)(dock->next_frame_tick_ns - now_ns) / 1e9;
@@ -1142,6 +1160,7 @@ int main(int argc, char **argv) {
 
         bool anim_changed = false;
         bool drag_changed = false;
+        bool autohide_changed = false;
         bool bounce_done = false;
         int spring_tile_idx = -1;
         bool stepped_or_sampled = (do_pointer != 0);
@@ -1157,17 +1176,24 @@ int main(int argc, char **argv) {
                                           &spring_tile_idx);
             stepped_or_sampled = true;
         }
+        if (dock_autohide_is_active(&dock->autohide) &&
+            (dock->next_frame_tick_ns == 0 || now_ns >= dock->next_frame_tick_ns)) {
+            autohide_changed = dock_autohide_step(&dock->autohide, DOCK_ANIM_FRAME_SEC, now_ns);
+            if (autohide_changed)
+                dock->dock_bounds_dirty = 1;
+            stepped_or_sampled = true;
+        }
         if (stepped_or_sampled) {
             dock->next_frame_tick_ns = now_ns + DOCK_ANIM_FRAME_NS;
         } else if (!dock->pointer_dirty && !dock_anim_is_active(&dock->anim) &&
-                   !dock_drag_is_active(&dock->drag)) {
+                   !dock_drag_is_active(&dock->drag) && !dock_autohide_is_active(&dock->autohide)) {
             dock->next_frame_tick_ns = 0;
         }
         pthread_mutex_unlock(&dock->lock);
 
         if (spring_tile_idx >= 0)
             dock_open_stack_for_tile(dock, spring_tile_idx);
-        if (ptr_changed || anim_changed || drag_changed || bounce_done)
+        if (ptr_changed || anim_changed || drag_changed || autohide_changed || bounce_done)
             dock_render(dock);
         if (bounce_done)
             fprintf(stderr, "DOCK: launch bounce finished\n");
@@ -1187,6 +1213,8 @@ int main(int argc, char **argv) {
         (void)notify_cancel(tok_theme);
     if (tok_restart != NOTIFY_TOKEN_INVALID)
         (void)notify_cancel(tok_restart);
+    if (tok_prefs != NOTIFY_TOKEN_INVALID)
+        (void)notify_cancel(tok_prefs);
     if (dock->notify_q != NULL) {
         dispatch_sync(dock->notify_q, ^{
             if (dock->overlay_bridge != NULL) {

@@ -94,7 +94,27 @@ static int dock_input_clear_if_locked(dock_state_t *dock) {
     return allowed;
 }
 
-/* Mouse down: handle overlay clicks/dismissals; for Dock tiles only show the
+static bool dock_hit_divider_locked(const dock_state_t *dock, int sx, int sy) {
+    if (!dock || dock->tile_count <= 1)
+        return false;
+    dock_layout_tile_t ltiles[DOCK_MAX_TILES];
+    int count = (dock->tile_count > DOCK_MAX_TILES) ? DOCK_MAX_TILES : dock->tile_count;
+    bool vert = (dock->metrics.orientation != DOCK_ORIENT_BOTTOM);
+    for (int i = 0; i < count; i++) {
+        ltiles[i].group = (int)dock->tiles[i].section;
+        ltiles[i].base_axis = vert ? dock->tiles[i].base_y : dock->tiles[i].base_x;
+        ltiles[i].local_axis = vert ? dock->tiles[i].local_y : dock->tiles[i].local_x;
+        ltiles[i].base_x = dock->tiles[i].base_x;
+        ltiles[i].local_x = dock->tiles[i].local_x;
+        ltiles[i].base_y = dock->tiles[i].base_y;
+        ltiles[i].local_y = dock->tiles[i].local_y;
+        ltiles[i].draw_size = dock->tiles[i].draw_size;
+        ltiles[i].scale = dock->tiles[i].scale;
+    }
+    return dock_divider_hit(&dock->metrics, ltiles, count, &dock->pill_local, sx, sy);
+}
+
+/* Mouse down: handle overlay clicks/dismissals; divider drag; for Dock tiles only show the
  * pressed highlight (launch/open happens on mouse up over the same tile). */
 static void dock_handle_left_down(dock_state_t *dock, int sx, int sy) {
     if (!dock_input_clear_if_locked(dock))
@@ -202,6 +222,14 @@ static void dock_handle_left_down(dock_state_t *dock, int sx, int sy) {
         dock_render(dock);
         return;
     }
+    if (dock_hit_divider_locked(dock, sx, sy)) {
+        dock_divider_begin_drag(&dock->divider, dock->prefs.orientation, sx, sy,
+                                dock->prefs.tile_size_pt);
+        dock_press_reset(&dock->press_state);
+        dock->press_idx = -1;
+        pthread_mutex_unlock(&dock->lock);
+        return;
+    }
     if (dock_in_band_locked(dock, sx, sy)) {
         int local_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)
                              ? (sx - dock->metrics.dock_x)
@@ -258,6 +286,21 @@ static void dock_handle_left_down(dock_state_t *dock, int sx, int sy) {
 static void dock_handle_left_up(dock_state_t *dock, int sx, int sy) {
     if (!dock_input_clear_if_locked(dock))
         return;
+
+    /* 0. Complete an active divider resize drag and persist immediately. */
+    int was_divider_drag = 0;
+    pthread_mutex_lock(&dock->lock);
+    if (dock->divider.dragging) {
+        dock_divider_end_drag(&dock->divider);
+        dock_prefs_clamp(&dock->prefs);
+        dock_save_prefs_locked(dock);
+        was_divider_drag = 1;
+    }
+    pthread_mutex_unlock(&dock->lock);
+    if (was_divider_drag) {
+        dock_render(dock);
+        return;
+    }
 
     /* 1. Complete an active internal drag (never launches the app). */
     int was_drag = 0;
@@ -401,6 +444,7 @@ static void dock_handle_right_click(dock_state_t *dock, int sx, int sy) {
         return;
 
     int open_idx = -1;
+    int open_divider = 0;
     pthread_mutex_lock(&dock->lock);
     if (dock->screen_locked) {
         pthread_mutex_unlock(&dock->lock);
@@ -409,23 +453,29 @@ static void dock_handle_right_click(dock_state_t *dock, int sx, int sy) {
     }
     dock_press_reset(&dock->press_state);
     dock->press_idx = -1;
-    if (dock_in_band_locked(dock, sx, sy)) {
-        int local_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)
-                             ? (sx - dock->metrics.dock_x)
-                             : (sy - dock->metrics.dock_y);
-        dock->hover_active = 1;
-        dock->hover_local_axis = local_axis;
-        dock_anim_set_hover(&dock->anim, true, (double)local_axis, dock_anim_now_ns());
-        dock_compute_layout_locked(dock);
-    }
-    int idx = dock_hit_tile_locked(dock, sx, sy);
-    if (idx >= 0 && dock->tiles[idx].type != DOCK_TILE_FOLDER) {
-        dock->hover_idx = idx;
-        open_idx = idx;
+    if (dock_hit_divider_locked(dock, sx, sy)) {
+        open_divider = 1;
+    } else {
+        if (dock_in_band_locked(dock, sx, sy)) {
+            int local_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)
+                                 ? (sx - dock->metrics.dock_x)
+                                 : (sy - dock->metrics.dock_y);
+            dock->hover_active = 1;
+            dock->hover_local_axis = local_axis;
+            dock_anim_set_hover(&dock->anim, true, (double)local_axis, dock_anim_now_ns());
+            dock_compute_layout_locked(dock);
+        }
+        int idx = dock_hit_tile_locked(dock, sx, sy);
+        if (idx >= 0 && dock->tiles[idx].type != DOCK_TILE_FOLDER) {
+            dock->hover_idx = idx;
+            open_idx = idx;
+        }
     }
     pthread_mutex_unlock(&dock->lock);
 
-    if (open_idx >= 0) {
+    if (open_divider) {
+        dock_open_divider_ctx(dock, sx, sy);
+    } else if (open_idx >= 0) {
         dock_open_ctx(dock, open_idx);
     } else {
         dock_close_ctx(dock);
@@ -545,6 +595,24 @@ bool dock_process_pointer_frame(dock_state_t *dock, int qx, int qy, uint64_t now
         return had_hover != 0;
     }
 
+    /* 3-pre. Divider live drag-to-resize (single 60 Hz frame clock) */
+    if (dock->divider.dragging) {
+        double sc = hm_clamp_scale(dock->backing_scale);
+        double next_sz =
+            dock_divider_update_drag(&dock->divider, dock->prefs.orientation, sc, qx, qy);
+        if (fabs(next_sz - dock->prefs.tile_size_pt) >= 0.5) {
+            dock->prefs.tile_size_pt = next_sz;
+            if (dock->prefs.large_size_pt < next_sz)
+                dock->prefs.large_size_pt = next_sz;
+            dock->last_icon_hash = 0;
+            dock->dock_bounds_dirty = 1;
+            dock->dock_rect_dirty = 1;
+            need_render = true;
+        }
+        pthread_mutex_unlock(&dock->lock);
+        return need_render;
+    }
+
     /* 3a. Pending / active internal drag (uses same 60 Hz cursor sample) */
     if (dock->drag.mode == DOCK_DRAG_PENDING || dock->drag.mode == DOCK_DRAG_INTERNAL) {
         dock_drag_tile_ref_t refs[DOCK_MAX_TILES];
@@ -570,6 +638,18 @@ bool dock_process_pointer_frame(dock_state_t *dock, int qx, int qy, uint64_t now
     }
 
     int in_band = dock_in_band_locked(dock, qx, qy);
+
+    /* Update auto-hide reveal target using the same SkyLightServer cursor read. */
+    if (dock->prefs.autohide) {
+        bool at_edge = dock_autohide_pointer_at_edge(dock->prefs.orientation, dock->disp_w,
+                                                     dock->disp_h, qx, qy);
+        bool hold = (dock->ctx_open || dock->stack_open || dock->confirm_open ||
+                     dock_drag_is_active(&dock->drag) || dock->divider.dragging);
+        if (dock_autohide_update(&dock->autohide, 1, at_edge, in_band != 0, hold, now_ns))
+            need_render = true;
+        if (dock->autohide.reveal_current < 0.15)
+            in_band = 0;
+    }
     int hit_idx = -1;
     if (in_band) {
         int new_axis = (dock->metrics.orientation == DOCK_ORIENT_BOTTOM)

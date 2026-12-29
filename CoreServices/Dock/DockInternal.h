@@ -54,6 +54,7 @@
 #include "DockLayoutMath.h"
 #include "DockMinimizedMeta.h"
 #include "DockOverlayBridge.h"
+#include "DockPrefs.h"
 #include "DockSessionPolicy.h"
 #include "DockState.h"
 #include "DockSurfaceDraw.h"
@@ -72,11 +73,11 @@
 #define TIP_MAX_W 280
 #define TIP_MAX_H 32
 
-#define CTX_MENU_W 224
+#define CTX_MENU_W 232
 #define CTX_ROW_H 26
 #define CTX_PAD_Y 6
-#define CTX_MAX_ITEMS 6
-#define CTX_MAX_H 180
+#define CTX_MAX_ITEMS 10
+#define CTX_MAX_H 280
 
 #define STACK_COLS 4
 #define STACK_CELL_W 88
@@ -141,7 +142,13 @@ enum {
     CTX_ACT_REMOVE_FROM_DOCK = 3,
     CTX_ACT_QUIT = 4,
     CTX_ACT_OPEN_TRASH = 5,
-    CTX_ACT_EMPTY_TRASH = 6
+    CTX_ACT_EMPTY_TRASH = 6,
+    CTX_ACT_TOGGLE_AUTOHIDE = 7,
+    CTX_ACT_TOGGLE_MAGNIFICATION = 8,
+    CTX_ACT_POS_LEFT = 9,
+    CTX_ACT_POS_BOTTOM = 10,
+    CTX_ACT_POS_RIGHT = 11,
+    CTX_ACT_TOGGLE_RECENTS = 12
 };
 
 typedef struct dock_stack_item {
@@ -169,12 +176,17 @@ typedef struct dock_state {
     double backing_scale;
     dock_orientation_t orientation;
 
-    /* Preferences & persistent pins */
+    /* Preferences & persistent pins / recents */
+    dock_prefs_t prefs;
+    dock_autohide_state_t autohide;
+    dock_divider_state_t divider;
     char pinned_paths[DOCK_MAX_PINNED][256];
     int pinned_count;
     char pinned_folders[DOCK_MAX_PINNED_OTHERS][256];
     char pinned_folder_labels[DOCK_MAX_PINNED_OTHERS][64];
     int pinned_folder_count;
+    char recent_paths[DOCK_MAX_RECENTS][256];
+    int recent_count;
     int prefs_loaded;
 
     /* Unified tile list */

@@ -177,4 +177,10 @@ run_c_test dock_drag_pr2_test \
     "$TEST_DIR/dock_drag_pr2_test.c" \
     -lm
 
-echo "PASS: dock_unit_gate (10/10 Dock host ASan/UBSan unit tests)"
+run_c_test dock_layout_pr3_test \
+    "$DOCK_DIR/DockPrefs.c" \
+    "$DOCK_DIR/DockLayoutMath.c" \
+    "$TEST_DIR/dock_layout_pr3_test.c" \
+    -lm
+
+echo "PASS: dock_unit_gate (11/11 Dock host ASan/UBSan unit tests)"

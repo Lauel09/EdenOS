@@ -66,6 +66,8 @@ void dock_surface_draw_stack_cell_label(HSUICanvas *canvas, const HSUITheme *the
 /* Draw Dock overlay elements (vertical separator, running indicator, badge pill). */
 void dock_surface_draw_separator(HSUICanvas *canvas, const HSUITheme *theme, double x_pt,
                                  double y_pt, double height_pt);
+void dock_surface_draw_separator_h(HSUICanvas *canvas, const HSUITheme *theme, double x_pt,
+                                   double y_pt, double width_pt);
 void dock_surface_draw_running_dot(HSUICanvas *canvas, const HSUITheme *theme, double cx_pt,
                                    double cy_pt);
 void dock_surface_draw_badge(HSUICanvas *canvas, const HSUITheme *theme, const char *badge,

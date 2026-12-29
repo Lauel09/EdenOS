@@ -306,6 +306,160 @@ void dock_open_ctx(dock_state_t *dock, int tile_idx) {
             ctx_y, ctx_w, ctx_h);
 }
 
+void dock_open_divider_ctx(dock_state_t *dock, int anchor_x, int anchor_y) {
+    if (!dock)
+        return;
+    dock_close_stack(dock);
+
+    double raw_scale = 1.0;
+    HSUITheme theme_snap;
+    int ctx_x = 0, ctx_y = 0, ctx_w = 0, ctx_h = 0;
+    uint64_t open_gen = 0;
+
+    pthread_mutex_lock(&dock->lock);
+    if (dock->screen_locked) {
+        pthread_mutex_unlock(&dock->lock);
+        return;
+    }
+    raw_scale = dock->backing_scale;
+    theme_snap = dock->theme;
+    if (!theme_snap.valid)
+        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+
+    double sc = hm_clamp_scale(raw_scale);
+    int menu_w = hm_pt_to_px((double)CTX_MENU_W, sc);
+    int max_h = hm_pt_to_px((double)CTX_MAX_H, sc);
+
+    dock->ctx_tile_idx = -1;
+    memset(&dock->ctx_target, 0, sizeof(dock->ctx_target));
+    snprintf(dock->ctx_target.name, sizeof(dock->ctx_target.name), "Divider");
+    dock->ctx_item_count = 0;
+    dock->ctx_hover_row = -1;
+
+    dock_ctx_item_t *it = &dock->ctx_items[dock->ctx_item_count++];
+    memset(it, 0, sizeof(*it));
+    it->action = CTX_ACT_TOGGLE_AUTOHIDE;
+    it->enabled = 1;
+    snprintf(it->label, sizeof(it->label), "%s",
+             dock->prefs.autohide ? "Turn Hiding Off" : "Turn Hiding On");
+
+    it = &dock->ctx_items[dock->ctx_item_count++];
+    memset(it, 0, sizeof(*it));
+    it->action = CTX_ACT_TOGGLE_MAGNIFICATION;
+    it->enabled = 1;
+    snprintf(it->label, sizeof(it->label), "%s",
+             dock->prefs.magnification ? "Turn Magnification Off" : "Turn Magnification On");
+
+    it = &dock->ctx_items[dock->ctx_item_count++];
+    memset(it, 0, sizeof(*it));
+    it->is_sep = 1;
+
+    it = &dock->ctx_items[dock->ctx_item_count++];
+    memset(it, 0, sizeof(*it));
+    it->action = CTX_ACT_POS_LEFT;
+    it->enabled = 1;
+    snprintf(it->label, sizeof(it->label), "%sPosition on Left",
+             dock->prefs.orientation == DOCK_ORIENT_LEFT ? "* " : "  ");
+
+    it = &dock->ctx_items[dock->ctx_item_count++];
+    memset(it, 0, sizeof(*it));
+    it->action = CTX_ACT_POS_BOTTOM;
+    it->enabled = 1;
+    snprintf(it->label, sizeof(it->label), "%sPosition on Bottom",
+             dock->prefs.orientation == DOCK_ORIENT_BOTTOM ? "* " : "  ");
+
+    it = &dock->ctx_items[dock->ctx_item_count++];
+    memset(it, 0, sizeof(*it));
+    it->action = CTX_ACT_POS_RIGHT;
+    it->enabled = 1;
+    snprintf(it->label, sizeof(it->label), "%sPosition on Right",
+             dock->prefs.orientation == DOCK_ORIENT_RIGHT ? "* " : "  ");
+
+    it = &dock->ctx_items[dock->ctx_item_count++];
+    memset(it, 0, sizeof(*it));
+    it->is_sep = 1;
+
+    it = &dock->ctx_items[dock->ctx_item_count++];
+    memset(it, 0, sizeof(*it));
+    it->action = CTX_ACT_TOGGLE_RECENTS;
+    it->enabled = 1;
+    snprintf(it->label, sizeof(it->label), "%s",
+             dock->prefs.show_recents ? "Hide Recent Apps" : "Show Recent Apps");
+
+    dock_build_ctx_hsui_items(dock->ctx_items, dock->ctx_item_count, dock->ctx_hsui_items);
+    HSUIControlsStateInit(&dock->ctx_state);
+    if (!HSUIPopoverLayoutCompute(&theme_snap, HM_SHELL_SURFACE_MENU, (double)CTX_MENU_W,
+                                  dock->ctx_hsui_items, (size_t)dock->ctx_item_count,
+                                  &dock->ctx_layout)) {
+        pthread_mutex_unlock(&dock->lock);
+        return;
+    }
+    for (int i = 0; i < dock->ctx_item_count && (size_t)i < dock->ctx_layout.itemCount; i++) {
+        const HSUIRectPt *r = dock->ctx_items[i].is_sep ? &dock->ctx_layout.items[i].framePt
+                                                        : &dock->ctx_layout.items[i].hitRectPt;
+        dock->ctx_items[i].y0 = hm_pt_to_px(r->y, sc);
+        dock->ctx_items[i].y1 = hm_pt_to_px(r->y + r->height, sc);
+    }
+
+    dock->ctx_w = menu_w;
+    dock->ctx_h = hm_pt_to_px(dock->ctx_layout.totalHeightPt, sc);
+    if (dock->ctx_h > max_h)
+        dock->ctx_h = max_h;
+
+    int pad = hm_pt_to_px(8.0, sc);
+    ctx_x = anchor_x - dock->ctx_w / 2;
+    ctx_y = anchor_y - dock->ctx_h - pad;
+    if (dock->prefs.orientation == DOCK_ORIENT_LEFT) {
+        ctx_x = dock->metrics.dock_x + dock->metrics.pill_thick_px + pad * 2;
+        ctx_y = anchor_y - dock->ctx_h / 2;
+    } else if (dock->prefs.orientation == DOCK_ORIENT_RIGHT) {
+        ctx_x = dock->metrics.dock_x + dock->metrics.pill_cross_local - dock->ctx_w - pad;
+        ctx_y = anchor_y - dock->ctx_h / 2;
+    }
+    if (ctx_x < pad)
+        ctx_x = pad;
+    if (ctx_x + dock->ctx_w > dock->disp_w - pad)
+        ctx_x = dock->disp_w - pad - dock->ctx_w;
+    int min_y = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT + 4.0, sc);
+    if (ctx_y < min_y)
+        ctx_y = min_y;
+    if (ctx_y + dock->ctx_h > dock->disp_h - pad)
+        ctx_y = dock->disp_h - pad - dock->ctx_h;
+
+    dock->ctx_x = ctx_x;
+    dock->ctx_y = ctx_y;
+    dock->ctx_open = 1;
+    dock->ctx_open_gen++;
+    open_gen = dock->ctx_open_gen;
+    dock->ctx_needs_order_out = 0;
+    ctx_w = dock->ctx_w;
+    ctx_h = dock->ctx_h;
+    pthread_mutex_unlock(&dock->lock);
+
+    if (!dock->ctx_win) {
+        dock->ctx_win =
+            dock_create_surface_window(dock, HM_SHELL_SURFACE_MENU, HM_WIN_LEVEL_POPUP_MENU, ctx_x,
+                                       ctx_y, ctx_w, ctx_h, sc, false, &theme_snap);
+        if (!dock->ctx_win) {
+            pthread_mutex_lock(&dock->lock);
+            dock->ctx_open = 0;
+            pthread_mutex_unlock(&dock->lock);
+            return;
+        }
+    }
+
+    dock_disarm_hover_watchdog(dock);
+    dock_render_ctx(dock);
+    (void)HSUISurfaceWindowShow(dock->ctx_win);
+    dock_overlay_open_async(
+        dock, DOCK_OVERLAY_CTX,
+        CGRectMake(hm_px_to_pt((double)ctx_x, sc), hm_px_to_pt((double)ctx_y, sc),
+                   hm_px_to_pt((double)ctx_w, sc), hm_px_to_pt((double)ctx_h, sc)),
+        HSUISurfaceWindowGetWindowID(dock->ctx_win), open_gen);
+    dock_render(dock);
+    fprintf(stderr, "DOCK: divider menu opened rect=(%d,%d %dx%d)\n", ctx_x, ctx_y, ctx_w, ctx_h);
+}
+
 void dock_execute_ctx_action(dock_state_t *dock, int action, const dock_tile_t *target) {
     if (!dock || !target)
         return;
@@ -315,6 +469,36 @@ void dock_execute_ctx_action(dock_state_t *dock, int action, const dock_tile_t *
     if (!allowed) {
         fprintf(stderr, "DOCK: context menu action=%d refused tile=%s (screen locked)\n", action,
                 target->name);
+        return;
+    }
+
+    if (action == CTX_ACT_TOGGLE_AUTOHIDE || action == CTX_ACT_TOGGLE_MAGNIFICATION ||
+        action == CTX_ACT_POS_LEFT || action == CTX_ACT_POS_BOTTOM || action == CTX_ACT_POS_RIGHT ||
+        action == CTX_ACT_TOGGLE_RECENTS) {
+        pthread_mutex_lock(&dock->lock);
+        if (action == CTX_ACT_TOGGLE_AUTOHIDE) {
+            dock->prefs.autohide = !dock->prefs.autohide;
+            dock_autohide_init(&dock->autohide, dock->prefs.autohide);
+        } else if (action == CTX_ACT_TOGGLE_MAGNIFICATION) {
+            dock->prefs.magnification = !dock->prefs.magnification;
+        } else if (action == CTX_ACT_POS_LEFT) {
+            dock->prefs.orientation = DOCK_ORIENT_LEFT;
+        } else if (action == CTX_ACT_POS_BOTTOM) {
+            dock->prefs.orientation = DOCK_ORIENT_BOTTOM;
+        } else if (action == CTX_ACT_POS_RIGHT) {
+            dock->prefs.orientation = DOCK_ORIENT_RIGHT;
+        } else if (action == CTX_ACT_TOGGLE_RECENTS) {
+            dock->prefs.show_recents = !dock->prefs.show_recents;
+        }
+        dock_prefs_clamp(&dock->prefs);
+        dock->orientation = dock->prefs.orientation;
+        dock_save_prefs_locked(dock);
+        dock_rebuild_tiles_locked(dock, dock->has_last_win_list ? &dock->last_win_list : NULL);
+        dock->last_icon_hash = 0;
+        dock->dock_bounds_dirty = 1;
+        dock->dock_rect_dirty = 1;
+        pthread_mutex_unlock(&dock->lock);
+        dock_render(dock);
         return;
     }
 
