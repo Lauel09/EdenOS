@@ -93,6 +93,10 @@ extern uint64_t _edenWindowAppearanceSignature(NSWindow *window);
 + (void)_edenNoteFocusedWindow:(NSWindow *)window;
 @end
 
+@interface NSView (EdenCursorRectHit)
+-(NSCursor *)_edenCursorForWindowPoint:(NSPoint)windowPoint;
+@end
+
 @interface NSWindow (P1Live72SizeLimits)
 - (void)_effectiveMinSize:(NSSize *)outMin maxSize:(NSSize *)outMax;
 - (void)_pushSizeLimitsToSkyLight;
@@ -1843,11 +1847,14 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
     }
 
     if(didSize) {
-        NSSize oldSize = [_backgroundView frame].size;
         [_backgroundView setFrameSize:_frame.size];
-        [_backgroundView resizeSubviewsWithOldSize:oldSize];
         if (_contentView != nil) {
+            NSRect contentFrame = [self contentRectForFrameRect:NSMakeRect(0, 0, _frame.size.width, _frame.size.height)];
+            if (!NSEqualRects([_contentView frame], contentFrame)) {
+                [_contentView setFrame:contentFrame];
+            }
             [_contentView _edenLiveResizeToSize:[_contentView bounds].size];
+            [_contentView layoutSubtreeIfNeeded];
         }
         [self _invalidateContextsWithNewSize:_frame.size forceRebuild:YES tellWS:tellWS];
         [self resetCursorRects];
@@ -2025,7 +2032,11 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 
 -(void)setContentView:(NSView *)view {
    view=[view retain];
-   [view setFrame:[_contentView frame]];
+   NSRect contentFrame = (_frame.size.width > 0 && _frame.size.height > 0)
+       ? [self contentRectForFrameRect:NSMakeRect(0, 0, _frame.size.width, _frame.size.height)]
+       : [_contentView frame];
+   [view setFrame:contentFrame];
+   [view setAutoresizingMask:NSViewWidthSizable|NSViewHeightSizable];
 
    [_contentView removeFromSuperview];
    [_contentView release];
@@ -2033,6 +2044,9 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
    _contentView=view;
 
    [_backgroundView addSubview:_contentView];
+   if ([_backgroundView respondsToSelector:@selector(_edenSyncJoinedTitlebarOverlay)]) {
+      [(id)_backgroundView _edenSyncJoinedTitlebarOverlay];
+   }
 }
 
 -(void)setInitialFirstResponder:(NSView *)view {
@@ -3648,6 +3662,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 }
 
 static char kEdenWindowClosingKey;
+static char kEdenMouseDownViewKey;
 
 -(BOOL)_edenIsClosing {
    return objc_getAssociatedObject(self, &kEdenWindowClosingKey) != nil;
@@ -3852,6 +3867,23 @@ static char kEdenWindowClosingKey;
    }
 }
 
+-(void)_edenUpdateCursorForWindowPoint:(NSPoint)windowPoint {
+    if (_cursorRectsDisabled > 0)
+        return;
+    NSView *hit = [_backgroundView hitTest:windowPoint];
+    NSCursor *cursor = nil;
+    for (NSView *v = hit; v != nil; v = [v superview]) {
+        cursor = [v _edenCursorForWindowPoint:windowPoint];
+        if (cursor != nil)
+            break;
+    }
+    if (cursor != nil) {
+        [cursor set];
+    } else {
+        [[NSCursor arrowCursor] set];
+    }
+}
+
 -(void)sendEvent:(NSEvent *)event {
 
     // Some events can cause our window to be destroyed
@@ -3919,14 +3951,24 @@ static char kEdenWindowClosingKey;
         }
 
         _mouseDownLocationInWindow=[event locationInWindow];
+        objc_setAssociatedObject(self, &kEdenMouseDownViewKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         // Event goes to view, not first responder
         [view mouseDown:event];
      }
      break;
 
-    case NSLeftMouseUp:
-     [[_backgroundView hitTest:_mouseDownLocationInWindow] mouseUp:event];
-     _mouseDownLocationInWindow=NSMakePoint(NAN,NAN);
+    case NSLeftMouseUp:{
+        NSView *downView = [objc_getAssociatedObject(self, &kEdenMouseDownViewKey) retain];
+        objc_setAssociatedObject(self, &kEdenMouseDownViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (downView != nil && [downView window] == self) {
+            [downView mouseUp:event];
+        } else {
+            [[_backgroundView hitTest:_mouseDownLocationInWindow] mouseUp:event];
+        }
+        [downView release];
+        _mouseDownLocationInWindow=NSMakePoint(NAN,NAN);
+        [self _edenUpdateCursorForWindowPoint:[event locationInWindow]];
+     }
      break;
 
     case NSRightMouseDown:
@@ -3946,11 +3988,18 @@ static char kEdenWindowClosingKey;
        [self mouseMoved:event];
       else
        [hit mouseMoved:event];
+      [self _edenUpdateCursorForWindowPoint:[event locationInWindow]];
      }
      break;
 
-    case NSLeftMouseDragged:
-     [[_backgroundView hitTest:_mouseDownLocationInWindow] mouseDragged:event];
+    case NSLeftMouseDragged:{
+        NSView *downView = objc_getAssociatedObject(self, &kEdenMouseDownViewKey);
+        if (downView != nil && [downView window] == self) {
+            [downView mouseDragged:event];
+        } else {
+            [[_backgroundView hitTest:_mouseDownLocationInWindow] mouseDragged:event];
+        }
+     }
      break;
 
     case NSRightMouseDragged:

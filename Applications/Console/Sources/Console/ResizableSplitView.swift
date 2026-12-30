@@ -38,12 +38,14 @@ final class DetailDividerView: FlippedView {
             onDoubleClick?()
             return
         }
-        startMouseY = NSEvent.mouseLocation.y
+        NSCursor.resizeUpDown.set()
+        startMouseY = event.locationInWindow.y
         onDragBegan?()
     }
 
     override func mouseDragged(with event: NSEvent) {
-        onDrag?(NSEvent.mouseLocation.y - startMouseY)
+        NSCursor.resizeUpDown.set()
+        onDrag?(event.locationInWindow.y - startMouseY)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -89,7 +91,7 @@ final class ResizableSplitView: FlippedView {
 
         topToDivider = topView.bottomAnchor.constraint(equalTo: divider.topAnchor)
         topToBottom = topView.bottomAnchor.constraint(equalTo: bottomAnchor)
-        dividerHeight = divider.heightAnchor.constraint(equalToConstant: 5)
+        dividerHeight = divider.heightAnchor.constraint(equalToConstant: 7)
         dividerToBottom = divider.bottomAnchor.constraint(equalTo: bottomView.topAnchor)
         bottomHeight = bottomView.heightAnchor.constraint(equalToConstant: defaultBottomHeight)
         // High but not required: if the window becomes very short, the top table keeps its
@@ -127,6 +129,7 @@ final class ResizableSplitView: FlippedView {
             self.didDrag = true
             self.bottomHeight.constant = self.clamped(self.dragStartHeight + dy)
             self.layoutSubtreeIfNeeded()
+            self.needsDisplay = true
         }
         divider.onDragEnded = { [weak self] in
             guard let self = self else { return }
@@ -144,7 +147,7 @@ final class ResizableSplitView: FlippedView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    private var dividerThickness: CGFloat { 5 }
+    private var dividerThickness: CGFloat { 7 }
 
     /// Clamp against the current bounds only once the split view has a real height.
     /// Before the first layout pass bounds.height is zero; clamping then would

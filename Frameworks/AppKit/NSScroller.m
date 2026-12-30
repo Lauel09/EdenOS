@@ -47,7 +47,7 @@ static char kScrollerKnobStyleKey;
 }
 
 +(NSScrollerStyle)preferredScrollerStyle {
-   return NSScrollerStyleLegacy;
+   return NSScrollerStyleOverlay;
 }
 
 +(BOOL)isCompatibleWithOverlayScrollers {
@@ -298,7 +298,7 @@ static inline float roundFloat(float value){
    NSRect result=NSZeroRect;
 
    if([self isVertical]){
-    if(_arrowsPosition==NSScrollerArrowsNone){
+    if(_arrowsPosition==NSScrollerArrowsNone || [self scrollerStyle]==NSScrollerStyleOverlay){
      decLine=NSZeroRect;
      incLine=NSZeroRect;
     }
@@ -339,7 +339,7 @@ static inline float roundFloat(float value){
      knob=NSZeroRect;
    }
    else {
-    if(_arrowsPosition==NSScrollerArrowsNone){
+    if(_arrowsPosition==NSScrollerArrowsNone || [self scrollerStyle]==NSScrollerStyleOverlay){
      decLine=NSZeroRect;
      incLine=NSZeroRect;
     }
@@ -461,19 +461,21 @@ static inline float roundFloat(float value){
    NSRect knob=[self rectForPart:NSScrollerKnob];
    BOOL   high;
 
-   high=(_hitPart==NSScrollerIncrementLine) && _isHighlighted;
-   [self drawArrow:NSScrollerIncrementArrow highlight:high];
-   high=(_hitPart==NSScrollerDecrementLine) && _isHighlighted;
-   [self drawArrow:NSScrollerDecrementArrow highlight:high];
+   if ([self scrollerStyle] != NSScrollerStyleOverlay) {
+      high=(_hitPart==NSScrollerIncrementLine) && _isHighlighted;
+      [self drawArrow:NSScrollerIncrementArrow highlight:high];
+      high=(_hitPart==NSScrollerDecrementLine) && _isHighlighted;
+      [self drawArrow:NSScrollerDecrementArrow highlight:high];
 
-   if(!NSIsEmptyRect(decPage))
-    [[self graphicsStyle] drawScrollerTrackInRect:decPage vertical:[self isVertical] upOrLeft:YES];
+      if(!NSIsEmptyRect(decPage))
+       [[self graphicsStyle] drawScrollerTrackInRect:decPage vertical:[self isVertical] upOrLeft:YES];
 
-   if(!NSIsEmptyRect(incPage))
-    [[self graphicsStyle] drawScrollerTrackInRect:incPage vertical:[self isVertical] upOrLeft:NO];
+      if(!NSIsEmptyRect(incPage))
+       [[self graphicsStyle] drawScrollerTrackInRect:incPage vertical:[self isVertical] upOrLeft:NO];
 
-   if(NSIsEmptyRect(knob) && !NSIsEmptyRect(slot))
-    [[self graphicsStyle] drawScrollerTrackInRect:slot vertical:[self isVertical]];
+      if(NSIsEmptyRect(knob) && !NSIsEmptyRect(slot))
+       [[self graphicsStyle] drawScrollerTrackInRect:slot vertical:[self isVertical]];
+   }
 
    [self drawKnob];
 }

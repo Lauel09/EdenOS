@@ -270,6 +270,7 @@ static const NSEventMask kNSCellSupportedActionMask =
 -(void)dealloc {
    [_font release];
    [_objectValue release];
+   _objectValue=nil;
    [_image release];
    [_formatter release];
    [_representedObject release];
@@ -739,13 +740,14 @@ static const NSEventMask kNSCellSupportedActionMask =
 }
 
 -(void)setObjectValue:(id <NSCopying>)value {
-    value=[value copyWithZone:NULL];
+    id copied = [value copyWithZone:NULL];
+    id old = _objectValue;
 
     [[self controlView] willChangeValueForKey:@"objectValue"];
-    [_objectValue release];
-    _objectValue=value;
+    _objectValue = copied;
     _hasValidObjectValue = YES;
     [[self controlView] didChangeValueForKey:@"objectValue"];
+    [old release];
 
     [self _edenUpdateControlView];
 }
@@ -789,9 +791,11 @@ static const NSEventMask kNSCellSupportedActionMask =
 
 
 -(void)setAttributedStringValue:(NSAttributedString *)value {
-   value=[value copy];
-   [_objectValue release];
-   _objectValue=value;
+   id copied = [value copy];
+   id old = _objectValue;
+   _objectValue = copied;
+   _hasValidObjectValue = (copied != nil);
+   [old release];
 }
 
 -(void)setRepresentedObject:(id)object {

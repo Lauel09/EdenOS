@@ -199,6 +199,16 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outlineView.sizeLastColumnToFit()
     }
 
+    func updateColumnWidth(_ width: CGFloat) {
+        let w = max(100, width)
+        outlineView.outlineTableColumn?.width = w
+        var f = outlineView.frame
+        f.size.width = w
+        outlineView.frame = f
+        outlineView.sizeLastColumnToFit()
+        outlineView.needsDisplay = true
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
         // Keep the single column filling the sidebar width.

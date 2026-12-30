@@ -28,6 +28,11 @@ final class PlaceholderView: FlippedView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.contentBackground.setFill()
+        dirtyRect.fill()
+    }
+
     private func applyStartTitle() {
         startButton.attributedTitle = NSAttributedString(string: "Start streaming", attributes: [
             .font: Theme.font(13.5, weight: .medium),
