@@ -58,12 +58,14 @@ typedef struct {
 } EdenTextBlockRectEntry;
 
 // Forward declaration
-@interface NSLayoutManager()
+@interface NSLayoutManager (AppKitPrivate)
 -(NSRange)validateGlyphsAndLayoutForGlyphRange:(NSRange)glyphRange;
 -(NSRange)_currentGlyphRangeForTextContainer:(NSTextContainer *)container;
 @end
 
-@implementation NSLayoutManager
+/* NSLayoutManager is implemented in PrivateFrameworks/UIFoundation
+ * (re-exported by AppKit); extend it with AppKit's TextKit 1 engine. */
+@implementation NSLayoutManager (AppKit)
 
 static inline NSGlyphFragment *fragmentForGlyphRange(NSLayoutManager *self,NSRange range){
         NSGlyphFragment *result=NSRangeEntryAtRange(self->_glyphFragments,range);
@@ -167,6 +169,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    [_typesetter release];
    [_glyphGenerator release];
    [_textContainers release];
+   _textContainers=nil;
    NSFreeRangeEntries(_glyphFragments);
    NSFreeRangeEntries(_invalidFragments);
    NSZoneFree(NULL,_rectCache);
@@ -2385,25 +2388,6 @@ static CGFloat _ak_defaultBaselineOffsetForFont(id self, SEL _cmd, NSFont *font)
       return 0.0;
    }
    return floor([font ascender] + 0.5);
-}
-
-__attribute__((constructor))
-static void _ak_installLayoutManagerFontMetrics(void) {
-   /* AppKit re-exports UIFoundation, whose NSLayoutManager class can win
-    * ObjC class registration at launch; ensure the active runtime class
-    * exposes Cocoa's CGFloat font-metric methods. */
-   Class activeLM = objc_getClass("NSLayoutManager");
-   if (activeLM == Nil) {
-      return;
-   }
-   if (!class_respondsToSelector(activeLM, @selector(defaultLineHeightForFont:))) {
-      class_addMethod(activeLM, @selector(defaultLineHeightForFont:),
-                      (IMP)_ak_defaultLineHeightForFont, "d@:@");
-   }
-   if (!class_respondsToSelector(activeLM, @selector(defaultBaselineOffsetForFont:))) {
-      class_addMethod(activeLM, @selector(defaultBaselineOffsetForFont:),
-                      (IMP)_ak_defaultBaselineOffsetForFont, "d@:@");
-   }
 }
 
 -(CGFloat)defaultLineHeightForFont:(NSFont *)font {

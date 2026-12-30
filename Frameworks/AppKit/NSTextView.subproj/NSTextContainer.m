@@ -13,7 +13,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
 
-@implementation NSTextContainer
+/* NSTextContainer is implemented in PrivateFrameworks/UIFoundation
+ * (re-exported by AppKit); extend it with AppKit view/layout support. */
+@implementation NSTextContainer (AppKit)
 
 -initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
@@ -35,21 +37,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithContainerSize:(NSSize)size {
-   _size=size;
-   _textView=nil;
-   _layoutManager=nil;
-   _lineFragmentPadding=5.0;
-   _widthTracksTextView=YES;
-   _heightTracksTextView=YES;
-   return self;
-}
-
-- (void)dealloc
-{
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [super dealloc];
-}
 -(NSSize)containerSize {
    return _size;
 }

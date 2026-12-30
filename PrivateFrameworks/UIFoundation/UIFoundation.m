@@ -650,6 +650,10 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
     float _hyphenationFactor;
     CGFloat _defaultTabInterval;
     NSArray *_tabStops;
+    NSArray *_textBlocks;
+    NSArray *_textLists;
+    NSInteger _headerLevel;
+    float _tighteningFactorForTruncation;
 }
 
 @synthesize lineSpacing = _lineSpacing;
@@ -667,6 +671,10 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
 @synthesize hyphenationFactor = _hyphenationFactor;
 @synthesize defaultTabInterval = _defaultTabInterval;
 @synthesize tabStops = _tabStops;
+@synthesize textBlocks = _textBlocks;
+@synthesize textLists = _textLists;
+@synthesize headerLevel = _headerLevel;
+@synthesize tighteningFactorForTruncation = _tighteningFactorForTruncation;
 
 + (NSParagraphStyle *)defaultParagraphStyle {
     static NSParagraphStyle *sDefault = nil;
@@ -702,6 +710,10 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
     _hyphenationFactor = 0.0f;
     _defaultTabInterval = 0.0;
     _tabStops = @[];
+    _textBlocks = @[];
+    _textLists = @[];
+    _headerLevel = 0;
+    _tighteningFactorForTruncation = 0.0f;
     return self;
 }
 
@@ -722,6 +734,10 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
     _hyphenationFactor = other->_hyphenationFactor;
     _defaultTabInterval = other->_defaultTabInterval;
     _tabStops = [other->_tabStops copy] ?: @[];
+    _textBlocks = [other->_textBlocks copy] ?: @[];
+    _textLists = [other->_textLists copy] ?: @[];
+    _headerLevel = other->_headerLevel;
+    _tighteningFactorForTruncation = other->_tighteningFactorForTruncation;
 }
 
 - (id)copyWithZone:(nullable NSZone *)zone {
@@ -756,7 +772,11 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
            fabs((double)_lineHeightMultiple - (double)o->_lineHeightMultiple) < 1e-6 &&
            fabs((double)_paragraphSpacingBefore - (double)o->_paragraphSpacingBefore) < 1e-6 &&
            fabs((double)_defaultTabInterval - (double)o->_defaultTabInterval) < 1e-6 &&
-           [_tabStops isEqualToArray:o->_tabStops];
+           _headerLevel == o->_headerLevel &&
+           fabs((double)_tighteningFactorForTruncation - (double)o->_tighteningFactorForTruncation) < 1e-6 &&
+           [_tabStops isEqualToArray:o->_tabStops] &&
+           [_textBlocks isEqualToArray:o->_textBlocks] &&
+           [_textLists isEqualToArray:o->_textLists];
 }
 
 - (NSUInteger)hash {
@@ -838,6 +858,10 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
 - (void)setHyphenationFactor:(float)v { _hyphenationFactor = v; }
 - (void)setDefaultTabInterval:(CGFloat)v { _defaultTabInterval = v; }
 - (void)setTabStops:(NSArray *)v { _tabStops = [v copy] ?: @[]; }
+- (void)setTextBlocks:(NSArray *)v { _textBlocks = [v copy] ?: @[]; }
+- (void)setTextLists:(NSArray *)v { _textLists = [v copy] ?: @[]; }
+- (void)setHeaderLevel:(NSInteger)v { _headerLevel = v; }
+- (void)setTighteningFactorForTruncation:(float)v { _tighteningFactorForTruncation = v; }
 
 - (void)setParagraphStyle:(NSParagraphStyle *)obj {
     [self _copyFieldsFrom:obj];
@@ -848,6 +872,12 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
 /* ========================================================================= */
 /* NSTextStorage                                                             */
 /* ========================================================================= */
+
+@interface NSObject (_UIFoundationOptionalAppKit)
+- (void)fixAttributesInRange:(NSRange)range;
+- (void)textStorageWillProcessEditing:(NSNotification *)notification;
+- (void)textStorageDidProcessEditing:(NSNotification *)notification;
+@end
 
 @implementation NSTextStorage {
     NSMutableAttributedString *_backing;
@@ -886,6 +916,25 @@ NSString *const UIFoundationParagraphStyleAttributeName     = @"NSParagraphStyle
     _layoutManagers = [[NSMutableArray alloc] init];
     _editedRange = NSMakeRange(NSNotFound, 0);
     return self;
+}
+
+- (nullable instancetype)initWithCoder:(NSCoder *)coder {
+    NSString *decodedString = nil;
+    if ([coder allowsKeyedCoding]) {
+        decodedString = [coder decodeObjectForKey:@"NSString"];
+    }
+    self = [self initWithString:(decodedString ?: @"") attributes:nil];
+    if (!self) return nil;
+    if ([coder allowsKeyedCoding]) {
+        _delegate = [coder decodeObjectForKey:@"NSDelegate"];
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeObject:[self string] forKey:@"NSString"];
+    }
 }
 
 - (NSArray *)layoutManagers {
@@ -977,14 +1026,27 @@ changeInLength:(NSInteger)delta {
 
     if ([_delegate respondsToSelector:@selector(textStorage:willProcessEditing:range:changeInLength:)]) {
         [_delegate textStorage:self willProcessEditing:mask range:range changeInLength:delta];
+    } else if ([_delegate respondsToSelector:@selector(textStorageWillProcessEditing:)]) {
+        NSNotification *note = [NSNotification notificationWithName:NSTextStorageWillProcessEditingNotification
+                                                             object:self
+                                                           userInfo:nil];
+        [(id)_delegate textStorageWillProcessEditing:note];
     }
     [[NSNotificationCenter defaultCenter] postNotificationName:NSTextStorageWillProcessEditingNotification
                                                         object:self];
 
     [self invalidateAttributesInRange:range];
+    if ([self respondsToSelector:@selector(fixAttributesInRange:)]) {
+        [(id)self fixAttributesInRange:range];
+    }
 
     if ([_delegate respondsToSelector:@selector(textStorage:didProcessEditing:range:changeInLength:)]) {
         [_delegate textStorage:self didProcessEditing:mask range:range changeInLength:delta];
+    } else if ([_delegate respondsToSelector:@selector(textStorageDidProcessEditing:)]) {
+        NSNotification *note = [NSNotification notificationWithName:NSTextStorageDidProcessEditingNotification
+                                                             object:self
+                                                           userInfo:nil];
+        [(id)_delegate textStorageDidProcessEditing:note];
     }
     [[NSNotificationCenter defaultCenter] postNotificationName:NSTextStorageDidProcessEditingNotification
                                                         object:self];
@@ -998,6 +1060,10 @@ changeInLength:(NSInteger)delta {
     _changeInLength = 0;
 }
 
+- (NSRange)invalidatedRange {
+    return _editedRange;
+}
+
 - (void)invalidateAttributesInRange:(NSRange)range {
     (void)range;
 }
@@ -1009,11 +1075,15 @@ changeInLength:(NSInteger)delta {
 /* ========================================================================= */
 
 @implementation NSTextContainer {
-    __weak NSLayoutManager *_layoutManager;
+@protected
+    __unsafe_unretained NSLayoutManager *_layoutManager;
     NSSize _size;
     CGFloat _lineFragmentPadding;
     NSUInteger _maximumNumberOfLines;
     NSLineBreakMode _lineBreakMode;
+    __unsafe_unretained id _textView;
+    BOOL _widthTracksTextView;
+    BOOL _heightTracksTextView;
 }
 
 @synthesize layoutManager = _layoutManager;
@@ -1033,11 +1103,18 @@ changeInLength:(NSInteger)delta {
     _lineFragmentPadding = 5.0;
     _maximumNumberOfLines = 0;
     _lineBreakMode = NSLineBreakByWordWrapping;
+    _textView = nil;
+    _widthTracksTextView = YES;
+    _heightTracksTextView = YES;
     return self;
 }
 
 - (instancetype)initWithContainerSize:(NSSize)aContainerSize {
     return [self initWithSize:aContainerSize];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 @end
@@ -1059,12 +1136,33 @@ changeInLength:(NSInteger)delta {
 @end
 
 @implementation NSLayoutManager {
-    __weak NSTextStorage *_textStorage;
+@protected
+    __unsafe_unretained NSTextStorage *_textStorage;
     NSMutableArray *_textContainers;
     NSMutableArray *_lineFragments;
     BOOL _layoutValid;
     CGFloat _defaultLineHeight;
     CGFloat _defaultGlyphAdvance;
+
+    /* AppKit TextKit 1 layout engine ivars (managed by AppKit's MRC category) */
+    __unsafe_unretained id _glyphGenerator;
+    __unsafe_unretained id _typesetter;
+    __unsafe_unretained id _delegate;
+    void *_glyphFragments;
+    void *_invalidFragments;
+    void *_rangeToTemporaryAttributes;
+    BOOL _layoutInvalid;
+    NSRect _extraLineFragmentRect;
+    NSRect _extraLineFragmentUsedRect;
+    __unsafe_unretained id _extraLineFragmentTextContainer;
+    NSUInteger _rectCacheCapacity;
+    NSUInteger _rectCacheCount;
+    NSRect *_rectCache;
+    void *_textBlockRects;
+    NSUInteger _textBlockRectCount;
+    NSUInteger _textBlockRectCapacity;
+    BOOL _allowsNonContiguousLayout;
+    BOOL _backgroundLayoutEnabled;
 }
 
 @synthesize textStorage = _textStorage;

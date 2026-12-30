@@ -170,6 +170,10 @@ UIF_EXTERN
 @property (nonatomic, readonly) float hyphenationFactor;
 @property (nonatomic, readonly) CGFloat defaultTabInterval;
 @property (nonatomic, readonly, copy) NSArray *tabStops;
+@property (nonatomic, readonly, copy) NSArray *textBlocks;
+@property (nonatomic, readonly, copy) NSArray *textLists;
+@property (nonatomic, readonly) NSInteger headerLevel;
+@property (nonatomic, readonly) float tighteningFactorForTruncation;
 
 + (NSParagraphStyle *)defaultParagraphStyle;
 + (NSWritingDirection)defaultWritingDirectionForLanguage:(nullable NSString *)languageName;
@@ -194,6 +198,10 @@ UIF_EXTERN
 @property (nonatomic, assign) float hyphenationFactor;
 @property (nonatomic, assign) CGFloat defaultTabInterval;
 @property (nonatomic, copy) NSArray *tabStops;
+@property (nonatomic, copy) NSArray *textBlocks;
+@property (nonatomic, copy) NSArray *textLists;
+@property (nonatomic, assign) NSInteger headerLevel;
+@property (nonatomic, assign) float tighteningFactorForTruncation;
 
 - (void)setParagraphStyle:(NSParagraphStyle *)obj;
 
@@ -218,7 +226,7 @@ UIF_EXTERN
 @end
 
 UIF_EXTERN
-@interface NSTextStorage : NSMutableAttributedString
+@interface NSTextStorage : NSMutableAttributedString <NSCoding>
 
 @property (nonatomic, readonly, copy) NSArray *layoutManagers;
 @property (nonatomic, readonly) NSTextStorageEditActions editedMask;
@@ -233,6 +241,7 @@ UIF_EXTERN
          range:(NSRange)editedRange
 changeInLength:(NSInteger)delta;
 - (void)processEditing;
+- (NSRange)invalidatedRange;
 - (void)invalidateAttributesInRange:(NSRange)range;
 
 @end
@@ -240,7 +249,7 @@ changeInLength:(NSInteger)delta;
 UIF_EXTERN
 @interface NSTextContainer : NSObject
 
-@property (nonatomic, weak, nullable) NSLayoutManager *layoutManager;
+@property (nonatomic, assign, nullable) NSLayoutManager *layoutManager;
 @property (nonatomic, assign) NSSize size;
 @property (nonatomic, assign) CGFloat lineFragmentPadding;
 @property (nonatomic, assign) NSUInteger maximumNumberOfLines;
@@ -254,7 +263,7 @@ UIF_EXTERN
 UIF_EXTERN
 @interface NSLayoutManager : NSObject
 
-@property (nonatomic, weak, nullable) NSTextStorage *textStorage;
+@property (nonatomic, assign, nullable) NSTextStorage *textStorage;
 @property (nonatomic, readonly, copy) NSArray *textContainers;
 @property (nonatomic, readonly) NSUInteger numberOfGlyphs;
 @property (nonatomic, assign) CGFloat defaultLineHeight;
