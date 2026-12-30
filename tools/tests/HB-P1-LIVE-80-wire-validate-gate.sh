@@ -49,7 +49,8 @@ build_arch() {
     else
         _ta="x86_64"
         _extra_cflags="-march=penryn -mno-avx -mno-avx2 -mno-fma"
-        _sdk="$ROOT/out/amd64-sdk"
+        [ -d "$_sdk" ] || _sdk="$ROOT/out/amd64-sdk"
+        [ -d "$_sdk" ] || _sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
         [ -d "$_sdk" ] || _sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"
     fi
     mkdir -p "$_sys/usr/local/bin" "$_sys/usr/local/share"
@@ -62,6 +63,13 @@ build_arch() {
         "$ROOT/CoreServices/cfprefsd/bplist.c" -lSystem -lm
     chmod 755 "$_sys/usr/local/bin/HB-P1-LIVE-80-wire-probe"
     gate_verify_bin "$_arch" "$_sys/usr/local/bin/HB-P1-LIVE-80-wire-probe"
+    echo "=== [$_arch] Building SkyLightServer live MIG wire probe ==="
+    # shellcheck disable=SC2086
+    "$TC/usr/bin/clang" -arch "$_ta" --target="$_tr" $_common \
+        -o "$_sys/usr/local/bin/HB-P1-LIVE-80-mig-wire-probe" \
+        "$ROOT/tools/tests/unittests/skylight/mig_wire_live_test.c" -lSystem -lm
+    chmod 755 "$_sys/usr/local/bin/HB-P1-LIVE-80-mig-wire-probe"
+    gate_verify_bin "$_arch" "$_sys/usr/local/bin/HB-P1-LIVE-80-mig-wire-probe"
     echo "CHECK $_arch-build-verify: PASS"
 }
 
@@ -74,7 +82,7 @@ set -u
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 FAILS=0
 echo "=== P1-LIVE-80-GUEST: wire validation ==="
-for probe in HB-P1-LIVE-80-wire-probe; do
+for probe in HB-P1-LIVE-80-wire-probe HB-P1-LIVE-80-mig-wire-probe; do
     /usr/local/bin/$probe
     RC=$?
     echo "P1-LIVE-80-GUEST $probe rc=$RC"

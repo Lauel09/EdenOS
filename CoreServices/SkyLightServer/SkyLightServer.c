@@ -2449,10 +2449,15 @@ static int32_t kf_next_theft_id_locked(void) {
 static int32_t kf_steal_locked(struct sconn *conn, uint32_t options, int *out_id) {
     if (conn == NULL || conn->dead)
         return -600;
-    if (out_id == NULL && g_kf_head != NULL) {
+    if (g_kf_head != NULL) {
         struct sconn *topc = kf_node_conn_locked(g_kf_head);
-        if (topc != NULL && kf_same_process(conn, topc))
-            return ((options & 0x200u) != 0u) ? 1010 : 0;
+        if (out_id == NULL) {
+            if (topc != NULL && kf_same_process(conn, topc))
+                return ((options & 0x200u) != 0u) ? 1010 : 0;
+        } else if (topc != NULL) {
+            if (topc == conn || ((options & 0x200u) != 0u && kf_same_process(conn, topc)))
+                return 1010;
+        }
     }
     if (out_id == NULL && g_kf_head != NULL && g_kf_head->conn_id == conn->owner_id &&
         kf_node_has_id(g_kf_head, 0))
@@ -4144,9 +4149,9 @@ static void handle_30070(mach_port_t reply_port, mach_msg_header_t *h, struct sc
     pthread_mutex_lock(&g_wlock);
     struct sconn *c = msg_conn_locked(h, conn);
     struct swin *s = swin_find(wid);
-    if (c != NULL && s != NULL && swin_conn_has_rights(s, c)) {
+    if (c != NULL && s != NULL) {
         owner = (s->conn != NULL) ? s->conn->owner_id : 0u;
-        rights = 0x30007u;
+        rights = swin_conn_has_rights(s, c) ? 0x30007u : 0u;
         ret = 0;
     }
     pthread_mutex_unlock(&g_wlock);
