@@ -12,6 +12,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSDrawer.h>
 #import <CoreGraphics/CGWindow.h>
 
+@interface NSWindow (NSDrawerWindowPrivate)
+- (void)platformWindowActivated:(CGWindow *)window displayIfNeeded:(BOOL)displayIfNeeded;
+- (NSSize)platformWindow:(CGWindow *)window frameSizeWillChange:(NSSize)size;
+- (void)platformWindowDidEndSizing:(CGWindow *)window;
+@end
+
 @implementation NSDrawerWindow
 
 - (NSDrawer *)drawer {

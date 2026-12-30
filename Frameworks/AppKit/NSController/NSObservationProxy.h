@@ -14,7 +14,7 @@
     void *_context;
     NSKeyValueObservingOptions _options;
 }
-- initWithKeyPath:(NSString *)keyPath observer:(id)observer object:(id)object;
+- (id)initWithKeyPath:(NSString *)keyPath observer:(id)observer object:(id)object;
 - (id)observer;
 - (id)keyPath;
 - (void)setNotifyObject:(BOOL)val;

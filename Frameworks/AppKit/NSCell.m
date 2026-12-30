@@ -28,6 +28,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <objc/runtime.h>
 
 static char kCellTruncatesLastVisibleLineKey;
+static char kCellControlViewKey;
+static char kCellTargetKey;
+static char kCellActionKey;
+static char kCellTagKey;
 
 @implementation NSCell
 
@@ -111,7 +115,7 @@ static const NSEventMask kNSCellSupportedActionMask =
    }
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
     int                flags=[keyed decodeIntForKey:@"NSCellFlags"];
@@ -217,7 +221,7 @@ static const NSEventMask kNSCellSupportedActionMask =
    return self;
 }
 
--initTextCell:(NSString *)string {
+-(id)initTextCell:(NSString *)string {
    _focusRingType=[[self class] defaultFocusRingType];
    _state=NSOffState;
    _font=[[NSFont userFontOfSize:0] retain];
@@ -238,7 +242,7 @@ static const NSEventMask kNSCellSupportedActionMask =
    return self;
 }
 
--initImageCell:(NSImage *)image {
+-(id)initImageCell:(NSImage *)image {
    _focusRingType=[[self class] defaultFocusRingType];
    _state=NSOffState;
    _font=nil;
@@ -259,7 +263,7 @@ static const NSEventMask kNSCellSupportedActionMask =
    return self;
 }
 
--init {
+-(id)init {
    return [self initImageCell:nil];
 }
 
@@ -272,7 +276,7 @@ static const NSEventMask kNSCellSupportedActionMask =
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSCell *copy=NSCopyObject(self,0,zone);
 
    copy->_font=[_font retain];
@@ -285,7 +289,7 @@ static const NSEventMask kNSCellSupportedActionMask =
 }
 
 -(NSView *)controlView {
-   return nil;
+   return objc_getAssociatedObject(self, &kCellControlViewKey);
 }
 
 -(NSCellType)type {
@@ -305,16 +309,18 @@ static const NSEventMask kNSCellSupportedActionMask =
       return (labs(_state) > 0) ? 1 : 0;
 }
 
--target {
-   return nil;
+-(id)target {
+   return objc_getAssociatedObject(self, &kCellTargetKey);
 }
 
 -(SEL)action {
-   return NULL;
+   NSValue *value=objc_getAssociatedObject(self, &kCellActionKey);
+   return value!=nil?[value pointerValue]:NULL;
 }
 
 -(NSInteger)tag {
-   return -1;
+   NSNumber *value=objc_getAssociatedObject(self, &kCellTagKey);
+   return value!=nil?[value integerValue]:-1;
 }
 
 -(NSInteger)entryType {
@@ -408,7 +414,7 @@ static const NSEventMask kNSCellSupportedActionMask =
 /*
  "Returns the receiver's object value, or nil if a valid object has not been associated with the receiver."
  */
--objectValue {
+-(id)objectValue {
     if (_hasValidObjectValue) {
         return _objectValue;
     } else {
@@ -546,10 +552,11 @@ static const NSEventMask kNSCellSupportedActionMask =
 
 -(void)setControlView:(NSView *)view {
 // Do nothing or raise?
+   objc_setAssociatedObject(self, &kCellControlViewKey, view, OBJC_ASSOCIATION_ASSIGN);
 }
 
 -(void)setType:(NSCellType)type {
-   if(_cellType!=type){
+   if(_cellType!=(int)type){
     _cellType = type;
     if (type == NSTextCellType) {
 // FIX, localization
@@ -586,7 +593,7 @@ static const NSEventMask kNSCellSupportedActionMask =
    _state = [self nextState];
 }
 
--(BOOL)allowsMixedState; {
+-(BOOL)allowsMixedState {
    return _allowsMixedState;
 }
 
@@ -595,19 +602,17 @@ static const NSEventMask kNSCellSupportedActionMask =
 }
 
 -(void)setTarget:target {
-   [NSException raise:NSInternalInconsistencyException
-               format:@"-[%@ %s] Unimplemented",[self class],sel_getName(_cmd)];
+   objc_setAssociatedObject(self, &kCellTargetKey, target, OBJC_ASSOCIATION_ASSIGN);
 }
 
 
 -(void)setAction:(SEL)action {
-   [NSException raise:NSInternalInconsistencyException
-               format:@"-[%@ %s] Unimplemented",[self class],sel_getName(_cmd)];
+   NSValue *value=action!=NULL?[NSValue valueWithPointer:action]:nil;
+   objc_setAssociatedObject(self, &kCellActionKey, value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(void)setTag:(NSInteger)tag {
-   [NSException raise:NSInternalInconsistencyException
-               format:@"-[%@ %s] Unimplemented",[self class],sel_getName(_cmd)];
+   objc_setAssociatedObject(self, &kCellTagKey, [NSNumber numberWithInteger:tag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(void)setEntryType:(NSInteger)type {
@@ -763,7 +768,7 @@ static const NSEventMask kNSCellSupportedActionMask =
            return;
        }
    }
-   [self setObjectValue:value];
+   [self setObjectValue:(id<NSCopying>)value];
 }
 
 -(void)setIntValue:(int)value {
@@ -909,7 +914,7 @@ static const NSEventMask kNSCellSupportedActionMask =
 
     if(getenv("W10_TRACE")!=NULL)
      NSLog(@"W10TRACE cell-track type=%d loc=%d,%d pt=%d,%d in=%d until=%d",
-      [event type],(int)lastPoint.x,(int)lastPoint.y,
+      (int)[event type],(int)lastPoint.x,(int)lastPoint.y,
       (int)currentPoint.x,(int)currentPoint.y,isWithinCellFrame,untilMouseUp);
 
     if(untilMouseUp){
@@ -968,7 +973,7 @@ static const NSEventMask kNSCellSupportedActionMask =
    [editor setFont:[self font]];
    [editor setAlignment:[self alignment]];
    if([self respondsToSelector:@selector(drawsBackground)])
-    [editor setDrawsBackground:(BOOL)(int)[self performSelector:@selector(drawsBackground)]];
+    [editor setDrawsBackground:(BOOL)(NSUInteger)[self performSelector:@selector(drawsBackground)]];
    if([self respondsToSelector:@selector(backgroundColor)])
     [editor setBackgroundColor:[self performSelector:@selector(backgroundColor)]];
 
@@ -1095,5 +1100,37 @@ static NSString *NSStringFromCellType(NSCellType type) {
 @end
 
 void NSDrawThreePartImage(NSRect frame,NSImage *startCap,NSImage *centerFill,NSImage *endCap,BOOL vertical,NSCompositingOperation operation,CGFloat alpha,BOOL flipped) {
-   NSUnimplementedFunction();
+   if(NSIsEmptyRect(frame))
+    return;
+   if(vertical){
+    NSSize startSize=startCap!=nil?[startCap size]:NSZeroSize;
+    NSSize endSize=endCap!=nil?[endCap size]:NSZeroSize;
+    CGFloat startH=MIN(startSize.height,frame.size.height);
+    CGFloat endH=MIN(endSize.height,frame.size.height);
+    CGFloat remaining=MAX(0.0,frame.size.height-startH-endH);
+    NSRect startRect=NSMakeRect(frame.origin.x,flipped?NSMinY(frame):NSMaxY(frame)-startH,frame.size.width,startH);
+    NSRect endRect=NSMakeRect(frame.origin.x,flipped?NSMaxY(frame)-endH:NSMinY(frame),frame.size.width,endH);
+    NSRect centerRect=NSMakeRect(frame.origin.x,flipped?NSMinY(frame)+startH:NSMinY(frame)+endH,frame.size.width,remaining);
+    if(startCap!=nil)
+     [startCap drawInRect:startRect fromRect:NSZeroRect operation:operation fraction:alpha];
+    if(centerFill!=nil && remaining>0.0)
+     [centerFill drawInRect:centerRect fromRect:NSZeroRect operation:operation fraction:alpha];
+    if(endCap!=nil)
+     [endCap drawInRect:endRect fromRect:NSZeroRect operation:operation fraction:alpha];
+   } else {
+    NSSize startSize=startCap!=nil?[startCap size]:NSZeroSize;
+    NSSize endSize=endCap!=nil?[endCap size]:NSZeroSize;
+    CGFloat startW=MIN(startSize.width,frame.size.width);
+    CGFloat endW=MIN(endSize.width,frame.size.width);
+    CGFloat remaining=MAX(0.0,frame.size.width-startW-endW);
+    NSRect startRect=NSMakeRect(NSMinX(frame),frame.origin.y,startW,frame.size.height);
+    NSRect endRect=NSMakeRect(NSMaxX(frame)-endW,frame.origin.y,endW,frame.size.height);
+    NSRect centerRect=NSMakeRect(NSMinX(frame)+startW,frame.origin.y,remaining,frame.size.height);
+    if(startCap!=nil)
+     [startCap drawInRect:startRect fromRect:NSZeroRect operation:operation fraction:alpha];
+    if(centerFill!=nil && remaining>0.0)
+     [centerFill drawInRect:centerRect fromRect:NSZeroRect operation:operation fraction:alpha];
+    if(endCap!=nil)
+     [endCap drawInRect:endRect fromRect:NSZeroRect operation:operation fraction:alpha];
+   }
 }

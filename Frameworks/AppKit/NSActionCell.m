@@ -17,7 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [coder encodeInteger:_tag forKey:@"NSActionCell tag"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -35,7 +35,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _controlView;
 }
 
--target {
+-(id)target {
    return _target;
 }
 

@@ -16,10 +16,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSComboBoxCell
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+      return;
+   if(_dataSource!=nil)
+      [coder encodeObject:_dataSource forKey:@"NSDataSource"];
+   if(_objectValues!=nil)
+      [coder encodeObject:_objectValues forKey:@"NSPopUpListData"];
+   [coder encodeInteger:_numberOfVisibleItems forKey:@"NSVisibleItemCount"];
+   [coder encodeBool:_usesDataSource forKey:@"NSUsesDataSource"];
+   [coder encodeBool:_hasVerticalScroller forKey:@"NSHasVerticalScroller"];
+   [coder encodeBool:_completes forKey:@"NSCompletes"];
+   [coder encodeBool:_isButtonBordered forKey:@"NSButtonBordered"];
+   [coder encodeDouble:_itemHeight forKey:@"NSItemHeight"];
+   [coder encodeSize:_intercellSpacing forKey:@"NSIntercellSpacing"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -48,7 +61,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
     NSComboBoxCell *copy = [super copyWithZone:zone];
 
     copy->_objectValues=[_objectValues copy];
@@ -56,7 +69,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return copy;
 }
 
--dataSource {
+-(id)dataSource {
    return _dataSource;
 }
 
@@ -128,7 +141,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _objectValues;
 }
 
--itemObjectValueAtIndex:(NSInteger)index {
+-(id)itemObjectValueAtIndex:(NSInteger)index {
    return [_objectValues objectAtIndex:index];
 }
 
@@ -171,7 +184,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return (index != NSNotFound) ? (NSInteger)index : -1;
 }
 
--objectValueOfSelectedItem {
+-(id)objectValueOfSelectedItem {
    if (!_usesDataSource)
      return [self objectValue];
    else
@@ -199,23 +212,50 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)deselectItemAtIndex:(NSInteger)index {
-   NSUnimplementedMethod();
+   if(index<0 || index>= (NSInteger)[_objectValues count])
+      return;
+   if([self indexOfSelectedItem]==index)
+      [self setObjectValue:nil];
+   [[self controlView] setNeedsDisplay:YES];
 }
 
 -(void)scrollItemAtIndexToTop:(NSInteger)index {
-   NSUnimplementedMethod();
+   [self scrollItemAtIndexToVisible:index];
 }
 
 -(void)scrollItemAtIndexToVisible:(NSInteger)index {
-   NSUnimplementedMethod();
+   NSWindow *popup=[NSApp keyWindow];
+   if(![popup isKindOfClass:NSClassFromString(@"NSComboBoxWindow")])
+      return;
+   NSView *content=[popup contentView];
+   NSRect row=NSMakeRect(0,0,[content bounds].size.width,(_itemHeight>0.0 ? _itemHeight : 16.0));
+   row.origin.y=(CGFloat)index*row.size.height;
+   [content scrollRectToVisible:row];
 }
 
 -(void)noteNumberOfItemsChanged {
-   NSUnimplementedMethod();
+   if(_usesDataSource && [_dataSource respondsToSelector:@selector(numberOfItemsInComboBoxCell:)]){
+      NSInteger count=[_dataSource numberOfItemsInComboBoxCell:self];
+      _buttonEnabled=(count>0)?YES:NO;
+   }
+   [[self controlView] setNeedsDisplay:YES];
 }
 
 -(void)reloadData {
-   NSUnimplementedMethod();
+   if(_usesDataSource){
+      NSInteger count=0;
+      if([_dataSource respondsToSelector:@selector(numberOfItemsInComboBoxCell:)])
+         count=[_dataSource numberOfItemsInComboBoxCell:self];
+      else if([_dataSource respondsToSelector:@selector(numberOfItemsInComboBox:)])
+         count=[_dataSource numberOfItemsInComboBox:(NSComboBox *)[self controlView]];
+      _buttonEnabled=(count>0)?YES:NO;
+   } else {
+      _buttonEnabled=([_objectValues count]>0)?YES:NO;
+   }
+   NSWindow *popup=[NSApp keyWindow];
+   if([popup isKindOfClass:NSClassFromString(@"NSComboBoxWindow")])
+      [popup setViewsNeedDisplay:YES];
+   [[self controlView] setNeedsDisplay:YES];
 }
 
 - (NSString *)completedString:(NSString *)string {
@@ -259,7 +299,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSPoint           origin=[controlView bounds].origin;
    NSSize            size=[self cellSize];
    NSPoint           check=[controlView convertPoint:[event locationInWindow] fromView:nil];
-   NSUInteger        selectedIndex = [_objectValues indexOfObject:[self objectValue]];
+   NSInteger         selectedIndex = (NSInteger)[_objectValues indexOfObject:[self objectValue]];
 
    if([_objectValues count]==0)
     return NO;
@@ -287,8 +327,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
    if (selectedIndex != NSNotFound)
    {
-      NSTextView *editor = [controlView currentEditor];
-      NSObject   *object = [_objectValues objectAtIndex:selectedIndex];
+      NSTextView *editor = (NSTextView *)[(NSControl *)controlView currentEditor];
+      id          object = [_objectValues objectAtIndex:selectedIndex];
       if (editor && object)
       {
          NSString           *string = nil;
@@ -297,20 +337,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
          if (_formatter)
             string = [_formatter stringForObjectValue:object];
 
-         if (!string)
-            if ([object isKindOfClass:[NSString class]])
+         if (!string) {
+            if ([object isKindOfClass:[NSString class]]) {
                string = object;
-            else if ([object isKindOfClass:[NSAttributedString class]])
+            } else if ([object isKindOfClass:[NSAttributedString class]]) {
                if ([editor isRichText])
                   attstr = object;
                else
                   string = [object string];
-            else if ([object respondsToSelector:@selector(descriptionWithLocale:)])
+            } else if ([object respondsToSelector:@selector(descriptionWithLocale:)]) {
                string = [object descriptionWithLocale:[NSLocale currentLocale]];
-            else if ([object respondsToSelector:@selector(description)])
+            } else if ([object respondsToSelector:@selector(description)]) {
                string = [object description];
-            else
+            } else {
                string = @"";
+            }
+         }
 
          if (attstr)
             [[(NSTextView *)editor textStorage] setAttributedString:attstr];

@@ -20,6 +20,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 static char kButtonContentTintColorKey;
 static char kButtonImageHugsTitleKey;
+static char kButtonPeriodicDelayKey;
+static char kButtonPeriodicIntervalKey;
 
 @implementation NSButton
 
@@ -89,7 +91,7 @@ static char kButtonImageHugsTitleKey;
    return [NSButtonCell class];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
    
    if ([[self cell] controlSize] == NSMiniControlSize) {
@@ -180,7 +182,12 @@ static char kButtonImageHugsTitleKey;
 }
 
 -(void)getPeriodicDelay:(float *)delay interval:(float *)interval {
-   NSUnimplementedMethod();
+   NSNumber *delayValue=objc_getAssociatedObject(self,&kButtonPeriodicDelayKey);
+   NSNumber *intervalValue=objc_getAssociatedObject(self,&kButtonPeriodicIntervalKey);
+   if(delay!=NULL)
+      *delay=delayValue!=nil ? [delayValue floatValue] : 0.5f;
+   if(interval!=NULL)
+      *interval=intervalValue!=nil ? [intervalValue floatValue] : 0.1f;
 }
 
 -(void)setTransparent:(BOOL)value {
@@ -293,11 +300,12 @@ static char kButtonImageHugsTitleKey;
 }
 
 -(void)setTitleWithMnemonic:(NSString *)value {
-   NSUnimplementedMethod();
+   [self setTitle:[value stringByReplacingOccurrencesOfString:@"&" withString:@""]];
 }
 
 -(void)setPeriodicDelay:(float)delay interval:(float)interval {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kButtonPeriodicDelayKey,[NSNumber numberWithFloat:delay],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   objc_setAssociatedObject(self,&kButtonPeriodicIntervalKey,[NSNumber numberWithFloat:interval],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(void)highlight:(BOOL)value {

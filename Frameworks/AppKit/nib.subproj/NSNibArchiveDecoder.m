@@ -1,5 +1,3 @@
-/* Clean-room NIBArchive keyed decoder.  Implemented from
- * Docs/specs/nib-archive.md and Docs/specs/nib-appkit-keys.md only. */
 #import "NSNibArchiveDecoder.h"
 #import "D1NibArchiveCore.h"
 #import <Foundation/NSData.h>
@@ -16,6 +14,7 @@
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <AppKit/NSView.h>
 #import <CoreAutoLayout/CoreAutoLayout.h>
+#import <AppKit/NSView+AutoLayout.h>
 
 /* The NIB delegate's hooks are declared by NSKeyedUnarchiver; type them here
  * so the calls below are checked rather than implicitly returning id. */
@@ -340,8 +339,6 @@ static BOOL d1_bool(D1ValueEntry *v, const unsigned char *p) {
             targetClass = [NSObject class];
         }
         [_stack addObject:cacheKey];
-        /* Single allocation + single init: probe class-level selector before
-         * instantiating so -init is never called followed by -initWithCoder:. */
         if ([targetClass instancesRespondToSelector:@selector(initWithCoder:)]) {
             object = [[[targetClass alloc] initWithCoder:self] autorelease];
         } else {

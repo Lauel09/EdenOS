@@ -15,7 +15,7 @@ APPKIT_EXPORT NSString *const NSComboBoxWillPopUpNotification;
 
 @interface NSComboBox : NSTextField
 
-- dataSource;
+- (id)dataSource;
 - (BOOL)usesDataSource;
 - (BOOL)isButtonBordered;
 - (CGFloat)itemHeight;
@@ -35,7 +35,7 @@ APPKIT_EXPORT NSString *const NSComboBoxWillPopUpNotification;
 
 - (NSInteger)numberOfItems;
 - (NSArray *)objectValues;
-- itemObjectValueAtIndex:(NSInteger)index;
+- (id)itemObjectValueAtIndex:(NSInteger)index;
 - (NSInteger)indexOfItemWithObjectValue:object;
 - (void)addItemWithObjectValue:object;
 - (void)addItemsWithObjectValues:(NSArray *)objects;
@@ -45,7 +45,7 @@ APPKIT_EXPORT NSString *const NSComboBoxWillPopUpNotification;
 - (void)insertItemWithObjectValue:value atIndex:(NSInteger)index;
 
 - (NSInteger)indexOfSelectedItem;
-- objectValueOfSelectedItem;
+- (id)objectValueOfSelectedItem;
 - (void)selectItemAtIndex:(NSInteger)index;
 - (void)selectItemWithObjectValue:value;
 - (void)deselectItemAtIndex:(NSInteger)index;
@@ -59,6 +59,7 @@ APPKIT_EXPORT NSString *const NSComboBoxWillPopUpNotification;
 @end
 
 @interface NSObject (NSComboBox)
+- (NSInteger)numberOfItemsInComboBox:(NSComboBox *)comboBox;
 - (void)comboBoxWillPopUp:(NSNotification *)note;
 - (void)comboBoxWillDismiss:(NSNotification *)note;
 - (void)comboBoxSelectionDidChange:(NSNotification *)note;

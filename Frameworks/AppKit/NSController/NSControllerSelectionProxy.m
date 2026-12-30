@@ -85,8 +85,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		return val;
 	}
 	NSArray *selectedObjects = [_controller selectedObjects];
-	NSMutableArray *allValues = nil;
-	
 	if ([key hasPrefix:@"@"]) { // operator
 		val = [selectedObjects valueForKey:key];
 	} else {
@@ -96,10 +94,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		id obj;
 		while((obj=[en nextObject]))
 		{
-			id val=[obj valueForKey:key];
-			if(val==nil)
-				val=nilMarker;
-			[allValues addObject:val];
+			id objectValue=[obj valueForKey:key];
+			if(objectValue==nil)
+				objectValue=nilMarker;
+			[allValues addObject:objectValue];
 		}
 		switch([allValues count])
 		{
@@ -118,8 +116,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 				else
 				{
 					val=[allValues objectAtIndex:0];
-					id en=[allValues objectEnumerator];
-					id obj;
+					en=[allValues objectEnumerator];
 					while((obj=[en nextObject]) && val!=NSMultipleValuesMarker)
 					{
 						if(![val isEqual:obj])
@@ -263,7 +260,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath
 {
    _NSObservationProxy *proxy=[[_NSObservationProxy alloc] initWithKeyPath:keyPath observer:observer object:self];
-   int idx=[_observationProxies indexOfObject:proxy];
+   NSUInteger idx=[_observationProxies indexOfObject:proxy];
    if(idx==NSNotFound) {
    }
 

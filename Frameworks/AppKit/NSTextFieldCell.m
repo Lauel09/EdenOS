@@ -27,6 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <objc/runtime.h>
 #import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSTextView.h>
 
 
 static const char kEdenCellUsesSingleLineModeKey = 0;
@@ -84,90 +85,21 @@ static const char kEdenCellUsesSingleLineModeKey = 0;
 
 @end
 
-@implementation NSTextField (EdenModernTextFieldFactories)
-
-+ (instancetype)labelWithString:(NSString *)stringValue {
-   NSTextField *field = [[[self alloc] initWithFrame:NSMakeRect(0.0, 0.0, 0.0, 0.0)] autorelease];
-   [field setStringValue:(stringValue != nil ? stringValue : @"")];
-   [field setEditable:NO];
-   [field setSelectable:NO];
-   [field setBordered:NO];
-   [field setBezeled:NO];
-   [field setDrawsBackground:NO];
-   [field sizeToFit];
-   return field;
-}
-
-+ (instancetype)wrappingLabelWithString:(NSString *)stringValue {
-   NSTextField *field = [self labelWithString:stringValue];
-   [field setLineBreakMode:NSLineBreakByWordWrapping];
-   [field setUsesSingleLineMode:NO];
-   [[field cell] setWraps:YES];
-   return field;
-}
-
-+ (instancetype)textFieldWithString:(NSString *)stringValue {
-   NSTextField *field = [[[self alloc] initWithFrame:NSMakeRect(0.0, 0.0, 0.0, 0.0)] autorelease];
-   [field setStringValue:(stringValue != nil ? stringValue : @"")];
-   [field setEditable:YES];
-   [field setSelectable:YES];
-   [field setBezeled:YES];
-   [field setDrawsBackground:YES];
-   [field sizeToFit];
-   return field;
-}
-
-- (void)setBezelStyle:(NSTextFieldBezelStyle)style {
-   [[self cell] setBezelStyle:style];
-   [self setNeedsDisplay:YES];
-}
-
-- (NSString *)placeholderString {
-   return [[self cell] placeholderString];
-}
-
-- (void)setPlaceholderString:(NSString *)string {
-   [[self cell] setPlaceholderString:string];
-   [self setNeedsDisplay:YES];
-}
-
-- (NSAttributedString *)placeholderAttributedString {
-   return [[self cell] placeholderAttributedString];
-}
-
-- (void)setPlaceholderAttributedString:(NSAttributedString *)string {
-   [[self cell] setPlaceholderAttributedString:string];
-   [self setNeedsDisplay:YES];
-}
-
-static char kTextFieldMaximumNumberOfLinesKey;
-
-- (NSInteger)maximumNumberOfLines {
-   NSNumber *val = objc_getAssociatedObject(self, &kTextFieldMaximumNumberOfLinesKey);
-   return val != nil ? [val integerValue] : 0;
-}
-
-- (void)setMaximumNumberOfLines:(NSInteger)lines {
-   objc_setAssociatedObject(self, &kTextFieldMaximumNumberOfLinesKey,
-                            [NSNumber numberWithInteger:lines],
-                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-   if (lines == 1) {
-      [self setUsesSingleLineMode:YES];
-   } else if (lines == 0 || lines > 1) {
-      [self setUsesSingleLineMode:NO];
-   }
-   [self setNeedsDisplay:YES];
-}
-
-@end
 
 @implementation NSTextFieldCell
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+    return;
+   [coder encodeBool:_drawsBackground forKey:@"NSDrawsBackground"];
+   [coder encodeObject:_backgroundColor forKey:@"NSBackgroundColor"];
+   [coder encodeObject:_textColor forKey:@"NSTextColor"];
+   [coder encodeInteger:_bezelStyle forKey:@"NSTextBezelStyle"];
+   [coder encodeObject:_placeholder forKey:@"NSPlaceholderString"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -186,14 +118,14 @@ static char kTextFieldMaximumNumberOfLinesKey;
    return self;
 }
 
--initTextCell:(NSString *)string {
+-(id)initTextCell:(NSString *)string {
   [super initTextCell:string];
   // default for _isBezeled=NO;
   return self;
 }
 
 // Override NSCell behavior of creating an image/null type cell
--init {
+-(id)init {
    return [self initTextCell:@""];
 }
 
@@ -203,7 +135,7 @@ static char kTextFieldMaximumNumberOfLinesKey;
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
     NSTextFieldCell *cell = [super copyWithZone:zone];
 
     cell->_backgroundColor=[_backgroundColor copy];
@@ -405,7 +337,7 @@ static char kTextFieldMaximumNumberOfLinesKey;
    [editor setBackgroundColor:bg];
    [editor setTextColor:fg];
    if ([editor respondsToSelector:@selector(setInsertionPointColor:)])
-      [(id)editor setInsertionPointColor:[NSColor controlAccentColor]];
+      [(NSTextView *)editor setInsertionPointColor:[NSColor controlAccentColor]];
    return editor;
 }
 

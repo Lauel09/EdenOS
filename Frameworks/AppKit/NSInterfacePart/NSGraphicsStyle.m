@@ -20,6 +20,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <ApplicationServices/ApplicationServices.h>
 #import "NSInterfaceGraphics.h"
 
+@interface NSView (EdenGraphicsStylePrivate)
+- (Margins)menuItemTextMargins;
+@end
+
 static void _edenFillLinearGradientInPath(NSBezierPath *path, NSRect r,
                                           const CGFloat top[4], const CGFloat bot[4],
                                           BOOL flipped) {
@@ -115,7 +119,7 @@ static NSFont *sMenuFont = nil;
 		nil];
 }
 
--initWithView:(NSView *)view {
+-(id)initWithView:(NSView *)view {
    _view=[view retain];
    return self;
 }
@@ -229,12 +233,12 @@ static NSFont *sMenuFont = nil;
 
 -(float)menuBarHeight
 {
-    return 0.0;
+    return 30.0;
 }
 
 -(float)menuItemGutterGap
 {
-	return 0;
+	return 10.0;
 }
 
 -(void)drawMenuSeparatorInRect:(NSRect)rect 
@@ -247,6 +251,14 @@ static NSFont *sMenuFont = nil;
 -(void)drawMenuGutterInRect:(NSRect)rect
 {
 	// Nothing to do.
+	if(rect.size.width<=0.0 || rect.size.height<=0.0)
+		return;
+	BOOL dark=_edenStyleIsDark();
+	NSColor *line=dark
+		?[NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.10]
+		:[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.08];
+	[line setFill];
+	NSRectFillUsingOperation(NSMakeRect(NSMaxX(rect)-1.0,NSMinY(rect),1.0,rect.size.height),NSCompositeSourceOver);
 }
 
 -(void)drawMenuItemText:(NSString *)string inRect:(NSRect)rect enabled:(BOOL)enabled selected:(BOOL)selected
@@ -671,6 +683,53 @@ static NSRect _edenProgressTrackRect(NSRect rect) {
 
 -(void)drawScrollerButtonInRect:(NSRect)rect enabled:(BOOL)enabled pressed:(BOOL)pressed vertical:(BOOL)vertical upOrLeft:(BOOL)upOrLeft {
    /* Modern overlay-style scrollers have no arrow buttons */
+   if(rect.size.width<=0.0 || rect.size.height<=0.0)
+      return;
+   BOOL dark=_edenStyleIsDark();
+   NSBezierPath *background=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect,0.5,0.5) xRadius:3.0 yRadius:3.0];
+   NSColor *fill;
+   if(pressed)
+      fill=dark
+       ?[NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.20]
+       :[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.16];
+   else
+      fill=dark
+       ?[NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.07]
+       :[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.05];
+   [fill setFill];
+   [background fill];
+   if(!enabled)
+      return;
+   CGFloat alpha=pressed?0.9:0.6;
+   NSColor *arrowColor=dark
+    ?[NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:alpha]
+    :[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:alpha];
+   [arrowColor setFill];
+   NSRect bounds=NSInsetRect(rect,MAX(3.0,rect.size.width*0.30),MAX(3.0,rect.size.height*0.30));
+   NSBezierPath *arrow=[NSBezierPath bezierPath];
+   if(vertical){
+      if(upOrLeft){
+         [arrow moveToPoint:NSMakePoint(NSMidX(bounds),NSMaxY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMinX(bounds),NSMinY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMaxX(bounds),NSMinY(bounds))];
+      } else {
+         [arrow moveToPoint:NSMakePoint(NSMidX(bounds),NSMinY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMinX(bounds),NSMaxY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMaxX(bounds),NSMaxY(bounds))];
+      }
+   } else {
+      if(upOrLeft){
+         [arrow moveToPoint:NSMakePoint(NSMinX(bounds),NSMidY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMaxX(bounds),NSMaxY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMaxX(bounds),NSMinY(bounds))];
+      } else {
+         [arrow moveToPoint:NSMakePoint(NSMaxX(bounds),NSMidY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMinX(bounds),NSMaxY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMinX(bounds),NSMinY(bounds))];
+      }
+   }
+   [arrow closePath];
+   [arrow fill];
 }
 
 -(void)drawScrollerKnobInRect:(NSRect)rect vertical:(BOOL)vertical highlight:(BOOL)highlight {
@@ -920,6 +979,10 @@ static NSRect _edenProgressTrackRect(NSRect rect) {
 
 -(void)drawTabViewBackgroundInRect:(NSRect)rect {
    // do nothing
+   if(rect.size.width<=0.0 || rect.size.height<=0.0)
+      return;
+   [[NSColor controlBackgroundColor] setFill];
+   NSRectFillUsingOperation(rect,NSCompositeSourceOver);
 }
 
 @end

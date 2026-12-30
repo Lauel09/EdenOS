@@ -11,6 +11,7 @@
 #import "NSPersistentDocument.h"
 #import <CoreData/NSManagedObjectContext.h>
 #import <CoreData/NSPersistentStoreCoordinator.h>
+#import <CoreData/NSManagedObjectModel.h>
 
 @implementation NSPersistentDocument
 
@@ -18,11 +19,12 @@
     self = [super init];
     if(self) {
         _context = [[NSManagedObjectContext alloc] init];
-        NSManagedObjectModel *model = [[NSManagedObjectModel alloc]
-                                       initWithName: [self className]];
+        NSManagedObjectModel *model = [[NSManagedObjectModel alloc] init];
         NSPersistentStoreCoordinator *coordinator
 	    = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model];
         [_context setPersistentStoreCoordinator: coordinator];
+        [coordinator release];
+        [model release];
     }
     return self;
 }
@@ -45,7 +47,11 @@
 
 
 - (void) setManagedObjectContext: (NSManagedObjectContext *) managedObjectContext {
-    NSUnimplementedMethod();
+    if(_context==managedObjectContext)
+        return;
+    managedObjectContext=[managedObjectContext retain];
+    [_context release];
+    _context=managedObjectContext;
 }
 
 
@@ -55,14 +61,29 @@
                                       storeOptions: (NSDictionary *) storeOptions
                                              error: (NSError **) error
 {
-    NSUnimplementedMethod();
-    return NO;
+    if(_context==nil)
+        _context=[[NSManagedObjectContext alloc] init];
+    NSPersistentStoreCoordinator *coordinator=[_context persistentStoreCoordinator];
+    if(coordinator==nil){
+        NSManagedObjectModel *model=[[NSManagedObjectModel alloc] init];
+        coordinator=[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model];
+        [_context setPersistentStoreCoordinator:coordinator];
+        [coordinator release];
+        [model release];
+    }
+    NSString *storeType=[self persistentStoreTypeForFileType:fileType];
+    id store=[coordinator addPersistentStoreWithType:storeType
+                                      configuration:configuration
+                                                URL:url
+                                            options:storeOptions
+                                              error:error];
+    return store!=nil;
 }
 
 
 - (NSString *) persistentStoreTypeForFileType: (NSString *) fileType {
-    NSUnimplementedMethod();
-    return nil;
+    (void)fileType;
+    return NSSQLiteStoreType;
 }
 
 
@@ -78,12 +99,14 @@
 
 - (void) setUndoManager: (NSUndoManager *) undoManager {
     /* Ignored.  Always uses the undo manager of its persistent context. */
+    [super setUndoManager: undoManager];
+    if([_context respondsToSelector:@selector(setUndoManager:)])
+        [_context setUndoManager: undoManager];
 }
 
 
 - (BOOL)isDocumentEdited {
-    NSUnimplementedMethod();
-    return NO;
+    return _context!=nil ? [_context hasChanges] : NO;
 }
 
 
@@ -91,8 +114,15 @@
               ofType: (NSString *) typeName
                error: (NSError **) outError
 {
-    NSUnimplementedMethod();
-    return NO;
+    if(![self configurePersistentStoreCoordinatorForURL:absoluteURL
+                                                  ofType:typeName
+                                      modelConfiguration:nil
+                                            storeOptions:nil
+                                                   error:outError])
+        return NO;
+    [self setFileURL:absoluteURL];
+    [self setFileType:typeName];
+    return YES;
 }
 
 
@@ -100,8 +130,9 @@
                         ofType: (NSString *) inTypeName
                          error: (NSError **) outError
 {
-    NSUnimplementedMethod();
-    return NO;
+    if(_context!=nil)
+        [_context rollback];
+    return [self readFromURL:inAbsoluteURL ofType:inTypeName error:outError];
 }
 
 
@@ -111,8 +142,17 @@
 originalContentsURL: (NSURL *) absoluteOriginalContentsURL
               error: (NSError **) error
 {
-    NSUnimplementedMethod();
-    return NO;
+    (void)typeName;
+    (void)saveOperation;
+    (void)absoluteOriginalContentsURL;
+    if(_context==nil)
+        return YES;
+    if(![_context save:error])
+        return NO;
+    if(absoluteURL!=nil){
+        [self setFileURL:absoluteURL];
+    }
+    return YES;
 }
 
 @end

@@ -32,7 +32,7 @@ typedef NS_ENUM(NSUInteger, NSTabViewType) {
     NSControlSize _controlSize;
 }
 
-- delegate;
+- (id)delegate;
 
 - (NSSize)minimumSize;
 - (NSRect)contentRect;

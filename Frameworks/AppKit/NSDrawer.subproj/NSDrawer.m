@@ -456,6 +456,8 @@ NSString * const NSDrawerDidCloseNotification = @"NSDrawerDidCloseNotification";
 }
 
 - (void)parentWindowDidDeminiaturize:(NSWindow *)window {
+    if (_state == NSDrawerOpenState)
+        [self _resetWindowOrdering:nil];
 }
 
 - (void)parentWindowDidClose:(NSWindow *)window {

@@ -55,7 +55,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
          [newView setWantsLayer:[coder decodeBoolForKey:@"NSViewIsLayerTreeHost"]];
          [newView setLayerContentsRedrawPolicy:[coder decodeIntegerForKey:@"NSViewLayerContentsRedrawPolicy"]];
          [self release];
-         return newView;
+         return (id)newView;
       }
    }
    else {

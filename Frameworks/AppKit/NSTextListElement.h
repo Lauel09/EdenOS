@@ -33,7 +33,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly, strong) NSTextList *textList;
 @property (readonly, nullable, strong) NSAttributedString *contents;
 @property (readonly, nullable, copy) NSDictionary *markerAttributes;
-@property (readonly, nullable, copy) NSArray<NSTextListElement *> *childElements;
 @property (nullable, weak) NSTextListElement *parentElement;
 
 @end

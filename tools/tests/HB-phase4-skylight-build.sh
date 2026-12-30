@@ -79,7 +79,7 @@ mkdir -p "$SYSROOT/usr/local/bin"
 "$_wrapdir/clang-arm64" -O2 -Wall -Wextra \
     --sysroot="$SDK" -mmacos-version-min=11.0 \
     -I"$ROOT/Frameworks" -Wno-nullability-completeness \
-    -fuse-ld="$TC/usr/bin/ld64.lld" \
+    --ld-path="$TC/usr/bin/ld64.lld" \
     -L"$SDK/usr/lib/system" \
     -F"$SYSROOT/System/Library/Frameworks" \
     -F"$SYSROOT/System/Library/PrivateFrameworks" \

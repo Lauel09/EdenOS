@@ -98,10 +98,39 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder:coder];
+    if(![coder allowsKeyedCoding])
+        return;
+    unsigned flags=0;
+    if(_isHorizontallyResizable)
+        flags|=0x01;
+    if(_isVerticallyResizable)
+        flags|=0x02;
+    [coder encodeInt:(int)flags forKey:@"NSTVFlags"];
+    NSTextViewSharedData *shared=[[[NSTextViewSharedData alloc] init] autorelease];
+    [shared setValue:_backgroundColor forKey:@"backgroundColor"];
+    [shared setValue:_defaultParagraphStyle forKey:@"defaultParagraphStyle"];
+    [shared setValue:_insertionPointColor forKey:@"insertionColor"];
+    unsigned sharedFlags=0;
+    if(_isSelectable)
+        sharedFlags|=0x00000001;
+    if(_isEditable)
+        sharedFlags|=0x00000002;
+    if(_isRichText)
+        sharedFlags|=0x00000004;
+    if(_drawsBackground)
+        sharedFlags|=(1<<8);
+    if(_allowsUndo)
+        sharedFlags|=0x00000400;
+    [shared setValue:[NSNumber numberWithUnsignedInt:sharedFlags] forKey:@"flags"];
+    [coder encodeObject:shared forKey:@"NSSharedData"];
+    if(_textContainer!=nil)
+        [coder encodeObject:_textContainer forKey:@"NSTextContainer"];
+    if(_delegate!=nil)
+        [coder encodeObject:_delegate forKey:@"NSDelegate"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
     [super initWithCoder:coder];
 
     if([coder allowsKeyedCoding]){
@@ -152,7 +181,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         [_textStorage addAttribute:NSFontAttributeName value:_font range:NSMakeRange(0,[[self textStorage] length])];
         [_textStorage addAttribute:NSForegroundColorAttributeName value:_textColor range:NSMakeRange(0,[[self textStorage] length])];
 
-        NSMutableDictionary *typingAttributes=[[_textStorage attributesAtIndex:0 effectiveRange:NULL] mutableCopy];
+        NSMutableDictionary *typingAttributes=([_textStorage length] > 0) ? [[_textStorage attributesAtIndex:0 effectiveRange:NULL] mutableCopy] : [[NSMutableDictionary alloc] init];
         if (![typingAttributes objectForKey:NSFontAttributeName]) {
             [typingAttributes setObject:_font forKey: NSFontAttributeName];
         }
@@ -176,7 +205,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 
--initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container {
+-(id)initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container {
     [super initWithFrame:frame];
 
     _textStorage=[[container layoutManager] textStorage];
@@ -206,7 +235,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     _selectedRanges=[[NSMutableArray alloc] init];
     [_selectedRanges addObject:[NSValue valueWithRange:NSMakeRange(0,0)]];
 
-    NSMutableDictionary *typingAttributes=[[_textStorage attributesAtIndex:0 effectiveRange:NULL] mutableCopy];
+    NSMutableDictionary *typingAttributes=([_textStorage length] > 0) ? [[_textStorage attributesAtIndex:0 effectiveRange:NULL] mutableCopy] : [[NSMutableDictionary alloc] init];
     if (![typingAttributes objectForKey:NSFontAttributeName]) {
         [typingAttributes setObject:_font forKey: NSFontAttributeName];
     }
@@ -234,7 +263,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     return self;
 }
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
     NSTextStorage   *storage=[[NSTextStorage new] autorelease];
     NSLayoutManager *layout=[[NSLayoutManager new] autorelease];
     NSTextContainer *container=[[[NSTextContainer alloc] initWithContainerSize:NSMakeSize(frame.size.width, 1e7)] autorelease];
@@ -509,6 +538,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     if (range.location == NSNotFound || NSMaxRange(range) > [_textStorage length]) return;
     [_textStorage beginEditing];
     [_textStorage enumerateAttribute:NSParagraphStyleAttributeName inRange:range options:0 usingBlock:^(id value, NSRange subrange, BOOL *stop) {
+        (void)stop;
         NSMutableParagraphStyle *style = value ? [value mutableCopy] : [[NSParagraphStyle defaultParagraphStyle] mutableCopy];
         [style setBaseWritingDirection:direction];
         [_textStorage addAttribute:NSParagraphStyleAttributeName value:style range:subrange];
@@ -910,7 +940,6 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
             if (!NSIsEmptyRect(result)) {
                 result.origin.x += pad;
             } else if ([_textStorage length]) {
-                unsigned    rectCount=0;
                 // Get the last used fragment rect
                 range = NSMakeRange([_textStorage length]-1, 1);
                 range = [[self layoutManager] glyphRangeForCharacterRange:range actualCharacterRange:NULL];
@@ -1078,7 +1107,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
     if (_rangeForUserCompletion.location != NSNotFound) {
         _userCompletionSelectedItem++;
-        if (_userCompletionSelectedItem >= [_userCompletions count])
+        if (_userCompletionSelectedItem >= (NSInteger)[_userCompletions count])
             _userCompletionSelectedItem = 0;
 
         [self insertCompletion:[_userCompletions objectAtIndex:_userCompletionSelectedItem]
@@ -1221,7 +1250,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     NSRange   range=[self selectedRange];
 
     if (_rangeForUserCompletion.location != NSNotFound) {
-        if (_userCompletionSelectedItem < [_userCompletions count]-1)
+        if (_userCompletionSelectedItem < (NSInteger)[_userCompletions count]-1)
             _userCompletionSelectedItem++;
 
         [self insertCompletion:[_userCompletions objectAtIndex:_userCompletionSelectedItem]
@@ -1339,7 +1368,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
     delta = (upstream ? range.location : NSMaxRange(range));
 
-    if(delta<=length){
+    if(delta<=(int)length){
         NSRange  line=[[self layoutManager] _softLineRangeForCharacterAtIndex:delta];
 
         if(line.location>0){
@@ -1348,7 +1377,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 
             delta=prevLine.location+offset;
-            if(delta>=NSMaxRange(prevLine))
+            if(delta>=(int)NSMaxRange(prevLine))
                 delta=NSMaxRange(prevLine)-1;
         }
         else
@@ -1363,7 +1392,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         range.length += delta;
     }
     else if (upstream == NO) {
-        if (delta < range.length) {
+        if (delta < (int)range.length) {
             range.length -= delta;
         }
         else {
@@ -1777,7 +1806,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     else {
         int delta = NSMaxRange(selectedRange) - NSMaxRange(lineRange);
 
-        if (delta > 0 && delta < selectedRange.length)
+        if (delta > 0 && delta < (NSInteger)selectedRange.length)
             selectedRange.length -= delta;
         else
             selectedRange.length = 0;
@@ -1816,7 +1845,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     else {
         int delta = NSMaxRange(lineRange) - selectedRange.location;
 
-        if (delta > 0 && delta < selectedRange.length) {
+        if (delta > 0 && delta < (NSInteger)selectedRange.length) {
             selectedRange.location += delta;
             selectedRange.length -= delta;
         }
@@ -1914,7 +1943,6 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     [self scrollRangeToVisible:[self selectedRange]];
 }
 
-/* Hmm: While the spec says: "scroll the receiver up (or forward) one page in its scroll view, also moving the insertion point to the top of the newly displayed page.", Apple's implementation (at least in PB and TextEdit) does exactly the opposite. I'm following the behavior that makes the Most Sense To Me. (dwy) */
 - (void)scrollPageUp:sender {
     NSRect rect = [self visibleRect];
 
@@ -1922,7 +1950,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     [self scrollPoint:rect.origin];
 }
 
--(unsigned)glyphIndexForPoint:(NSPoint)point fractionOfDistanceThroughGlyph:(float *)fraction {
+-(NSUInteger)glyphIndexForPoint:(NSPoint)point fractionOfDistanceThroughGlyph:(float *)fraction {
     point.x-=_textContainerInset.width;
     point.y-=_textContainerInset.height;
 
@@ -1966,7 +1994,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     else {
         int delta = NSMaxRange(range) - location;
 
-        if (delta > 0 && delta < range.length) {
+        if (delta > 0 && delta < (NSInteger)range.length) {
             range.length -= delta;
         }
         else {
@@ -2024,7 +2052,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     else {
         int delta = location - range.location;
 
-        if (delta > 0 && delta < range.length) {
+        if (delta > 0 && delta < (NSInteger)range.length) {
             range.location += delta;
             range.length -= delta;
         }
@@ -2145,16 +2173,53 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 
 -(void)copyRuler:sender {
-    NSUnimplementedMethod();
+    (void)sender;
+    NSParagraphStyle *style=[self defaultParagraphStyle];
+    NSRange range=[self selectedRange];
+    if(range.length>0 && range.location<[_textStorage length]){
+        NSParagraphStyle *selectedStyle=[_textStorage attribute:NSParagraphStyleAttributeName atIndex:range.location effectiveRange:NULL];
+        if(selectedStyle!=nil)
+            style=selectedStyle;
+    }
+    NSData *data=[NSKeyedArchiver archivedDataWithRootObject:style];
+    NSPasteboard *pasteboard=[NSPasteboard generalPasteboard];
+    [pasteboard declareTypes:[NSArray arrayWithObject:NSRulerPboardType] owner:self];
+    [pasteboard setData:data forType:NSRulerPboardType];
 }
 
 -(void)pasteRuler:sender {
-    NSUnimplementedMethod();
+    (void)sender;
+    NSPasteboard *pasteboard=[NSPasteboard generalPasteboard];
+    NSData *data=[pasteboard dataForType:NSRulerPboardType];
+    if(data==nil)
+        return;
+    NSParagraphStyle *style=nil;
+    @try {
+        style=[NSKeyedUnarchiver unarchiveObjectWithData:data];
+    } @catch (NSException *exception) {
+        (void)exception;
+        style=nil;
+    }
+    if(![style isKindOfClass:[NSParagraphStyle class]])
+        return;
+    NSRange range=[self rangeForUserParagraphAttributeChange];
+    if(range.location==NSNotFound || range.length==0)
+        range=NSMakeRange(0,[_textStorage length]);
+    if(NSMaxRange(range)>[_textStorage length])
+        range.length=[_textStorage length]-range.location;
+    if(range.length==0)
+        return;
+    [_textStorage beginEditing];
+    [_textStorage addAttribute:NSParagraphStyleAttributeName value:[[style copy] autorelease] range:range];
+    [_textStorage endEditing];
+    [self setTypingAttributes:[NSDictionary dictionaryWithObject:style forKey:NSParagraphStyleAttributeName]];
+    [self didChangeText];
+    [self updateRuler];
 }
 
 // NSText
 
--delegate {
+-(id)delegate {
     return _delegate;
 }
 
@@ -2315,9 +2380,9 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         NSArray *ranges = [self selectedRanges];
         if  ([ranges count] && length) {
             int min = length + 1;
-            for (int i = 0; i < [ranges count]; ++i) {
+            for (int i = 0; i < (int)[ranges count]; ++i) {
                 NSRange range = [[ranges objectAtIndex:i] rangeValue];
-                if (range.location < min) {
+                if ((NSInteger)range.location < min) {
                     min = range.location;
                     rangeLength = range.length;
                 }
@@ -2388,8 +2453,6 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 // Replace characters with undo support (and with coalescing typing events if allowsTypingCoalescing is YES and _processingKeyEvent is YES
 -(void)_replaceCharactersInRange:(NSRange)range withString:(id)string useTypingAttributes:(BOOL)useTypingAttributes allowsTypingCoalescing:(BOOL)allowsTypingCoalescing {
-    NSUndoManager * undoManager = [self undoManager];
-
     if (_firstResponderButNotEditingYet)
     {
         [[NSNotificationCenter defaultCenter] postNotificationName:NSTextDidBeginEditingNotification
@@ -3086,7 +3149,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 -(NSDragOperation)draggingUpdated:(id <NSDraggingInfo>)sender {
     NSPoint   point=[self convertPoint:[sender draggingLocation] fromView:nil];
     float     fraction=0;
-    unsigned  location=[self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction];
+    NSUInteger location=[self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction];
 
     if(location==NSNotFound)
         return NO;
@@ -3119,7 +3182,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     NSPoint   point=[self convertPoint:[sender draggingLocation] fromView:nil];
     NSString *string=[[sender draggingPasteboard] stringForType:NSStringPboardType];
     float     fraction=0;
-    unsigned  location=[self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction];
+    NSUInteger location=[self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction];
 
     if(location==NSNotFound)
         return NO;
@@ -3138,17 +3201,26 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 -(NSDragOperation)dragOperationForDraggingInfo:(id <NSDraggingInfo>)info type:(NSString *)type {
-    NSUnimplementedMethod();
-    return 0;
+    (void)type;
+    NSDragOperation mask=[info draggingSourceOperationMask];
+    if(mask & NSDragOperationCopy)
+        return NSDragOperationCopy;
+    if(mask & NSDragOperationMove)
+        return NSDragOperationMove;
+    if(mask & NSDragOperationLink)
+        return NSDragOperationLink;
+    if(mask & NSDragOperationGeneric)
+        return NSDragOperationGeneric;
+    return NSDragOperationNone;
 }
 
 -(void)cleanUpAfterDragOperation {
-    NSUnimplementedMethod();
+    [self setNeedsDisplay:YES];
 }
 
 -(NSUInteger)characterIndexForPoint:(NSPoint)point {
     float fraction = 0;
-    unsigned index = [self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction];
+    NSUInteger index = [self glyphIndexForPoint:point fractionOfDistanceThroughGlyph:&fraction];
     if (index == NSNotFound) return 0;
     if (fraction >= 0.5) index++;
     return index;
@@ -3306,21 +3378,19 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     }
     else {
         NSTextCheckingResult *result=[checking objectAtIndex:0];
-        NSRange range=[result range];
+        NSRange spellingRange=[result range];
 
-        [self setSelectedRange:range]; // this will clear the current spelling attributes
+        [self setSelectedRange:spellingRange]; // this will clear the current spelling attributes
 
-        [self setSpellingState:NSSpellingStateSpellingFlag range:range];
+        [self setSpellingState:NSSpellingStateSpellingFlag range:spellingRange];
 
-        NSString *word=[string substringWithRange:range];
+        NSString *word=[string substringWithRange:spellingRange];
 
         [checker updateSpellingPanelWithMisspelledWord: word];
     }
 }
 
 -(NSMenu *)menuForEvent:(NSEvent *)event {
-    NSRange glyphRange;
-
     NSPoint point=[self convertPoint:[event locationInWindow] fromView:nil];
     float fraction;
 
@@ -3466,11 +3536,11 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         NSRange range = [self rangeForUserParagraphAttributeChange];
 
         // Change the tab stop value for all of the selection
-        unsigned  location = range.location;
+        unsigned  scanLocation = range.location;
         [_textStorage beginEditing];
-        while (location < NSMaxRange(range)) {
+        while (scanLocation < NSMaxRange(range)) {
             NSRange effectiveRange;
-            NSParagraphStyle *style = [_textStorage attribute: NSParagraphStyleAttributeName atIndex:location effectiveRange: &effectiveRange];
+            NSParagraphStyle *style = [_textStorage attribute: NSParagraphStyleAttributeName atIndex:scanLocation effectiveRange: &effectiveRange];
             NSRange rangeToChange = NSIntersectionRange (effectiveRange, range);
             if (style == nil) {
                 style = [NSParagraphStyle defaultParagraphStyle];
@@ -3484,7 +3554,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
             [tabstops sortUsingDescriptors:[NSArray arrayWithObject:[NSSortDescriptor sortDescriptorWithKey:@"location" ascending:YES]]];
             [newStyle setTabStops:tabstops];
             [_textStorage addAttribute: NSParagraphStyleAttributeName value: newStyle range: rangeToChange];
-            location = NSMaxRange(effectiveRange);
+            scanLocation = NSMaxRange(effectiveRange);
         }
         [_textStorage endEditing];
         [self didChangeText];
@@ -3549,11 +3619,11 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
         // Change the tab stop value for all of the selection
         NSRange range = [self rangeForUserParagraphAttributeChange];
-        unsigned  location = range.location;
+        unsigned  scanLocation = range.location;
         [_textStorage beginEditing];
-        while (location < NSMaxRange(range)) {
+        while (scanLocation < NSMaxRange(range)) {
             NSRange effectiveRange;
-            NSParagraphStyle *style = [_textStorage attribute: NSParagraphStyleAttributeName atIndex:location effectiveRange: &effectiveRange];
+            NSParagraphStyle *style = [_textStorage attribute: NSParagraphStyleAttributeName atIndex:scanLocation effectiveRange: &effectiveRange];
             NSRange rangeToChange = NSIntersectionRange (effectiveRange, range);
             if (style == nil) {
                 style = [NSParagraphStyle defaultParagraphStyle];
@@ -3566,7 +3636,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
             [tabstops sortUsingDescriptors:[NSArray arrayWithObject:[NSSortDescriptor sortDescriptorWithKey:@"location" ascending:YES]]];
             [newStyle setTabStops:tabstops];
             [_textStorage addAttribute:NSParagraphStyleAttributeName value: newStyle range: rangeToChange];
-            location = NSMaxRange(effectiveRange);
+            scanLocation = NSMaxRange(effectiveRange);
         }
         [_textStorage endEditing];
 

@@ -11,20 +11,49 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSString.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSAutoreleasePool.h>
+#import <Foundation/NSThread.h>
 #import <Foundation/NSValue.h>
 #import <Foundation/NSTimer.h>
 #import <Foundation/NSRunLoop.h>
+#import <Foundation/NSDictionary.h>
 
 NSString * const NSAnimationProgressMarkNotification=@"NSAnimationProgressMarkNotification";
 
 NSString *NSAnimationTriggerOrderIn=@"NSAnimationTriggerOrderIn";
 NSString *NSAnimationTriggerOrderOut=@"NSAnimationTriggerOrderOut";
 
+extern NSString *NSAnimationRunLoopMode;
 NSString *NSAnimationRunLoopMode=@"NSAnimationRunLoopMode";
+
+static NSMutableArray *sAnimationConditions = nil;
+
+static void NSAnimationCheckConditions(NSAnimation *trigger, NSAnimationProgress progress) {
+   if(sAnimationConditions==nil)
+      return;
+   NSArray *snapshot=[NSArray arrayWithArray:sAnimationConditions];
+   for(NSDictionary *condition in snapshot){
+      NSAnimation *watched=[[condition objectForKey:@"trigger"] nonretainedObjectValue];
+      if(watched!=trigger)
+         continue;
+      NSAnimationProgress threshold=[[condition objectForKey:@"progress"] floatValue];
+      if(progress<threshold)
+         continue;
+      NSAnimation *target=[[condition objectForKey:@"target"] nonretainedObjectValue];
+      NSString *kind=[condition objectForKey:@"kind"];
+      [sAnimationConditions removeObjectIdenticalTo:condition];
+      if(target==nil)
+         continue;
+      if([kind isEqualToString:@"start"])
+         [target startAnimation];
+      else
+         [target stopAnimation];
+   }
+}
 
 @implementation NSAnimation
 
--initWithDuration:(NSTimeInterval)duration animationCurve:(NSAnimationCurve)curve {
+-(id)initWithDuration:(NSTimeInterval)duration animationCurve:(NSAnimationCurve)curve {
    _duration=duration;
    _curve=curve;
    _frameRate=10;
@@ -37,12 +66,21 @@ NSString *NSAnimationRunLoopMode=@"NSAnimationRunLoopMode";
 }
 
 -(void)dealloc {
+   if(sAnimationConditions!=nil){
+      NSArray *snapshot=[NSArray arrayWithArray:sAnimationConditions];
+      for(NSDictionary *condition in snapshot){
+         NSAnimation *watched=[[condition objectForKey:@"trigger"] nonretainedObjectValue];
+         NSAnimation *target=[[condition objectForKey:@"target"] nonretainedObjectValue];
+         if(watched==self || target==self)
+            [sAnimationConditions removeObjectIdenticalTo:condition];
+      }
+   }
    [_progressMarks release];
    [_runLoopModes release];
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSAnimation *result=NSCopyObject(self,0,zone);
 
    result->_currentValue=0;
@@ -71,7 +109,7 @@ NSString *NSAnimationRunLoopMode=@"NSAnimationRunLoopMode";
    return _blockingMode;
 }
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 
@@ -111,12 +149,15 @@ NSString *NSAnimationRunLoopMode=@"NSAnimationRunLoopMode";
    else if(mark>1)
     mark=1;
 
-   [_progressMarks addObject:[NSNumber numberWithFloat:mark]];
-   NSUnimplementedMethod();
+   NSNumber *value=[NSNumber numberWithFloat:mark];
+   if([_progressMarks indexOfObject:value]==NSNotFound)
+    [_progressMarks addObject:value];
+   [_progressMarks sortUsingSelector:@selector(compare:)];
 }
 
 -(void)removeProgressMark:(NSAnimationProgress)mark {
-   NSUnimplementedMethod();
+   NSNumber *value=[NSNumber numberWithFloat:mark];
+   [_progressMarks removeObject:value];
 }
 
 -(NSAnimationProgress)currentProgress {
@@ -136,15 +177,58 @@ NSString *NSAnimationRunLoopMode=@"NSAnimationRunLoopMode";
 }
 
 -(void)setCurrentProgress:(NSAnimationProgress)progress {
+   if(progress<0.0)
+      progress=0.0;
+   else if(progress>1.0)
+      progress=1.0;
+   float oldProgress=_currentProgress;
    _currentProgress=progress;
+   if([_delegate respondsToSelector:@selector(animation:valueForProgress:)])
+      _currentValue=[_delegate animation:self valueForProgress:progress];
+   else {
+      float value=progress;
+      switch(_curve){
+       case NSAnimationEaseIn:
+        value=progress*progress;
+        break;
+       case NSAnimationEaseOut:
+        value=1.0-(1.0-progress)*(1.0-progress);
+        break;
+       case NSAnimationEaseInOut:
+        value=(progress<0.5) ? 2.0*progress*progress : 1.0-2.0*(1.0-progress)*(1.0-progress);
+        break;
+       default:
+        break;
+      }
+      _currentValue=value;
+   }
+   for(NSNumber *mark in [NSArray arrayWithArray:_progressMarks]){
+      float value=[mark floatValue];
+      if(oldProgress<value && progress>=value &&
+         [_delegate respondsToSelector:@selector(animation:didReachProgressMark:)])
+         [_delegate animation:self didReachProgressMark:value];
+   }
+   NSAnimationCheckConditions(self,progress);
 }
 
 -(void)clearStartAnimation {
-   NSUnimplementedMethod();
+   if(sAnimationConditions==nil)
+      return;
+   for(NSDictionary *condition in [NSArray arrayWithArray:sAnimationConditions]){
+      if([[condition objectForKey:@"target"] nonretainedObjectValue]==self &&
+         [[condition objectForKey:@"kind"] isEqualToString:@"start"])
+         [sAnimationConditions removeObjectIdenticalTo:condition];
+   }
 }
 
 -(void)clearStopAnimation {
-   NSUnimplementedMethod();
+   if(sAnimationConditions==nil)
+      return;
+   for(NSDictionary *condition in [NSArray arrayWithArray:sAnimationConditions]){
+      if([[condition objectForKey:@"target"] nonretainedObjectValue]==self &&
+         [[condition objectForKey:@"kind"] isEqualToString:@"stop"])
+         [sAnimationConditions removeObjectIdenticalTo:condition];
+   }
 }
 
 -(void)_setCurrentProgressAndEndIfNeeded:(NSAnimationProgress)progress {
@@ -197,9 +281,12 @@ NSString *NSAnimationRunLoopMode=@"NSAnimationRunLoopMode";
       _timer=[NSTimer scheduledTimerWithTimeInterval:1.0/_frameRate target:self selector:@selector(timer:) userInfo:nil repeats:YES];
       break;
 
-     case NSAnimationNonblockingThreaded:
-      NSUnimplementedMethod();
+     case NSAnimationNonblockingThreaded: {
+      NSThread *thread=[[[NSThread alloc] initWithTarget:self selector:@selector(_runOnAnimationThread:) object:nil] autorelease];
+      [thread start];
+      [self autorelease];
       break;
+     }
    }
 
 }
@@ -215,12 +302,45 @@ NSString *NSAnimationRunLoopMode=@"NSAnimationRunLoopMode";
    }
 }
 
+-(void)_runOnAnimationThread:(id)unused {
+   (void)unused;
+   NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
+   _isAnimating=YES;
+   _startTime=[NSDate timeIntervalSinceReferenceDate];
+   _timer=[NSTimer timerWithTimeInterval:1.0/_frameRate target:self selector:@selector(timer:) userInfo:nil repeats:YES];
+   [[NSRunLoop currentRunLoop] addTimer:_timer forMode:NSDefaultRunLoopMode];
+   while(_isAnimating)
+      [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:_duration]];
+   [self _setCurrentProgressAndEndIfNeeded:1.0];
+   [_timer invalidate];
+   _timer=nil;
+   _isAnimating=NO;
+   [self release];
+   [pool release];
+}
+
 -(void)startWhenAnimation:(NSAnimation *)animation reachesProgress:(NSAnimationProgress)progress {
-   NSUnimplementedMethod();
+   if(animation==nil)
+      return;
+   if(sAnimationConditions==nil)
+      sAnimationConditions=[[NSMutableArray alloc] init];
+   [sAnimationConditions addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+      [NSValue valueWithNonretainedObject:animation],@"trigger",
+      [NSValue valueWithNonretainedObject:self],@"target",
+      [NSNumber numberWithFloat:progress],@"progress",
+      @"start",@"kind",nil]];
 }
 
 -(void)stopWhenAnimation:(NSAnimation *)animation reachesProgress:(NSAnimationProgress)progress {
-   NSUnimplementedMethod();
+   if(animation==nil)
+      return;
+   if(sAnimationConditions==nil)
+      sAnimationConditions=[[NSMutableArray alloc] init];
+   [sAnimationConditions addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+      [NSValue valueWithNonretainedObject:animation],@"trigger",
+      [NSValue valueWithNonretainedObject:self],@"target",
+      [NSNumber numberWithFloat:progress],@"progress",
+      @"stop",@"kind",nil]];
 }
 
 @end

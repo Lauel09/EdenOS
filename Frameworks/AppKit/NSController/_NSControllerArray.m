@@ -7,7 +7,7 @@
 
 @implementation _NSControllerArray 
 
--objectAtIndex:(NSUInteger)idx {
+-(id)objectAtIndex:(NSUInteger)idx {
    return [_array objectAtIndex:idx];
 }
 
@@ -15,11 +15,11 @@
 	return [_array count];
 }
 
--init {
+-(id)init {
    return [self initWithObjects:NULL count:0];
 }
 
--initWithObjects:(id *)objects count:(NSUInteger)count {
+-(id)initWithObjects:(id *)objects count:(NSUInteger)count {
    _array=[[NSMutableArray alloc] initWithObjects:objects count:count];
    _observationProxies=[NSMutableArray new];
 	return self;

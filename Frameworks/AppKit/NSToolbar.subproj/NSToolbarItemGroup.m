@@ -28,7 +28,7 @@ static NSSegmentSwitchTracking EdenTrackingForSelectionMode(NSToolbarItemGroupSe
 
 @implementation NSToolbarItemGroup
 
--initWithItemIdentifier:(NSString *)identifier {
+-(id)initWithItemIdentifier:(NSString *)identifier {
    self = [super initWithItemIdentifier:identifier];
    if (self != nil) {
     _subitems = [[NSArray alloc] init];

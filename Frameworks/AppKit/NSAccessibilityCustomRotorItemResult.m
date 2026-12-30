@@ -28,7 +28,7 @@
                              customLabel:(NSString *)customLabel {
     self = [super init];
     if (self != nil) {
-        _itemLoadingToken = [itemLoadingToken retain];
+        _itemLoadingToken = [(id)itemLoadingToken retain];
         _customLabel = [customLabel copy];
         _targetRange = NSMakeRange(NSNotFound, 0);
     }
@@ -36,7 +36,7 @@
 }
 
 - (void)dealloc {
-    [_itemLoadingToken release];
+    [(id)_itemLoadingToken release];
     [_customLabel release];
     [super dealloc];
 }

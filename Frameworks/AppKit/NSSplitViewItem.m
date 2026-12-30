@@ -1,12 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/*
- * NSSplitViewItem.m -- Clean-room AppKit NSSplitViewItem implementation.
- */
 
 #import <AppKit/NSSplitViewItem.h>
 #import <AppKit/NSSplitViewController.h>
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSAppKitModernAdditions.h>
+#import <AppKit/NSViewController+Hosting.h>
 
 const CGFloat NSSplitViewItemUnspecifiedDimension = -1.0;
 

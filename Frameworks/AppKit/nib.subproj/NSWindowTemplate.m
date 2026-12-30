@@ -10,6 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSWindow-Private.h>
+#import <AppKit/NSToolbar.h>
 
 @interface NSWindow (EdenIdentifierAdditions)
 - (void)setIdentifier:(NSString *)identifier;
@@ -50,7 +51,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
 
@@ -91,7 +92,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [super dealloc];
 }
 
--awakeAfterUsingCoder:(NSCoder *)coder {
+-(id)awakeAfterUsingCoder:(NSCoder *)coder {
    NSWindow *result;
    Class     class;
    BOOL      defer;

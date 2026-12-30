@@ -22,7 +22,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (id)selection;
 - (NSArray *)selectedObjects;
 
-- initWithContent:(id)content;
+- (id)initWithContent:(id)content;
 
 //-(Class)objectClass;
 //-(NSString *)entityName;
@@ -40,7 +40,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 //-(void)addObject:object;
 
-- newObject;
+- (id)newObject;
 
 - (BOOL)canAdd;
 - (BOOL)canRemove;

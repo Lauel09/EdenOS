@@ -6,6 +6,8 @@
  */
 /* NSCollectionViewTransitionLayout implementation. */
 #import "NSCollectionViewTransitionLayout.h"
+#import <objc/runtime.h>
+static char kCollectionTransitionAnimatedValuesKey;
 
 @implementation NSCollectionViewTransitionLayout {
     NSCollectionViewLayout *_fromLayout;
@@ -28,6 +30,27 @@
         _transitionProgress = 0.0;
     }
     return self;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self != nil && [coder allowsKeyedCoding]) {
+        _fromLayout = [[coder decodeObjectForKey:@"NSCurrentLayout"] retain];
+        _toLayout = [[coder decodeObjectForKey:@"NSNextLayout"] retain];
+        _transitionProgress = [coder decodeDoubleForKey:@"NSTransitionProgress"];
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if (![coder allowsKeyedCoding])
+        return;
+    if (_fromLayout != nil)
+        [coder encodeObject:_fromLayout forKey:@"NSCurrentLayout"];
+    if (_toLayout != nil)
+        [coder encodeObject:_toLayout forKey:@"NSNextLayout"];
+    [coder encodeDouble:_transitionProgress forKey:@"NSTransitionProgress"];
 }
 
 - (void)dealloc {
@@ -54,14 +77,21 @@
 }
 
 - (void)updateValue:(CGFloat)value forAnimatedKey:(NSString *)key {
-    (void)value;
-    (void)key;
-    /* Host value lookup reports zero while not driving a live transition. */
+    if (key == nil)
+        return;
+    NSMutableDictionary *values = objc_getAssociatedObject(self, &kCollectionTransitionAnimatedValuesKey);
+    if (values == nil) {
+        values = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(self, &kCollectionTransitionAnimatedValuesKey, values, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [values setObject:[NSNumber numberWithDouble:(double)value] forKey:key];
+    [self invalidateLayout];
 }
 
 - (CGFloat)valueForAnimatedKey:(NSString *)key {
-    (void)key;
-    return 0.0;
+    NSDictionary *values = objc_getAssociatedObject(self, &kCollectionTransitionAnimatedValuesKey);
+    NSNumber *value = [values objectForKey:key];
+    return value != nil ? (CGFloat)[value doubleValue] : 0.0;
 }
 
 - (NSCollectionViewLayoutAttributes *)interpolatedLayoutAttributesFromLayoutAttributes:

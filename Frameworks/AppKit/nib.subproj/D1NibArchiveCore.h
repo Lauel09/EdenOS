@@ -1,9 +1,3 @@
-/* Clean-room NIBArchive reader, implemented from Docs/specs/nib-archive.md.
- *
- * Pure C so the host probe (tools/tests/D1-nibdump.c) and the in-guest decoder
- * (NSNibArchiveDecoder.m) compile the exact same byte-walking logic and produce
- * identical output.  Interoperability facts only; no Apple code.
- */
 #ifndef D1_NIBARCHIVE_CORE_H
 #define D1_NIBARCHIVE_CORE_H
 
@@ -229,8 +223,6 @@ static void d1_archive_free(D1Archive *a) {
     memset(a, 0, sizeof(*a));
 }
 
-/* Render a byte string: printable ASCII verbatim (with \\ and \" escaped),
- * everything else as \xHH.  Identical in host and guest. */
 static void d1_emit_escaped(FILE *out, const unsigned char *s, uint32_t n) {
     uint32_t i;
     for (i = 0; i < n; i++) {
@@ -336,7 +328,7 @@ static void d1_archive_dump(FILE *out, const unsigned char *data, uint32_t len) 
 /* FNV-1a 64-bit digest of the full dump, for gates that cannot reliably carry
  * thousands of lines over a shared serial console.  Per-file digests are
  * compared individually, so a single differing nib is still identified. */
-static void d1_archive_digest(const unsigned char *data, uint32_t len,
+static void __attribute__((unused)) d1_archive_digest(const unsigned char *data, uint32_t len,
                               uint64_t *hash, uint32_t *lines) {
     FILE *tmp = tmpfile();
     int c;

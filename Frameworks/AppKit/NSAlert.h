@@ -46,7 +46,7 @@ enum {
 + (NSAlert *)alertWithError:(NSError *)error;
 + (NSAlert *)alertWithMessageText:(NSString *)messageText defaultButton:(NSString *)defaultTitle alternateButton:(NSString *)alternateTitle otherButton:(NSString *)otherTitle informativeTextWithFormat:(NSString *)format, ...;
 
-- delegate;
+- (id)delegate;
 - (NSAlertStyle)alertStyle;
 - (NSImage *)icon;
 - (NSString *)messageText;
@@ -57,7 +57,7 @@ enum {
 - (NSString *)helpAnchor;
 - (NSArray *)buttons;
 - (NSButton *)suppressionButton;
-- window;
+- (id)window;
 
 - (void)setDelegate:delegate;
 - (void)setAlertStyle:(NSAlertStyle)value;

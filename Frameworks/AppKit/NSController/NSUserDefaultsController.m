@@ -12,10 +12,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSString.h>
 #import <Foundation/NSCoder.h>
 #import <AppKit/NSRaise.h>
+#import <Foundation/NSKeyValueCoding.h>
 
 @implementation NSUserDefaultsController
 
-+sharedUserDefaultsController {
++(id)sharedUserDefaultsController {
    static NSUserDefaultsController *shared=nil;
    
    if(shared==nil){
@@ -25,7 +26,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return shared;
 }
 
--initWithDefaults:(NSUserDefaults *)defaults initialValues:(NSDictionary *)values {
+-(id)initWithDefaults:(NSUserDefaults *)defaults initialValues:(NSDictionary *)values {
    if(defaults==nil)
     defaults=[NSUserDefaults standardUserDefaults];
    
@@ -37,7 +38,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--init
+-(id)init
 {
     return [self initWithDefaults:nil initialValues:nil];
 }
@@ -77,7 +78,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(id)initWithCoder:(id)coder {
    if(![coder allowsKeyedCoding]) {
-      NSUnimplementedMethod();
+      [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] requires keyed coding",[self class],sel_getName(_cmd)];
+      return nil;
    }
    else {
       BOOL sharedInstance=[coder decodeBoolForKey:@"NSSharedInstance"];

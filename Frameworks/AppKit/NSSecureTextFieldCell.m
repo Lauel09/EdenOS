@@ -11,19 +11,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSSecureTextFieldCell
 
--initTextCell:(NSString *)string {
+-(id)initTextCell:(NSString *)string {
    [super initTextCell:string];
    _echosBullets=YES;
    return self;
 }
 
--initImageCell:(NSImage *)image {
+-(id)initImageCell:(NSImage *)image {
    [super initImageCell:image];
    _echosBullets=YES;
    return self;
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
    _echosBullets=YES;
    return self;

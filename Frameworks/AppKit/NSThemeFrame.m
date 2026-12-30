@@ -65,6 +65,7 @@ static const CGFloat kEdenTabBarHeight = 28.0;
 @end
 
 #import <os/lock.h>
+#import <AppKit/NSGraphicsContext.h>
 
 #define NSTHEMEFRAME_CACHE_CAP 4
 
@@ -166,13 +167,22 @@ static _NSThemeFrameCachedTheme _nsThemeFrameGetCachedTheme(CUIHarmonyAppearance
 
 @end
 
+@interface NSWindow (EdenThemeMovePrivate)
+- (void)requestMove:(NSEvent *)event;
+@end
+
 @implementation NSThemeFrame
 
 // ABI-preserved constants; dynamic Harmony metrics are queried from CoreUI at draw time.
+extern const float NSWindowTitleHeight;
 const float NSWindowTitleHeight = HM_CSD_TITLEBAR_HEIGHT_PT;
+extern const float NSWindowEdgePad;
 const float NSWindowEdgePad = 2;
+extern const float NSWindowCornerRadius;
 const float NSWindowCornerRadius = HM_CORNER_RADIUS_WINDOW_PT;
+extern const float NSWindowControlDiameter;
 const float NSWindowControlDiameter = 14;
+extern const float NSWindowControlSpacing;
 const float NSWindowControlSpacing = 10;
 
 static void _harmonyAddRoundedRect(O2Context *ctx, CGRect r, CGFloat radius) {
@@ -420,7 +430,7 @@ static void _drawHarmonyWindowControl(O2Context *ctx,
     }
     O2ContextRestoreGState(ctx);
 }
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     pointer = NSZeroPoint;
     return self;

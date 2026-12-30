@@ -51,7 +51,6 @@ typedef NSUInteger NSTrackingAreaOptions;
     BOOL _legacy;
 }
 
-// Apple documented
 - (id)initWithRect:(NSRect)rect options:(NSTrackingAreaOptions)options owner:(id)owner userInfo:(NSDictionary *)userInfo;
 
 - (NSRect)rect;

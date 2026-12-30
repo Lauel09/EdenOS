@@ -338,7 +338,7 @@ APPKIT_EXPORT void NSAccessibilityPostNotificationWithUserInfo(
 APPKIT_EXPORT NSString *NSAccessibilityActionDescription(
     NSString *action);
 
-APPKIT_EXPORT NSString *const NSAccessibilityRoleDescription(
+APPKIT_EXPORT NSString *NSAccessibilityRoleDescription(
     NSString *role,
     NSString *subrole);
 
@@ -413,6 +413,14 @@ APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(
 
 @interface NSObject (NSAccessibility)
 - (NSArray *)accessibilityAttributeNames;
-- accessibilityAttributeValue:(NSString *)attribute;
+- (id)accessibilityAttributeValue:(NSString *)attribute;
 - (BOOL)accessibilitySetOverrideValue:(id)value forAttribute:(NSString *)attribute;
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute;
+- (void)accessibilitySetValue:(id)value forAttribute:(NSString *)attribute;
+- (NSArray *)accessibilityActionNames;
+- (NSString *)accessibilityActionDescription:(NSString *)action;
+- (void)accessibilityPerformAction:(NSString *)action;
+- (BOOL)accessibilityIsIgnored;
+- (id)accessibilityHitTest:(NSPoint)point;
+- (id)accessibilityFocusedUIElement;
 @end

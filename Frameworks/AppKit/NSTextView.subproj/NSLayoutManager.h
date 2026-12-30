@@ -51,14 +51,14 @@ typedef NS_ENUM(NSUInteger, NSGlyphInscription) {
     BOOL _backgroundLayoutEnabled;
 }
 
-- init;
+- (id)init;
 
 - (NSTextStorage *)textStorage;
 - (NSAttributedString *)attributedString;
 - (NSUInteger)layoutOptions;
 - (NSGlyphGenerator *)glyphGenerator;
 - (NSTypesetter *)typesetter;
-- delegate;
+- (id)delegate;
 - (NSArray *)textContainers;
 
 - (NSTextView *)firstTextView;
@@ -134,8 +134,8 @@ typedef NS_ENUM(NSUInteger, NSGlyphInscription) {
 - (void)ensureLayoutForTextContainer:(NSTextContainer *)container;
 - (void)ensureLayoutForBoundingRect:(NSRect)bounds inTextContainer:(NSTextContainer *)container;
 
-- (unsigned)glyphIndexForPoint:(NSPoint)point inTextContainer:(NSTextContainer *)container fractionOfDistanceThroughGlyph:(float *)fraction;
-- (unsigned)glyphIndexForPoint:(NSPoint)point inTextContainer:(NSTextContainer *)container;
+- (NSUInteger)glyphIndexForPoint:(NSPoint)point inTextContainer:(NSTextContainer *)container fractionOfDistanceThroughGlyph:(float *)fraction;
+- (NSUInteger)glyphIndexForPoint:(NSPoint)point inTextContainer:(NSTextContainer *)container;
 - (float)fractionOfDistanceThroughGlyphForPoint:(NSPoint)point inTextContainer:(NSTextContainer *)container;
 
 - (NSRange)glyphRangeForTextContainer:(NSTextContainer *)container;
@@ -151,9 +151,9 @@ typedef NS_ENUM(NSUInteger, NSGlyphInscription) {
 - (NSRange)characterRangeForGlyphRange:(NSRange)glyphRange actualGlyphRange:(NSRange *)actualGlyphRange;
 - (NSRect *)rectArrayForCharacterRange:(NSRange)characterRange withinSelectedCharacterRange:(NSRange)selectedCharRange inTextContainer:(NSTextContainer *)container rectCount:(NSUInteger *)rectCount;
 
-- (unsigned)firstUnlaidGlyphIndex;
-- (unsigned)firstUnlaidCharacterIndex;
-- (void)getFirstUnlaidCharacterIndex:(unsigned *)charIndex glyphIndex:(unsigned *)glyphIndex;
+- (NSUInteger)firstUnlaidGlyphIndex;
+- (NSUInteger)firstUnlaidCharacterIndex;
+- (void)getFirstUnlaidCharacterIndex:(NSUInteger *)charIndex glyphIndex:(NSUInteger *)glyphIndex;
 
 - (void)showPackedGlyphs:(char *)glyphs length:(NSUInteger)length glyphRange:(NSRange)glyphRange atPoint:(NSPoint)point font:(NSFont *)font color:(NSColor *)color printingAdjustment:(NSSize)printingAdjustment;
 

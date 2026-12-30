@@ -28,7 +28,7 @@ APPKIT_EXPORT NSString *const NSTextStorageDidProcessEditingNotification;
     int _beginEditing;
 }
 
-- delegate;
+- (id)delegate;
 - (NSArray *)layoutManagers;
 
 - (int)changeInLength;

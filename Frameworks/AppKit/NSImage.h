@@ -118,7 +118,7 @@ typedef NSInteger NSImageResizingMode;
 
 + (BOOL)canInitWithPasteboard:(NSPasteboard *)pasteboard;
 
-+ imageNamed:(NSString *)name;
++ (id)imageNamed:(NSString *)name;
 + (instancetype)imageWithSize:(NSSize)size
                       flipped:(BOOL)drawingHandlerShouldBeCalledWithFlippedContext
                drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler;
@@ -134,15 +134,15 @@ typedef NSInteger NSImageResizingMode;
 - (NSImageResizingMode)resizingMode;
 - (void)setResizingMode:(NSImageResizingMode)resizingMode;
 
-- initWithSize:(NSSize)size;
-- initWithData:(NSData *)data;
-- initWithContentsOfFile:(NSString *)path;
-- initWithContentsOfURL:(NSURL *)url;
-- initWithCGImage:(CGImageRef)cgImage size:(NSSize)size;
+- (id)initWithSize:(NSSize)size;
+- (id)initWithData:(NSData *)data;
+- (id)initWithContentsOfFile:(NSString *)path;
+- (id)initWithContentsOfURL:(NSURL *)url;
+- (id)initWithCGImage:(CGImageRef)cgImage size:(NSSize)size;
 
-- initWithPasteboard:(NSPasteboard *)pasteboard;
-- initByReferencingFile:(NSString *)path;
-- initByReferencingURL:(NSURL *)url;
+- (id)initWithPasteboard:(NSPasteboard *)pasteboard;
+- (id)initByReferencingFile:(NSString *)path;
+- (id)initByReferencingURL:(NSURL *)url;
 
 - (NSString *)name;
 - (NSSize)size;
@@ -157,7 +157,7 @@ typedef NSInteger NSImageResizingMode;
 - (BOOL)isCachedSeparately;
 - (BOOL)cacheDepthMatchesImageDepth;
 - (BOOL)isDataRetained;
-- delegate;
+- (id)delegate;
 
 - (BOOL)setName:(NSString *)value;
 - (void)setSize:(NSSize)value;

@@ -11,6 +11,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSException.h>
 #import <Foundation/NSNotificationCenter.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSPanel.h>
+#import <AppKit/NSTextView.h>
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSScreen.h>
+#import <objc/runtime.h>
+
+static char kHelpPanelKey;
+static char kHelpSearchPanelKey;
 
 @implementation NSHelpManager
 
@@ -39,7 +47,7 @@ static BOOL _isContextHelpModeActive=NO;
                      object:[NSHelpManager class]];
 }
 
--init {
+-(id)init {
    _objectToText=NSCreateMapTable(NSNonOwnedPointerMapKeyCallBacks,NSObjectMapValueCallBacks,0);
    return self;
 }
@@ -77,16 +85,76 @@ static BOOL _isContextHelpModeActive=NO;
    if (object == nil)
     [NSException raise:NSInternalInconsistencyException
                 format:@"Invalid parameter not satisfying: object"];
-   NSUnimplementedMethod();
-   return NO;
+   NSAttributedString *text=[self contextHelpForObject:object];
+   if (text == nil)
+    return NO;
+   NSPanel *panel=objc_getAssociatedObject(self,&kHelpPanelKey);
+   if(panel==nil){
+    panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,320,120)
+                                     styleMask:(NSTitledWindowMask|NSClosableWindowMask)
+                                       backing:NSBackingStoreBuffered
+                                         defer:NO];
+    [panel setTitle:@"Help"];
+    [panel setReleasedWhenClosed:NO];
+    NSTextView *view=[[NSTextView alloc] initWithFrame:NSMakeRect(0,0,320,120)];
+    [view setEditable:NO];
+    [view setSelectable:YES];
+    [[panel contentView] addSubview:view];
+    [view release];
+    objc_setAssociatedObject(self,&kHelpPanelKey,panel,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [panel release];
+   }
+   NSTextView *view=[[panel contentView] subviews].count>0 ? [[[panel contentView] subviews] objectAtIndex:0] : nil;
+   [[view textStorage] setAttributedString:text];
+   NSRect frame=[panel frame];
+   frame.origin=NSMakePoint(hintPoint.x,hintPoint.y-frame.size.height-4.0);
+   NSScreen *screen=[NSScreen mainScreen];
+   if(screen!=nil){
+    NSRect visible=[screen visibleFrame];
+    if(frame.origin.x<NSMinX(visible))
+     frame.origin.x=NSMinX(visible);
+    if(frame.origin.y<NSMinY(visible))
+     frame.origin.y=NSMinY(visible);
+    if(NSMaxX(frame)>NSMaxX(visible))
+     frame.origin.x=NSMaxX(visible)-frame.size.width;
+    if(NSMaxY(frame)>NSMaxY(visible))
+     frame.origin.y=NSMaxY(visible)-frame.size.height;
+   }
+   [panel setFrame:frame display:YES];
+   [panel orderFront:nil];
+   return YES;
 }
 
 -(void)findString:(NSString *)string inBook:(NSString *)bookName {
-   NSUnimplementedMethod();
+   if([string length]==0)
+    return;
+   NSAttributedString *text=[[[NSAttributedString alloc] initWithString:string] autorelease];
+   NSPanel *panel=objc_getAssociatedObject(self,&kHelpSearchPanelKey);
+   if(panel==nil){
+    panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,320,100)
+                                     styleMask:(NSTitledWindowMask|NSClosableWindowMask)
+                                       backing:NSBackingStoreBuffered
+                                         defer:NO];
+    [panel setReleasedWhenClosed:NO];
+    NSTextView *view=[[NSTextView alloc] initWithFrame:NSMakeRect(0,0,320,100)];
+    [view setEditable:NO];
+    [[panel contentView] addSubview:view];
+    [view release];
+    objc_setAssociatedObject(self,&kHelpSearchPanelKey,panel,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [panel release];
+   }
+   [panel setTitle:bookName!=nil ? [NSString stringWithFormat:@"Help: %@",bookName] : @"Help"];
+   NSTextView *view=[[[panel contentView] subviews] lastObject];
+   [[view textStorage] setAttributedString:text];
+   [panel center];
+   [panel makeKeyAndOrderFront:nil];
 }
 
 -(void)openHelpAnchor:(NSString *)anchor inBook:(NSString *)bookName {
-   NSUnimplementedMethod();
+   if([anchor length]==0)
+    return;
+   NSString *title=bookName!=nil ? bookName : @"Help";
+   [self findString:[NSString stringWithFormat:@"%@: %@",title,anchor] inBook:bookName];
 }
 
 @end

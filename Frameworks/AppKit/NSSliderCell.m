@@ -16,6 +16,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
+static char kSliderCellKnobThicknessKey;
 
 #define PIXELINSET      10
 #define TICKHEIGHT      8
@@ -29,10 +31,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+    return;
+   [coder encodeInt:(int)_type forKey:@"NSSliderType"];
+   [coder encodeDouble:_minValue forKey:@"NSMinValue"];
+   [coder encodeDouble:_maxValue forKey:@"NSMaxValue"];
+   if(_objectValue!=nil)
+    [coder encodeObject:_objectValue forKey:@"NSValue"];
+   [coder encodeInteger:_numberOfTickMarks forKey:@"NSNumberOfTickMarks"];
+   [coder encodeInt:(int)_tickMarkPosition forKey:@"NSTickMarkPosition"];
+   [coder encodeBool:_allowsTickMarkValuesOnly forKey:@"NSAllowsTickMarkValuesOnly"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -57,7 +69,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initTextCell:(NSString *)string {
+-(id)initTextCell:(NSString *)string {
    [super initTextCell:string];
    _isContinuous=YES; // NSCell defaults to NO, NSSliderCell defaults to YES
    _type=NSLinearSlider;
@@ -72,7 +84,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initImageCell:(NSImage *)image {
+-(id)initImageCell:(NSImage *)image {
    [super initImageCell:image];
    _isContinuous=YES; // NSCell defaults to NO, NSSliderCell defaults to YES
    _type=NSLinearSlider;
@@ -120,7 +132,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(CGFloat)knobThickness {
-   return 0;
+   NSNumber *value=objc_getAssociatedObject(self,&kSliderCellKnobThicknessKey);
+   if(value!=nil)
+    return (CGFloat)[value doubleValue];
+   NSGraphicsStyle *style=[[self controlView] graphicsStyle];
+   if(style!=nil){
+    NSSize size=[style sliderKnobSizeForControlSize:[self controlSize]];
+    return _isVertical ? size.width : size.height;
+   }
+   return _isVertical ? 16.0 : 20.0;
 }
 
 -(void)setSliderType:(NSSliderType)value {
@@ -152,7 +172,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setKnobThickness:(CGFloat)thickness {
-// deprecated, do nothing
+   objc_setAssociatedObject(self,&kSliderCellKnobThicknessKey,[NSNumber numberWithDouble:(double)thickness],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [[self controlView] setNeedsDisplay:YES];
 }
 
 -(BOOL)isVertical {
@@ -198,8 +219,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSRect)trackRect {
-   NSUnimplementedMethod();
-   return NSZeroRect;
+   NSRect result=_lastRect;
+   if(NSIsEmptyRect(result) && _controlView!=nil)
+    result=[_controlView bounds];
+   if(_numberOfTickMarks>0){
+    if([self isVertical]){
+     result.size.width-=TICKHEIGHT;
+     if(_tickMarkPosition==NSTickMarkLeft)
+      result.origin.x+=TICKHEIGHT;
+    }
+    else {
+     result.size.height-=TICKHEIGHT;
+     if(_tickMarkPosition==NSTickMarkBelow)
+      result.origin.y+=TICKHEIGHT;
+    }
+   }
+   return result;
 }
 
 -(NSRect)rectOfTickMarkAtIndex:(NSInteger)index {

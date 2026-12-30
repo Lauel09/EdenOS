@@ -8,6 +8,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <sys/param.h>
+#include <string.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSFontFamily.h>
@@ -17,9 +18,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSFontManager.h>
 
 #import <CoreText/CoreText.h>
 #import <Onyx2D/O2Font.h>
+#import <objc/runtime.h>
 
 FOUNDATION_EXPORT char *NSUnicodeToSymbol(const unichar *characters,unsigned length,
   BOOL lossy,unsigned *resultLength,NSZone *zone);
@@ -46,7 +49,6 @@ FOUNDATION_EXPORT char *NSUnicodeToSymbol(const unichar *characters,unsigned len
 }
 
 -(NSString *)translateFromNibFontName:(NSString *)name {
-        NSString *displayName = [O2Font displayNameForPostscriptName:name];
 
         if ([name isEqual:@"Helvetica"] || [name isEqual:@".AppleSystemUIFont"])
                 return [O2Font postscriptNameForDisplayName:@"Inter-Regular"];
@@ -89,6 +91,8 @@ FOUNDATION_EXPORT char *NSUnicodeToSymbol(const unichar *characters,unsigned len
 
 @implementation NSFont
 
+static char kNSFontRenderingModeKey;
+static char kNSFontScreenFontsKey;
 static NSNibFontNameTranslator* _nibFontTranslator = nil;
 
 static unsigned _fontCacheCapacity=0;
@@ -145,7 +149,7 @@ static NSLock *_cacheLock=nil;
      * retain the end-of-event pool drain frees them and the cache
      * dangles (first reuse crashes - menu tracking drew with fresh
      * menu fonts, then died at the next pool drain). Fonts are
-     * effectively immortal once cached, as in Apple's font cache. */
+     * effectively immortal once cached, as in the system font cache. */
     [_cacheLock lock];
    for(i=0;i<_fontCacheSize;i++){
     if(_fontCache[i]==nil){
@@ -167,8 +171,9 @@ static NSLock *_cacheLock=nil;
     [_cacheLock lock];
    unsigned long i=[self _cacheIndexOfFontWithName:[font fontName] size:[font pointSize]];
 
-   if(i!=NSNotFound)
+   if(i!=NSNotFound) {
     _fontCache[i]=nil;
+   }
     [_cacheLock unlock];
 }
 
@@ -428,20 +433,33 @@ static NSLock *_cacheLock=nil;
                  fallbackName:@"Inter-Regular"];
 }
 
+static NSFont *sUserFont = nil;
+static NSFont *sUserFixedPitchFont = nil;
+
 +(NSFont *)userFontOfSize:(CGFloat)size {
+   if(sUserFont!=nil)
+      return [sUserFont fontWithSize:(size <= 0.0) ? 12.0 : size];
    return [NSFont fontWithName:@"Inter-Regular" size:(size <= 0.0) ? 12.0 : size];
 }
 
 +(NSFont *)userFixedPitchFontOfSize:(CGFloat)size {
+   if(sUserFixedPitchFont!=nil)
+      return [sUserFixedPitchFont fontWithSize:(size <= 0.0) ? 11.0 : size];
    return [NSFont fontWithName:@"JetBrainsMono-Regular" size:(size <= 0.0) ? 11.0 : size];
 }
 
 +(void)setUserFont:(NSFont *)value {
-   NSUnimplementedMethod();
+   value=[value retain];
+   [sUserFont release];
+   sUserFont=value;
+   [[NSNotificationCenter defaultCenter] postNotificationName:NSFontSetChangedNotification object:nil];
 }
 
 +(void)setUserFixedPitchFont:(NSFont *)value {
-   NSUnimplementedMethod();
+   value=[value retain];
+   [sUserFixedPitchFont release];
+   sUserFixedPitchFont=value;
+   [[NSNotificationCenter defaultCenter] postNotificationName:NSFontSetChangedNotification object:nil];
 }
 
 static NSArray *_preferredFontNames = nil;
@@ -472,7 +490,7 @@ static NSArray *_preferredFontNames = nil;
    }
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
        NSString *fontName = [keyed decodeObjectForKey:@"NSName"];
@@ -493,7 +511,7 @@ static NSArray *_preferredFontNames = nil;
 }
 
 
--initWithName:(NSString *)name size:(CGFloat)size {
+-(id)initWithName:(NSString *)name size:(CGFloat)size {
    _name=[name copy];
    _pointSize=(size <= 0.0) ? 13.0 : size;
    _matrix[0]=_pointSize;
@@ -532,7 +550,8 @@ static NSArray *_preferredFontNames = nil;
 }
 
 -(void)dealloc {
-   [[self class] removeFontFromCache:self];
+   if (objc_getAssociatedObject(self, &kNSFontRenderingModeKey) == nil)
+      [[self class] removeFontFromCache:self];
 
    [_name release];
    CGFontRelease(_cgFont);
@@ -586,7 +605,7 @@ static NSArray *_preferredFontNames = nil;
                         NSString* fontFace = [attributes objectForKey: NSFontFaceAttribute];
                         if (fontFace != nil) {
                                 int i = 0;
-                                for (i = 0; i < [matchingFonts count]; i++) {
+                                for (i = 0; i < (int)[matchingFonts count]; i++) {
                                         NSArray* members = [matchingFonts objectAtIndex: i];
                                         NSString* candidateFace = [members objectAtIndex: 1];
                                         if ([candidateFace isEqualToString: fontFace]) {
@@ -649,7 +668,7 @@ static NSArray *_preferredFontNames = nil;
    return [self fontWithDescriptor:descriptor size:0.0 textTransform:transform];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    return [self retain];
 }
 
@@ -678,8 +697,8 @@ static NSArray *_preferredFontNames = nil;
 }
 
 -(NSFontRenderingMode)renderingMode {
-   NSUnimplementedMethod();
-   return 0;
+   NSNumber *mode = objc_getAssociatedObject(self, &kNSFontRenderingModeKey);
+   return mode != nil ? (NSFontRenderingMode)[mode unsignedIntegerValue] : NSFontAntialiasedRenderingMode;
 }
 
 -(NSCharacterSet *)coveredCharacterSet {
@@ -689,7 +708,7 @@ static NSArray *_preferredFontNames = nil;
          return [(NSCharacterSet *)cs autorelease];
       }
    }
-   return O2FontGetCoveredCharacterSet(_cgFont);
+   return O2FontGetCoveredCharacterSet((O2FontRef)_cgFont);
 }
 
 -(NSStringEncoding)mostCompatibleStringEncoding {
@@ -772,8 +791,7 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 }
 
 -(NSFont *)printerFont {
-   NSUnimplementedMethod();
-   return nil;
+   return self;
 }
 
 -(NSFont *)screenFont {
@@ -781,8 +799,35 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 }
 
 -(NSFont *)screenFontWithRenderingMode:(NSFontRenderingMode)mode {
-   NSUnimplementedMethod();
-   return nil;
+   if (mode > NSFontAntialiasedIntegerAdvancementsRenderingMode)
+      [NSException raise:NSInvalidArgumentException format:@"Invalid NSFontRenderingMode %d requested.", (int)mode];
+   if (mode == NSFontDefaultRenderingMode || mode == NSFontAntialiasedRenderingMode ||
+       (NSUInteger)[self renderingMode] == (NSUInteger)mode)
+      return self;
+   NSMutableDictionary *screenFonts = objc_getAssociatedObject(self, &kNSFontScreenFontsKey);
+   if (screenFonts == nil) {
+      screenFonts = [[NSMutableDictionary alloc] init];
+      objc_setAssociatedObject(self, &kNSFontScreenFontsKey, screenFonts, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [screenFonts release];
+   }
+   NSNumber *key = [NSNumber numberWithUnsignedInteger:(NSUInteger)mode];
+   NSFont *result = [screenFonts objectForKey:key];
+   if (result == nil) {
+      result = [[[NSFont alloc] init] autorelease];
+      result->_name = [_name copy];
+      result->_pointSize = _pointSize;
+      memcpy(result->_matrix, _matrix, sizeof(_matrix));
+      result->_encoding = _encoding;
+      if (_cgFont != NULL)
+         result->_cgFont = CGFontRetain(_cgFont);
+      if (_ctFont != NULL)
+         result->_ctFont = _ctFont;
+      if (_ctFont != NULL)
+         CFRetain(result->_ctFont);
+      objc_setAssociatedObject(result, &kNSFontRenderingModeKey, key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [screenFonts setObject:result forKey:key];
+   }
+   return result;
 }
 
 -(NSRect)boundingRectForFont {
@@ -790,8 +835,12 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 }
 
 -(NSRect)boundingRectForGlyph:(NSGlyph)glyph {
-   NSUnimplementedMethod();
-   return NSMakeRect(0,0,0,0);
+   if(_ctFont==NULL)
+      return NSZeroRect;
+   CGGlyph cgGlyph=(CGGlyph)glyph;
+   CGRect rect=CGRectZero;
+   CTFontGetBoundingRectsForGlyphs(_ctFont,0,&cgGlyph,&rect,1);
+   return NSMakeRect(rect.origin.x,rect.origin.y,rect.size.width,rect.size.height);
 }
 
 -(NSMultibyteGlyphPacking)glyphPacking {
@@ -803,8 +852,10 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 }
 
 -(NSGlyph)glyphWithName:(NSString *)name {
-   NSUnimplementedMethod();
-   return 0;
+   if(_ctFont==NULL || name==nil)
+      return 0;
+   CGGlyph glyph=CTFontGetGlyphWithName(_ctFont,(CFStringRef)name);
+   return (NSGlyph)glyph;
 }
 
 -(BOOL)glyphIsEncoded:(NSGlyph)glyph {
@@ -1041,7 +1092,17 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 }
 
 -(void)getBoundingRects:(NSRect *)rects forGlyphs:(const NSGlyph *)glyphs count:(NSUInteger)count {
-   NSUnimplementedMethod();
+   if(_ctFont==NULL || rects==NULL || glyphs==NULL || count==0)
+      return;
+   CGGlyph stackBuffer[256];
+   CGGlyph *cgGlyphs=(count<=256) ? stackBuffer : NSZoneMalloc(NULL,count*sizeof(CGGlyph));
+   if(cgGlyphs==NULL)
+      return;
+   for(NSUInteger i=0;i<count;i++)
+      cgGlyphs[i]=(CGGlyph)glyphs[i];
+   CTFontGetBoundingRectsForGlyphs(_ctFont,0,cgGlyphs,(CGRect *)rects,(CFIndex)count);
+   if(cgGlyphs!=stackBuffer)
+      NSZoneFree(NULL,cgGlyphs);
 }
 
 -(void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length {
@@ -1074,13 +1135,16 @@ arrayWithArray:[_name componentsSeparatedByString:blank]];
 
 int NSConvertGlyphsToPackedGlyphs(NSGlyph *glyphs,int length,NSMultibyteGlyphPacking packing,char *outputX) {
    int      i,result=0;
-   CGGlyph *output=(CGGlyph *)outputX;
+   (void)packing;
 
    for(i=0;i<length;i++){
     NSGlyph check=glyphs[i];
 
-    if(check!=NSNullGlyph && check!=NSControlGlyph)
-     output[result++]=check;
+    if(check!=NSNullGlyph && check!=NSControlGlyph){
+     CGGlyph glyph=(CGGlyph)check;
+     memcpy(outputX+result*sizeof(CGGlyph),&glyph,sizeof(glyph));
+     result++;
+    }
    }
 
    return result*2;

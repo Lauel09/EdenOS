@@ -6,6 +6,9 @@
  */
 /* NSTextAttachmentViewProvider implementation. */
 #import "NSTextAttachmentViewProvider.h"
+#import <AppKit/NSView.h>
+#import <AppKit/NSTextAttachment.h>
+#import <AppKit/NSTextAttachmentCell.h>
 
 @implementation NSTextAttachmentViewProvider {
     NSView *_view;
@@ -77,6 +80,16 @@
 }
 
 - (void)loadView {
+    NSSize size = NSMakeSize(16.0, 16.0);
+    id<NSTextAttachmentCell> cell = [_textAttachment attachmentCell];
+    if (cell != nil && [cell respondsToSelector:@selector(cellSize)]) {
+        NSSize cellSize = [cell cellSize];
+        if (cellSize.width > 0.0 && cellSize.height > 0.0)
+            size = cellSize;
+    }
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, size.width, size.height)];
+    [self setView:view];
+    [view release];
 }
 
 - (CGRect)attachmentBoundsForAttributes:(NSDictionary *)attributes
@@ -89,7 +102,25 @@
     (void)textContainer;
     (void)proposedLineFragment;
     (void)position;
-    return CGRectZero;
+    NSSize size = NSZeroSize;
+    if (_tracksTextAttachmentViewBounds) {
+        NSView *view = [self view];
+        if (view != nil)
+            size = [view frame].size;
+    }
+    if (size.width <= 0.0 || size.height <= 0.0) {
+        id<NSTextAttachmentCell> cell = [_textAttachment attachmentCell];
+        if (cell != nil && [cell respondsToSelector:@selector(cellSize)])
+            size = [cell cellSize];
+    }
+    if (size.width <= 0.0 || size.height <= 0.0) {
+        NSView *view = [self view];
+        if (view != nil)
+            size = [view frame].size;
+    }
+    if (size.width <= 0.0 || size.height <= 0.0)
+        return CGRectZero;
+    return CGRectMake(0.0, 0.0, size.width, size.height);
 }
 
 @end

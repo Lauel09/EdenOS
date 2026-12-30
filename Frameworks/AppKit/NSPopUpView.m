@@ -159,15 +159,15 @@ static const float kMenuInitialClickThreshold = .3f;
     if (_cachedItemRects == nil && [items isEqual:[self visibleItemArray]]) {
         // Build our cached item rects
         _cachedItemRects = [[NSMutableArray arrayWithCapacity: count] retain];
-        for (int i = 0; i < count; ++i) {
-            rects[i].size.width = result.width;
-            [_cachedItemRects addObject:[NSValue valueWithRect:rects[i]]];
+        for (unsigned rectIndex = 0; rectIndex < count; ++rectIndex) {
+            rects[rectIndex].size.width = result.width;
+            [_cachedItemRects addObject:[NSValue valueWithRect:rects[rectIndex]]];
         }
     }
         return result;
 }
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
     [super initWithFrame:frame];
     _cellSize=frame.size;
     _font=[[NSFont messageFontOfSize:12] retain];
@@ -300,7 +300,6 @@ partRect.size.width = __partSize.width;                              \
                         BOOL         selected = (i ==_selectedIndex) ? YES : NO;
                         float        itemHeight = itemRect.size.height;
                         NSRect       partRect;
-                        NSSize       partSize;
                         BOOL         showsEnabled = ([item isEnabled] || [item hasSubmenu]);
 
                         partRect = NSMakeRect(origin.x,origin.y,itemArea.size.width,itemHeight);
@@ -321,8 +320,6 @@ partRect.size.width = __partSize.width;                              \
                         // Draw the image
                         if (image)
                         {
-                                NSRect imageRect;
-
                                 partRect.origin.x += partRect.size.width;
                                 CENTER_PART_RECT_VERTICALLY([image size]);
 
@@ -413,7 +410,6 @@ partRect.size.width = __partSize.width;                              \
  * Returns a usable index if the point is on a selectable item
  */
 -(NSInteger)itemIndexForPoint:(NSPoint)point {
-        NSInteger result;
         NSArray * items=[self visibleItemArray];
         int i, count = [items count];
 
@@ -649,10 +645,10 @@ partRect.size.width = __partSize.width;                              \
         do
         {
                 searchIndex++;
-        } while( searchIndex < [items count] && ( [[items objectAtIndex: searchIndex] isHidden] ||
+        } while( searchIndex < (NSInteger)[items count] && ( [[items objectAtIndex: searchIndex] isHidden] ||
                                              [[items objectAtIndex: searchIndex] isSeparatorItem] )  );
 
-        if (searchIndex >= [items count]) {
+        if (searchIndex >= (NSInteger)[items count]) {
         _selectedIndex = previous;
         } else {
                 _selectedIndex = searchIndex;
@@ -681,7 +677,7 @@ partRect.size.width = __partSize.width;                              \
         NSInteger newIndex = _selectedIndex;
 
         // Set to the next item in the array or the start if we're at the end or there's no selection
-        if (oldIndex == NSNotFound || oldIndex == [items count] - 1) {
+        if (oldIndex == NSNotFound || oldIndex == (NSInteger)[items count] - 1) {
                 newIndex = 0;
         } else {
                 newIndex = oldIndex + 1;
@@ -705,7 +701,7 @@ partRect.size.width = __partSize.width;                              \
                         }
                 }
                 if (!found) {
-                        if (newIndex == [items count] - 1) {
+                        if (newIndex == (NSInteger)[items count] - 1) {
                                 newIndex = 0;
                         } else {
                                 newIndex++;

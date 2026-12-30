@@ -18,15 +18,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSPlatform_win32.h>
 #endif
 
+id NSPlatformCreateCursorImpWithName(NSString *name);
 id NSPlatformCreateCursorImpWithName(NSString *name) {
    return [[[NSDisplay currentDisplay] cursorWithName:name] retain];
 }
 
+id NSPlatformCreateCursorImpWithImage(NSImage *image,NSPoint hotSpot);
 id NSPlatformCreateCursorImpWithImage(NSImage *image,NSPoint hotSpot) {
+   (void)image;
+   (void)hotSpot;
 #ifndef WINDOWS
    return nil;
 #else
-/// move to the platform files
    size_t width=[image size].width;
    size_t height=[image size].height;
 
@@ -146,11 +149,13 @@ id NSPlatformCreateCursorImpWithImage(NSImage *image,NSPoint hotSpot) {
 #endif
 }
 
+void NSPlatformReleaseCursorImp(id object);
 void NSPlatformReleaseCursorImp(id object){
    [object release];
 }
 
 
+void NSPlatformSetCursorImp(id object);
 void NSPlatformSetCursorImp(id object) {
    [[NSDisplay currentDisplay] setCursor:object];
 }
@@ -176,7 +181,7 @@ static NSMutableArray *_cursorStack=nil;
    return [[[_cursorStack lastObject] retain] autorelease];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    self=[super init];
    if(self!=nil){
     _image=[[coder decodeObjectForKey:@"NSImage"] retain];
@@ -199,7 +204,7 @@ static NSMutableArray *_cursorStack=nil;
    return YES;
 }
 
--initWithName:(NSString *)name {
+-(id)initWithName:(NSString *)name {
    _platformCursor=NSPlatformCreateCursorImpWithName(name);
    _coreCursorType=0;
    if([name isEqualToString:NSStringFromSelector(@selector(pointingHandCursor))])
@@ -451,12 +456,12 @@ static NSMutableArray *_cursorStack=nil;
     [self unhide];
 }
 
--initWithImage:(NSImage *)image foregroundColorHint:(NSColor *)foregroundHint backgroundColorHint:(NSColor *)backgroundHint hotSpot:(NSPoint)hotSpot {
+-(id)initWithImage:(NSImage *)image foregroundColorHint:(NSColor *)foregroundHint backgroundColorHint:(NSColor *)backgroundHint hotSpot:(NSPoint)hotSpot {
 // the hints are unused per doc.s
    return [self initWithImage:image hotSpot:hotSpot];
 }
 
--initWithImage:(NSImage *)image hotSpot:(NSPoint)hotSpot {
+-(id)initWithImage:(NSImage *)image hotSpot:(NSPoint)hotSpot {
    _image=[image retain];
    _hotSpot=hotSpot;
    _platformCursor=NSPlatformCreateCursorImpWithImage(image,hotSpot);
@@ -499,10 +504,14 @@ static NSMutableArray *_cursorStack=nil;
 
 -(void)mouseEntered:(NSEvent *)event {
    (void)event;
+   if(_isSetOnMouseEntered)
+    [self set];
 }
 
 -(void)mouseExited:(NSEvent *)event {
    (void)event;
+   if(_isSetOnMouseExited)
+    [self set];
 }
 
 -(void)pop {

@@ -16,6 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <objc/runtime.h>
+#import <AppKit/NSButton.h>
 
 
 static const char kEdenImageAlignmentRectKey = 0;

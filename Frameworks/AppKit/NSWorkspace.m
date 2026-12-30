@@ -15,6 +15,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSRaise.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <AppKit/NSGraphicsContext.h>
 #include "../../CoreServices/LaunchServices/LaunchServices.h"
 extern void LSRecentItemsAddApplication(CFStringRef path);
 #include <dlfcn.h>
@@ -23,8 +25,17 @@ extern void LSRecentItemsAddApplication(CFStringRef path);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
+#include <sys/stat.h>
+
+extern NSString *const NSURLTypeIdentifierKey;
+extern NSString *const NSURLLocalizedNameKey;
+extern NSString *const NSURLVolumeIsRemovableKey;
+extern NSString *const NSURLVolumeIsEjectableKey;
+extern NSString *const NSURLVolumeIsLocalKey;
+extern NSString *const NSURLIsPackageKey;
 
 NSString * const NSWorkspaceWillPowerOffNotification=@"NSWorkspaceWillPowerOffNotification";
 NSString * const NSWorkspaceDidWakeNotification=@"NSWorkspaceDidWakeNotification";
@@ -42,6 +53,14 @@ NSString * const NSWorkspaceSessionDidResignActiveNotification=@"NSWorkspaceSess
 NSString * const NSWorkspaceRecycleOperation=@"recycle";
 
 NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments = @"NSWorkspaceLaunchConfigurationArguments";
+
+@interface NSURL (EdenWorkspaceResourceValues)
+- (BOOL)getResourceValue:(id *)value forKey:(NSString *)key error:(NSError **)error;
+@end
+
+@interface NSFileManager (EdenWorkspaceMountedVolumes)
+- (NSArray *)mountedVolumeURLsIncludingResourceValuesForKeys:(NSArray *)keys options:(NSUInteger)options;
+@end
 
 @interface NSRunningApplication : NSObject
 + (NSRunningApplication *)currentApplication;
@@ -127,7 +146,7 @@ NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments 
    return NSThreadSharedInstance(@"NSWorkspace");
 }
 
--init {
+-(id)init {
    _notificationCenter=[[NSNotificationCenter alloc] init];
    return self;
 }
@@ -155,8 +174,11 @@ NSWorkspaceLaunchConfigurationKey const NSWorkspaceLaunchConfigurationArguments 
 }
 
 -(NSImage *)iconForFiles:(NSArray *)array {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if(array==nil || [array count]==0)
+    return [self iconForFileType:nil];
+   if([array count]==1)
+    return [self iconForFile:[array objectAtIndex:0]];
+   return [self iconForFileType:@"public.folder"];
 }
 
 static os_unfair_lock g_workspace_icon_lock = OS_UNFAIR_LOCK_INIT;
@@ -432,29 +454,80 @@ static NSString *_edenSymbolForNormalizedFileType(NSString *norm) {
    return result;
 }
 
+static UTType *_edenUTTypeForType(NSString *type) {
+   if(type==nil || [type length]==0)
+    return nil;
+   UTType *ut=[UTType typeWithIdentifier:type];
+   if(ut==nil)
+    ut=[UTType typeWithFilenameExtension:type];
+   return ut;
+}
+
 -(NSString *)localizedDescriptionForType:(NSString *)type {
-   NSInvalidAbstractInvocation();
-   return 0;
+   UTType *ut=_edenUTTypeForType(type);
+   NSString *description=[ut localizedDescription];
+   return description!=nil?description:type;
 }
 
 -(BOOL)filenameExtension:(NSString *)extension isValidForType:(NSString *)type {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if(extension==nil)
+    return NO;
+   UTType *ut=_edenUTTypeForType(type);
+   if(ut==nil)
+    return NO;
+   NSArray *extensions=[[ut tags] objectForKey:@"public.filename-extension"];
+   if(extensions==nil)
+    extensions=[[ut tags] objectForKey:(id)UTTagClassFilenameExtension];
+   if(extensions!=nil){
+    for(NSString *candidate in extensions){
+     if([candidate caseInsensitiveCompare:extension]==NSOrderedSame)
+      return YES;
+    }
+   }
+   NSString *preferred=[ut preferredFilenameExtension];
+   return preferred!=nil && [preferred caseInsensitiveCompare:extension]==NSOrderedSame;
 }
 
 -(NSString *)preferredFilenameExtensionForType:(NSString *)type {
-   NSInvalidAbstractInvocation();
-   return 0;
+   return [_edenUTTypeForType(type) preferredFilenameExtension];
 }
 
 -(BOOL)type:(NSString *)type conformsToType:(NSString *)conformsToType {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if(type==nil || conformsToType==nil)
+    return NO;
+   if([type isEqualToString:conformsToType])
+    return YES;
+   UTType *source=[UTType typeWithIdentifier:type];
+   UTType *target=[UTType typeWithIdentifier:conformsToType];
+   if(source==nil || target==nil)
+    return NO;
+   return [source conformsToType:target];
 }
 
 -(NSString *)typeOfFile:(NSString *)path error:(NSError **)error {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if(path==nil || [path length]==0){
+    if(error!=NULL)
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+    return nil;
+   }
+   if(![[NSFileManager defaultManager] fileExistsAtPath:path]){
+    if(error!=NULL)
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+    return nil;
+   }
+   NSURL *url=[NSURL fileURLWithPath:path];
+   id value=nil;
+   if([url getResourceValue:&value forKey:NSURLTypeIdentifierKey error:NULL]){
+    if([value isKindOfClass:[NSString class]])
+     return (NSString *)value;
+    if([value respondsToSelector:@selector(identifier)])
+     return [value identifier];
+   }
+   NSString *extension=[path pathExtension];
+   UTType *ut=extension!=nil?[UTType typeWithFilenameExtension:extension]:nil;
+   if(ut==nil)
+    ut=[UTType typeWithIdentifier:@"public.data"];
+   return [ut identifier];
 }
 
 -(BOOL)openFile:(NSString *)path {
@@ -496,13 +569,14 @@ static BOOL _edenOpenFileWithApplication(NSWorkspace *workspace, NSString *path,
 }
 
 -(BOOL)openTempFile:(NSString *)path {
-   NSInvalidAbstractInvocation();
-   return 0;
+   return [self openFile:path];
 }
 
 -(BOOL)openFile:(NSString *)path fromImage:(NSImage *)image at:(NSPoint)point inView:(NSView *)view {
-   NSInvalidAbstractInvocation();
-   return 0;
+   (void)image;
+   (void)point;
+   (void)view;
+   return [self openFile:path];
 }
 
 -(BOOL)openFile:(NSString *)path withApplication:(NSString *)application andDeactivate:(BOOL)deactivate {
@@ -519,79 +593,246 @@ static BOOL _edenOpenFileWithApplication(NSWorkspace *workspace, NSString *path,
    return LSOpenCFURLRef((CFURLRef)url, NULL) == noErr;
 }
 
+static BOOL _edenRevealPathInFileViewer(NSString *path) {
+   if(path==nil || [path length]==0)
+    return NO;
+   NSTask *task=[[[NSTask alloc] init] autorelease];
+   [task setLaunchPath:@"/usr/bin/open"];
+   [task setArguments:[NSArray arrayWithObjects:@"-R",path,nil]];
+   @try {
+    [task launch];
+    [task waitUntilExit];
+    return [task terminationStatus]==0;
+   } @catch(NSException *exception) {
+    (void)exception;
+    return NO;
+   }
+}
+
 -(BOOL)selectFile:(NSString *)path inFileViewerRootedAtPath:(NSString *)rootedAtPath {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if(rootedAtPath!=nil && [rootedAtPath length]>0)
+    return [self openFile:rootedAtPath];
+   return _edenRevealPathInFileViewer(path);
 }
 
 -(void)slideImage:(NSImage *)image from:(NSPoint)from to:(NSPoint)to {
-   NSInvalidAbstractInvocation();
+   // MACOS-NOOP: macOS deprecated slide effect returns immediately.
+   (void)image;
+   (void)from;
+   (void)to;
+}
+
+static NSString *_edenUniquePathForDuplicate(NSString *path) {
+   NSString *directory=[path stringByDeletingLastPathComponent];
+   NSString *base=[[path lastPathComponent] stringByDeletingPathExtension];
+   NSString *extension=[path pathExtension];
+   NSFileManager *fm=[NSFileManager defaultManager];
+   int counter=1;
+   while(YES){
+    NSString *name=[NSString stringWithFormat:@"%@ copy%@%@",base,counter>1?[NSString stringWithFormat:@" %d",counter]:@"",[extension length]>0?[@"." stringByAppendingString:extension]:@""];
+    NSString *candidate=[directory stringByAppendingPathComponent:name];
+    if(![fm fileExistsAtPath:candidate])
+     return candidate;
+    counter++;
+   }
 }
 
 -(BOOL)performFileOperation:(NSString *)operation source:(NSString *)source destination:(NSString *)destination files:(NSArray *)files tag:(NSInteger *)tag {
-   NSInvalidAbstractInvocation();
-   return 0;
+   NSFileManager *fm=[NSFileManager defaultManager];
+   BOOL success=YES;
+   if(files==nil)
+    files=[NSArray array];
+   for(NSString *file in files){
+    NSString *src=[source stringByAppendingPathComponent:file];
+    NSString *dst=[destination stringByAppendingPathComponent:file];
+    NSError *error=nil;
+    BOOL fileOK=NO;
+    if([operation isEqualToString:@"move"] || [operation isEqualToString:@"mv"]){
+     fileOK=[fm moveItemAtPath:src toPath:dst error:&error];
+    } else if([operation isEqualToString:@"copy"]){
+     fileOK=[fm copyItemAtPath:src toPath:dst error:&error];
+    } else if([operation isEqualToString:@"link"]){
+     fileOK=[fm linkItemAtPath:src toPath:dst error:&error];
+    } else if([operation isEqualToString:@"destroy"]){
+     fileOK=[fm removeItemAtPath:src error:&error];
+    } else if([operation isEqualToString:NSWorkspaceRecycleOperation] || [operation isEqualToString:@"recycle"]){
+     NSString *trash=[NSHomeDirectory() stringByAppendingPathComponent:@".Trash"];
+     if(![fm fileExistsAtPath:trash])
+      fileOK=[fm removeItemAtPath:src error:&error];
+     else {
+      NSString *trashPath=[trash stringByAppendingPathComponent:[file lastPathComponent]];
+      if([fm fileExistsAtPath:trashPath])
+       trashPath=_edenUniquePathForDuplicate(trashPath);
+      fileOK=[fm moveItemAtPath:src toPath:trashPath error:&error];
+     }
+    } else if([operation isEqualToString:@"duplicate"]){
+     NSString *duplicatePath=_edenUniquePathForDuplicate(src);
+     fileOK=[fm copyItemAtPath:src toPath:duplicatePath error:&error];
+    } else {
+     fileOK=NO;
+    }
+    if(!fileOK){
+     success=NO;
+     break;
+    }
+   }
+   if(tag!=NULL)
+    *tag=0;
+   NSDictionary *info=[NSDictionary dictionaryWithObjectsAndKeys:
+      operation!=nil?operation:@"",@"operation",
+      source!=nil?source:@"",@"source",
+      destination!=nil?destination:@"",@"destination",
+      files,@"files",
+      nil];
+   [[self notificationCenter] postNotificationName:@"NSWorkspaceDidPerformFileOperationNotification"
+                                             object:self
+                                           userInfo:info];
+   return success;
 }
 
 -(BOOL)getFileSystemInfoForPath:(NSString *)path isRemovable:(BOOL *)isRemovable isWritable:(BOOL *)isWritable isUnmountable:(BOOL *)isUnmountable description:(NSString **)description type:(NSString **)type {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if(path==nil || [path length]==0)
+    return NO;
+   struct statfs info;
+   if(statfs([path fileSystemRepresentation],&info)!=0)
+    return NO;
+   NSURL *url=[NSURL fileURLWithPath:path];
+   id removableValue=nil;
+   id ejectableValue=nil;
+   [url getResourceValue:&removableValue forKey:NSURLVolumeIsRemovableKey error:NULL];
+   [url getResourceValue:&ejectableValue forKey:NSURLVolumeIsEjectableKey error:NULL];
+   BOOL removable=[removableValue boolValue] || [ejectableValue boolValue];
+   BOOL writable=access([path fileSystemRepresentation],W_OK)==0;
+   BOOL unmountable=(strcmp(info.f_mntonname,"/")!=0) && ((info.f_flags & MNT_LOCAL)!=0);
+   if(isRemovable!=NULL)
+    *isRemovable=removable;
+   if(isWritable!=NULL)
+    *isWritable=writable;
+   if(isUnmountable!=NULL)
+    *isUnmountable=unmountable;
+   if(description!=NULL){
+    id localizedName=nil;
+    [url getResourceValue:&localizedName forKey:NSURLLocalizedNameKey error:NULL];
+    *description=[[localizedName isKindOfClass:[NSString class]]?(NSString *)localizedName:[NSString stringWithUTF8String:info.f_mntonname] copy];
+    [*description autorelease];
+   }
+   if(type!=NULL)
+    *type=[[NSString stringWithUTF8String:info.f_fstypename] copy];
+   if(type!=NULL)
+    [*type autorelease];
+   return YES;
 }
 
 -(BOOL)getInfoForFile:(NSString *)path application:(NSString **)application type:(NSString **)type {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if(path==nil || [path length]==0 || ![[NSFileManager defaultManager] fileExistsAtPath:path])
+    return NO;
+   if(type!=NULL)
+    *type=[self typeOfFile:path error:NULL];
+   if(application!=NULL){
+    NSURL *appURL=[self URLForApplicationToOpenURL:[NSURL fileURLWithPath:path]];
+    NSString *appName=[[appURL path] lastPathComponent];
+    if([[appName pathExtension] length]>0)
+     appName=[appName stringByDeletingPathExtension];
+    *application=[appName copy];
+    [*application autorelease];
+   }
+   return YES;
 }
 
 -(void)checkForRemovableMedia {
-   NSInvalidAbstractInvocation();
 }
 
 -(NSArray *)mountNewRemovableMedia {
-   NSInvalidAbstractInvocation();
-   return 0;
+   return [self mountedRemovableMedia];
 }
 
 -(NSArray *)mountedRemovableMedia {
-   NSInvalidAbstractInvocation();
-   return 0;
+   NSMutableArray *result=[NSMutableArray array];
+   NSArray *urls=[[NSFileManager defaultManager] mountedVolumeURLsIncludingResourceValuesForKeys:
+      [NSArray arrayWithObjects:NSURLVolumeIsRemovableKey,NSURLVolumeIsEjectableKey,nil]
+                                                                                   options:0];
+   for(NSURL *url in urls){
+    id removable=nil;
+    id ejectable=nil;
+    [url getResourceValue:&removable forKey:NSURLVolumeIsRemovableKey error:NULL];
+    [url getResourceValue:&ejectable forKey:NSURLVolumeIsEjectableKey error:NULL];
+    if([removable boolValue] || [ejectable boolValue]){
+     NSString *path=[url path];
+     if(path!=nil)
+      [result addObject:path];
+    }
+   }
+   return result;
 }
 
 -(NSArray *)mountedLocalVolumePaths {
-   NSInvalidAbstractInvocation();
-   return 0;
+   NSMutableArray *result=[NSMutableArray array];
+   NSArray *urls=[[NSFileManager defaultManager] mountedVolumeURLsIncludingResourceValuesForKeys:
+      [NSArray arrayWithObject:NSURLVolumeIsLocalKey] options:0];
+   for(NSURL *url in urls){
+    id local=nil;
+    [url getResourceValue:&local forKey:NSURLVolumeIsLocalKey error:NULL];
+    if(local==nil || [local boolValue]){
+     NSString *path=[url path];
+     if(path!=nil)
+      [result addObject:path];
+    }
+   }
+   return result;
 }
 
 -(BOOL)unmountAndEjectDeviceAtPath:(NSString *)path {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if(path==nil || [path length]==0)
+    return NO;
+   NSTask *task=[[[NSTask alloc] init] autorelease];
+   [task setLaunchPath:@"/usr/sbin/diskutil"];
+   [task setArguments:[NSArray arrayWithObjects:@"eject",path,nil]];
+   @try {
+    [task launch];
+    [task waitUntilExit];
+    return [task terminationStatus]==0;
+   } @catch(NSException *exception) {
+    (void)exception;
+    return NO;
+   }
 }
 
+static BOOL sWorkspaceFileSystemChanged=NO;
+static BOOL sWorkspaceUserDefaultsChanged=NO;
+
 -(BOOL)fileSystemChanged {
-   NSInvalidAbstractInvocation();
-   return 0;
+   BOOL changed=sWorkspaceFileSystemChanged;
+   sWorkspaceFileSystemChanged=NO;
+   return changed;
 }
 
 -(BOOL)userDefaultsChanged {
-   NSInvalidAbstractInvocation();
-   return 0;
+   BOOL changed=sWorkspaceUserDefaultsChanged;
+   sWorkspaceUserDefaultsChanged=NO;
+   return changed;
 }
 
 -(void)noteFileSystemChanged {
-   NSInvalidAbstractInvocation();
+   sWorkspaceFileSystemChanged=YES;
 }
 
 -(void)noteFileSystemChanged:(NSString *)path {
-   NSInvalidAbstractInvocation();
+   (void)path;
+   sWorkspaceFileSystemChanged=YES;
 }
 
 -(void)noteUserDefaultsChanged {
-   NSInvalidAbstractInvocation();
+   sWorkspaceUserDefaultsChanged=YES;
 }
 
 -(BOOL)isFilePackageAtPath:(NSString *)path {
-   NSInvalidAbstractInvocation();
-   return 0;
+   if(path==nil || [path length]==0)
+    return NO;
+   NSURL *url=[NSURL fileURLWithPath:path];
+   id isPackage=nil;
+   if([url getResourceValue:&isPackage forKey:NSURLIsPackageKey error:NULL])
+    return [isPackage boolValue];
+   return NO;
 }
 
 static NSString *_edenBundleIdentifierAtAppPath(NSString *appPath) {
@@ -756,9 +997,54 @@ static void _edenAddMatchingBundleURL(NSString *appPath,
    return [self fullPathForApplication:application];
 }
 
+typedef CFURLRef (*_edenLSCopyDefaultAppURLForURLFn)(CFURLRef,uint32_t,CFErrorRef *);
+typedef CFURLRef (*_edenLSCopyDefaultAppURLForContentTypeFn)(CFStringRef,uint32_t,CFErrorRef *);
+typedef CFArrayRef (*_edenLSCopyApplicationURLsForURLFn)(CFURLRef,uint32_t);
+
+static NSArray *_edenApplicationURLsForCFURL(CFURLRef cfURL) {
+   if(cfURL==NULL)
+    return [NSArray array];
+   static _edenLSCopyApplicationURLsForURLFn fn=NULL;
+   if(fn==NULL)
+    fn=(_edenLSCopyApplicationURLsForURLFn)dlsym(RTLD_DEFAULT,"LSCopyApplicationURLsForURL");
+   if(fn!=NULL){
+    CFArrayRef urls=fn(cfURL,0xFFFFFFFF);
+    if(urls!=NULL){
+     NSArray *result=[(NSArray *)urls autorelease];
+     return result!=nil?result:[NSArray array];
+    }
+   }
+   static _edenLSCopyDefaultAppURLForURLFn defaultFn=NULL;
+   if(defaultFn==NULL)
+    defaultFn=(_edenLSCopyDefaultAppURLForURLFn)dlsym(RTLD_DEFAULT,"LSCopyDefaultApplicationURLForURL");
+   if(defaultFn!=NULL){
+    CFURLRef defaultURL=defaultFn(cfURL,0xFFFFFFFF,NULL);
+    if(defaultURL!=NULL)
+     return [NSArray arrayWithObject:[(NSURL *)defaultURL autorelease]];
+   }
+   return [NSArray array];
+}
+
+-(NSDictionary *)_edenCurrentApplicationDictionary {
+   NSRunningApplication *app=[NSRunningApplication currentApplication];
+   NSString *name=[[NSProcessInfo processInfo] processName];
+   NSString *bundlePath=[[NSBundle mainBundle] bundlePath];
+   if(bundlePath==nil)
+    bundlePath=[[NSBundle mainBundle] executablePath];
+   NSMutableDictionary *dictionary=[NSMutableDictionary dictionary];
+   if(app!=nil)
+    [dictionary setObject:app forKey:NSWorkspaceApplicationKey];
+   if(name!=nil)
+    [dictionary setObject:name forKey:@"NSApplicationName"];
+   if(bundlePath!=nil)
+    [dictionary setObject:bundlePath forKey:@"NSApplicationPath"];
+   [dictionary setObject:[NSNumber numberWithInt:(int)getpid()] forKey:@"NSApplicationProcessIdentifier"];
+   return dictionary;
+}
+
 -(NSArray *)launchedApplications {
-   NSInvalidAbstractInvocation();
-   return 0;
+   NSDictionary *current=[self _edenCurrentApplicationDictionary];
+   return current!=nil?[NSArray arrayWithObject:current]:[NSArray array];
 }
 
 -(BOOL)launchApplication:(NSString *)application {
@@ -991,21 +1277,77 @@ static void _edenPostReopenNotification(pid_t pid) {
 }
 
 -(void)findApplications {
-   NSInvalidAbstractInvocation();
 }
 
 -(NSDictionary *)activeApplication {
-   NSInvalidAbstractInvocation();
-   return 0;
+   return [self _edenCurrentApplicationDictionary];
 }
 
 -(void)hideOtherApplications {
-   NSInvalidAbstractInvocation();
 }
 
 -(NSInteger)extendPowerOffBy:(NSInteger)milliseconds {
-   NSInvalidAbstractInvocation();
+   // MACOS-NOOP: macOS returns 0 when no power-off timer is pending.
+   (void)milliseconds;
    return 0;
+}
+
+-(NSURL *)URLForApplicationToOpenURL:(NSURL *)url {
+   if(url==nil)
+    return nil;
+   static _edenLSCopyDefaultAppURLForURLFn fn=NULL;
+   if(fn==NULL)
+    fn=(_edenLSCopyDefaultAppURLForURLFn)dlsym(RTLD_DEFAULT,"LSCopyDefaultApplicationURLForURL");
+   if(fn==NULL)
+    return nil;
+   CFURLRef appURL=fn((CFURLRef)url,0xFFFFFFFF,NULL);
+   if(appURL==NULL)
+    return nil;
+   return [(NSURL *)appURL autorelease];
+}
+
+-(NSArray *)URLsForApplicationsToOpenURL:(NSURL *)url {
+   if(url==nil)
+    return [NSArray array];
+   return _edenApplicationURLsForCFURL((CFURLRef)url);
+}
+
+-(NSURL *)URLForApplicationToOpenContentType:(id)contentType {
+   NSString *identifier=nil;
+   if([contentType isKindOfClass:[NSString class]])
+    identifier=(NSString *)contentType;
+   else if([contentType respondsToSelector:@selector(identifier)])
+    identifier=[contentType identifier];
+   if(identifier==nil)
+    return nil;
+   static _edenLSCopyDefaultAppURLForContentTypeFn fn=NULL;
+   if(fn==NULL)
+    fn=(_edenLSCopyDefaultAppURLForContentTypeFn)dlsym(RTLD_DEFAULT,"LSCopyDefaultApplicationURLForContentType");
+   if(fn==NULL)
+    return nil;
+   CFURLRef appURL=fn((CFStringRef)identifier,0xFFFFFFFF,NULL);
+   if(appURL==NULL)
+    return nil;
+   return [(NSURL *)appURL autorelease];
+}
+
+-(NSImage *)iconForContentType:(id)contentType {
+   NSString *identifier=nil;
+   if([contentType isKindOfClass:[NSString class]])
+    identifier=(NSString *)contentType;
+   else if([contentType respondsToSelector:@selector(identifier)])
+    identifier=[contentType identifier];
+   if(identifier==nil)
+    return [self iconForFileType:nil];
+   return [self iconForFileType:identifier];
+}
+
+-(void)activateFileViewerSelectingURLs:(NSArray *)urls {
+   for(NSURL *url in urls){
+    NSString *path=[url path];
+    if(path!=nil && _edenRevealPathInFileViewer(path))
+     return;
+   }
 }
 
 @end
@@ -1066,7 +1408,15 @@ static BOOL _edenUniversalAccessBool(NSString *key) {
 
 - (BOOL)isFileHiddenAtPath:(NSString*)path
 {
-	return NO;
+	if([path length]==0)
+		return NO;
+	const char *filePath=[path fileSystemRepresentation];
+	struct stat info;
+	if(lstat(filePath,&info)!=0)
+		return NO;
+	if((info.st_flags & UF_HIDDEN)!=0)
+		return YES;
+	return [[path lastPathComponent] hasPrefix:@"."];
 }
 
 @end

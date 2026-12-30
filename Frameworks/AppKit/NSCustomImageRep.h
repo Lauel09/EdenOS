@@ -20,9 +20,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
               drawingHandler:(BOOL (^)(NSRect dstRect))drawingHandler;
 - (BOOL (^)(NSRect))drawingHandler;
 
-- initWithDrawSelector:(SEL)selector delegate:delegate;
+- (id)initWithDrawSelector:(SEL)selector delegate:delegate;
 
 - (SEL)drawSelector;
-- delegate;
+- (id)delegate;
 
 @end

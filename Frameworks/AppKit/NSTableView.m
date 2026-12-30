@@ -25,6 +25,7 @@ NSString *const NSTableViewSelectionDidChangeNotification = @"NSTableViewSelecti
 NSString *const NSTableViewColumnDidMoveNotification = @"NSTableViewColumnDidMoveNotification";
 NSString *const NSTableViewColumnDidResizeNotification = @"NSTableViewColumnDidResizeNotification";
 
+extern const float NSTableViewDefaultRowHeight;
 const float NSTableViewDefaultRowHeight = 24.0f;
 
 static const CGFloat kEdenTableHeaderHeight = 28.0;
@@ -43,6 +44,63 @@ static const NSUInteger kEdenMaxRowViewReusePool = 32;
 - (BOOL)dataSourceCanSetObjectValue;
 - (void)dataSourceSetObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn row:(NSInteger)row;
 @end
+
+static char _edenTableViewAutosaveNameKey;
+static char _edenTableViewAutosaveColumnsKey;
+
+static void EdenTableViewSaveAutosave(NSTableView *tableView) {
+    if(![tableView autosaveTableColumns])
+        return;
+    NSString *name=[tableView autosaveName];
+    if([name length]==0)
+        return;
+    NSMutableDictionary *state=[NSMutableDictionary dictionary];
+    NSMutableArray *order=[NSMutableArray array];
+    NSMutableDictionary *widths=[NSMutableDictionary dictionary];
+    for(NSTableColumn *column in [tableView tableColumns]){
+        NSString *identifier=[column identifier];
+        if([identifier length]==0)
+            continue;
+        [order addObject:identifier];
+        [widths setObject:[NSNumber numberWithDouble:[column width]] forKey:identifier];
+    }
+    [state setObject:order forKey:@"order"];
+    [state setObject:widths forKey:@"widths"];
+    [[NSUserDefaults standardUserDefaults] setObject:state forKey:[NSString stringWithFormat:@"NSTableView Columns %@",name]];
+}
+
+static void EdenTableViewRestoreAutosave(NSTableView *tableView) {
+    NSString *name=[tableView autosaveName];
+    if([name length]==0)
+        return;
+    NSDictionary *state=[[NSUserDefaults standardUserDefaults] dictionaryForKey:[NSString stringWithFormat:@"NSTableView Columns %@",name]];
+    if(state==nil)
+        return;
+    NSDictionary *widths=[state objectForKey:@"widths"];
+    if([widths isKindOfClass:[NSDictionary class]]){
+        for(NSTableColumn *column in [tableView tableColumns]){
+            NSString *identifier=[column identifier];
+            NSNumber *width=[widths objectForKey:identifier];
+            if(width!=nil)
+                [column setWidth:(CGFloat)[width doubleValue]];
+        }
+    }
+    NSArray *order=[state objectForKey:@"order"];
+    if([order isKindOfClass:[NSArray class]]){
+        for(NSUInteger i=0;i<[order count];i++){
+            NSString *identifier=[order objectAtIndex:i];
+            for(NSUInteger j=i;j<[[tableView tableColumns] count];j++){
+                NSTableColumn *column=[[tableView tableColumns] objectAtIndex:j];
+                if([[column identifier] isEqualToString:identifier]){
+                    if(j!=i)
+                        [tableView moveColumn:(NSInteger)j toColumn:(NSInteger)i];
+                    break;
+                }
+            }
+        }
+    }
+    [tableView tile];
+}
 
 @implementation NSTableView
 
@@ -92,7 +150,37 @@ static const NSUInteger kEdenMaxRowViewReusePool = 32;
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder:coder];
+    if(![coder allowsKeyedCoding])
+        return;
+    unsigned flags=0;
+    if(_allowsColumnReordering)
+        flags|=0x80000000;
+    if(_allowsColumnResizing)
+        flags|=0x40000000;
+    if(_autoresizesAllColumnsToFit)
+        flags|=0x00008000;
+    if(_allowsMultipleSelection)
+        flags|=0x08000000;
+    if(_allowsEmptySelection)
+        flags|=0x10000000;
+    if(_allowsColumnSelection)
+        flags|=0x04000000;
+    if(_alternatingRowBackground)
+        flags|=0x00800000;
+    [coder encodeInt:(int)flags forKey:@"NSTvFlags"];
+    if(_headerView!=nil)
+        [coder encodeObject:_headerView forKey:@"NSHeaderView"];
+    if(_cornerView!=nil)
+        [coder encodeObject:_cornerView forKey:@"NSCornerView"];
+    if(_tableColumns!=nil)
+        [coder encodeObject:_tableColumns forKey:@"NSTableColumns"];
+    if(_backgroundColor!=nil)
+        [coder encodeObject:_backgroundColor forKey:@"NSBackgroundColor"];
+    if(_gridColor!=nil)
+        [coder encodeObject:_gridColor forKey:@"NSGridColor"];
+    [coder encodeDouble:_standardRowHeight forKey:@"NSRowHeight"];
+    [coder encodeInt:(int)_gridStyleMask forKey:@"NSGridStyleMask"];
 }
 
 - (id)initWithCoder:(NSCoder *)coder {
@@ -252,7 +340,7 @@ static const NSUInteger kEdenMaxRowViewReusePool = 32;
 }
 
 - (NSString *)autosaveName {
-    return nil;
+    return objc_getAssociatedObject(self,&_edenTableViewAutosaveNameKey);
 }
 
 - (BOOL)drawsGrid {
@@ -378,7 +466,7 @@ static char _edenTableViewColAutoStyleAssocKey;
 }
 
 - (BOOL)autosaveTableColumns {
-    return NO;
+    return [objc_getAssociatedObject(self,&_edenTableViewAutosaveColumnsKey) boolValue];
 }
 
 - (BOOL)usesAlternatingRowBackgroundColors {
@@ -839,7 +927,9 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void)setAutosaveName:(NSString *)name {
-    (void)name;
+    objc_setAssociatedObject(self,&_edenTableViewAutosaveNameKey,name!=nil ? [name copy] : nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if([self autosaveTableColumns])
+        EdenTableViewRestoreAutosave(self);
 }
 
 - (void)setDrawsGrid:(BOOL)flag {
@@ -877,7 +967,11 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void)setAutosaveTableColumns:(BOOL)flag {
-    (void)flag;
+    objc_setAssociatedObject(self,&_edenTableViewAutosaveColumnsKey,[NSNumber numberWithBool:flag],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if(flag){
+        EdenTableViewRestoreAutosave(self);
+        EdenTableViewSaveAutosave(self);
+    }
 }
 
 - (void)setUsesAlternatingRowBackgroundColors:(BOOL)flag {
@@ -932,6 +1026,7 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                                                                 nil]];
     [self reloadData];
     [_headerView setNeedsDisplay:YES];
+    EdenTableViewSaveAutosave(self);
 }
 
 #pragma mark - Modern View-Based NSTableView Support
@@ -1086,10 +1181,18 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void)_configureCellView:(NSView *)cellView inRowView:(NSTableRowView *)rowView forColumn:(NSInteger)colIndex row:(NSInteger)row {
-    (void)cellView;
-    (void)rowView;
-    (void)colIndex;
-    (void)row;
+    if (cellView == nil || colIndex < 0 || (NSUInteger)colIndex >= [_tableColumns count])
+        return;
+    if ([cellView isKindOfClass:[NSTableCellView class]]) {
+        NSTableColumn *column = [_tableColumns objectAtIndex:(NSUInteger)colIndex];
+        NSTableCellView *tableCellView = (NSTableCellView *)cellView;
+        [tableCellView setObjectValue:[self dataSourceObjectValueForTableColumn:column row:row]];
+        [tableCellView setRowSizeStyle:_rowSizeStyle];
+        BOOL selected = [self isRowSelected:row];
+        [tableCellView setBackgroundStyle:(selected && [self _isSelectionEmphasized]) ? NSBackgroundStyleEmphasized : NSBackgroundStyleNormal];
+    }
+    if (rowView != nil)
+        [cellView setHidden:[rowView isHidden]];
 }
 
 - (NSColor *)_backgroundColorForRow:(NSInteger)row {
@@ -2596,10 +2699,12 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
 - (void)updateCell:(NSCell *)sender {
     (void)sender;
+    [self setNeedsDisplay:YES];
 }
 
 - (void)updateCellInside:(NSCell *)cell {
     (void)cell;
+    [self setNeedsDisplay:YES];
 }
 
 - (void)drawRect:(NSRect)clipRect {
@@ -2667,6 +2772,7 @@ static inline CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                                                         object:self
                                                       userInfo:[NSDictionary dictionaryWithObjectsAndKeys:
                                                                 [NSNumber numberWithDouble:(double)oldWidth], @"NSOldWidth", nil]];
+    EdenTableViewSaveAutosave(self);
 }
 
 - (BOOL)dataSourceCanSetObjectValue {

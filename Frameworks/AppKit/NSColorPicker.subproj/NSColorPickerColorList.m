@@ -13,7 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSColorPickerColorList
 
--initWithPickerMask:(NSUInteger)mask colorPanel:(NSColorPanel *)colorPanel {
+-(id)initWithPickerMask:(NSUInteger)mask colorPanel:(NSColorPanel *)colorPanel {
     NSEnumerator *colorListsEnumerator = [[NSColorList availableColorLists] objectEnumerator];
     NSColorList *colorList;
 
@@ -55,6 +55,42 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSImage *)provideNewButtonImage
 {
     return [NSImage imageNamed:@"NSColorPickerListIcon"];
+}
+
+- (void)setColor:(NSColor *)color
+{
+	// MACOS-NOOP: macOS has no list-picker class; this protocol hook has no macOS side effect.
+	(void)color;
+}
+
+- (void)setMode:(NSColorPanelMode)mode
+{
+	// MACOS-NOOP: macOS has no list-picker class; mode is unsupported.
+	(void)mode;
+}
+
+- (BOOL)supportsMode:(NSColorPanelMode)mode
+{
+	return mode == NSColorListModeColorPanel || mode == NSCustomPaletteModeColorPanel;
+}
+
+- (void)viewSizeChanged:sender
+{
+	// MACOS-NOOP: macOS has no list-picker class; no view resize hook.
+	(void)sender;
+}
+
+- (NSSize)minContentSize
+{
+	NSSize size = [_subview bounds].size;
+	if (size.width <= 0.0 || size.height <= 0.0)
+		size = NSMakeSize(260.0, 220.0);
+	return size;
+}
+
+- (NSString *)buttonToolTip
+{
+	return @"Color Palettes";
 }
 
 - (void)browser:(NSBrowser *)sender willDisplayCell:(id)cell atRow:(NSInteger)row column:(NSInteger)column

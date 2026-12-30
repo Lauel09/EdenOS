@@ -17,10 +17,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSAttributedString.h>
 
 @implementation NSSearchFieldCell
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
    [self setBezeled:YES];
    [self setBezelStyle:NSTextFieldRoundedBezel];
@@ -32,7 +33,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initTextCell:(NSString *)string {
+-(id)initTextCell:(NSString *)string {
    [super initTextCell:string];
    [self setEditable:YES];
    [self setSelectable:YES];
@@ -181,9 +182,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)resetCancelButtonCell {
+   NSButtonCell *cell=[[NSButtonCell alloc] initImageCell:[NSImage imageNamed:@"NSStopProgressFreestandingTemplate"]];
+   [cell setImageScaling:NSImageScaleProportionallyUpOrDown];
+   [self setCancelButtonCell:cell];
+   [cell release];
 }
 
 -(void)resetSearchButtonCell {
+   NSButtonCell *cell=[[NSButtonCell alloc] initImageCell:[NSImage imageNamed:@"NSSearchGlass"]];
+   [cell setImageScaling:NSImageScaleProportionallyUpOrDown];
+   [self setSearchButtonCell:cell];
+   [cell release];
 }
 
 -(NSRect)titleRectForBounds:(NSRect)rect {

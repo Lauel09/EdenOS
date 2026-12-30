@@ -114,6 +114,8 @@ void NSInterfaceDrawDepressedButton(NSRect rect,NSRect clipRect) {
 }
 
 void NSInterfaceDrawDepressedHighlightedButton(NSRect rect,NSRect clipRect) {
+   (void)rect;
+   (void)clipRect;
 }
 
 void NSInterfaceDrawScrollerButton(NSRect rect,NSRect clipRect) {

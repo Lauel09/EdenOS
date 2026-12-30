@@ -54,9 +54,9 @@ APPKIT_EXPORT NSString *const NSImageNameFollowLinkFreestandingTemplate;
 + (NSArray *)imageRepsWithContentsOfFile:(NSString *)path;
 + (NSArray *)imageRepsWithContentsOfURL:(NSURL *)url;
 + (NSArray *)imageRepsWithPasteboard:(NSPasteboard *)pasteboard;
-+ imageRepWithContentsOfFile:(NSString *)path;
-+ imageRepWithContentsOfURL:(NSURL *)url;
-+ imageRepWithPasteboard:(NSPasteboard *)pasteboard;
++ (id)imageRepWithContentsOfFile:(NSString *)path;
++ (id)imageRepWithContentsOfURL:(NSURL *)url;
++ (id)imageRepWithPasteboard:(NSPasteboard *)pasteboard;
 
 - (NSSize)size;
 - (NSInteger)pixelsWide;

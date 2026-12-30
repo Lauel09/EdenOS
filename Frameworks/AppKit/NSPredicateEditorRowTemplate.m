@@ -2,7 +2,7 @@
 
 @implementation NSPredicateEditorRowTemplate
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    return self;
 }
 

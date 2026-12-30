@@ -9,7 +9,7 @@
 
 @implementation NSTypesetter
 
-+allocWithZone:(NSZone *)zone {
++(id)allocWithZone:(NSZone *)zone {
    if(self==[NSTypesetter class])
     return NSAllocateObject([NSTypesetter_concrete class],0,zone);
     
@@ -24,11 +24,11 @@
    return NSMakeSize(0,0);
 }
 
-+sharedSystemTypesetterForBehavior:(NSTypesetterBehavior)behavior {
++(id)sharedSystemTypesetterForBehavior:(NSTypesetterBehavior)behavior {
    return [[[self alloc] init] autorelease];
 }
 
-+sharedSystemTypesetter {
++(id)sharedSystemTypesetter {
    return [self sharedSystemTypesetterForBehavior:[self defaultTypesetterBehavior]];
 }
 
@@ -102,7 +102,11 @@
 }
 
 -(void)substituteGlyphsInRange:(NSRange)glyphRange withGlyphs:(NSGlyph *)glyphs {
-   // do nothing
+   if(glyphs==NULL || _layoutManager==nil)
+    return;
+   NSInteger i,max=NSMaxRange(glyphRange);
+   for(i=glyphRange.location;i<max;i++)
+    [_layoutManager replaceGlyphAtIndex:i withGlyph:glyphs[i-glyphRange.location]];
 }
 
 -(void)insertGlyph:(NSGlyph)glyph atGlyphIndex:(NSUInteger)glyphIndex characterIndex:(NSUInteger)characterIndex {
@@ -155,7 +159,8 @@
 }
 
 -(float)hyphenationFactorForGlyphAtIndex:(unsigned)glyphIndex {
-   return 0.0;
+   (void)glyphIndex;
+   return _hyphenationFactor;
 }
 
 -(unichar)hyphenCharacterForGlyphAtIndex:(unsigned)glyphIndex {
@@ -340,7 +345,7 @@
     NSInvalidAbstractInvocation();
 }
 
--(void)setIntAttribute:(int)intAttribute value:(int)value forGlyphAtIndex:(unsigned)glyphIndex;
+-(void)setIntAttribute:(int)intAttribute value:(int)value forGlyphAtIndex:(unsigned)glyphIndex
 {
     NSInvalidAbstractInvocation();    
 }

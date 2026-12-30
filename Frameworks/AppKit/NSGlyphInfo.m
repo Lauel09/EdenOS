@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* NSGlyphInfo implementation. */
 #import "NSGlyphInfo.h"
+#import <objc/runtime.h>
+static char kEdenGlyphInfoGlyphKey;
 
 @interface NSGlyphInfo (EdenPrivate)
 - (instancetype)initWithIdentifier:(NSUInteger)identifier
@@ -55,28 +57,40 @@
 + (NSGlyphInfo *)glyphInfoWithGlyph:(NSGlyph)glyph
                             forFont:(NSFont *)font
                          baseString:(NSString *)baseString {
-    (void)glyph;
-    if (font == nil)
-        return nil;
-    return [[[self alloc] initWithIdentifier:0
-                                 collection:NSIdentityMappingCharacterCollection
-                                  glyphName:nil
-                                 baseString:baseString] autorelease];
+    (void)font;
+    NSGlyphInfo *info = [[[self alloc] initWithIdentifier:0
+                                               collection:NSIdentityMappingCharacterCollection
+                                                glyphName:nil
+                                               baseString:baseString] autorelease];
+    objc_setAssociatedObject(info, &kEdenGlyphInfoGlyphKey,
+                             [NSNumber numberWithUnsignedInt:(unsigned int)glyph],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return info;
 }
 
 + (NSGlyphInfo *)glyphInfoWithGlyphName:(NSString *)glyphName
                                 forFont:(NSFont *)font
                              baseString:(NSString *)baseString {
-    if (font == nil || glyphName == nil || [glyphName length] == 0)
+    if (glyphName == nil || [glyphName length] == 0)
         return nil;
-    return [[[self alloc] initWithIdentifier:0
-                                 collection:NSIdentityMappingCharacterCollection
-                                  glyphName:glyphName
-                                 baseString:baseString] autorelease];
+    NSGlyphInfo *info = [[[self alloc] initWithIdentifier:0
+                                               collection:NSIdentityMappingCharacterCollection
+                                                glyphName:glyphName
+                                               baseString:baseString] autorelease];
+    NSGlyph glyph = 0;
+    if (font != nil && [font respondsToSelector:@selector(glyphWithName:)])
+        glyph = [font glyphWithName:glyphName];
+    objc_setAssociatedObject(info, &kEdenGlyphInfoGlyphKey,
+                             [NSNumber numberWithUnsignedInt:(unsigned int)glyph],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return info;
 }
 
 - (CGGlyph)glyphID {
-    return 0;
+    NSNumber *glyph = objc_getAssociatedObject(self, &kEdenGlyphInfoGlyphKey);
+    if (glyph != nil)
+        return (CGGlyph)[glyph unsignedIntValue];
+    return (CGGlyph)0;
 }
 
 - (NSString *)baseString {

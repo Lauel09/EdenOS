@@ -22,10 +22,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSProgressIndicator
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+      return;
+   unsigned flags=0;
+   if(_style==NSProgressIndicatorSpinningStyle)
+      flags|=0x1000;
+   if(_size==NSSmallControlSize)
+      flags|=0x100;
+   if(!_displayWhenStopped)
+      flags|=0x2000;
+   if(_isIndeterminate)
+      flags|=0x02;
+   [coder encodeInt:(int)flags forKey:@"NSpiFlags"];
+   [coder encodeDouble:_minValue forKey:@"NSMinValue"];
+   [coder encodeDouble:_maxValue forKey:@"NSMaxValue"];
+   [coder encodeDouble:_value forKey:@"NSValue"];
+   [coder encodeDouble:_animationDelay forKey:@"NSAnimationDelay"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -52,7 +68,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
    _value=0;
    _minValue=0;
@@ -91,7 +107,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                                                        repeats:YES] retain];
 
 // FIXME: does it do this? Or does it add it to the current mode?
-// Apple's does work in a modal panel (right?)_
     [[NSRunLoop currentRunLoop] addTimer:_animationTimer forMode:NSDefaultRunLoopMode];
     [[NSRunLoop currentRunLoop] addTimer:_animationTimer forMode:NSModalPanelRunLoopMode];
 
@@ -358,6 +373,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)sizeToFit {
+   NSSize size=[self frame].size;
+   if(_style==NSProgressIndicatorSpinningStyle){
+      CGFloat side=[self _edenSpinnerSize];
+      size=NSMakeSize(side,side);
+   } else {
+      if(size.width<=0.0)
+         size.width=100.0;
+      size.height=[self _edenBarHeight];
+   }
+   [self setFrameSize:size];
 }
 
 - (void)_runThreadedAnimation:(id)arg
@@ -438,7 +463,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
--_replacementKeyPathForBinding:(id)binding {
+-(id)_replacementKeyPathForBinding:(id)binding {
     if([binding isEqual:@"value"])
       return @"doubleValue";
    return [super _replacementKeyPathForBinding:binding];

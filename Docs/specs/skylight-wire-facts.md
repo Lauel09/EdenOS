@@ -43,10 +43,11 @@ Clean-room record of interoperability facts from the reference server's wire not
 | 30051 | SetWindowEventMask | 40 B, `wid`, `i32 mask`; needs rights; stored at window+`0x7bc`; bit meanings unknown |
 | 30434 | SetWindowSubLevel | 40 B, `wid`, `i32`@`0x24` cast to 16-bit; needs rights or ignored; returns 0 |
 | 30435 | GetWindowSubLevel | 36 B request; 40 B reply, sign-extended short; unknown `1000` |
-| 32000 | NewConnectionPort | complex, count=2, port descriptors A@`0x1c` and B@`0x28` (both `MOVE_SEND`), NDR@`0x34`, `u32`@`0x3c`, `u32 name_len`@`0x40` (`<= 0x400`), padded name from `0x44`, four `u32`; size `pad4(name_len) + 0x54`. Reply 0x40: count=2, port `MAKE_SEND`@`0x1c`, port `MOVE_SEND`@`0x28`, NDR@`0x34`, `u32`@`0x3c`. Wrong disposition `-300`; bad size/count `-304`. Second handshake fails `1000`; second port is the event channel |
-| 32001 | ConnectionGetPIDAndVersion | 36 B, connection id@`0x20`; reply `0x2c`, 8 bytes at `0x24`; unknown connection `1002` |
+| 32000 | NewConnectionPort | complex, count=2, port descriptors A@`0x1c` and B@`0x28` (both `MOVE_SEND`), NDR@`0x34`, `u32`@`0x3c`, `u32 name_len`@`0x40` (`<= 0x400`), padded name from `0x44`, four `u32`; size `pad4(name_len) + 0x54`. Reply 0x40: count=2, port `MOVE_SEND`@`0x1c`, memory-entry port `MOVE_SEND`@`0x28`, NDR@`0x34`, `u32`@`0x3c`. Wrong disposition `-300`; bad size/count `-304`; port/memory-entry construction failure `1000`. The second reply port maps the 64-byte read-only session shared state |
+| 32001 | ConnectionGetPIDAndVersion | 36 B, connection id@`0x20`; reply `0x2c`, `pid`@`0x24`, audit-token pidversion@`0x28`; unknown connection `1002` |
 | 30124 | WarpCursorPosition | 44 B, `i32 x`@`0x20`, `i32 y`@`0x24`, `float interval`@`0x28`; warps first, then validates `0 <= interval <= 10` (else `1007`); disallowed `1003` |
-| 30135 | GetCursorScale | 24 B header only; reply `0x28`, `float`@`0x24` |
+| 30134 | SetCursorScale | 36 B, `float`@`0x20`; values `0 < f < 16` update the session scale, other values are ignored; returns 0 |
+| 30135 | GetCursorScale | 24 B header only; reply `0x28`, `float`@`0x24` (stored session scale, default 1.0) |
 | 30121 | PostEventRecord | `i32 a`@`0x20`, `float interval`@`0x24`, `u32 use_current_flags`@`0x28`, `u32`@`0x2c`, `u32`@`0x30`, `u32 record_len`@`0x34` (`<= 0x4000`), record from `0x38`; size `pad4(record_len) + 0x38`; bad size `-304`, empty `1001`, undecodable `1000`, forbidden sender `1002` |
 | 30090 | AddSurface | 36 B, `wid`; write access required (else `1000`); 40 B reply, surface id@`0x24` from a global counter |
 | 30091 | RemoveSurface | 40 B, `wid`, `sid`; write access required (else `1000`); unknown surface ignored; returns 0 |
@@ -117,7 +118,7 @@ repeat until end:
 - Theft ids come from one counter shared by all connections: starts `0x65`, wraps `0x7fffffff` -> `0x65`.
 - `StealKeyFocusReturningID` returns `1010` when the caller already holds key focus and asks for it (options bit 9) or already has it by default; `-600` for an unknown connection.
 - Hide counts are per connection; force-show clears the connection's count; obscure lasts until the mouse moves.
-- Not modelled: lost-key-focus notifications to the previous holder, process-front permission check, real PSNs (connection id stands in for the low word).
+- Not modelled: lost-key-focus notifications to the previous holder, process-front permission check, OS-assigned PSNs (the process pid stands in for the low word, matching Eden HIServices).
 
 ## Registered cursors (`30128..30133`)
 

@@ -17,14 +17,51 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
+static char kMatrixToolTipsKey;
 
 @implementation NSMatrix
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+    return;
+   int flags=0;
+   if(_tabKeyTraversesCells)
+    flags|=0x00200000;
+   if(_autosizesCells)
+    flags|=0x00800000;
+   if(_drawsBackground)
+    flags|=0x01000000;
+   if(_drawsCellBackground)
+    flags|=0x02000000;
+   if(_selectionByRect)
+    flags|=0x04000000;
+   if(_isAutoscroll)
+    flags|=0x08000000;
+   if(_allowsEmptySelection)
+    flags|=0x10000000;
+   if(_mode==NSListModeMatrix)
+    flags|=0x20000000;
+   else if(_mode==NSRadioModeMatrix)
+    flags|=0x40000000;
+   else if(_mode==NSHighlightModeMatrix)
+    flags|=0x80000000;
+   [coder encodeInt:flags forKey:@"NSMatrixFlags"];
+   [coder encodeInteger:_numberOfRows forKey:@"NSNumRows"];
+   [coder encodeInteger:_numberOfColumns forKey:@"NSNumCols"];
+   [coder encodeSize:_cellSize forKey:@"NSCellSize"];
+   [coder encodeSize:_intercellSpacing forKey:@"NSIntercellSpacing"];
+   [coder encodeObject:_backgroundColor forKey:@"NSBackgroundColor"];
+   [coder encodeObject:_cellBackgroundColor forKey:@"NSCellBackgroundColor"];
+   [coder encodeObject:NSStringFromClass(_cellClass) forKey:@"NSCellClass"];
+   [coder encodeObject:_prototype forKey:@"NSProtoCell"];
+   [coder encodeObject:_cells forKey:@"NSCells"];
+   if(_selectedIndex>=0 && _selectedIndex<(NSInteger)[_cells count])
+    [coder encodeObject:[_cells objectAtIndex:_selectedIndex] forKey:@"NSSelectedCell"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -76,7 +113,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
    _target=nil;
    _action=NULL;
@@ -97,7 +134,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithFrame:(NSRect)frame mode:(NSMatrixMode)mode prototype:(NSCell *)prototype numberOfRows:(NSInteger)rows numberOfColumns:(NSInteger)columns {
+-(id)initWithFrame:(NSRect)frame mode:(NSMatrixMode)mode prototype:(NSCell *)prototype numberOfRows:(NSInteger)rows numberOfColumns:(NSInteger)columns {
    NSInteger i;
 
    [self initWithFrame:frame];
@@ -112,7 +149,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithFrame:(NSRect)frame mode:(NSMatrixMode)mode cellClass:(Class)cls numberOfRows:(NSInteger)rows numberOfColumns:(NSInteger)columns {
+-(id)initWithFrame:(NSRect)frame mode:(NSMatrixMode)mode cellClass:(Class)cls numberOfRows:(NSInteger)rows numberOfColumns:(NSInteger)columns {
    NSInteger i;
 
    [self initWithFrame:frame];
@@ -214,7 +251,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _font=font;
 }
 
--target {
+-(id)target {
    return _target;
 }
 
@@ -222,7 +259,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _action;
 }
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 
@@ -234,7 +271,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _cellClass;
 }
 
--prototype {
+-(id)prototype {
    return _prototype;
 }
 
@@ -242,7 +279,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _cells;
 }
 
--cellWithTag:(NSInteger)tag {
+-(id)cellWithTag:(NSInteger)tag {
    NSUInteger i,count=[_cells count];
 
    for(i=0;i<count;i++){
@@ -254,7 +291,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return nil;
 }
 
--cellAtRow:(NSInteger)row column:(NSInteger)column {
+-(id)cellAtRow:(NSInteger)row column:(NSInteger)column {
    // bounds checking added for keyboard spatial movement, hopefully doesn't blow up anything
    // which relies on broken behavior
    if (row < 0 || row >= _numberOfRows)
@@ -317,11 +354,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSString *)toolTipForCell:(NSCell *)cell {
-   NSUnimplementedMethod();
-   return nil;
+   NSMutableDictionary *tips=objc_getAssociatedObject(self,&kMatrixToolTipsKey);
+   if(tips==nil || cell==nil)
+    return nil;
+   return [tips objectForKey:[NSValue valueWithPointer:cell]];
 }
 
--keyCell {
+-(id)keyCell {
    if(_keyCellIndex==-1)
     return nil;
 
@@ -386,7 +425,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _selectedIndex%_numberOfColumns;
 }
 
--selectedCell {
+-(id)selectedCell {
    if(_selectedIndex<0)
     return nil;
 
@@ -558,6 +597,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setToolTip:(NSString *)tip forCell:(NSCell *)cell {
+   if(cell==nil)
+    return;
+   NSMutableDictionary *tips=objc_getAssociatedObject(self,&kMatrixToolTipsKey);
+   if(tips==nil){
+    tips=[NSMutableDictionary dictionary];
+    objc_setAssociatedObject(self,&kMatrixToolTipsKey,tips,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   NSValue *key=[NSValue valueWithPointer:cell];
+   if(tip!=nil)
+    [tips setObject:[[tip copy] autorelease] forKey:key];
+   else
+    [tips removeObjectForKey:key];
 }
 
 -(void)setKeyCell:cell {
@@ -732,13 +783,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    if ([self mode] == NSRadioModeMatrix && [self allowsEmptySelection] == NO)
        return;
 
-   for(row=0;row<_numberOfRows;row++)
+   for(row=0;row<_numberOfRows;row++) {
     for(column=0;column<_numberOfColumns;column++){
      NSCell *cell=[self cellAtRow:row column:column];
 
      [cell setState:NSOffState];
      [self drawCellAtRow:row column:column];
     }
+   }
     _selectedIndex=-1;
     _keyCellIndex=-1;
 }
@@ -1142,7 +1194,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
     if ([self tabKeyTraversesCells] && [self mode] != NSRadioModeMatrix){
         _keyCellIndex++;
-        if(_keyCellIndex >= [_cells count])
+        if(_keyCellIndex >= (NSInteger)[_cells count])
             _keyCellIndex = [_cells count]-1;
         else
             selectNextKeyView = NO;
@@ -1309,7 +1361,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    if(movement==NSTabTextMovement){
 
     _keyCellIndex++;
-    if(_keyCellIndex>=[_cells count]){
+    if(_keyCellIndex>=(NSInteger)[_cells count]){
      NSView *next=[self nextValidKeyView];
 
      _keyCellIndex=0;
@@ -1319,8 +1371,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       return;
      }
     }
-    if(_keyCellIndex>=[_cells count])
+    if(_keyCellIndex>=(NSInteger)[_cells count]) {
      _keyCellIndex=-1;
+    }
 
      [self _selectTextCell:[self keyCell]];
    }

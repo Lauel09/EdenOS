@@ -25,6 +25,7 @@ extern int proc_name(int pid, void *buffer, uint32_t buffersize);
 #endif
 #include <mach/mach.h>
 #include <mach/message.h>
+#include <mach/vm_map.h>
 #include <mach/mig_errors.h>
 #include <mach/task.h>
 #include <servers/bootstrap.h>
@@ -219,6 +220,8 @@ struct swin {
     int32_t shadow_offset_y;
     int32_t shadow_flags;
     int accepts_drag;
+    int32_t event_mask;
+    int32_t window_type;
     uint32_t content_rev; /* bumps when the backing surface content changes */
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface;      /* client IOSurface backing store (retained) */
@@ -234,6 +237,7 @@ struct sconn {
     char app_name[CA_TITLE_MAX];
     char menu_items[CA_MENU_ITEMS_MAX];
     uint32_t owner_id;
+    uint32_t pidversion;
     int app_registered;
     int app_hidden; /* process-wide ShowHideProcess state */
     uint32_t hidden_focus_wid;
@@ -245,6 +249,7 @@ struct sconn {
     int dead;
     int refcnt; /* protected by g_wlock */
     int cursor_hide_count; /* per-client hides; cleared when the client exits */
+    int cursor_obscured;
 };
 
 static struct sconn *g_conns;
@@ -264,7 +269,36 @@ struct cleanup_arg {
 
 static void *cleanup_thread_main(void *arg);
 
+#define MAX_SURF 1024
+
+struct ssurf {
+    int used;
+    uint32_t sid;
+    uint32_t wid;
+    int32_t kind;
+    uint32_t a;
+    uint32_t b;
+    uint32_t tag;
+};
+
+typedef struct kf_entry {
+    int32_t theft_id;
+    uint32_t options;
+    struct kf_entry *next;
+} kf_entry_t;
+
+typedef struct kf_node {
+    uint32_t conn_id;
+    pid_t pid;
+    struct kf_entry *entries;
+    struct kf_node *next;
+} kf_node_t;
+
 static struct swin g_wins[MAX_WIN];
+static struct ssurf g_surfs[MAX_SURF];
+static uint32_t g_next_surface_id = 1;
+static kf_node_t *g_kf_head = NULL;
+static int32_t g_kf_next_id = 0x64;
 static uint32_t g_next_wid = 0x100;
 static uint64_t g_next_z = 1;
 static pthread_mutex_t g_wlock = PTHREAD_MUTEX_INITIALIZER;
@@ -356,6 +390,9 @@ static void sls_input_read_published(uint32_t *buttons, uint64_t *flags, uint64_
 
 static sls_ptr_transition_queue_t g_ptr_transitions;
 static int g_cursor_visible = 1;
+static int g_cursor_hide_count = 0;
+static int g_cursor_obscured = 0;
+static float g_cursor_scale = 1.0f;
 static uint8_t g_cursor_bitmap[CA_CURSOR_MAX * CA_CURSOR_MAX * 4];
 static int g_cursor_bw = 0;
 static int g_cursor_bh = 0;
@@ -1063,8 +1100,24 @@ static pid_t extract_sender_pid(const mach_msg_header_t *h) {
     return 0;
 }
 
-static void resolve_conn_identity_locked(struct sconn *c, pid_t pid) {
-    if (c == NULL || pid <= 0)
+static uint32_t extract_sender_pidversion(const mach_msg_header_t *h) {
+    size_t off = (h->msgh_size + 3u) & ~3u;
+    if (off + sizeof(mach_msg_audit_trailer_t) > RECV_BUFSZ)
+        return 0;
+    const mach_msg_audit_trailer_t *tr =
+        (const mach_msg_audit_trailer_t *)((const unsigned char *)h + off);
+    if (tr->msgh_trailer_type == MACH_MSG_TRAILER_FORMAT_0 &&
+        tr->msgh_trailer_size >= sizeof(mach_msg_audit_trailer_t)) {
+        return tr->msgh_audit.val[7];
+    }
+    return 0;
+}
+
+static void resolve_conn_identity_locked(struct sconn *c, pid_t pid, uint32_t pidversion) {
+    if (c == NULL)
+        return;
+    c->pidversion = pidversion;
+    if (pid <= 0)
         return;
     c->pid = pid;
     /* A process that already has a connection carries the process-wide
@@ -2079,11 +2132,12 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits, struct s
      * the port SLSGetEventPort returns).  Keep a send right past the
      * post-dispatch descriptor cleanup so input events can be delivered. */
     pid_t sender_pid = extract_sender_pid(req);
+    uint32_t sender_ver = extract_sender_pidversion(req);
     uint32_t *mw = (uint32_t *)req;
     if (conn != NULL && (req->msgh_bits & MACH_MSGH_BITS_COMPLEX) && mw[6] >= 2) {
         mach_port_t c0 = mw[7], c1 = mw[10];
         pthread_mutex_lock(&g_wlock);
-        resolve_conn_identity_locked(conn, sender_pid);
+        resolve_conn_identity_locked(conn, sender_pid, sender_ver);
         if (c0 != MACH_PORT_NULL &&
             mach_port_mod_refs(mach_task_self(), c0, MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS)
             conn->client[0] = c0;
@@ -2224,11 +2278,318 @@ static void handle_40208(mach_port_t reply_port, unsigned int req_bits) {
 
 /* ---- W6 window lifecycle (ids/layouts: Docs/arm64/W6.md) ---- */
 
+static uint8_t g_conn_shmem[4096] __attribute__((aligned(4096)));
+
+static mach_port_t make_conn_shmem_port(void) {
+    memory_object_size_t sz = 0x40;
+    mach_port_t mp = MACH_PORT_NULL;
+    if (mach_make_memory_entry_64(mach_task_self(), &sz,
+                                  (memory_object_offset_t)(uintptr_t)g_conn_shmem, VM_PROT_READ,
+                                  &mp, MACH_PORT_NULL) != KERN_SUCCESS)
+        return MACH_PORT_NULL;
+    return mp;
+}
+
 static struct swin *swin_find(uint32_t wid) {
     for (int i = 0; i < MAX_WIN; i++)
         if (g_wins[i].used && g_wins[i].wid == wid)
             return &g_wins[i];
     return NULL;
+}
+
+static struct ssurf *ssurf_find_locked(uint32_t wid, uint32_t sid) {
+    for (int i = 0; i < MAX_SURF; i++)
+        if (g_surfs[i].used && g_surfs[i].wid == wid && g_surfs[i].sid == sid)
+            return &g_surfs[i];
+    return NULL;
+}
+
+static struct ssurf *ssurf_alloc_locked(uint32_t wid) {
+    for (int i = 0; i < MAX_SURF; i++) {
+        if (!g_surfs[i].used) {
+            memset(&g_surfs[i], 0, sizeof(g_surfs[i]));
+            g_surfs[i].used = 1;
+            g_surfs[i].wid = wid;
+            g_surfs[i].sid = g_next_surface_id++;
+            if (g_next_surface_id == 0)
+                g_next_surface_id = 1;
+            return &g_surfs[i];
+        }
+    }
+    return NULL;
+}
+
+static void ssurf_clear_window_locked(uint32_t wid) {
+    for (int i = 0; i < MAX_SURF; i++)
+        if (g_surfs[i].used && g_surfs[i].wid == wid)
+            g_surfs[i].used = 0;
+}
+
+static struct sconn *msg_conn_locked(mach_msg_header_t *h, struct sconn *conn) {
+    if (conn != NULL && !conn->dead)
+        return conn;
+    if (h != NULL) {
+        mach_port_t lp = h->msgh_local_port;
+        for (struct sconn *c = g_conns; c != NULL; c = c->next)
+            if (!c->dead && (c->port[0] == lp || c->port[1] == lp))
+                return c;
+    }
+    return NULL;
+}
+
+static void kf_free_node(kf_node_t *n) {
+    if (n == NULL)
+        return;
+    kf_entry_t *e = n->entries;
+    while (e != NULL) {
+        kf_entry_t *nx = e->next;
+        free(e);
+        e = nx;
+    }
+    free(n);
+}
+
+static struct sconn *kf_node_conn_locked(const kf_node_t *n) {
+    if (n == NULL)
+        return NULL;
+    for (struct sconn *c = g_conns; c != NULL; c = c->next) {
+        if (!c->dead && c->owner_id == n->conn_id)
+            return c;
+    }
+    if (n->pid > 0) {
+        for (struct sconn *c = g_conns; c != NULL; c = c->next) {
+            if (!c->dead && c->pid == n->pid)
+                return c;
+        }
+    }
+    return NULL;
+}
+
+static struct sconn *kf_frontmost_locked(void) {
+    if (g_focused_wid != 0) {
+        struct swin *w = swin_find(g_focused_wid);
+        if (w != NULL && w->conn != NULL && !w->conn->dead)
+            return w->conn;
+    }
+    if (g_key_wid != 0) {
+        struct swin *w = swin_find(g_key_wid);
+        if (w != NULL && w->conn != NULL && !w->conn->dead)
+            return w->conn;
+    }
+    for (struct sconn *c = g_conns; c != NULL; c = c->next)
+        if (!c->dead)
+            return c;
+    return NULL;
+}
+
+static int kf_same_process(const struct sconn *a, const struct sconn *b) {
+    if (a == NULL || b == NULL)
+        return 0;
+    if (a == b)
+        return 1;
+    if (a->pid > 0 && a->pid == b->pid)
+        return 1;
+    return a->owner_id == b->owner_id;
+}
+
+static int kf_node_has_id(const kf_node_t *n, int32_t id) {
+    for (const kf_entry_t *e = n != NULL ? n->entries : NULL; e != NULL; e = e->next)
+        if (e->theft_id == id)
+            return 1;
+    return 0;
+}
+
+static int kf_node_remove_entry(kf_node_t *n, int32_t id) {
+    kf_entry_t **pp = n != NULL ? &n->entries : NULL;
+    while (pp != NULL && *pp != NULL) {
+        if ((*pp)->theft_id == id) {
+            kf_entry_t *drop = *pp;
+            *pp = drop->next;
+            free(drop);
+            return 1;
+        }
+        pp = &(*pp)->next;
+    }
+    return 0;
+}
+
+static void kf_unlink_node_locked(kf_node_t *n) {
+    kf_node_t **pp = &g_kf_head;
+    while (*pp != NULL) {
+        if (*pp == n) {
+            *pp = n->next;
+            n->next = NULL;
+            return;
+        }
+        pp = &(*pp)->next;
+    }
+}
+
+static void kf_remove_conn_locked(uint32_t owner_id, pid_t pid) {
+    kf_node_t **pp = &g_kf_head;
+    while (*pp != NULL) {
+        kf_node_t *n = *pp;
+        if (n->conn_id == owner_id || (pid > 0 && n->pid == pid)) {
+            *pp = n->next;
+            kf_free_node(n);
+        } else {
+            pp = &n->next;
+        }
+    }
+}
+
+static int32_t kf_next_theft_id_locked(void) {
+    int32_t id = 0x65;
+    if (g_kf_next_id != 0x7fffffff)
+        id = g_kf_next_id + 1;
+    g_kf_next_id = id;
+    return id;
+}
+
+static int32_t kf_steal_locked(struct sconn *conn, uint32_t options, int *out_id) {
+    if (conn == NULL || conn->dead)
+        return -600;
+    if (out_id == NULL && g_kf_head != NULL) {
+        struct sconn *topc = kf_node_conn_locked(g_kf_head);
+        if (topc != NULL && kf_same_process(conn, topc))
+            return ((options & 0x200u) != 0u) ? 1010 : 0;
+    }
+    if (out_id == NULL && g_kf_head != NULL && g_kf_head->conn_id == conn->owner_id &&
+        kf_node_has_id(g_kf_head, 0))
+        return 0;
+    kf_node_t *node = NULL;
+    for (kf_node_t *n = g_kf_head; n != NULL; n = n->next) {
+        if (n->conn_id == conn->owner_id) {
+            node = n;
+            break;
+        }
+    }
+    if (node != NULL)
+        kf_unlink_node_locked(node);
+    else {
+        node = (kf_node_t *)calloc(1, sizeof(*node));
+        if (node == NULL)
+            return 1000;
+    }
+    node->conn_id = conn->owner_id;
+    node->pid = conn->pid;
+    if (out_id == NULL) {
+        if (!kf_node_has_id(node, 0)) {
+            kf_entry_t *e = (kf_entry_t *)calloc(1, sizeof(*e));
+            if (e == NULL) {
+                kf_free_node(node);
+                return 1000;
+            }
+            e->theft_id = 0;
+            e->options = options;
+            e->next = node->entries;
+            node->entries = e;
+        }
+    } else {
+        kf_entry_t *e = (kf_entry_t *)calloc(1, sizeof(*e));
+        if (e == NULL) {
+            kf_free_node(node);
+            return 1000;
+        }
+        e->theft_id = kf_next_theft_id_locked();
+        e->options = options;
+        e->next = node->entries;
+        node->entries = e;
+        *out_id = e->theft_id;
+    }
+    node->next = g_kf_head;
+    g_kf_head = node;
+    return 0;
+}
+
+static int32_t kf_release_locked(struct sconn *conn, int32_t theft_id) {
+    if (conn == NULL || conn->dead)
+        return -600;
+    if (kf_frontmost_locked() == NULL)
+        return -600;
+    if (theft_id == 0) {
+        kf_node_t *node = NULL;
+        for (kf_node_t *n = g_kf_head; n != NULL; n = n->next) {
+            if (n->conn_id == conn->owner_id) {
+                node = n;
+                break;
+            }
+        }
+        if (node == NULL && conn->pid > 0) {
+            for (kf_node_t *n = g_kf_head; n != NULL; n = n->next) {
+                if (n->pid == conn->pid) {
+                    node = n;
+                    break;
+                }
+            }
+        }
+        if (node == NULL || !kf_node_remove_entry(node, 0))
+            return -50;
+        if (node->entries == NULL) {
+            kf_unlink_node_locked(node);
+            kf_free_node(node);
+        }
+        return 0;
+    }
+    for (kf_node_t *n = g_kf_head; n != NULL; n = n->next) {
+        if (kf_node_remove_entry(n, theft_id)) {
+            if (n->entries == NULL) {
+                kf_unlink_node_locked(n);
+                kf_free_node(n);
+            }
+            return 0;
+        }
+    }
+    return 1010;
+}
+
+static struct sconn *kf_typing_conn_locked(void) {
+    for (kf_node_t *n = g_kf_head; n != NULL; n = n->next) {
+        for (kf_entry_t *e = n->entries; e != NULL; e = e->next) {
+            if ((e->options & 0x400u) == 0u) {
+                struct sconn *c = kf_node_conn_locked(n);
+                if (c != NULL)
+                    return c;
+            }
+        }
+    }
+    return kf_frontmost_locked();
+}
+
+static int sl_post_event_record_valid(const uint8_t *p, uint32_t len) {
+    if (len == 0)
+        return 1001;
+    if (len < 4)
+        return 1000;
+    uint32_t lead = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) |
+                    (uint32_t)p[3];
+    if (lead < 1u || lead > 3u)
+        return 1000;
+    uint32_t pos = 4;
+    while (pos < len) {
+        if (len - pos < 4)
+            return 1000;
+        uint32_t tag = ((uint32_t)p[pos] << 24) | ((uint32_t)p[pos + 1] << 16) |
+                       ((uint32_t)p[pos + 2] << 8) | (uint32_t)p[pos + 3];
+        pos += 4;
+        uint32_t type = tag >> 16;
+        uint32_t cls = (tag >> 14) & 3u;
+        if (type != 1u && type != 2u)
+            return 1000;
+        uint32_t width;
+        if (cls == 0u)
+            width = 8;
+        else if (cls == 1u)
+            width = 4;
+        else if (cls == 3u)
+            width = (type == 2u) ? 8u : 4u;
+        else
+            return 1000;
+        if (len - pos < width)
+            return 1000;
+        pos += width;
+    }
+    return 0;
 }
 
 /* First OOL payload of a complex request is the serialized bounded region.
@@ -2327,6 +2688,7 @@ static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h, struct sc
             g_wins[i].y = y;
             g_wins[i].w = w;
             g_wins[i].h = ht;
+            g_wins[i].window_type = (int32_t)req[13];
             g_wins[i].alpha = 1.0f;
             g_wins[i].opaque = 1;
             g_wins[i].backdrop_corner_radius = -1.0f;
@@ -2644,7 +3006,26 @@ static void handle_30124(mach_port_t reply_port, mach_msg_header_t *h) {
     float interval = 0.0f;
     memcpy(&interval, &w[10], sizeof(interval));
     int wrc = sls_pointer_warp_points((float)nx, (float)ny);
-    reply_retcode(reply_port, 30124, sl_wire_warp_interval_ok(interval) ? wrc : 1007);
+    if (wrc != 0) {
+        reply_retcode(reply_port, 30124, wrc);
+        return;
+    }
+    reply_retcode(reply_port, 30124, sl_wire_warp_interval_ok(interval) ? 0 : 1007);
+}
+
+static void handle_30134(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30134, err);
+        return;
+    }
+    float f = 0.0f;
+    memcpy(&f, (const uint8_t *)h + 0x20, sizeof(f));
+    pthread_mutex_lock(&g_wlock);
+    if (isfinite(f) && f > 0.0f && f < 16.0f)
+        g_cursor_scale = f;
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30134, 0);
 }
 
 static void handle_30135(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -2653,9 +3034,10 @@ static void handle_30135(mach_port_t reply_port, mach_msg_header_t *h) {
         reply_retcode(reply_port, 30135, err);
         return;
     }
-    float scale = 1.0f;
     uint32_t bits = 0;
-    memcpy(&bits, &scale, sizeof(bits));
+    pthread_mutex_lock(&g_wlock);
+    memcpy(&bits, &g_cursor_scale, sizeof(bits));
+    pthread_mutex_unlock(&g_wlock);
     reply_value_body(reply_port, 30135, 0, bits);
 }
 
@@ -3555,6 +3937,707 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
     reply_retcode(reply_port, 30010, ret);
 }
 
+static void handle_30011(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    uint32_t *w = (uint32_t *)h;
+    uint32_t size = h->msgh_size;
+    int32_t err = 0;
+    if (h->msgh_bits & MACH_MSGH_BITS_COMPLEX)
+        err = SL_WIRE_ERR_BAD_ARGS;
+    else if (size < 0x24u)
+        err = SL_WIRE_ERR_BAD_ARGS;
+    uint32_t n = 0, m = 0, k = 0;
+    if (err == 0) {
+        n = w[8];
+        if (n > 0x400u)
+            err = SL_WIRE_ERR_BAD_ARGS;
+    }
+    if (err == 0 && size < 0x28u + 4u * n)
+        err = SL_WIRE_ERR_BAD_ARGS;
+    if (err == 0) {
+        m = w[9 + n];
+        if (m > 0x400u)
+            err = SL_WIRE_ERR_BAD_ARGS;
+    }
+    if (err == 0 && size < 0x2cu + 4u * (n + m))
+        err = SL_WIRE_ERR_BAD_ARGS;
+    if (err == 0) {
+        k = w[10 + n + m];
+        if (k > 0x400u)
+            err = SL_WIRE_ERR_BAD_ARGS;
+    }
+    if (err == 0 && size != 0x2cu + 4u * (n + m + k))
+        err = SL_WIRE_ERR_BAD_ARGS;
+    if (err != 0) {
+        reply_retcode(reply_port, 30011, err);
+        return;
+    }
+    if (n == 0 || n != m || n != k) {
+        reply_retcode(reply_port, 30011, SL_WIRE_ERR_FAILURE);
+        return;
+    }
+    const uint32_t *ids = &w[9];
+    const uint32_t *ops = &w[10 + n];
+    const uint32_t *rels = &w[11 + n + m];
+    int ok = 1;
+    pthread_mutex_lock(&g_wlock);
+    for (uint32_t i = 0; i < n; i++) {
+        struct swin *s = swin_find(ids[i]);
+        if (!swin_conn_has_rights(s, conn)) {
+            ok = 0;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+    if (!ok) {
+        reply_retcode(reply_port, 30011, SL_WIRE_ERR_FAILURE);
+        return;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        uint8_t mbuf[44];
+        memset(mbuf, 0, sizeof(mbuf));
+        mach_msg_header_t *mh = (mach_msg_header_t *)mbuf;
+        uint32_t *mw = (uint32_t *)mbuf;
+        mh->msgh_bits = 0;
+        mh->msgh_size = 44;
+        mw[8] = ids[i];
+        mw[9] = ops[i];
+        mw[10] = rels[i];
+        handle_30010(MACH_PORT_NULL, mh, conn);
+    }
+    reply_retcode(reply_port, 30011, 0);
+}
+
+static void handle_30014(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x38u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30014, err);
+        return;
+    }
+    uint32_t *w = (uint32_t *)h;
+    uint32_t anchor_wid = w[8];
+    int32_t option = (int32_t)w[9];
+    int32_t px = (int32_t)w[10];
+    int32_t py = (int32_t)w[11];
+    uint32_t out_wid = 0, out_owner = 0;
+    int32_t lx = 0, ly = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *anchor = anchor_wid != 0u ? swin_find(anchor_wid) : NULL;
+    int anchor_ok = (anchor != NULL && anchor->used && anchor->onscreen && !anchor->closed_by_wm);
+    struct swin *s = NULL;
+    for (int i = 0; i < MAX_WIN; i++) {
+        struct swin *w = &g_wins[i];
+        if (!w->used || !w->onscreen || w->minimized || w->closed_by_wm ||
+            w->ignores_mouse_events)
+            continue;
+        if (!sls_window_input_rect_contains(px, py, w->x, w->y, w->has_input_rect, w->input_x,
+                                            w->input_y, w->input_w, w->input_h))
+            continue;
+        if (px < w->x || py < w->y || px >= w->x + w->w || py >= w->y + w->h)
+            continue;
+        if (anchor_ok) {
+            int w_above = (w->level > anchor->level) ||
+                          (w->level == anchor->level && w->z_order > anchor->z_order);
+            int w_at = (w == anchor);
+            if (option == -1) {
+                if (w_at || w_above)
+                    continue;
+            } else if (w_above) {
+                continue;
+            }
+        }
+        if (s == NULL || w->level > s->level ||
+            (w->level == s->level && w->z_order > s->z_order))
+            s = w;
+    }
+    if (s != NULL) {
+        out_wid = s->wid;
+        out_owner = (s->conn != NULL) ? s->conn->owner_id : 0u;
+        lx = px - s->x;
+        ly = py - s->y;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    uint32_t words[7] = {0u, 1u, 0u, (uint32_t)lx, (uint32_t)ly, out_wid, out_owner};
+    send_simple(reply_port, 0, 30014, 0, words, 7, 52);
+}
+
+static void handle_30051(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30051, err);
+        return;
+    }
+    uint32_t *w = (uint32_t *)h;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(w[8]);
+    if (s != NULL && swin_conn_has_rights(s, conn))
+        s->event_mask = (int32_t)w[9];
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30051, 0);
+}
+
+static void handle_30052(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30052, err);
+        return;
+    }
+    uint32_t wid = ((uint32_t *)h)[8];
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    uint32_t mask = (s != NULL) ? (uint32_t)s->event_mask : 0u;
+    pthread_mutex_unlock(&g_wlock);
+    reply_value_body(reply_port, 30052, 0, mask);
+}
+
+static void handle_30063(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30063, err);
+        return;
+    }
+    uint32_t cid = ((uint32_t *)h)[8];
+    uint32_t count = 0;
+    pthread_mutex_lock(&g_wlock);
+    for (int i = 0; i < MAX_WIN; i++) {
+        struct swin *w = &g_wins[i];
+        if (!w->used)
+            continue;
+        if (cid == 0u) {
+            count++;
+        } else if (w->conn != NULL && w->conn->owner_id == cid) {
+            count++;
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+    reply_value_body(reply_port, 30063, 0, count);
+}
+
+static void handle_30068(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30068, err);
+        return;
+    }
+    uint32_t cid = ((uint32_t *)h)[8];
+    uint32_t count = 0;
+    pthread_mutex_lock(&g_wlock);
+    for (int i = 0; i < MAX_WIN; i++) {
+        struct swin *w = &g_wins[i];
+        if (!w->used || !w->onscreen)
+            continue;
+        if (cid == 0u || (w->conn != NULL && w->conn->owner_id == cid))
+            count++;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    reply_value_body(reply_port, 30068, 0, count);
+}
+
+static void handle_30070(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30070, err);
+        return;
+    }
+    uint32_t wid = ((uint32_t *)h)[8];
+    int32_t ret = SL_WIRE_ERR_FAILURE;
+    uint32_t owner = 0, rights = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct sconn *c = msg_conn_locked(h, conn);
+    struct swin *s = swin_find(wid);
+    if (c != NULL && s != NULL && swin_conn_has_rights(s, c)) {
+        owner = (s->conn != NULL) ? s->conn->owner_id : 0u;
+        rights = 0x30007u;
+        ret = 0;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    if (ret != 0) {
+        reply_retcode(reply_port, 30070, ret);
+        return;
+    }
+    uint32_t words[6] = {0u, 1u, 0u, owner, rights, 0u};
+    send_simple(reply_port, 0, 30070, 0, words, 6, 48);
+}
+
+static void handle_30090(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30090, err);
+        return;
+    }
+    uint32_t wid = ((uint32_t *)h)[8];
+    int32_t ret = 0;
+    uint32_t sid = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    if (!swin_conn_has_rights(s, conn)) {
+        ret = SL_WIRE_ERR_FAILURE;
+    } else {
+        struct ssurf *sf = ssurf_alloc_locked(wid);
+        if (sf == NULL)
+            ret = SL_WIRE_ERR_FAILURE;
+        else
+            sid = sf->sid;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    if (ret != 0)
+        reply_retcode(reply_port, 30090, ret);
+    else
+        reply_value_body(reply_port, 30090, 0, sid);
+}
+
+static void handle_30091(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30091, err);
+        return;
+    }
+    uint32_t *w = (uint32_t *)h;
+    uint32_t wid = w[8], sid = w[9];
+    int32_t ret = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    if (!swin_conn_has_rights(s, conn)) {
+        ret = SL_WIRE_ERR_FAILURE;
+    } else {
+        struct ssurf *sf = ssurf_find_locked(wid, sid);
+        if (sf != NULL)
+            sf->used = 0;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30091, ret);
+}
+
+static void handle_30093(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x34u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30093, err);
+        return;
+    }
+    uint32_t *w = (uint32_t *)h;
+    uint32_t wid = w[8], sid = w[9];
+    int32_t kind = (int32_t)w[10];
+    uint32_t a = w[11], b = w[12];
+    int32_t ret = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    if (!swin_conn_has_rights(s, conn)) {
+        ret = SL_WIRE_ERR_FAILURE;
+    } else {
+        struct ssurf *sf = ssurf_find_locked(wid, sid);
+        if (sf == NULL) {
+            ret = SL_WIRE_ERR_ILLEGAL_ARG;
+        } else if (kind == 0) {
+            sf->kind = 0;
+            sf->a = 0;
+            sf->b = 0;
+        } else if (kind == 1) {
+            if (sf->kind == 1 && sf->a == a && sf->b == b) {
+                ret = 0;
+            } else {
+                sf->kind = 0;
+                sf->a = 0;
+                sf->b = 0;
+                struct swin *src = swin_find(b);
+                if (src == NULL) {
+                    ret = SL_WIRE_ERR_ILLEGAL_ARG;
+                } else if (src->window_type != 2) {
+                    ret = 1004;
+                } else {
+                    sf->kind = 1;
+                    sf->a = a;
+                    sf->b = b;
+                }
+            }
+        } else if (kind == 2) {
+            sf->kind = 0;
+            sf->a = 0;
+            sf->b = 0;
+            if (b >= 0x20u) {
+                ret = SL_WIRE_ERR_ILLEGAL_ARG;
+            } else {
+                sf->kind = 2;
+                sf->a = a;
+                sf->b = b;
+            }
+        } else if (kind == 3) {
+            ret = SL_WIRE_ERR_ILLEGAL_ARG;
+        } else if (kind == 4) {
+            sf->kind = 4;
+            sf->a = a;
+            sf->b = b;
+        } else {
+            ret = 0;
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30093, ret);
+}
+
+static void handle_30097(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = 0;
+    uint32_t *w = (uint32_t *)h;
+    const uint8_t *msg = (const uint8_t *)h;
+    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || h->msgh_size != 0x48u || w[6] != 1u) {
+        err = SL_WIRE_ERR_BAD_ARGS;
+    } else if (msg[0x27] != 1u) {
+        err = SL_WIRE_ERR_BAD_TYPE;
+    } else {
+        uint32_t desc_size = 0, reg_size = 0;
+        memcpy(&desc_size, msg + 0x28, sizeof(desc_size));
+        memcpy(&reg_size, msg + 0x44, sizeof(reg_size));
+        if (desc_size != reg_size)
+            err = SL_WIRE_ERR_BAD_TYPE;
+    }
+    if (err != 0) {
+        reply_retcode(reply_port, 30097, err);
+        return;
+    }
+    uint32_t wid = w[13], sid = w[14];
+    uint32_t tag = w[16], reg_size = w[17];
+    uint64_t addr = 0;
+    memcpy(&addr, msg + 0x1c, sizeof(addr));
+    int32_t ret = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    if (s == NULL) {
+        ret = SL_WIRE_ERR_FAILURE;
+    } else {
+        int region_ok = 1;
+        if (reg_size != 0u) {
+            int32_t bounds[4];
+            if (addr == 0 || !sl_region_wire_parse((const void *)(uintptr_t)addr, reg_size, NULL,
+                                                   NULL, bounds))
+                region_ok = 0;
+        }
+        if (!region_ok) {
+            ret = SL_WIRE_ERR_FAILURE;
+        } else {
+            struct ssurf *sf = ssurf_find_locked(wid, sid);
+            if (sf == NULL)
+                ret = SL_WIRE_ERR_ILLEGAL_ARG;
+            else
+                sf->tag = tag;
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+    (void)conn;
+    reply_retcode(reply_port, 30097, ret);
+}
+
+static void handle_30109(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30109, err);
+        return;
+    }
+    uint32_t *w = (uint32_t *)h;
+    uint32_t wid = w[8], sid = w[9];
+    int32_t ret = SL_WIRE_ERR_FAILURE;
+    int32_t kind = 0;
+    uint32_t a = 0, b = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    if (s != NULL) {
+        struct ssurf *sf = ssurf_find_locked(wid, sid);
+        if (sf != NULL) {
+            kind = sf->kind;
+            a = sf->a;
+            b = sf->b;
+            ret = 0;
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+    if (ret != 0) {
+        reply_retcode(reply_port, 30109, ret);
+        return;
+    }
+    uint32_t words[6] = {0u, 1u, 0u, (uint32_t)kind, a, b};
+    send_simple(reply_port, 0, 30109, 0, words, 6, 48);
+}
+
+static void handle_30121(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    uint32_t *w = (uint32_t *)h;
+    int32_t err = 0;
+    if (h->msgh_bits & MACH_MSGH_BITS_COMPLEX)
+        err = SL_WIRE_ERR_BAD_ARGS;
+    else if (h->msgh_size < 0x38u)
+        err = SL_WIRE_ERR_BAD_ARGS;
+    if (err == 0) {
+        uint32_t rlen = w[13];
+        if (rlen > 0x4000u || h->msgh_size != 0x38u + ((rlen + 3u) & ~3u))
+            err = SL_WIRE_ERR_BAD_ARGS;
+    }
+    if (err != 0) {
+        reply_retcode(reply_port, 30121, err);
+        return;
+    }
+    int32_t ret = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct sconn *c = msg_conn_locked(h, conn);
+    pthread_mutex_unlock(&g_wlock);
+    if (c == NULL) {
+        ret = 1002;
+    } else {
+        ret = sl_post_event_record_valid((const uint8_t *)h + 0x38, w[13]);
+    }
+    reply_retcode(reply_port, 30121, ret);
+}
+
+static void handle_30136(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30136, err);
+        return;
+    }
+    const uint8_t *msg = (const uint8_t *)h;
+    uint32_t options = ((uint32_t *)h)[9];
+    int release = msg[0x20] == 1u;
+    pthread_mutex_lock(&g_wlock);
+    struct sconn *c = msg_conn_locked(h, conn);
+    int32_t ret =
+        release ? kf_release_locked(c, 0) : kf_steal_locked(c, options, NULL);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30136, ret);
+}
+
+static void handle_30137(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30137, err);
+        return;
+    }
+    uint32_t options = ((uint32_t *)h)[8];
+    int32_t theft_id = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct sconn *c = msg_conn_locked(h, conn);
+    int32_t ret = kf_steal_locked(c, options, &theft_id);
+    pthread_mutex_unlock(&g_wlock);
+    if (ret != 0) {
+        reply_retcode(reply_port, 30137, ret);
+        return;
+    }
+    uint32_t words[4] = {0u, 1u, 0u, (uint32_t)theft_id};
+    send_simple(reply_port, 0, 30137, 0, words, 4, 40);
+}
+
+static void handle_30138(mach_port_t reply_port, mach_msg_header_t *h, struct sconn *conn) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30138, err);
+        return;
+    }
+    int32_t theft_id = (int32_t)((uint32_t *)h)[8];
+    pthread_mutex_lock(&g_wlock);
+    struct sconn *c = msg_conn_locked(h, conn);
+    int32_t ret = kf_release_locked(c, theft_id);
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30138, ret);
+}
+
+static void handle_30139(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x18u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30139, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    int stolen = (g_kf_head != NULL);
+    struct sconn *c = stolen ? kf_node_conn_locked(g_kf_head) : kf_frontmost_locked();
+    uint32_t psn_lo = 0u;
+    if (c != NULL)
+        psn_lo = (c->pid > 0) ? (uint32_t)c->pid : c->owner_id;
+    int found = (c != NULL);
+    pthread_mutex_unlock(&g_wlock);
+    if (!found) {
+        reply_retcode(reply_port, 30139, -600);
+        return;
+    }
+    uint32_t body[6];
+    memset(body, 0, sizeof(body));
+    sl_wire_body_header((uint8_t *)body, 0);
+    body[3] = 0u;
+    body[4] = psn_lo;
+    ((uint8_t *)body)[20] = stolen ? 0u : 1u;
+    send_simple(reply_port, 0, 30139, 0, body, 6, 48);
+}
+
+static void handle_30140(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x18u);
+    if (err != 0) {
+        reply_retcode(reply_port, 30140, err);
+        return;
+    }
+    pthread_mutex_lock(&g_wlock);
+    struct sconn *c = kf_typing_conn_locked();
+    uint32_t pid = (c != NULL) ? (uint32_t)c->pid : 0u;
+    int found = (c != NULL);
+    pthread_mutex_unlock(&g_wlock);
+    if (!found)
+        reply_retcode(reply_port, 30140, -600);
+    else
+        reply_value_body(reply_port, 30140, 0, pid);
+}
+
+static void handle_32000(mach_port_t reply_port, mach_msg_header_t *h) {
+    uint32_t *w = (uint32_t *)h;
+    uint32_t size = h->msgh_size;
+    const uint8_t *msg = (const uint8_t *)h;
+    int32_t err = 0;
+    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || w[6] != 2u || size < 0x54u ||
+        size > 0x454u)
+        err = SL_WIRE_ERR_BAD_ARGS;
+    if (err == 0) {
+        uint16_t d1 = 0, d2 = 0;
+        memcpy(&d1, msg + 0x26, sizeof(d1));
+        memcpy(&d2, msg + 0x32, sizeof(d2));
+        if (d1 != 0x0011u || d2 != 0x0011u)
+            err = SL_WIRE_ERR_BAD_TYPE;
+    }
+    uint32_t name_len = 0, padded = 0;
+    if (err == 0) {
+        name_len = w[16];
+        if (name_len > 0x400u) {
+            err = SL_WIRE_ERR_BAD_ARGS;
+        } else {
+            padded = (name_len + 3u) & ~3u;
+            if (size - 0x54u < name_len || size != padded + 0x54u)
+                err = SL_WIRE_ERR_BAD_ARGS;
+        }
+    }
+    if (err == 0) {
+        size_t scan = (size > 0x444u ? 0x444u : size) - 0x44u;
+        if (memchr(msg + 0x44, 0, scan) == NULL)
+            err = SL_WIRE_ERR_BAD_ARGS;
+    }
+    if (err != 0) {
+        reply_retcode(reply_port, 32000, err);
+        return;
+    }
+    struct sconn *nc = (struct sconn *)calloc(1, sizeof(*nc));
+    if (nc == NULL) {
+        reply_retcode(reply_port, 32000, 1000);
+        return;
+    }
+    nc->refcnt = 1;
+    nc->activation_policy = -1;
+    mach_port_t p0 = new_conn_port();
+    mach_port_t memp = make_conn_shmem_port();
+    if (p0 == MACH_PORT_NULL || memp == MACH_PORT_NULL) {
+        if (p0 != MACH_PORT_NULL)
+            mach_port_mod_refs(mach_task_self(), p0, MACH_PORT_RIGHT_RECEIVE, -1);
+        if (memp != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), memp);
+        free(nc);
+        reply_retcode(reply_port, 32000, 1000);
+        return;
+    }
+    pid_t sender_pid = extract_sender_pid(h);
+    uint32_t sender_ver = extract_sender_pidversion(h);
+    mach_port_t req_a = w[7];
+    pthread_mutex_lock(&g_wlock);
+    nc->owner_id = g_next_owner_id++;
+    nc->port[0] = p0;
+    resolve_conn_identity_locked(nc, sender_pid, sender_ver);
+    if (name_len != 0u && nc->app_name[0] == '\0') {
+        size_t n = name_len < CA_TITLE_MAX - 1 ? name_len : CA_TITLE_MAX - 1;
+        memcpy(nc->app_name, msg + 0x44, n);
+        nc->app_name[n] = '\0';
+    }
+    if (req_a != MACH_PORT_NULL &&
+        mach_port_mod_refs(mach_task_self(), req_a, MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS)
+        nc->client[0] = req_a;
+    nc->next = g_conns;
+    g_conns = nc;
+    pthread_mutex_unlock(&g_wlock);
+    mach_port_t notify = MACH_PORT_NULL;
+    int cleanup_armed = 0;
+    mach_port_t prev = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &notify) == KERN_SUCCESS &&
+        mach_port_insert_right(mach_task_self(), notify, notify, MACH_MSG_TYPE_MAKE_SEND) ==
+            KERN_SUCCESS &&
+        mach_port_request_notification(mach_task_self(), p0, MACH_NOTIFY_NO_SENDERS, 1, notify,
+                                       MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev) == KERN_SUCCESS) {
+        if (nc->client[0] != MACH_PORT_NULL) {
+            mach_port_t prev_dn = MACH_PORT_NULL;
+            (void)mach_port_request_notification(mach_task_self(), nc->client[0],
+                                                 MACH_NOTIFY_DEAD_NAME, 0, notify,
+                                                 MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev_dn);
+            if (prev_dn != MACH_PORT_NULL)
+                mach_port_deallocate(mach_task_self(), prev_dn);
+        }
+        pthread_t th;
+        struct cleanup_arg *ca = malloc(sizeof(*ca));
+        if (ca != NULL) {
+            sconn_retain(nc);
+            ca->conn = nc;
+            ca->notify = notify;
+            if (pthread_create(&th, NULL, cleanup_thread_main, ca) == 0) {
+                pthread_detach(th);
+                cleanup_armed = 1;
+            } else {
+                sconn_release(nc);
+                free(ca);
+            }
+        }
+    }
+    if (!cleanup_armed && notify != MACH_PORT_NULL) {
+        mach_port_mod_refs(mach_task_self(), notify, MACH_PORT_RIGHT_SEND, -1);
+        mach_port_mod_refs(mach_task_self(), notify, MACH_PORT_RIGHT_RECEIVE, -1);
+    }
+    (void)spawn_serve(p0, nc);
+    uint32_t buf[16];
+    memset(buf, 0, sizeof(buf));
+    mach_msg_header_t *rh = (mach_msg_header_t *)buf;
+    rh->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0, MACH_MSGH_BITS_COMPLEX);
+    rh->msgh_size = 64;
+    rh->msgh_remote_port = reply_port;
+    rh->msgh_local_port = MACH_PORT_NULL;
+    rh->msgh_id = 32100;
+    uint32_t *rw = buf;
+    rw[6] = 2;
+    mach_msg_port_descriptor_t d0;
+    memset(&d0, 0, sizeof(d0));
+    d0.name = p0;
+    d0.disposition = MACH_MSG_TYPE_MOVE_SEND;
+    d0.type = MACH_MSG_PORT_DESCRIPTOR;
+    memcpy((uint8_t *)buf + 0x1c, &d0, sizeof(d0));
+    mach_msg_port_descriptor_t d1;
+    memset(&d1, 0, sizeof(d1));
+    d1.name = memp;
+    d1.disposition = MACH_MSG_TYPE_MOVE_SEND;
+    d1.type = MACH_MSG_PORT_DESCRIPTOR;
+    memcpy((uint8_t *)buf + 0x28, &d1, sizeof(d1));
+    rw[13] = 0;
+    rw[14] = 1;
+    rw[15] = nc->owner_id;
+    (void)ca_send_mach_reply(rh, 64, "W4SKY");
+    sconn_release(nc);
+}
+
+static void handle_32001(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32001, err);
+        return;
+    }
+    uint32_t cid = ((uint32_t *)h)[8];
+    pthread_mutex_lock(&g_wlock);
+    struct sconn *c = sconn_find_owner_locked(cid);
+    uint32_t pid = 0, ver = 0;
+    int found = (c != NULL);
+    if (found) {
+        pid = (uint32_t)c->pid;
+        ver = c->pidversion;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    if (!found) {
+        reply_retcode(reply_port, 32001, 1002);
+        return;
+    }
+    uint32_t words[5] = {0u, 1u, 0u, pid, ver};
+    send_simple(reply_port, 0, 32001, 0, words, 5, 44);
+}
+
 static void handle_30059(mach_port_t reply_port, mach_msg_header_t *h) {
     int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 36u);
     if (err != 0) {
@@ -3768,6 +4851,7 @@ static void handle_30005(mach_port_t reply_port, mach_msg_header_t *h, struct sc
             mach_port_mod_refs(mach_task_self(), s->port, MACH_PORT_RIGHT_RECEIVE, -1);
         s->port = MACH_PORT_NULL;
         s->used = 0;
+        ssurf_clear_window_locked(wid);
         wm_clear_window_pointer_state_locked(wid);
         if (sls_modal_grab_on_window_hidden(&g_modal_grab, wid, &dismissed_grab_wid))
             g_modal_grab_conn = NULL;
@@ -4702,17 +5786,41 @@ static int g_event_seq;
  * count: one client hiding the pointer must not clear another client's hides,
  * and the pointer returns automatically when a hiding client exits or is
  * killed (its connection cleanup drops its count). */
+static struct sconn *sconn_find_cid_locked(uint32_t cid) {
+    for (struct sconn *c = g_conns; c != NULL; c = c->next)
+        if (!c->dead && c->owner_id == cid)
+            return c;
+    return NULL;
+}
+
 static int cursor_visibility_recompute_locked(void) {
-    int visible = 1;
-    for (struct sconn *c = g_conns; c != NULL; c = c->next) {
-        if (!c->dead && c->cursor_hide_count > 0) {
-            visible = 0;
-            break;
-        }
-    }
+    int visible = (g_cursor_hide_count <= 0 && !g_cursor_obscured);
     int changed = (g_cursor_visible != visible);
     g_cursor_visible = visible;
     return changed;
+}
+
+static void cursor_visibility_apply(int changed) {
+    if (!changed)
+        return;
+    int hw_cur = ca_render_server_hw_cursor_available();
+    int dirty = 0;
+    int cx, cy, hx, hy, vis;
+    pthread_mutex_lock(&g_wlock);
+    cx = g_cursor_x;
+    cy = g_cursor_y;
+    hx = g_cursor_hx;
+    hy = g_cursor_hy;
+    vis = g_cursor_visible;
+    if (!hw_cur) {
+        mark_cursor_dirty(cx, cy);
+        dirty = 1;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    if (hw_cur)
+        ca_render_server_hw_cursor_update(cx, cy, hx, hy, vis);
+    else if (dirty)
+        ca_damage_notify();
 }
 
 static void handle_cursor_set(mach_msg_header_t *h, struct sconn *conn) {
@@ -4740,14 +5848,20 @@ static void handle_cursor_set(mach_msg_header_t *h, struct sconn *conn) {
             if (req->visible == 0) {
                 if (conn->cursor_hide_count < 0x7fffffff)
                     conn->cursor_hide_count++;
-            } else if (conn->cursor_hide_count > 0) {
-                conn->cursor_hide_count--;
+                if (g_cursor_hide_count < 0x7fffffff)
+                    g_cursor_hide_count++;
+            } else {
+                if (conn->cursor_hide_count > 0)
+                    conn->cursor_hide_count--;
+                if (g_cursor_hide_count > 0)
+                    g_cursor_hide_count--;
             }
             (void)cursor_visibility_recompute_locked();
         } else {
             /* Messages sent straight to the service port have no client
              * connection to own the hide; keep the direct set behaviour. */
-            g_cursor_visible = req->visible ? 1 : 0;
+            g_cursor_hide_count = req->visible ? 0 : 1;
+            (void)cursor_visibility_recompute_locked();
         }
     }
     cx = g_cursor_x;
@@ -4768,6 +5882,107 @@ static void handle_cursor_set(mach_msg_header_t *h, struct sconn *conn) {
     } else {
         ca_damage_notify();
     }
+}
+
+static void handle_32016(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32016, err);
+        return;
+    }
+    uint32_t cid = ((uint32_t *)h)[8];
+    int changed = 0;
+    int32_t ret = SL_WIRE_ERR_FAILURE;
+    pthread_mutex_lock(&g_wlock);
+    struct sconn *c = sconn_find_cid_locked(cid);
+    if (c != NULL) {
+        if (c->cursor_hide_count < 0x7fffffff)
+            c->cursor_hide_count++;
+        if (g_cursor_hide_count < 0x7fffffff)
+            g_cursor_hide_count++;
+        changed = cursor_visibility_recompute_locked();
+        ret = 0;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    cursor_visibility_apply(changed);
+    reply_retcode(reply_port, 32016, ret);
+}
+
+static void handle_32017(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x28u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32017, err);
+        return;
+    }
+    uint32_t cid = ((uint32_t *)h)[8];
+    int force = (int)((const uint8_t *)h)[0x24];
+    int changed = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct sconn *c = sconn_find_cid_locked(cid);
+    if (c != NULL) {
+        if (force) {
+            c->cursor_hide_count = 0;
+            g_cursor_hide_count = 0;
+            g_cursor_obscured = 0;
+        } else {
+            if (c->cursor_hide_count > 0)
+                c->cursor_hide_count--;
+            if (g_cursor_hide_count > 0)
+                g_cursor_hide_count--;
+        }
+        changed = cursor_visibility_recompute_locked();
+    }
+    pthread_mutex_unlock(&g_wlock);
+    cursor_visibility_apply(changed);
+    reply_retcode(reply_port, 32017, 0);
+}
+
+static void handle_32018(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32018, err);
+        return;
+    }
+    uint32_t cid = ((uint32_t *)h)[8];
+    int changed = 0;
+    int32_t ret = SL_WIRE_ERR_ILLEGAL_ARG;
+    pthread_mutex_lock(&g_wlock);
+    struct sconn *c = sconn_find_cid_locked(cid);
+    if (c != NULL) {
+        c->cursor_obscured = 1;
+        if (!g_cursor_obscured) {
+            g_cursor_obscured = 1;
+            changed = cursor_visibility_recompute_locked();
+        } else {
+            (void)cursor_visibility_recompute_locked();
+        }
+        ret = 0;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    cursor_visibility_apply(changed);
+    reply_retcode(reply_port, 32018, ret);
+}
+
+static void handle_32019(mach_port_t reply_port, mach_msg_header_t *h) {
+    int32_t err = sl_wire_simple_error(h->msgh_bits, h->msgh_size, 0x24u);
+    if (err != 0) {
+        reply_retcode(reply_port, 32019, err);
+        return;
+    }
+    uint32_t cid = ((uint32_t *)h)[8];
+    int changed = 0;
+    pthread_mutex_lock(&g_wlock);
+    struct sconn *c = sconn_find_cid_locked(cid);
+    if (c != NULL && c->cursor_obscured) {
+        c->cursor_obscured = 0;
+        if (g_cursor_obscured) {
+            g_cursor_obscured = 0;
+            changed = cursor_visibility_recompute_locked();
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+    cursor_visibility_apply(changed);
+    reply_retcode(reply_port, 32019, 0);
 }
 
 static void handle_win_get_state(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -5537,6 +6752,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
                 g_wins[i].port = MACH_PORT_NULL;
             }
             g_wins[i].used = 0;
+            ssurf_clear_window_locked(g_wins[i].wid);
             g_wins[i].onscreen = 0;
             g_wins[i].minimized = 0;
             swept++;
@@ -6166,6 +7382,7 @@ static void *cleanup_thread_main(void *arg) {
                 g_key_wid = 0;
             g_wins[i].port = MACH_PORT_NULL;
             g_wins[i].used = 0;
+            ssurf_clear_window_locked(g_wins[i].wid);
             freed++;
         }
     }
@@ -6205,7 +7422,13 @@ static void *cleanup_thread_main(void *arg) {
     int cursor_hw_update = 0;
     int32_t cursor_hw_x = 0, cursor_hw_y = 0, cursor_hw_hx = 0, cursor_hw_hy = 0;
     int cursor_hw_vis = 1;
+    int hide_left = a->conn->cursor_hide_count;
+    if (hide_left > g_cursor_hide_count)
+        hide_left = g_cursor_hide_count;
+    if (hide_left > 0)
+        g_cursor_hide_count -= hide_left;
     a->conn->cursor_hide_count = 0;
+    a->conn->cursor_obscured = 0;
     if (cursor_visibility_recompute_locked()) {
         if (ca_render_server_hw_cursor_available()) {
             cursor_hw_update = 1;
@@ -6224,6 +7447,7 @@ static void *cleanup_thread_main(void *arg) {
     sl_tap_owner_cleanup(&g_taps, a->conn->owner_id);
     sl_hotkey_owner_cleanup(&g_hotkeys, a->conn->owner_id);
     sl_space_owner_cleanup(&g_spaces, a->conn->owner_id);
+    kf_remove_conn_locked(a->conn->owner_id, 0);
     for (struct sconn **pp = &g_conns; *pp != NULL; pp = &(*pp)->next) {
         if (*pp == a->conn) {
             *pp = a->conn->next;
@@ -6929,6 +8153,13 @@ static int sls_pointer_warp_points(float x, float y) {
     g_abs_has_last = 1;
     g_abs_last_x = nx;
     g_abs_last_y = ny;
+    if (g_cursor_obscured) {
+        g_cursor_obscured = 0;
+        if (cursor_visibility_recompute_locked() && !hw_cur) {
+            mark_cursor_dirty(old_x, old_y);
+            dirty = 1;
+        }
+    }
 
     int shape_changed = sls_pointer_update_hover_shape_locked(nx, ny, &dirty, &new_shape);
     if (!hw_cur) {
@@ -7086,6 +8317,11 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         g_cursor_y = ny;
         g_pointer_delta_x = event_dx;
         g_pointer_delta_y = event_dy;
+        int cursor_revealed = 0;
+        if ((nx != old_cx || ny != old_cy) && g_cursor_obscured) {
+            g_cursor_obscured = 0;
+            cursor_revealed = cursor_visibility_recompute_locked();
+        }
         int hw_cur = ca_render_server_hw_cursor_available();
         int hw_cur_moved = 0;
         int hw_cur_updated = 0;
@@ -7094,7 +8330,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         int32_t hw_hx = g_cursor_hx;
         int32_t hw_hy = g_cursor_hy;
         int hw_vis = g_cursor_visible;
-        if (nx != old_cx || ny != old_cy) {
+        if (nx != old_cx || ny != old_cy || cursor_revealed) {
             if (hw_cur) {
                 hw_cur_moved = 1;
             } else {
@@ -9162,14 +10398,89 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn) {
     case 30010:
         handle_30010(reply_port, h, conn);
         break;
+    case 30011:
+        handle_30011(reply_port, h, conn);
+        break;
+    case 30014:
+        handle_30014(reply_port, h);
+        break;
+    case 30051:
+        handle_30051(reply_port, h, conn);
+        break;
+    case 30052:
+        handle_30052(reply_port, h);
+        break;
+    case 30063:
+        handle_30063(reply_port, h);
+        break;
+    case 30068:
+        handle_30068(reply_port, h);
+        break;
+    case 30070:
+        handle_30070(reply_port, h, conn);
+        break;
+    case 30090:
+        handle_30090(reply_port, h, conn);
+        break;
+    case 30091:
+        handle_30091(reply_port, h, conn);
+        break;
+    case 30093:
+        handle_30093(reply_port, h, conn);
+        break;
+    case 30097:
+        handle_30097(reply_port, h, conn);
+        break;
+    case 30109:
+        handle_30109(reply_port, h);
+        break;
+    case 30121:
+        handle_30121(reply_port, h, conn);
+        break;
+    case 30136:
+        handle_30136(reply_port, h, conn);
+        break;
+    case 30137:
+        handle_30137(reply_port, h, conn);
+        break;
+    case 30138:
+        handle_30138(reply_port, h, conn);
+        break;
+    case 30139:
+        handle_30139(reply_port, h);
+        break;
+    case 30140:
+        handle_30140(reply_port, h);
+        break;
+    case 32000:
+        handle_32000(reply_port, h);
+        break;
+    case 32001:
+        handle_32001(reply_port, h);
+        break;
     case 30008:
         handle_30008(reply_port, h, conn);
         break;
     case 30124:
         handle_30124(reply_port, h);
         break;
+    case 30134:
+        handle_30134(reply_port, h);
+        break;
     case 30135:
         handle_30135(reply_port, h);
+        break;
+    case 32016:
+        handle_32016(reply_port, h);
+        break;
+    case 32017:
+        handle_32017(reply_port, h);
+        break;
+    case 32018:
+        handle_32018(reply_port, h);
+        break;
+    case 32019:
+        handle_32019(reply_port, h);
         break;
     case 30012:
         handle_30012(reply_port, h, conn);

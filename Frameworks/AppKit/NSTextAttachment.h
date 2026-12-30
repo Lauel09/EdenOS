@@ -20,7 +20,7 @@ enum {
     id<NSTextAttachmentCell> _cell;
 }
 
-- initWithFileWrapper:(NSFileWrapper *)fileWrapper;
+- (id)initWithFileWrapper:(NSFileWrapper *)fileWrapper;
 
 - (NSFileWrapper *)fileWrapper;
 - (id<NSTextAttachmentCell>)attachmentCell;

@@ -17,6 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSRaise.h>
 #import <math.h>
+#import <AppKit/NSView+AutoLayout.h>
 
 static const NSUInteger kEdenCVMaxPoolPerIdentifier = 32;
 

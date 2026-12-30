@@ -22,7 +22,7 @@ static void *NSKVOBinderChangeContext;
 { 
   if(!_isObserving){
    @try {
-	   NSBindingDebugLog(kNSBindingDebugLogLevel2, @"start observing binding between %@.%@ alias %@ and %@.%@ (%@)", [_source className], _binding, _bindingPath, [_destination className], _keyPath, self);
+	   NSBindingDebugLog(kNSBindingDebugLogLevel2, @"start observing binding between %@.%@ alias %@ and %@.%@ (%@)", NSStringFromClass([_source class]), _binding, _bindingPath, NSStringFromClass([_destination class]), _keyPath, self);
       [super startObservingChanges];
       [_destination addObserver:self  forKeyPath:_keyPath  options:0 context:&NSKVOBinderChangeContext];
       _isObserving=YES;
@@ -35,7 +35,7 @@ static void *NSKVOBinderChangeContext;
 -(void)stopObservingChanges {
    @try {
       if(_isObserving) {
-		  NSBindingDebugLog(kNSBindingDebugLogLevel2, @"stop observing binding between %@.%@ alias %@ and %@.%@ (%@)", [_source className], _binding, _bindingPath, [_destination className], _keyPath, self);
+		  NSBindingDebugLog(kNSBindingDebugLogLevel2, @"stop observing binding between %@.%@ alias %@ and %@.%@ (%@)", NSStringFromClass([_source class]), _binding, _bindingPath, NSStringFromClass([_destination class]), _keyPath, self);
          [super stopObservingChanges];
          [_destination removeObserver:self forKeyPath:_keyPath];
        _isObserving=NO;
@@ -45,6 +45,7 @@ static void *NSKVOBinderChangeContext;
    }
 }
 
+NSString *NSFormatDisplayPattern(NSString *pattern,id *values,NSUInteger valueCount);
 NSString *NSFormatDisplayPattern(NSString *pattern,id *values,NSUInteger valueCount){
    NSInteger i,length=[pattern length];
    NSUInteger valueIndex=0;
@@ -97,7 +98,7 @@ NSString *NSFormatDisplayPattern(NSString *pattern,id *values,NSUInteger valueCo
       valueIndex--;
       if(code=='@'){
        NSString *string=(valueIndex<valueCount)?[values[valueIndex] description]:@"";
-       NSInteger s,stringLength=[string length];
+       NSInteger stringLength=[string length];
        
        while(resultCount+stringLength>=resultCapacity){
         resultCapacity*=2;
@@ -169,7 +170,8 @@ NSString *NSFormatDisplayPattern(NSString *pattern,id *values,NSUInteger valueCo
    allValues[i]=dstValue;
    }
    
-   NSString *pattern=[[allBinders[0] options] objectForKey:NSDisplayPatternBindingOption];
+   _NSBinder *binder=(_NSBinder *)allBinders[0];
+   NSString *pattern=[[binder options] objectForKey:NSDisplayPatternBindingOption];
    id        value;
    
 	if(pattern!=nil) {
@@ -187,9 +189,9 @@ NSString *NSFormatDisplayPattern(NSString *pattern,id *values,NSUInteger valueCo
 			   ret=NO;
 			   for(i=0; i<count; i++)
 			   {
-				   id value=allValues[i];
-				   if([value respondsToSelector:@selector(boolValue)])
-					   ret|=[value boolValue];
+				   id itemValue=allValues[i];
+				   if([itemValue respondsToSelector:@selector(boolValue)])
+					   ret|=[itemValue boolValue];
 				   else
 					   ret=YES;
 			   }
@@ -199,9 +201,9 @@ NSString *NSFormatDisplayPattern(NSString *pattern,id *values,NSUInteger valueCo
 			   ret=YES;
 			   for(i=0; i<count; i++)
 			   {
-				   id value=allValues[i];
-				   if([value respondsToSelector:@selector(boolValue)])
-					   ret&=[value boolValue];
+				   id itemValue=allValues[i];
+				   if([itemValue respondsToSelector:@selector(boolValue)])
+					   ret&=[itemValue boolValue];
 				   else
 					   ret=NO;
 			   }				
@@ -240,8 +242,8 @@ NSString *NSFormatDisplayPattern(NSString *pattern,id *values,NSUInteger valueCo
 	if (isValidKeyPath == NO || (currentValue != value && [currentValue isEqual: value] == NO)) {
 		// Only update the source if the value is actually different
 		NSBindingDebugLog(kNSBindingDebugLogLevel2, @"setting value: %@ on _source: %@ forKeyPath: %@", value, _source, bindingPath);
-		for (int i = 0; i < count; ++i) {
-			[allBinders[i] stopObservingChanges];
+		for (int binderIndex = 0; binderIndex < count; ++binderIndex) {
+			[allBinders[binderIndex] stopObservingChanges];
 		}
 		@try {
 			// Not sure it's the right place to do that  - it's probably not - but on Cocoa, BOOL values bound to a nil value are set to NO,
@@ -262,14 +264,14 @@ NSString *NSFormatDisplayPattern(NSString *pattern,id *values,NSUInteger valueCo
 		}
 		@catch(id ex) {
 			if([self raisesForNotApplicableKeys]){
-				for (int i = 0; i < count; ++i) {
-					[allBinders[i] startObservingChanges];
+				for (int binderIndex = 0; binderIndex < count; ++binderIndex) {
+					[allBinders[binderIndex] startObservingChanges];
 				}
 				[ex raise];
 			}
 		}
-		for (int i = 0; i < count; ++i) {
-			[allBinders[i] startObservingChanges];
+		for (int binderIndex = 0; binderIndex < count; ++binderIndex) {
+			[allBinders[binderIndex] startObservingChanges];
 		}
 		
 	} else {
@@ -310,7 +312,7 @@ NSString *NSFormatDisplayPattern(NSString *pattern,id *values,NSUInteger valueCo
 
 -(void)bind
 {
-    NSBindingDebugLog(kNSBindingDebugLogLevel1, @"bind event from %@.%@ to %@.%@ alias %@ (%@)", [_destination className], _keyPath, [_source className], _binding, _bindingPath, self);
+    NSBindingDebugLog(kNSBindingDebugLogLevel1, @"bind event from %@.%@ to %@.%@ alias %@ (%@)", NSStringFromClass([_destination class]), _keyPath, NSStringFromClass([_source class]), _binding, _bindingPath, self);
 	[self syncUp];
 	[self startObservingChanges];
 }

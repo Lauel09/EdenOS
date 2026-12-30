@@ -55,6 +55,7 @@ enum {
 - (void)setDirectory:(NSString *)directory;
 
 - (void)setRequiredFileType:(NSString *)type;
+- (NSString *)requiredFileType;
 - (void)setTreatsFilePackagesAsDirectories:(BOOL)flag;
 
 - (void)setAccessoryView:(NSView *)view;

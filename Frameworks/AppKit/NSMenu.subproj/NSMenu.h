@@ -37,8 +37,8 @@ APPKIT_EXPORT NSString *const NSMenuWillSendActionNotification;
 + (void)setMenuBarVisible:(BOOL)visible;
 + (BOOL)menuBarVisible;
 
-- initWithTitle:(NSString *)title;
-- initWithCoder:(NSCoder *)coder;
+- (id)initWithTitle:(NSString *)title;
+- (id)initWithCoder:(NSCoder *)coder;
 
 - (NSMenu *)supermenu;
 - (NSString *)title;

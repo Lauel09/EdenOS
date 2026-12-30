@@ -43,7 +43,7 @@ static const NSString *kStateCharacterBytesCountKey = @"characterBytesCount";
 
 @implementation NSRichTextReader
 
--initWithData:(NSData *)data {
+-(id)initWithData:(NSData *)data {
     _data=[data copy];
     _bytes=[_data bytes];
     _length=[_data length];
@@ -63,7 +63,7 @@ static const NSString *kStateCharacterBytesCountKey = @"characterBytesCount";
     return self;
 }
 
--initWithContentsOfFile:(NSString *)path {
+-(id)initWithContentsOfFile:(NSString *)path {
     NSString *type=[path pathExtension];
     
     if([type isEqualToString:@"rtf"]){
@@ -506,7 +506,7 @@ static inline void flushPreviousString(NSRichTextReader *self) {
             _range.length--;
             {
                 NSString         *path=[_imageDirectory stringByAppendingPathComponent:self];
-                NSTextAttachment *attachment=[[[NSTextAttachment alloc] initWithFileWrapper:[[NSFileWrapper alloc] initWithPath:path]] autorelease];
+                NSTextAttachment *attachment=[[[NSTextAttachment alloc] initWithFileWrapper:[[NSFileWrapper alloc] initWithURL:[NSURL fileURLWithPath:path] options:0 error:NULL]] autorelease];
                 unichar           attachChar=NSAttachmentCharacter;
                 
                 if(attachment!=nil){
@@ -685,8 +685,8 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                     _letterRange=_range;
                     _state=STATE_SCANNING;
                     [self processControlWithArgValue:1];
-                    NSUInteger position=NSMaxRange(_range);
-                    _range.location=position;
+                    NSUInteger endPosition=NSMaxRange(_range);
+                    _range.location=endPosition;
                     _range.length=0;
                 }
                 break;
@@ -705,8 +705,8 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                     _range.length--;
                     _state=STATE_SCANNING;
                     [self processControlWithArgValue:_argSign*_argValue];
-                    NSUInteger position=NSMaxRange(_range);
-                    _range.location=position;
+                    NSUInteger endPosition=NSMaxRange(_range);
+                    _range.location=endPosition;
                     _range.length=0;
                 }
                 break;

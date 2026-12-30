@@ -57,7 +57,7 @@ enum {
 + (void)setFontManagerFactory:(Class)value;
 + (void)setFontPanelFactory:(Class)value;
 
-- delegate;
+- (id)delegate;
 - (SEL)action;
 
 - (void)setDelegate:delegate;

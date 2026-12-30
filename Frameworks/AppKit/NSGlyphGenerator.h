@@ -23,7 +23,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @interface NSGlyphGenerator : NSObject {
 }
 
-+ sharedGlyphGenerator;
++ (id)sharedGlyphGenerator;
 
 - (void)generateGlyphsForGlyphStorage:(id<NSGlyphStorage>)glyphStorage desiredNumberOfCharacters:(NSUInteger)numberOfCharacters glyphIndex:(NSUInteger *)glyphIndex characterIndex:(NSUInteger *)characterIndex;
 

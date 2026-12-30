@@ -32,7 +32,9 @@
 
 /* Stock macOS SDK declares `extern const CGFloat NSViewNoIntrinsicMetric;` in AppKit.
  * CoreAutoLayout.h defines it as `static const`, so export the Mach-O symbol directly. */
-APPKIT_EXPORT const CGFloat _edenNSViewNoIntrinsicMetricExport
+extern const CGFloat _edenNSViewNoIntrinsicMetricExport
+    __asm("_NSViewNoIntrinsicMetric");
+const CGFloat _edenNSViewNoIntrinsicMetricExport
     __asm("_NSViewNoIntrinsicMetric") = -1.0;
 
 /* Associated-object keys */

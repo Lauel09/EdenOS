@@ -147,10 +147,37 @@ static Class _rulerViewClass = nil;
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+      return;
+   unsigned flags=0;
+   if(_hasVerticalScroller)
+      flags|=0x10;
+   if(_hasHorizontalScroller)
+      flags|=0x20;
+   if(_autohidesScrollers)
+      flags|=0x200;
+   flags|=(_borderType&0x03);
+   flags|=((unsigned)_verticalScrollElasticity&0x3)<<12;
+   flags|=((unsigned)_horizontalScrollElasticity&0x3)<<14;
+   if(_usesPredominantAxisScrolling)
+      flags|=0x10000;
+   if(_allowsMagnification)
+      flags|=0x80000;
+   [coder encodeInt:(int)flags forKey:@"NSsFlags"];
+   if(_clipView!=nil)
+      [coder encodeObject:_clipView forKey:@"NSContentView"];
+   if(_verticalScroller!=nil)
+      [coder encodeObject:_verticalScroller forKey:@"NSVScroller"];
+   if(_horizontalScroller!=nil)
+      [coder encodeObject:_horizontalScroller forKey:@"NSHScroller"];
+   if(_headerClipView!=nil)
+      [coder encodeObject:_headerClipView forKey:@"NSHeaderClipView"];
+   if(_cornerView!=nil)
+      [coder encodeObject:_cornerView forKey:@"NSCornerView"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -187,7 +214,7 @@ static Class _rulerViewClass = nil;
     _horizontalPageScroll = 10.0;
     id scrollAmts = [keyed decodeObjectForKey:@"NSScrollAmts"];
     if ([scrollAmts isKindOfClass:[NSData class]] && [scrollAmts length] == 4*sizeof(NSSwappedFloat)) {
-        NSSwappedFloat *amts = (NSSwappedFloat *)[scrollAmts bytes];
+        const NSSwappedFloat *amts = (const NSSwappedFloat *)[scrollAmts bytes];
         _horizontalPageScroll = NSSwapBigFloatToHost(amts[0]);
         _verticalPageScroll = NSSwapBigFloatToHost(amts[1]);
         _horizontalLineScroll = NSSwapBigFloatToHost(amts[2]);
@@ -411,7 +438,7 @@ static Class _rulerViewClass = nil;
    }
 }
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
 
    _clipView=[[NSClipView alloc] initWithFrame:[self clipViewFrame]];
@@ -518,7 +545,7 @@ static Class _rulerViewClass = nil;
     }
 }
 
--documentView {
+-(id)documentView {
    return [_clipView documentView];
 }
 

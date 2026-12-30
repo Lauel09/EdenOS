@@ -13,7 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSTextAttachment
 
--initWithFileWrapper:(NSFileWrapper *)fileWrapper {
+-(id)initWithFileWrapper:(NSFileWrapper *)fileWrapper {
    _fileWrapper=[fileWrapper retain];
    _cell=[[NSTextAttachmentCell alloc] init];
    return self;

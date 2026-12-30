@@ -34,7 +34,41 @@
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
-    return [self init];
+    self = [super initWithCoder:coder];
+    if (self != nil && [coder allowsKeyedCoding]) {
+        _maximumNumberOfRows = (NSUInteger)[coder decodeIntegerForKey:@"NSMaximumNumberOfRows"];
+        _maximumNumberOfColumns = (NSUInteger)[coder decodeIntegerForKey:@"NSMaximumNumberOfColumns"];
+        _minimumItemSize = [coder decodeSizeForKey:@"NSMinimumItemSize"];
+        _maximumItemSize = [coder decodeSizeForKey:@"NSMaximumItemSize"];
+        _margins.top = [coder decodeDoubleForKey:@"NSMarginsTop"];
+        _margins.left = [coder decodeDoubleForKey:@"NSMarginsLeft"];
+        _margins.bottom = [coder decodeDoubleForKey:@"NSMarginsBottom"];
+        _margins.right = [coder decodeDoubleForKey:@"NSMarginsRight"];
+        _minimumInteritemSpacing = [coder decodeDoubleForKey:@"NSMinimumInteritemSpacing"];
+        _minimumLineSpacing = [coder decodeDoubleForKey:@"NSMinimumLineSpacing"];
+        NSArray *colors = [coder decodeObjectForKey:@"NSBackgroundColors"];
+        if ([colors isKindOfClass:[NSArray class]])
+            _backgroundColors = [colors copy];
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if (![coder allowsKeyedCoding])
+        return;
+    [coder encodeInteger:(NSInteger)_maximumNumberOfRows forKey:@"NSMaximumNumberOfRows"];
+    [coder encodeInteger:(NSInteger)_maximumNumberOfColumns forKey:@"NSMaximumNumberOfColumns"];
+    [coder encodeSize:_minimumItemSize forKey:@"NSMinimumItemSize"];
+    [coder encodeSize:_maximumItemSize forKey:@"NSMaximumItemSize"];
+    [coder encodeDouble:_margins.top forKey:@"NSMarginsTop"];
+    [coder encodeDouble:_margins.left forKey:@"NSMarginsLeft"];
+    [coder encodeDouble:_margins.bottom forKey:@"NSMarginsBottom"];
+    [coder encodeDouble:_margins.right forKey:@"NSMarginsRight"];
+    [coder encodeDouble:_minimumInteritemSpacing forKey:@"NSMinimumInteritemSpacing"];
+    [coder encodeDouble:_minimumLineSpacing forKey:@"NSMinimumLineSpacing"];
+    if (_backgroundColors != nil)
+        [coder encodeObject:_backgroundColors forKey:@"NSBackgroundColors"];
 }
 
 - (void)dealloc {

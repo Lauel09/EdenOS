@@ -44,7 +44,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     BOOL _sendsActionOnArrowKeys;
 }
 
-- delegate;
+- (id)delegate;
 - (NSColor *)backgroundColor;
 - (SEL)doubleAction;
 - (Class)matrixClass;
@@ -69,8 +69,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSString *)titleOfColumn:(NSInteger)column;
 
 - (NSArray *)selectedCells;
-- selectedCell;
-- selectedCellInColumn:(NSInteger)column;
+- (id)selectedCell;
+- (id)selectedCellInColumn:(NSInteger)column;
 - (NSInteger)selectedColumn;
 - (NSInteger)selectedRowInColumn:(NSInteger)column;
 

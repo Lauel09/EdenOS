@@ -17,10 +17,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSStepperCell
 -(void)encodeWithCoder:(NSCoder *)coder {
-	NSUnimplementedMethod();
+	[super encodeWithCoder:coder];
+	if([coder allowsKeyedCoding]){
+		[coder encodeDouble:_minValue forKey:@"NSMinValue"];
+		[coder encodeDouble:_maxValue forKey:@"NSMaxValue"];
+		if(_objectValue!=nil)
+			[coder encodeObject:_objectValue forKey:@"NSValue"];
+		[coder encodeBool:_valueWraps forKey:@"NSValueWraps"];
+		[coder encodeBool:_autorepeat forKey:@"NSAutorepeat"];
+		[coder encodeDouble:_increment forKey:@"NSIncrement"];
+	}
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
 	[super initWithCoder:coder];
 	
 	if([coder allowsKeyedCoding]){
@@ -122,7 +131,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(BOOL)trackMouse:(NSEvent *)event inRect:(NSRect)cellFrame ofView:(NSView *)controlView untilMouseUp:(BOOL)untilMouseUp {
     NSPoint point;
     double delta=0.0;
-    NSRect trackFrame;
     BOOL sendAction=NO;
 
     if (_autorepeat && untilMouseUp)
@@ -137,13 +145,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         
         if (NSMouseInRect(point, [self _upArrowFrameForFrame:cellFrame],[controlView isFlipped])) {
             delta=[self increment];
-            trackFrame=[self _upArrowFrameForFrame:cellFrame];
             _isUpHighlighted=YES;
             sendAction=YES;
         }
         else if (NSMouseInRect(point, [self _downArrowFrameForFrame:cellFrame],[controlView isFlipped])) {
             delta=0.0-[self increment];
-            trackFrame=[self _downArrowFrameForFrame:cellFrame];
             _isDownHighlighted=YES;
             sendAction=YES;
         }

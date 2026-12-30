@@ -34,6 +34,7 @@ APPKIT_EXPORT NSString *const NSWorkspaceWillPowerOffNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidWakeNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceWillSleepNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidActivateApplicationNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceDidDeactivateApplicationNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidTerminateApplicationNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidMountNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidUnmountNotification;

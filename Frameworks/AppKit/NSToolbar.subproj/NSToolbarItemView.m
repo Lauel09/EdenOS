@@ -29,7 +29,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSToolbarItemView
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
    _toolbarItem=nil;
    return self;
@@ -92,7 +92,7 @@ typedef struct {
  CGFloat _C1[4];
 } gradientColors;
 
-static void evaluate(void *info,const float *in, float *output) {
+static void __attribute__((unused)) evaluate(void *info,const float *in, float *output) {
    float         x=in[0];
    gradientColors *colors=info;
    int           i;
@@ -101,8 +101,11 @@ static void evaluate(void *info,const float *in, float *output) {
      output[i]=colors->_C0[i]+x*(colors->_C1[i]-colors->_C0[i]);
 }
 
+extern const float kFillGrayLevel;
 const float kFillGrayLevel = 0.75;
+extern const float kEdgeGrayLevel;
 const float kEdgeGrayLevel = 0.5;
+extern const float kEdgeThickness;
 const float kEdgeThickness = 2.f;
 
 -(void)drawRect:(NSRect)rect {
@@ -132,8 +135,6 @@ const float kEdgeThickness = 2.f;
 }
 
 -(void)mouseDown:(NSEvent *)event {
-   BOOL sendAction=NO;
-
    if(![_toolbarItem isEnabled])
     return;
 
