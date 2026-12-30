@@ -64,7 +64,8 @@ static BOOL sMouseCoalescingEnabled = YES;
                  modifierFlags:(unsigned)flags
                         window:nil];
     if (self != nil) {
-        _cgEvent = (CGEventRef)CFRetain(cgEvent);
+        CFRetain(cgEvent);
+        _cgEvent = cgEvent;
         CGEventTimestamp ts = CGEventGetTimestamp(cgEvent);
         if (ts != 0) {
             _timestamp = (NSTimeInterval)ts / 1000000000.0;
@@ -203,7 +204,7 @@ static BOOL sMouseCoalescingEnabled = YES;
    return [[NSDisplay currentDisplay] currentModifierFlags];
 }
 
--initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window {
+-(id)initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window {
    _type=type;
    _timestamp=[NSDate timeIntervalSinceReferenceDate];
    _locationInWindow=location;

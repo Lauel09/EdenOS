@@ -27,11 +27,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 NSString * const NSControlTintDidChangeNotification = @"NSControlTintDidChangeNotification";
 NSString * const NSSystemColorsDidChangeNotification = @"NSSystemColorsDidChangeNotification";
 
-/* Apple's ICC transform sRGB -> Generic Gamma 2.2 Gray (host probe:
- * D2-host-values.txt).  Matrix row Y from Apple's sRGB Profile.icc
- * rXYZ/gXYZ/bXYZ; both profiles use the sRGB tone-response curve, so the
- * gray output is encoded with the inverse sRGB curve.  Matches the host
- * within 1.3e-5. */
 static CGFloat D2SRGBDecode(CGFloat c) {
     if (c <= 0.04045)
         return c / 12.92;
@@ -54,17 +49,13 @@ static CGFloat D2GrayFromRGB(CGFloat r, CGFloat g, CGFloat b) {
 @interface NSColor(private)
 -(NSString *)catalogName;
 -(NSString *)colorName;
+-(NSColor *)color;
 @end
 
 @interface NSColor_catalog (D2Private)
 + (NSColor *)colorWithCatalogName:(NSString *)catalogName colorName:(NSString *)colorName color:(NSColor *)color;
 @end
 
-/* Apple's semantic system colors are dynamic named colors; their Aqua
- * (light) values are host-probed (tools/tests/D2-host-values.txt, 2026-11-26)
- * as 8-bit sRGB components.  The staged System.clr is from an older macOS
- * vintage, so keep the faithful catalog colour *mechanism* but give these
- * names the host's palette.  Fractions are exact n/255 values. */
 static NSColor *D2SystemColor(NSString *name, int r, int g, int b, int a)
 {
     NSColor *base = [NSColor colorWithSRGBRed:r/255.0 green:g/255.0
@@ -276,7 +267,7 @@ static void _edenParseComponentBytes(const uint8_t *bytes, NSUInteger length, CG
 	return objc_lookUpClass("NSColor");
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    NSColor *result = nil;
 
    if ([coder allowsKeyedCoding]) {
@@ -425,7 +416,7 @@ static void _edenParseComponentBytes(const uint8_t *bytes, NSUInteger length, CG
    return [result retain];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    return [self retain];
 }
 
@@ -627,11 +618,6 @@ static void _edenParseComponentBytes(const uint8_t *bytes, NSUInteger length, CG
 +(NSColor *)linkColor { return D2SystemColor(@"linkColor", 0, 104, 218, 255); }
 +(NSColor *)findHighlightColor { return D2SystemColor(@"findHighlightColor", 255, 255, 0, 255); }
 
-/* Apple's standard colors: SDK NSColor.h lines 176-192 give fixed components
- * and, for apps built against the 10.13+ SDK, sRGB / genericGamma22Gray
- * color spaces (host probe: D2-host-values.txt).  Grays use gamma22 and
- * chromatic colors use sRGB; both report NSCustomColorSpace as their
- * -colorSpaceName.  The device constructors remain for explicit device use. */
 +(NSColor *)clearColor {
    return [NSColor colorWithGenericGamma22White:0.0 alpha:0.0];
 }
@@ -720,10 +706,6 @@ static void _edenParseComponentBytes(const uint8_t *bytes, NSUInteger length, CG
    return [NSColor_CGColor colorWithHue:hue saturation:saturation brightness:brightness alpha:alpha spaceName:NSCalibratedRGBColorSpace];
 }
 
-/* SDK NSColor.h lines 85-92: sRGB / gamma22 / P3 constructors.  Ravyn's
- * CoreGraphics has no sRGB CG space, so the CGColor is the deviceRGB/
- * deviceGray equivalent; NSCustomColorSpace plus the component count tells
- * -colorSpace which named NSColorSpace to report (host probe: D2-values). */
 +(NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
    return [NSColor_CGColor colorWithRed:red green:green blue:blue alpha:alpha spaceName:NSCustomColorSpace];
 }
@@ -762,15 +744,10 @@ static void _edenParseComponentBytes(const uint8_t *bytes, NSUInteger length, CG
                                 blue:components[2] alpha:alpha];
 }
 
-/* Apple: named/system colors come from the System/Basic/Web .clr catalogs
- * (System/Library/Colors), loaded through NSColorList (SDK NSColorList.h:
- * availableColorLists, colorListNamed:).  There is no in-process color table. */
 
 static NSColor *_edenSystemCatalogColorNamed(NSString *colorName) {
     if (colorName == nil || [colorName length] == 0)
         return nil;
-    /* Resolve known NSColor System catalog selectors so modern dynamic
-     * system colors match host macOS even when absent from System.clr. */
     static NSString *const kSystemColorNames[] = {
         @"alternateSelectedControlColor", @"alternateSelectedControlTextColor",
         @"controlAccentColor", @"controlBackgroundColor", @"controlColor",
@@ -963,8 +940,6 @@ static void releasePatternInfo(void *info){
    if([name isEqualToString:NSCalibratedWhiteColorSpace])
       return [NSColorSpace genericGrayColorSpace];
    if([name isEqualToString:NSCustomColorSpace]) {
-      /* sRGB vs gamma22: both are NSCustomColorSpace; the component count
-       * distinguishes them (host probe: D2-host-values.txt). */
       if([self numberOfComponents] == 2)
          return [NSColorSpace genericGamma22GrayColorSpace];
       return [NSColorSpace sRGBColorSpace];
@@ -972,8 +947,6 @@ static void releasePatternInfo(void *info){
    return nil;
 }
 
-/* SDK NSColor.h line 161.  sRGB <-> deviceRGB is an identity mapping and
- * gray <-> RGB replicates/luminance-converts, matching the host probe. */
 -(NSColor *)colorUsingColorSpace:(NSColorSpace *)space {
    if(space==nil)
       return nil;

@@ -38,7 +38,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
--initWithData:(NSData *)data {
+-(id)initWithData:(NSData *)data {
    if (data == nil || [data length] < 5) {
       [self release];
       return nil;
@@ -66,7 +66,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSPDFImageRep *result=[super copyWithZone:zone];
    
    result->_pdf=[_pdf copy];
@@ -84,7 +84,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [NSArray arrayWithObject:result];
 }
 
-+imageRepWithData:(NSData *)data {
++(id)imageRepWithData:(NSData *)data {
    return [[[self alloc] initWithData:data] autorelease];
 }
 

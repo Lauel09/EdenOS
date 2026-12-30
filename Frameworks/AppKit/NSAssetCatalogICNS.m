@@ -1,10 +1,3 @@
-/* NSICNSImageRep — .icns container and RLE payload reader.
- *
- * Sources: spec: Docs/specs/icns.md §§1-4 (container, element codes, ARGB
- * RLE planes and known-input control bytes).  PNG elements are handed to
- * NSBitmapImageRep's PNG decoder (already in AppKit).  Sizes come from the
- * element type table in §3.  No closed Apple binary was inspected.
- */
 #import <AppKit/NSAssetCatalogICNS.h>
 #import <AppKit/NSBitmapImageRep.h>
 #include <string.h>
@@ -85,8 +78,6 @@ static NSData *d2argbRLE(const uint8_t *p, size_t len, NSUInteger side)
 
 static NSBitmapImageRep *d2repFromRGBA(NSData *rgba, NSUInteger side);
 
-/* Onyx2D's PNG decode yields BGRA samples; NSBitmapImageRep's host icns
- * representations expose RGBA.  Copy with channels swapped into a fresh rep. */
 static NSBitmapImageRep *d2repFromPNG(NSData *data, NSUInteger side)
 {
     NSBitmapImageRep *decoded=[NSBitmapImageRep imageRepWithData:data];

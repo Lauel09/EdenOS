@@ -52,7 +52,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return [self initWithScrollView: nil orientation: NSHorizontalRuler];
 }
 
-- initWithScrollView:(NSScrollView *)scrollView orientation:(NSRulerOrientation)orientation
+- (id)initWithScrollView:(NSScrollView *)scrollView orientation:(NSRulerOrientation)orientation
 {
     NSRect frame = NSMakeRect(0, 0, 1, 1);
     if (scrollView) {
@@ -286,7 +286,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 {
     NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
     int i, count = [_markers count];
-    float location;
     
     for (i = 0; i < count; ++i) {
         NSRulerMarker *marker = [_markers objectAtIndex:i];

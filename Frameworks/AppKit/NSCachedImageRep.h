@@ -14,8 +14,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSPoint _origin;
 }
 
-- initWithWindow:(NSWindow *)window rect:(NSRect)rect;
-- initWithSize:(NSSize)size depth:(NSWindowDepth)windowDepth separate:(BOOL)separateWindow alpha:(BOOL)hasAlpha;
+- (id)initWithWindow:(NSWindow *)window rect:(NSRect)rect;
+- (id)initWithSize:(NSSize)size depth:(NSWindowDepth)windowDepth separate:(BOOL)separateWindow alpha:(BOOL)hasAlpha;
 
 - (NSWindow *)window;
 - (NSRect)rect;

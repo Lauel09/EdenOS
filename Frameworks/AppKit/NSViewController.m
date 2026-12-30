@@ -1,6 +1,7 @@
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSViewController+Storyboard.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSControl.h>
 #import <AppKit/NSStoryboard.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSNib.h>
@@ -13,11 +14,11 @@ static char kVCIdentifierKey;
 
 @implementation NSViewController
 
--init {
+-(id)init {
    return [self initWithNibName:nil bundle:nil];
 }
 
--initWithNibName:(NSString *)name bundle:(NSBundle *)bundle {
+-(id)initWithNibName:(NSString *)name bundle:(NSBundle *)bundle {
    if((self=[super init])!=nil){
     _nibName=[name copy];
     _nibBundle=[bundle retain];
@@ -32,7 +33,7 @@ static char kVCIdentifierKey;
       [coder encodeObject:identifier forKey:@"NSReuseIdentifierKey"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    id custom=[NSStoryboard _invokeActiveCreatorWithCoder:coder];
    if(custom!=nil){
     [self release];
@@ -128,7 +129,7 @@ static char kVCIdentifierKey;
    return _title;
 }
 
--representedObject {
+-(id)representedObject {
    return _representedObject;
 }
 
@@ -192,17 +193,39 @@ static char kVCIdentifierKey;
 -(void)viewDidDisappear {
 }
 
+static BOOL NSViewControllerFinishEditing(NSView *view,BOOL discard) {
+   if(view==nil)
+      return YES;
+   BOOL success=YES;
+   if([view isKindOfClass:[NSControl class]] && [(NSControl *)view currentEditor]!=nil){
+      if(discard)
+         [(NSControl *)view abortEditing];
+      else {
+         [(NSControl *)view validateEditing];
+         if([(NSControl *)view currentEditor]!=nil && ![(NSControl *)view abortEditing])
+            success=NO;
+      }
+   }
+   for(NSView *subview in [view subviews])
+      if(!NSViewControllerFinishEditing(subview,discard))
+         success=NO;
+   return success;
+}
+
 -(void)discardEditing {
-   NSUnimplementedMethod();
+   NSViewControllerFinishEditing(_view,YES);
 }
 
 -(BOOL)commitEditing {
-   NSUnimplementedMethod();
-   return NO;
+   return NSViewControllerFinishEditing(_view,NO);
 }
 
 -(void)commitEditingWithDelegate:delegate didCommitSelector:(SEL)didCommitSelector contextInfo:(void *)contextInfo {
-   NSUnimplementedMethod();
+   BOOL didCommit=[self commitEditing];
+   if(delegate!=nil && didCommitSelector!=NULL && [delegate respondsToSelector:didCommitSelector]){
+      void (*callback)(id,SEL,BOOL,void *)=(void (*)(id,SEL,BOOL,void *))[delegate methodForSelector:didCommitSelector];
+      callback(delegate,didCommitSelector,didCommit,contextInfo);
+   }
 }
 
 @end

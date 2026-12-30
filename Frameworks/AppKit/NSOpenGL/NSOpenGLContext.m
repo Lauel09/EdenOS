@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSOpenGLContext.h>
+#import <AppKit/NSOpenGLPixelBuffer.h>
 #import <AppKit/NSOpenGLPixelFormat.h>
 #import <AppKit/NSOpenGLView.h>
 #import <AppKit/NSGraphicsContext.h>
@@ -15,8 +16,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <OpenGL/OpenGL.h>
 #import <Foundation/NSThread-Private.h>
 #include <math.h>
+#import <objc/runtime.h>
+
+static char kGLCtxPixelBufferKey;
+static char kGLCtxCubeFaceKey;
+static char kGLCtxMipLevelKey;
+static char kGLCtxVirtualScreenKey;
+static char kGLCtxOffscreenBytesKey;
+static char kGLCtxFullScreenKey;
+static char kGLCtxTextureSourceKey;
 
 __attribute__((visibility("default")))
+void _appkit_gl_compute_backing_size(double logicalW, double logicalH, double backingScale, BOOL bestResolution, int *outW, int *outH);
 void _appkit_gl_compute_backing_size(double logicalW, double logicalH,
                                      double backingScale, BOOL bestResolution,
                                      int *outW, int *outH) {
@@ -45,7 +56,7 @@ void _appkit_gl_compute_backing_size(double logicalW, double logicalH,
 
 @implementation NSOpenGLContext
 
-static inline NSOpenGLContext *_currentContext(){
+static inline NSOpenGLContext *_currentContext(void){
    return (NSOpenGLContext *)NSThreadSharedInstanceDoNotCreate(@"NSOpenGLContext");
 }
 
@@ -53,7 +64,7 @@ static void _setCurrentContext(NSOpenGLContext *context){
    [NSCurrentThread() setSharedObject:context forClassName:@"NSOpenGLContext"];
 }
 
-static inline void _clearCurrentContext(){
+static inline void _clearCurrentContext(void){
    [_currentContext() _clearCurrentContext];
    _setCurrentContext(nil);
 }
@@ -66,7 +77,7 @@ static inline void _clearCurrentContext(){
    _clearCurrentContext();
 }
 
--initWithFormat:(NSOpenGLPixelFormat *)pixelFormat shareContext:(NSOpenGLContext *)shareContext {
+-(id)initWithFormat:(NSOpenGLPixelFormat *)pixelFormat shareContext:(NSOpenGLContext *)shareContext {
    CGLError error;
 
     if(_pixelFormat!=nil){
@@ -109,18 +120,17 @@ static inline void _clearCurrentContext(){
 }
 
 -(NSOpenGLPixelBuffer *)pixelBuffer {
-   NSUnimplementedMethod();
-   return nil;
+   return objc_getAssociatedObject(self,&kGLCtxPixelBufferKey);
 }
 
 -(GLenum)pixelBufferCubeMapFace {
-   NSUnimplementedMethod();
-   return 0;
+   NSNumber *value=objc_getAssociatedObject(self,&kGLCtxCubeFaceKey);
+   return value!=nil ? (GLenum)[value unsignedIntValue] : 0;
 }
 
 -(GLint)pixelBufferMipMapLevel {
-   NSUnimplementedMethod();
-   return 0;
+   NSNumber *value=objc_getAssociatedObject(self,&kGLCtxMipLevelKey);
+   return value!=nil ? (GLint)[value intValue] : 0;
 }
 
 -(void *)CGLContextObj {
@@ -247,31 +257,53 @@ static inline void _clearCurrentContext(){
 }
 
 -(int)currentVirtualScreen {
-   NSUnimplementedMethod();
-   return 0;
+   NSNumber *value=objc_getAssociatedObject(self,&kGLCtxVirtualScreenKey);
+   return value!=nil ? [value intValue] : 0;
 }
 
 -(void)setCurrentVirtualScreen:(int)screen {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kGLCtxVirtualScreenKey,[NSNumber numberWithInt:screen],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if(_glContext!=NULL)
+      [self update];
 }
 
 -(void)setFullScreen {
-   if(_view!=nil)
+   if(_view!=nil){
     NSLog(@"NSOpenGLContext has view, full-screen not allowed");
-    
-   NSUnimplementedMethod();
+    return;
+   }
+   objc_setAssociatedObject(self,&kGLCtxFullScreenKey,[NSNumber numberWithBool:YES],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if(_glContext!=NULL){
+      GLint size[2]={0,0};
+      CGLSetParameter(_glContext,kCGLCPSurfaceBackingSize,size);
+   }
 }
 
 -(void)setOffscreen:(void *)bytes width:(long)width height:(long)height rowbytes:(long)rowbytes {
-   NSUnimplementedMethod();
+   NSValue *buffer=[NSValue valueWithPointer:bytes];
+   objc_setAssociatedObject(self,&kGLCtxOffscreenBytesKey,buffer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if(_glContext!=NULL && width>0 && height>0){
+      GLint size[2]={(GLint)width,(GLint)height};
+      GLint origin[2]={0,0};
+      CGLSetParameter(_glContext,kCGLCPSurfaceBackingSize,size);
+      CGLSetParameter(_glContext,kCGLCPSurfaceBackingOrigin,origin);
+   }
 }
 
 -(void)setPixelBuffer:(NSOpenGLPixelBuffer *)pixelBuffer cubeMapFace:(unsigned long)cubeMapFace mipMapLeve:(long)mipMapLevel currentVirtualScreen:(int)screen {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kGLCtxPixelBufferKey,pixelBuffer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   objc_setAssociatedObject(self,&kGLCtxCubeFaceKey,[NSNumber numberWithUnsignedLong:cubeMapFace],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   objc_setAssociatedObject(self,&kGLCtxMipLevelKey,[NSNumber numberWithLong:mipMapLevel],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   objc_setAssociatedObject(self,&kGLCtxVirtualScreenKey,[NSNumber numberWithInt:screen],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [self update];
 }
 
 -(void)setTextureImageToPixelBuffer:(NSOpenGLPixelBuffer *)pixelBuffer colorBuffer:(GLenum)source {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kGLCtxTextureSourceKey,pixelBuffer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if(pixelBuffer!=nil && _glContext!=NULL){
+      glBindTexture([pixelBuffer textureTarget],(GLuint)source);
+   }
+   [self update];
 }
 
 -(void)update {
@@ -283,11 +315,37 @@ static inline void _clearCurrentContext(){
 }
 
 -(void)copyAttributesFromContext:(NSOpenGLContext *)context withMask:(GLbitfield)mask {
-   NSUnimplementedMethod();
+   if(context==nil || _glContext==NULL || [context CGLContextObj]==NULL)
+      return;
+   NSOpenGLContextParameter parameters[7]={
+      NSOpenGLCPSwapRectangle,NSOpenGLCPSwapRectangleEnable,NSOpenGLCPRasterizationEnable,
+      NSOpenGLCPSwapInterval,NSOpenGLCPSurfaceOrder,NSOpenGLCPSurfaceOpacity,
+      NSOpenGLCPStateValidation
+   };
+   for(int i=0;i<7;i++){
+      if((mask & (1u<<i))==0)
+         continue;
+      GLint values[4]={0,0,0,0};
+      [context getValues:values forParameter:parameters[i]];
+      [self setValues:values forParameter:parameters[i]];
+   }
 }
 
 -(void)createTexture:(GLenum)identifier fromView:(NSView *)view internalFormat:(GLenum)internalFormat {
-   NSUnimplementedMethod();
+   if(view==nil || _glContext==NULL)
+      return;
+   [self setView:view];
+   [self makeCurrentContext];
+   [view display];
+   NSSize size=[view bounds].size;
+   GLint width=(GLint)size.width;
+   GLint height=(GLint)size.height;
+   if(width<1)
+      width=1;
+   if(height<1)
+      height=1;
+   glBindTexture(GL_TEXTURE_2D,identifier);
+   glCopyTexImage2D(GL_TEXTURE_2D,0,(GLint)internalFormat,0,0,(GLsizei)width,(GLsizei)height,0);
 }
 
 -(void)flushBuffer {

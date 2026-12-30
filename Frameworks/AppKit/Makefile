@@ -122,7 +122,6 @@ SRCS = \
     NSPressGestureRecognizer.m \
     NSRotationGestureRecognizer.m \
     NSGlyphGenerator.m \
-    NSGlyphInfo.m \
     NSGradient.m \
     NSGraphics.m \
     NSGridView.m \
@@ -215,7 +214,6 @@ SRCS = \
     NSSegmentedControl/NSSegmentItem.m \
     NSSegmentedControl/NSSegmentedCell.m \
     NSSegmentedControl/NSSegmentedControl.m \
-    NSShadow.m \
     NSSharingService.m \
     NSSharingServicePickerToolbarItem.m \
     NSSheetContext.m \
@@ -240,7 +238,6 @@ SRCS = \
     NSStepperCell.m \
     NSStoryboard.m \
     NSStringDrawer.m \
-    NSStringDrawingContext.m \
     NSStringDrawing.m \
     NSSwitch.m \
     NSSystemInfoPanel/NSSystemInfoPanel.m \
@@ -258,21 +255,11 @@ SRCS = \
     NSTableView.m \
     NSText.m \
     NSTextListElement.m \
-    NSTextSelectionNavigation.m \
-    NSTextViewportLayoutController.m \
-    NSTextAlternatives.m \
-    NSTextAttachment.m \
-    NSTextAttachmentViewProvider.m \
     NSTextAttachmentCell.m \
     NSTextField.m \
     NSTextFieldCell.m \
     NSTextInsertionIndicator.m \
-    NSTextList.m \
     NSTextCheckingController.m \
-    NSTextSelection.m \
-    NSTextTable/NSTextBlock.m \
-    NSTextTable/NSTextTable.m \
-    NSTextTable/NSTextTableBlock.m \
     NSTextView.subproj/NSBidiHelper.m \
     NSTextView.subproj/NSLayoutManager.m \
     NSTextView.subproj/NSRangeArray.m \
@@ -281,7 +268,6 @@ SRCS = \
     NSTextView.subproj/NSSecureTextView.m \
     NSTextView.subproj/NSTextContainer.m \
     NSTextView.subproj/NSTextStorage.m \
-    NSTextView.subproj/NSTextTab.m \
     NSTextView.subproj/NSTextView.m \
     NSTextView.subproj/NSTextViewSharedData.m \
     NSTextView.subproj/NSATSTypesetter.m \
@@ -752,7 +738,6 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${ROOT_SOURCE_DIR}/Libraries/zlib \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-D_BuildingFramework -pthread
-
 CFLAGS.NSDiffableDataSource.m += -O2
 CFLAGS.NSTableView.m += -O2
 OBJCFLAGS += ${CFLAGS.${.IMPSRC:T}}

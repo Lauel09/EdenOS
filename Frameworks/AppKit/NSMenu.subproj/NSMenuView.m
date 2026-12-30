@@ -1,11 +1,3 @@
-/* NSMenuView — menu item layout, drawing and hit testing.
- *
- * Apple does not publish NSMenuView.h.  The public contract is NSMenu's:
- * its item metrics and highlight follow the menu-bar/title metrics the
- * WindowServer already draws (14 px start, 18 px gap, 13 pt menu font).
- * Drawing uses only NSColor/NSBezierPath/NSAttributedString, which reach
- * Onyx2D through the current NSGraphicsContext; no GPU path is involved.
- */
 
 #import "NSMenuView.h"
 #import <AppKit/NSAppearance.h>
@@ -53,7 +45,7 @@ static NSFont *NSMenuViewFont(void) {
 
 @implementation NSMenuView
 
-- initWithMenu:(NSMenu *)menu {
+- (id)initWithMenu:(NSMenu *)menu {
     self = [super initWithFrame:NSMakeRect(0, 0, 1, 1)];
     if (self != nil) {
         _menu = menu;
@@ -356,7 +348,7 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
 
 @implementation NSMenuWindow
 
-- initWithMenu:(NSMenu *)menu {
+- (id)initWithMenu:(NSMenu *)menu {
     NSMenuView *view = [[NSMenuView alloc] initWithMenu:menu];
     NSRect frame = [view frame];
 

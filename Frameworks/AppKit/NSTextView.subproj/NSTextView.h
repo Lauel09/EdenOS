@@ -130,9 +130,9 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
     NSRange _selectedRangeForMarkedText;
 }
 
-- initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container;
+- (id)initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container;
 
-- initWithFrame:(NSRect)frame;
+- (id)initWithFrame:(NSRect)frame;
 
 - (NSTextContainer *)textContainer;
 

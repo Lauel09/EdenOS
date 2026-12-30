@@ -26,7 +26,7 @@ typedef NS_ENUM(NSUInteger, NSPopUpArrowPosition) {
     NSRectEdge _preferredEdge;
 }
 
-- initTextCell:(NSString *)string pullsDown:(BOOL)pullDown;
+- (id)initTextCell:(NSString *)string pullsDown:(BOOL)pullDown;
 
 - (NSPopUpArrowPosition)arrowPosition;
 - (BOOL)pullsDown;

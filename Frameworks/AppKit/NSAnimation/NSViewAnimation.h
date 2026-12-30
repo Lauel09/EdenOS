@@ -19,7 +19,7 @@ APPKIT_EXPORT NSString *const NSViewAnimationFadeOutEffect;
     NSArray *_animations;
 }
 
-- initWithViewAnimations:(NSArray *)animations;
+- (id)initWithViewAnimations:(NSArray *)animations;
 
 - (NSArray *)viewAnimations;
 

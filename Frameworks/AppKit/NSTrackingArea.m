@@ -93,11 +93,16 @@ extern void objc_destroyWeak(id *location);
 }
 
 -(NSCursor *)cursor {
+   id owner=[self owner];
+   if([owner respondsToSelector:@selector(cursor)])
+      return [owner cursor];
    return nil;
 }
 
 -(void)mouseMoved:(NSEvent *)event {
-   (void)event;
+   id owner=[self owner];
+   if([owner respondsToSelector:@selector(mouseMoved:)])
+      [owner mouseMoved:event];
 }
 
 -(void *)_userInfo {

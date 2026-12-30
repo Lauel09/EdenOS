@@ -16,6 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsStyle.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSColor.h>
 
 #import <objc/runtime.h>
 
@@ -80,9 +81,6 @@ static char kScrollerKnobStyleKey;
    [self setNeedsDisplay:YES];
 }
 
-/* OS X has a global default "AppleScrollBarVariant" with the values: Single, DoubleMin, DoubleMax, and DoubleBoth
- This controls the default position of the scroller. This should be controlling the positioning.
- */
 
 typedef enum {
     NSAppleScrollBarVariantSingle,
@@ -92,14 +90,25 @@ typedef enum {
 } NSAppleScrollBarVariant;
 
 static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self){
+    (void)self;
     return NSAppleScrollBarVariantSingle;
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+      return;
+   [coder encodeBool:sFlags.isHoriz forKey:@"NSIsHorizontal"];
+   [coder encodeDouble:_floatValue forKey:@"NSFloatValue"];
+   [coder encodeDouble:_knobProportion forKey:@"NSKnobProportion"];
+   [coder encodeDouble:_hitPart forKey:@"NSHitPart"];
+   NSNumber *style=objc_getAssociatedObject(self,&kScrollerStyleKey);
+   NSNumber *knob=objc_getAssociatedObject(self,&kScrollerKnobStyleKey);
+   [coder encodeInteger:style!=nil ? [style integerValue] : NSScrollerStyleLegacy forKey:@"NSScrollerStyle"];
+   [coder encodeInteger:knob!=nil ? [knob integerValue] : NSScrollerKnobStyleDefault forKey:@"NSScrollerKnobStyle"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -114,7 +123,7 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self){
    return self;
 }
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
    sFlags.isHoriz=(_bounds.size.width<_bounds.size.height)?NO:YES;
    _floatValue=0;
@@ -406,10 +415,29 @@ static inline float roundFloat(float value){
 }
 
 -(void)drawKnobSlotInRect:(NSRect)rect highlight:(BOOL)flag {
+   if(NSIsEmptyRect(rect))
+      return;
+   if(flag)
+      [[[NSColor selectedControlColor] colorWithAlphaComponent:0.35] setFill];
+   else
+      [[[NSColor controlBackgroundColor] colorWithAlphaComponent:0.35] setFill];
+   NSRectFill(rect);
+   [[self graphicsStyle] drawScrollerTrackInRect:rect vertical:[self isVertical]];
 }
 
 -(void)drawParts {
-   // do nothing
+   NSRect decLine=[self rectForPart:NSScrollerDecrementLine];
+   NSRect incLine=[self rectForPart:NSScrollerIncrementLine];
+   if(!NSIsEmptyRect(decLine))
+      [self drawArrow:NSScrollerDecrementArrow highlight:(_hitPart==NSScrollerDecrementLine && _isHighlighted)];
+   if(!NSIsEmptyRect(incLine))
+      [self drawArrow:NSScrollerIncrementArrow highlight:(_hitPart==NSScrollerIncrementLine && _isHighlighted)];
+   if([self usableParts]!=NSNoScrollerParts){
+      NSRect slot=[self rectForPart:NSScrollerKnobSlot];
+      if(!NSIsEmptyRect(slot))
+         [self drawKnobSlotInRect:slot highlight:_isHighlighted];
+      [self drawKnob];
+   }
 }
 
 -(void)drawKnob {
@@ -459,7 +487,7 @@ static inline float roundFloat(float value){
 
    _hitPart=NSScrollerNoPart;
 
-   for(part=NSScrollerIncrementLine;part<=NSScrollerKnobSlot;part++){
+   for(part=NSScrollerIncrementLine;part<=(int)NSScrollerKnobSlot;part++){
     NSRect rect=[self rectForPart:part];
 
     if(NSMouseInRect(point,rect,[self isFlipped])){

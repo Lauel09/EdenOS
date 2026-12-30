@@ -8,7 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSMutableParagraphStyle.h>
 
 @interface NSParagraphStyle(NSParagraphStyle_private)
--initWithParagraphStyle:(NSParagraphStyle *)other;
+-(id)initWithParagraphStyle:(NSParagraphStyle *)other;
 @end
 
 @implementation NSMutableParagraphStyle
@@ -22,7 +22,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return shared;
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    return [[NSParagraphStyle alloc] initWithParagraphStyle:self];
 }
 

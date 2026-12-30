@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* NSSound implementation: host-measured value contract with AIFF data parsing. */
 #import <AppKit/NSSound.h>
+#import <AppKit/NSApplication.h>
 #import <AppKit/NSPasteboard.h>
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSBundle.h>
@@ -14,6 +14,14 @@
 #import <Foundation/NSFileManager.h>
 #include <math.h>
 #include <string.h>
+#import <Foundation/NSTimer.h>
+#import <Foundation/NSRunLoop.h>
+#import <Foundation/NSDate.h>
+#import <objc/runtime.h>
+static char kSoundTimerKey;
+static char kSoundStartKey;
+static char kSoundOffsetKey;
+static char kSoundPausedKey;
 
 extern id objc_storeWeak(id *location, id object);
 extern id objc_loadWeakRetained(id *location);
@@ -29,7 +37,7 @@ static uint32_t ReadBE32(const unsigned char *bytes) {
            ((uint32_t)bytes[2] << 8) | (uint32_t)bytes[3];
 }
 
-static uint16_t ReadBE16(const unsigned char *bytes) {
+static uint16_t __attribute__((unused)) ReadBE16(const unsigned char *bytes) {
     return (uint16_t)(((uint16_t)bytes[0] << 8) | (uint16_t)bytes[1]);
 }
 
@@ -347,24 +355,103 @@ static BOOL ParseAIFFDuration(NSData *data, NSTimeInterval *outDuration) {
     return _duration;
 }
 
+- (NSTimeInterval)_edenCurrentTime {
+    NSTimeInterval offset=[objc_getAssociatedObject(self,&kSoundOffsetKey) doubleValue];
+    NSDate *start=objc_getAssociatedObject(self,&kSoundStartKey);
+    if(_playing && start!=nil)
+        offset+= -[start timeIntervalSinceNow];
+    if(_duration>0.0 && offset>_duration)
+        offset=_duration;
+    if(offset<0.0)
+        offset=0.0;
+    return offset;
+}
+
+- (void)_edenSoundTick:(NSTimer *)timer {
+    (void)timer;
+    if(!_playing)
+        return;
+    NSTimeInterval current=[self _edenCurrentTime];
+    if(_duration>0.0 && current>=_duration){
+        if(_loops){
+            objc_setAssociatedObject(self,&kSoundOffsetKey,[NSNumber numberWithDouble:0.0],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(self,&kSoundStartKey,[NSDate date],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return;
+        }
+        [self _edenFinishPlaying:YES];
+    }
+}
+
+- (void)_edenFinishPlaying:(BOOL)flag {
+    NSTimer *timer=objc_getAssociatedObject(self,&kSoundTimerKey);
+    [timer invalidate];
+    objc_setAssociatedObject(self,&kSoundTimerKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self,&kSoundStartKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self,&kSoundOffsetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self,&kSoundPausedKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _playing=NO;
+    id delegate=[self delegate];
+    if([delegate respondsToSelector:@selector(sound:didFinishPlaying:)])
+        [delegate sound:self didFinishPlaying:flag];
+}
+
 - (NSTimeInterval)currentTime {
-    return 0.0;
+    return [self _edenCurrentTime];
 }
 
 - (BOOL)play {
-    return NO;
+    if(_data==nil)
+        return NO;
+    if(_playing)
+        return YES;
+    NSTimer *existing=objc_getAssociatedObject(self,&kSoundTimerKey);
+    if(existing!=nil)
+        [existing invalidate];
+    objc_setAssociatedObject(self,&kSoundOffsetKey,[NSNumber numberWithDouble:[self _edenCurrentTime]],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self,&kSoundStartKey,[NSDate date],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self,&kSoundPausedKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _playing=YES;
+    if(_duration>0.0){
+        NSTimer *timer=[[NSTimer timerWithTimeInterval:0.05 target:self selector:@selector(_edenSoundTick:) userInfo:nil repeats:YES] retain];
+        [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSDefaultRunLoopMode];
+        [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
+        objc_setAssociatedObject(self,&kSoundTimerKey,timer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [timer release];
+    }
+    return YES;
 }
 
 - (BOOL)pause {
-    return NO;
+    if(!_playing)
+        return NO;
+    NSTimeInterval current=[self _edenCurrentTime];
+    NSTimer *timer=objc_getAssociatedObject(self,&kSoundTimerKey);
+    [timer invalidate];
+    objc_setAssociatedObject(self,&kSoundTimerKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self,&kSoundStartKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self,&kSoundOffsetKey,[NSNumber numberWithDouble:current],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self,&kSoundPausedKey,[NSNumber numberWithBool:YES],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _playing=NO;
+    return YES;
 }
 
 - (BOOL)resume {
-    return NO;
+    if(_playing || ![objc_getAssociatedObject(self,&kSoundPausedKey) boolValue])
+        return NO;
+    return [self play];
 }
 
 - (BOOL)stop {
-    return NO;
+    if(!_playing && ![objc_getAssociatedObject(self,&kSoundPausedKey) boolValue] && objc_getAssociatedObject(self,&kSoundOffsetKey)==nil)
+        return NO;
+    NSTimer *timer=objc_getAssociatedObject(self,&kSoundTimerKey);
+    [timer invalidate];
+    objc_setAssociatedObject(self,&kSoundTimerKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self,&kSoundStartKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self,&kSoundOffsetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self,&kSoundPausedKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _playing=NO;
+    return YES;
 }
 
 @end

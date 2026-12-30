@@ -61,7 +61,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _tighteningFactorForTruncation=0;
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
            _writingDirection = [coder decodeIntegerForKey: @"BaseWritingDirection"];
            _paragraphSpacing = [coder decodeDoubleForKey: @"ParagraphSpacing"];
@@ -95,12 +95,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--init {
+-(id)init {
    [self _initWithDefaults];
    return self;
 }
 
--initWithParagraphStyle:(NSParagraphStyle *)other {
+-(id)initWithParagraphStyle:(NSParagraphStyle *)other {
    _writingDirection=other->_writingDirection;
    _paragraphSpacing=other->_paragraphSpacing;
    _paragraphSpacingBefore=other->_paragraphSpacingBefore;
@@ -147,7 +147,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                 [coder encodeFloat: _hyphenationFactor forKey: @"HyphenationFactor"];
                 [coder encodeFloat: _tighteningFactorForTruncation forKey: @"TighteningFactor"];
         } else {
-                NSUnimplementedMethod();
+                NSInteger alignment=NSTextAlignmentToArchivedValue(_alignment);
+                [coder encodeValueOfObjCType:@encode(NSWritingDirection) at:&_writingDirection];
+                [coder encodeValueOfObjCType:@encode(CGFloat) at:&_paragraphSpacing];
+                [coder encodeValueOfObjCType:@encode(CGFloat) at:&_paragraphSpacingBefore];
+                [coder encodeObject:_textBlocks];
+                [coder encodeObject:_textLists];
+                [coder encodeValueOfObjCType:@encode(NSInteger) at:&_headerLevel];
+                [coder encodeValueOfObjCType:@encode(CGFloat) at:&_firstLineHeadIndent];
+                [coder encodeValueOfObjCType:@encode(CGFloat) at:&_headIndent];
+                [coder encodeValueOfObjCType:@encode(CGFloat) at:&_tailIndent];
+                [coder encodeValueOfObjCType:@encode(NSInteger) at:&alignment];
+                [coder encodeValueOfObjCType:@encode(NSLineBreakMode) at:&_lineBreakMode];
+                [coder encodeValueOfObjCType:@encode(CGFloat) at:&_minimumLineHeight];
+                [coder encodeValueOfObjCType:@encode(CGFloat) at:&_maximumLineHeight];
+                [coder encodeValueOfObjCType:@encode(CGFloat) at:&_lineHeightMultiple];
+                [coder encodeValueOfObjCType:@encode(CGFloat) at:&_lineSpacing];
+                [coder encodeValueOfObjCType:@encode(CGFloat) at:&_defaultTabInterval];
+                [coder encodeObject:_tabStops];
+                [coder encodeValueOfObjCType:@encode(float) at:&_hyphenationFactor];
+                [coder encodeValueOfObjCType:@encode(float) at:&_tighteningFactorForTruncation];
         }
 }
 
@@ -158,11 +177,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [super dealloc];
 }
 
--copy {
+-(id)copy {
    return [self retain];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    return [self retain];
 }
 
@@ -170,11 +189,11 @@ static inline id mutableCopyWithZone(NSParagraphStyle *self,NSZone *zone){
    return [[NSMutableParagraphStyle allocWithZone:zone] initWithParagraphStyle:self];
 }
 
--mutableCopy {
+-(id)mutableCopy {
    return mutableCopyWithZone(self,NULL);
 }
 
--mutableCopyWithZone:(NSZone *)zone {
+-(id)mutableCopyWithZone:(NSZone *)zone {
    return mutableCopyWithZone(self,zone);
 }
 

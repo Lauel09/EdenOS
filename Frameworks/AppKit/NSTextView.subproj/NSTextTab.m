@@ -48,7 +48,7 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
     return self;
 }
 
--initWithType:(NSTextTabType)type location:(CGFloat)location {
+-(id)initWithType:(NSTextTabType)type location:(CGFloat)location {
    self = [super init];
    if (self != nil) {
       _type=type;
@@ -75,9 +75,18 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
 			_type = [aDecoder decodeIntForKey: @"Type"];
 			_location = [aDecoder decodeDoubleForKey: @"Location"];
 		} else {
-			NSUnimplementedMethod();
-			[self release];
-			self = nil;
+			int type=0;
+			double location=0.0;
+			[aDecoder decodeValueOfObjCType:@encode(int) at:&type];
+			[aDecoder decodeValueOfObjCType:@encode(double) at:&location];
+			_type=(NSTextTabType)type;
+			_location=(CGFloat)location;
+		}
+		if (_type == NSDecimalTabStopType) {
+			_options = [[NSDictionary alloc] initWithObjectsAndKeys:
+				[NSCharacterSet decimalDigitCharacterSet], NSTabColumnTerminatorsAttributeName, nil];
+		} else if (_options == nil) {
+			_options = [[NSDictionary alloc] init];
 		}
 	}
 	return self;
@@ -89,11 +98,14 @@ NSString *NSTabColumnTerminatorsAttributeName = @"NSTabColumnTerminatorsAttribut
 		[aCoder encodeInt: _type forKey: @"Type"];
 		[aCoder encodeDouble: _location forKey: @"Location"];
 	} else {
-		NSUnimplementedMethod();
+		int type=(int)_type;
+		double location=(double)_location;
+		[aCoder encodeValueOfObjCType:@encode(int) at:&type];
+		[aCoder encodeValueOfObjCType:@encode(double) at:&location];
 	}
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    return [self retain];
 }
 

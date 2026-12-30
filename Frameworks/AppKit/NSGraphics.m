@@ -94,6 +94,7 @@ NSColorSpaceName NSColorSpaceFromDepth(NSWindowDepth depth) {
 }
 
 BOOL NSPlanarFromDepth(NSWindowDepth depth) {
+    (void)depth;
     return NO; // not sure which ones should be planar
 }
 
@@ -116,7 +117,7 @@ static inline CGBlendMode blendModeForCompositeOp(NSCompositingOperation op){
    };
 
    if(op<NSCompositeClear || op>NSCompositePlusLighter)
-    return NSCompositeCopy;
+    return table[NSCompositeCopy];
    
    return table[op];
 }
@@ -596,6 +597,10 @@ void NSDrawWindowBackground(NSRect rect) {
 }
 
 NSRect NSDrawTiledRects(NSRect bounds,NSRect clip,const NSRectEdge *sides,const float *grays,int count) {
+   (void)clip;
+   (void)sides;
+   (void)grays;
+   (void)count;
    return bounds;
 }
 
@@ -608,7 +613,7 @@ void NSCopyBits(int gState,NSRect rect,NSPoint point) {
    CGContextCopyBits(NSCurrentGraphicsPort(),rect,point,gState);
 }
 
-void NSBeep() {
+void NSBeep(void) {
    [[NSDisplay currentDisplay] beep];
 }
 
@@ -619,6 +624,7 @@ void NSDisableScreenUpdates(void) {
 }
 
 void NSShowAnimationEffect(NSAnimationEffect effect,NSPoint center,NSSize size,id delegate,SEL didEndSelector,void *context) {
+    (void)effect;
     [NSPoofAnimation poofAtLocation:center size:size animationDelegate:delegate didEndSelector:didEndSelector contextInfo:context];
 }
 

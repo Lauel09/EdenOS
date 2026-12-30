@@ -14,7 +14,7 @@ APPKIT_EXPORT NSString *const NSPopUpButtonWillPopUpNotification;
 @interface NSPopUpButton : NSButton {
     BOOL _observerAdded;
 }
-- initWithFrame:(NSRect)frame pullsDown:(BOOL)pullsDown;
+- (id)initWithFrame:(NSRect)frame pullsDown:(BOOL)pullsDown;
 
 - (BOOL)pullsDown;
 - (NSMenu *)menu;

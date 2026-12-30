@@ -41,8 +41,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSMutableArray *_states;
 }
 
-- initWithData:(NSData *)data;
-- initWithContentsOfFile:(NSString *)path;
+- (id)initWithData:(NSData *)data;
+- (id)initWithContentsOfFile:(NSString *)path;
 
 + (NSAttributedString *)attributedStringWithData:(NSData *)data;
 + (NSAttributedString *)attributedStringWithContentsOfFile:(NSString *)path;

@@ -13,8 +13,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSColor.h>
 #import <AppKit/NSRaise.h>
 #import <objc/runtime.h>
+static char kImageViewAllowsCutCopyPasteKey;
+#import <objc/runtime.h>
 
 static char kImageViewContentTintColorKey;
+static char kImageViewAnimatesKey;
 
 @implementation NSImageView
 
@@ -22,7 +25,7 @@ static char kImageViewContentTintColorKey;
    return [NSImageCell class];
 }
 
--target {
+-(id)target {
    return _target;
 }
 
@@ -44,8 +47,7 @@ static char kImageViewContentTintColorKey;
 }
 
 -(BOOL)animates {
-   // Because animation isn't implemented yet ...
-   return NO;
+   return [objc_getAssociatedObject(self,&kImageViewAnimatesKey) boolValue];
 }
 
 -(NSImage *)image {
@@ -74,13 +76,13 @@ static char kImageViewContentTintColorKey;
 }
 
 -(void)setAllowsCutCopyPaste:(BOOL)allow {
-   if(allow!=NO)
-    NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kImageViewAllowsCutCopyPasteKey,[NSNumber numberWithBool:allow],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [_cell setEditable:allow];
 }
 
 -(void)setAnimates:(BOOL)flag {
-   if(flag!=NO)
-    ;// NSUnimplementedMethod(); ignore until implemented
+   objc_setAssociatedObject(self,&kImageViewAnimatesKey,[NSNumber numberWithBool:flag],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [self setNeedsDisplay:YES];
 }
 
 -(void)setEditable:(BOOL)flag {

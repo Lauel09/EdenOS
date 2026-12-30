@@ -50,7 +50,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	return self;
 }
 
--initWithCoder:(NSCoder*)coder {
+-(id)initWithCoder:(NSCoder*)coder {
    if((self=[super init])) {
    
     _objectClassName=[[coder decodeObjectForKey:@"NSObjectClassName"] copy];
@@ -145,12 +145,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
--(BOOL)canAdd;
+-(BOOL)canAdd
 {
 	return [self isEditable];
 }
 
--(BOOL)canRemove;
+-(BOOL)canRemove
 {
 	return [self isEditable] && [[self selectedObjects] count];
 }

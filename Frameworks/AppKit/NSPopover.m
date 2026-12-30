@@ -35,6 +35,7 @@ static id sEdenLastFocusedWindow = nil;
 @end
 
 @interface NSPopover (EdenInternal)
+- (BOOL)shouldHideAnchor;
 - (BOOL)_attemptDetachToWindow;
 - (NSRectEdge)_effectiveEdge;
 - (NSWindow *)_popoverWindow;
@@ -161,7 +162,7 @@ static NSRect _edenClampPopoverFrame(NSRect frame, NSRect visFrame) {
     CGFloat r = kEdenPopoverCornerRadius;
     CGFloat ai = kEdenPopoverArrowHeight;
     CGFloat halfBase = kEdenPopoverArrowBase * 0.5;
-    BOOL hideArrow = (_ownerPopover != nil && [(id)_ownerPopover shouldHideAnchor]);
+    BOOL hideArrow = (_ownerPopover != nil && [_ownerPopover shouldHideAnchor]);
 
     NSRect c = NSInsetRect(card, 0.5, 0.5);
     CGFloat minX = NSMinX(c);

@@ -10,9 +10,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSBezierPath.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <AppKit/NSGraphicsContext.h>
+#import <AppKit/NSGraphicsContextFunctions.h>
 #import <Foundation/NSAffineTransform.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSCoder.h>
+#include <stdlib.h>
 #include <string.h>
 #import <AppKit/NSRaise.h>
 
@@ -69,7 +71,7 @@ static void CGPathConverter( void* info, const CGPathElement* element )
         }
 }
 
--init {
+-(id)init {
    _capacityOfElements=16;
    _numberOfElements=0;
    _elements=NSZoneMalloc(NULL,_capacityOfElements*sizeof(uint8_t));
@@ -127,7 +129,6 @@ static NSPoint EdenBezierGetPoint(const uint8_t *bytes) {
 
 -(void)encodeWithCoder:(NSCoder *)coder {
    if (![coder allowsKeyedCoding]) {
-      [super encodeWithCoder:coder];
       return;
    }
    NSMutableData *segments = [NSMutableData data];
@@ -233,20 +234,19 @@ static NSPoint EdenBezierGetPoint(const uint8_t *bytes) {
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSBezierPath *copy=NSCopyObject(self,0,zone);
    NSInteger i;
 
    copy->_elements=NSZoneMalloc(NULL,_capacityOfElements*sizeof(uint8_t));
-   for(i=0;i<_numberOfElements;i++)
+   for(i=0;i<(NSInteger)_numberOfElements;i++)
     copy->_elements[i]=_elements[i];
 
    copy->_points=NSZoneMalloc(NULL,_capacityOfPoints*sizeof(CGPoint));
-   for(i=0;i<_numberOfPoints;i++)
+   for(i=0;i<(NSInteger)_numberOfPoints;i++)
     copy->_points[i]=_points[i];
 
    if(_dashCount>0){
-    int i;
 
     copy->_dashes=NSZoneMalloc(NULL,sizeof(CGFloat)*_dashCount);
     for(i=0;i<_dashCount;i++)
@@ -429,13 +429,23 @@ static NSPoint EdenBezierGetPoint(const uint8_t *bytes) {
 
 +(void)drawPackedGlyphs:(const char *)packed atPoint:(NSPoint)point {
    CGContextRef   context=[[NSGraphicsContext currentContext] graphicsPort];
-   const CGGlyph *glyphs=(const CGGlyph *)packed;
-   unsigned       count;
+   unsigned       count=0;
+   CGGlyph        glyph;
 
-   for(count=0;glyphs[count]!=0;count++)
-    ;
+   for (;;) {
+      memcpy(&glyph, packed + count * sizeof(CGGlyph), sizeof(CGGlyph));
+      if (glyph == 0)
+         break;
+      count++;
+   }
 
-   CGContextShowGlyphsAtPoint(context,point.x,point.y,glyphs,count);
+   CGGlyph *glyphs = (CGGlyph *)malloc(sizeof(CGGlyph) * (count > 0 ? count : 1));
+   if (glyphs != NULL) {
+      for (unsigned i = 0; i < count; i++)
+         memcpy(&glyphs[i], packed + i * sizeof(CGGlyph), sizeof(CGGlyph));
+      CGContextShowGlyphsAtPoint(context,point.x,point.y,glyphs,count);
+      free(glyphs);
+   }
 }
 
 +(void)clipRect:(NSRect)rect {
@@ -613,7 +623,7 @@ static NSInteger numberOfPointsForOperator(NSInteger op){
 
    result.origin=_points[0];
    result.size=CGSizeMake(0,0);
-   for(i=1;i<_numberOfPoints;i++){
+   for(i=1;i<(NSInteger)_numberOfPoints;i++){
     CGPoint point=_points[i];
 
     if(point.x>CGRectGetMaxX(result))
@@ -938,7 +948,7 @@ static void cgArcFromApply(void *info,const CGPathElement *element) {
 
 -(void)appendBezierPathWithArcFromPoint:(NSPoint)point toPoint:(NSPoint)toPoint radius:(CGFloat)radius {
    if(_numberOfPoints==0){
-    NSLog(@"-[%@ %s] no current point",[self class],_cmd);
+    NSLog(@"-[%@ %s] no current point",[self class],sel_getName(_cmd));
     return;
    }
 
@@ -1015,13 +1025,42 @@ static inline CGFloat degreesToRadians(CGFloat degrees){
 }
 
 -(void)appendBezierPathWithPackedGlyphs:(const char *)packed {
-//   NSGlyph *glyphs;
-//   unsigned count=0;
-
-// FIX, unpack glyphs
-// does this use the current font?
-//   [self appendBezierPathWithGlyphs:glyphs count:count inFont:font];
-   NSUnimplementedMethod();
+        if(packed==NULL)
+                return;
+        const char *glyphBytes=packed;
+        CGContextRef context=NSCurrentGraphicsPort();
+        if(context==NULL)
+                return;
+        CGFontRef cgFont=CGContextGetFont(context);
+        CGFloat pointSize=CGContextGetFontSize(context);
+        if(cgFont==NULL || pointSize<=0.0)
+                return;
+        CTFontRef font=CTFontCreateWithGraphicsFont(cgFont,pointSize,NULL,NULL);
+        if(font==NULL)
+                return;
+        NSPoint origin=[self currentPoint];
+        for (;;) {
+                CGGlyph glyph;
+                memcpy(&glyph, glyphBytes, sizeof(CGGlyph));
+                if (glyph == 0)
+                        break;
+                glyphBytes += sizeof(CGGlyph);
+                CGPathRef glyphPath=CTFontCreatePathForGlyph(font,glyph,NULL);
+                if(glyphPath!=NULL){
+                        NSAffineTransform *transform=[NSAffineTransform transform];
+                        [transform translateXBy:origin.x yBy:origin.y];
+                        NSBezierPath *glyphBezier=[NSBezierPath bezierPathWithCGPath:glyphPath];
+                        [glyphBezier transformUsingAffineTransform:transform];
+                        [self appendBezierPath:glyphBezier];
+                        CGPathRelease(glyphPath);
+                }
+                CGSize advance=CGSizeZero;
+                CTFontGetAdvancesForGlyphs(font,0,&glyph,&advance,1);
+                origin.x+=advance.width;
+                origin.y+=advance.height;
+        }
+        CFRelease(font);
+        [self moveToPoint:origin];
 }
 
 -(void)appendBezierPath:(NSBezierPath *)other {
@@ -1054,7 +1093,7 @@ static inline CGFloat degreesToRadians(CGFloat degrees){
 
    NSInteger i;
 
-   for(i=0;i<_numberOfPoints;i++)
+   for(i=0;i<(NSInteger)_numberOfPoints;i++)
     _points[i]=CGPointApplyAffineTransform(_points[i],cgMatrix);
 }
 
@@ -1137,7 +1176,7 @@ static NSUInteger flattenBezierCurve(CGFloat desiredFlatness, CGPoint start, CGP
                                 CGPoint flattenedPoints[count];
                                 flattenBezierCurve([self flatness], currentPoint, pts[0], pts[1], pts[2], &flattenedPoints[0]);
                                 int p = 0;
-                                for (p = 0; p < count; p++) {
+                                for (p = 0; p < (int)count; p++) {
                                         [path lineToPoint: flattenedPoints[p]];
                                 }
                         }
@@ -1177,8 +1216,8 @@ static NSUInteger flattenBezierCurve(CGFloat desiredFlatness, CGPoint start, CGP
                                         int j = 0;
                                         // Find the previous start of a path
                                         for (j = i - 1; j >= 0; j--) {
-                                                NSBezierPathElement type = [self elementAtIndex: j associatedPoints: prevPoints];
-                                                if (type == NSMoveToBezierPathElement) {
+                                                NSBezierPathElement elementType = [self elementAtIndex: j associatedPoints: prevPoints];
+                                                if (elementType == NSMoveToBezierPathElement) {
                                                         nextPoint = prevPoints[0];
                                                         break;
                                                 }
@@ -1254,7 +1293,7 @@ static void _addPathToContext(NSBezierPath *self,CGContextRef context) {
    int i;
    CGPoint *points=self->_points;
 
-   for(i=0;i<self->_numberOfElements;i++){
+   for(i=0;i<(NSInteger)self->_numberOfElements;i++){
     switch(self->_elements[i]){
 
      case NSMoveToBezierPathElement:{
@@ -1342,7 +1381,7 @@ static void _addPathToContext(NSBezierPath *self,CGContextRef context) {
         int i;
         CGPoint *points=self->_points;
         CGPoint p = NSZeroPoint;
-        for(i=0;i<self->_numberOfElements;i++){
+        for(i=0;i<(NSInteger)self->_numberOfElements;i++){
                 switch(self->_elements[i]){
 
                         case NSMoveToBezierPathElement:

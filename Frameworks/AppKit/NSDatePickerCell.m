@@ -18,7 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSDatePickerCell
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if(![coder allowsKeyedCoding]){
@@ -38,7 +38,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 
@@ -75,7 +75,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSTimeInterval)timeInterval {
-   return 0;
+   return _timeInterval;
 }
 
 -(NSTimeZone *)timeZone {
@@ -139,6 +139,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setTimeInterval:(NSTimeInterval)interval {
+   _timeInterval=interval;
 }
 
 -(void)setTimeZone:(NSTimeZone *)timeZone {

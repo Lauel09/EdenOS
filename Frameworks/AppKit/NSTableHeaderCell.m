@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/AppKit.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSStringDrawer.h>
 
 @implementation NSTableHeaderCell
 
@@ -17,12 +18,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (NSRect)sortIndicatorRectForBounds:(NSRect)bounds {
-   NSUnimplementedMethod();
-   return bounds;
+   CGFloat width=MIN(16.0,NSWidth(bounds));
+   return NSMakeRect(NSMaxX(bounds)-width,NSMinY(bounds),width,NSHeight(bounds));
 }
 
 - (void)drawSortIndicatorWithFrame:(NSRect)frame inView:(NSView *)controlView ascending:(BOOL)ascending priority:(NSInteger)priority {
-   NSUnimplementedMethod();
+   (void)priority;
+   NSRect rect=[self sortIndicatorRectForBounds:frame];
+   NSPoint center=NSMakePoint(NSMidX(rect),NSMidY(rect));
+   NSBezierPath *path=[NSBezierPath bezierPath];
+   if(ascending){
+      [path moveToPoint:NSMakePoint(center.x,center.y+4.0)];
+      [path lineToPoint:NSMakePoint(center.x-4.0,center.y-3.0)];
+      [path lineToPoint:NSMakePoint(center.x+4.0,center.y-3.0)];
+   } else {
+      [path moveToPoint:NSMakePoint(center.x,center.y-4.0)];
+      [path lineToPoint:NSMakePoint(center.x-4.0,center.y+3.0)];
+      [path lineToPoint:NSMakePoint(center.x+4.0,center.y+3.0)];
+   }
+   [path closePath];
+   [[NSColor controlTextColor] set];
+   [path fill];
+   [controlView setNeedsDisplayInRect:frame];
 }
 
 - (NSRect)titleRectForBounds:(NSRect)rect {

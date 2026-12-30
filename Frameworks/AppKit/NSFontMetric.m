@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSFontMetric
 
--initWithSize:(NSSize)size
+-(id)initWithSize:(NSSize)size
    ascender:(float)ascender
    descender:(float)descender {
    _size=size;

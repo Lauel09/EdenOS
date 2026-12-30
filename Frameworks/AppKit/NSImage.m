@@ -27,7 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #define ABS(x) ((x)>=0 ? (x) : -(x))
 
-// Private class used so the context knows the flipped status of a locked image
+// Internal class used so the context knows the flipped status of a locked image
 // 10.4 does something like that - probably for more than just getting the flippiness - 10.6 uses some special NSSnapshotBitmapGraphicsContext
 @interface NSImageCacheView : NSView {
         BOOL _flipped;
@@ -480,10 +480,6 @@ static void _edenPopulateSymbolReps(NSImage *image,
    return result;
 }
 
-/* Named images in an app bundle can come from its compiled asset catalog.
- * macOS reads those through private CoreUI.framework; this is ravyn-original
- * code using the clean-room reader in NSAssetCatalog.m (spec: coreui-car.md).
- */
 + (NSImage *)_imageFromAssetCatalog:(NSAssetCatalog *)catalog name:(NSString *)name {
     NSArray *renditions=[catalog renditionsForName:name];
     if([renditions count]==0)
@@ -523,7 +519,7 @@ static void _edenPopulateSymbolReps(NSImage *image,
     return image;
 }
 
-+imageNamed:(NSString *)name {
++(id)imageNamed:(NSString *)name {
    NSImage *image=[[self allImages] objectForKey:name];
    if(image==nil){
     NSArray *bundles=[self _checkBundles];
@@ -681,7 +677,7 @@ static void _edenPopulateSymbolReps(NSImage *image,
     }
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
     NSUInteger            length;
@@ -714,7 +710,7 @@ static void _edenPopulateSymbolReps(NSImage *image,
    return nil;
 }
 
--initWithSize:(NSSize)size {
+-(id)initWithSize:(NSSize)size {
    _name=nil;
    _size=size;
    _representations=[NSMutableArray new];
@@ -723,11 +719,11 @@ static void _edenPopulateSymbolReps(NSImage *image,
    return self;
 }
 
--init {
+-(id)init {
    return [self initWithSize:NSMakeSize(0,0)];
 }
 
--initWithData:(NSData *)data {
+-(id)initWithData:(NSData *)data {
         Class repClass = [NSImageRep imageRepClassForData:data];
     NSArray *reps=nil;
 
@@ -756,7 +752,7 @@ static void _edenPopulateSymbolReps(NSImage *image,
         return self;
 }
 
--initWithContentsOfFile:(NSString *)path {
+-(id)initWithContentsOfFile:(NSString *)path {
    NSArray *reps=[NSImageRep imageRepsWithContentsOfFile:path];
 
    if([reps count]==0){
@@ -775,7 +771,7 @@ static void _edenPopulateSymbolReps(NSImage *image,
    return self;
 }
 
--initWithContentsOfURL:(NSURL *)url {
+-(id)initWithContentsOfURL:(NSURL *)url {
    NSData *data=[NSData dataWithContentsOfURL:url];
 
    if(data==nil){
@@ -786,7 +782,7 @@ static void _edenPopulateSymbolReps(NSImage *image,
    return [self initWithData:data];
 }
 
--initWithCGImage:(CGImageRef)cgImage size:(NSSize)size;
+-(id)initWithCGImage:(CGImageRef)cgImage size:(NSSize)size
 {
     if (self = [self initWithSize:size]) {
         NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithCGImage:cgImage] autorelease];
@@ -795,7 +791,7 @@ static void _edenPopulateSymbolReps(NSImage *image,
     return self;
 }
 
--initWithPasteboard:(NSPasteboard *)pasteboard {
+-(id)initWithPasteboard:(NSPasteboard *)pasteboard {
 
         NSString *available=[pasteboard availableTypeFromArray:[[self class] imageUnfilteredPasteboardTypes]];
         NSData *data = [pasteboard dataForType:available];
@@ -806,11 +802,11 @@ static void _edenPopulateSymbolReps(NSImage *image,
         return [self initWithData:data];
 }
 
--initByReferencingFile:(NSString *)path {
+-(id)initByReferencingFile:(NSString *)path {
    return [self initWithContentsOfFile:path];
 }
 
--initByReferencingURL:(NSURL *)url {
+-(id)initByReferencingURL:(NSURL *)url {
         // Better than nothing
         return [self initWithContentsOfURL:url];
 }
@@ -825,7 +821,7 @@ static void _edenPopulateSymbolReps(NSImage *image,
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSImage *result=NSCopyObject(self,0,zone);
 
    result->_name=[_name copy];
@@ -905,7 +901,7 @@ static void _edenPopulateSymbolReps(NSImage *image,
    return _isDataRetained;
 }
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 
@@ -980,8 +976,12 @@ static void _edenPopulateSymbolReps(NSImage *image,
 }
 
 -(BOOL)isValid {
-   NSUnimplementedMethod();
-   return 0;
+   if(_representations==nil || [_representations count]==0)
+    return NO;
+   for(NSImageRep *rep in _representations)
+    if(rep!=nil)
+     return YES;
+   return NO;
 }
 
 -(NSArray *)representations {
@@ -1173,7 +1173,10 @@ static void _edenPopulateSymbolReps(NSImage *image,
 }
 
 -(void)cancelIncrementalLoad {
-   NSUnimplementedMethod();
+   for(NSImageRep *rep in [NSArray arrayWithArray:_representations])
+    if([rep respondsToSelector:@selector(cancelIncrementalLoad)])
+     [rep performSelector:@selector(cancelIncrementalLoad)];
+   [self recache];
 }
 
 -(NSData *)TIFFRepresentation {
@@ -1284,6 +1287,7 @@ static void _edenPopulateSymbolReps(NSImage *image,
 
         // Some fake view, just so the context knows if it's flipped or not
         NSView *view = [[[NSImageCacheView alloc] initWithFlipped:[self isFlipped]] autorelease];
+        (void)view;
     [[context focusStack] addObject:self];
 
         if([self isFlipped]){
@@ -1351,11 +1355,11 @@ static void _edenPopulateSymbolReps(NSImage *image,
 }
 
 -(void)dissolveToPoint:(NSPoint)point fraction:(CGFloat)fraction {
-   NSUnimplementedMethod();
+   [self dissolveToPoint:point fromRect:NSZeroRect fraction:fraction];
 }
 
 -(void)dissolveToPoint:(NSPoint)point fromRect:(NSRect)rect fraction:(CGFloat)fraction {
-   NSUnimplementedMethod();
+   [self compositeToPoint:point fromRect:rect operation:NSCompositeSourceOver fraction:fraction];
 }
 
 -(void)drawAtPoint:(NSPoint)point fromRect:(NSRect)source operation:(NSCompositingOperation)operation fraction:(CGFloat)fraction {

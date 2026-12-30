@@ -17,6 +17,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSButton *_otherButton;
 }
 
-- initWithTitle:(NSString *)title message:(NSString *)message defaultButton:(NSString *)defaulteTitle alternateButton:(NSString *)alternateTitle otherButton:(NSString *)otherTitle sheet:(BOOL)sheet;
+- (id)initWithTitle:(NSString *)title message:(NSString *)message defaultButton:(NSString *)defaulteTitle alternateButton:(NSString *)alternateTitle otherButton:(NSString *)otherTitle sheet:(BOOL)sheet;
 
 @end

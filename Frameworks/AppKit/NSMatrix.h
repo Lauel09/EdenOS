@@ -45,18 +45,18 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
     BOOL _refusesFirstResponder;
 }
 
-- initWithFrame:(NSRect)frame mode:(NSMatrixMode)mode prototype:(NSCell *)prototype numberOfRows:(NSInteger)rows numberOfColumns:(NSInteger)columns;
-- initWithFrame:(NSRect)frame mode:(NSMatrixMode)mode cellClass:(Class)cls numberOfRows:(NSInteger)rows numberOfColumns:(NSInteger)columns;
+- (id)initWithFrame:(NSRect)frame mode:(NSMatrixMode)mode prototype:(NSCell *)prototype numberOfRows:(NSInteger)rows numberOfColumns:(NSInteger)columns;
+- (id)initWithFrame:(NSRect)frame mode:(NSMatrixMode)mode cellClass:(Class)cls numberOfRows:(NSInteger)rows numberOfColumns:(NSInteger)columns;
 
-- delegate;
+- (id)delegate;
 - (SEL)doubleAction;
 
 - (Class)cellClass;
-- prototype;
+- (id)prototype;
 
 - (NSArray *)cells;
-- cellWithTag:(NSInteger)tag;
-- cellAtRow:(NSInteger)row column:(NSInteger)column;
+- (id)cellWithTag:(NSInteger)tag;
+- (id)cellAtRow:(NSInteger)row column:(NSInteger)column;
 - (NSRect)cellFrameAtRow:(NSInteger)row column:(NSInteger)column;
 - (BOOL)getRow:(NSInteger *)row column:(NSInteger *)column ofCell:(NSCell *)cell;
 - (BOOL)getRow:(NSInteger *)row column:(NSInteger *)column forPoint:(NSPoint)point;
@@ -67,7 +67,7 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
 
 - (NSString *)toolTipForCell:(NSCell *)cell;
 
-- keyCell;
+- (id)keyCell;
 
 - (NSMatrixMode)mode;
 - (BOOL)allowsEmptySelection;

@@ -18,8 +18,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSMutableArray *_metrics;
 }
 
-- initWithName:(NSString *)name traitName:(NSString *)traitName traits:(NSFontTraitMask)traits;
-- initWithName:(NSString *)name displayName:(NSString *)displayName traitName:(NSString *)traitName traits:(NSFontTraitMask)traits;
+- (id)initWithName:(NSString *)name traitName:(NSString *)traitName traits:(NSFontTraitMask)traits;
+- (id)initWithName:(NSString *)name displayName:(NSString *)displayName traitName:(NSString *)traitName traits:(NSFontTraitMask)traits;
 
 - (NSString *)name;
 - (NSString *)displayName;

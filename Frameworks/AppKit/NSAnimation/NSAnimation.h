@@ -33,12 +33,12 @@ APPKIT_EXPORT NSString *NSAnimationTriggerOrderOut;
 
 @protocol NSAnimatablePropertyContainer
 
-+ defaultAnimationForKey:(NSString *)key;
++ (id)defaultAnimationForKey:(NSString *)key;
 
-- animator;
+- (id)animator;
 - (NSDictionary *)animations;
 
-- animationForKey:(NSString *)key;
+- (id)animationForKey:(NSString *)key;
 
 - (void)setAnimations:(NSDictionary *)dictionary;
 
@@ -59,13 +59,13 @@ APPKIT_EXPORT NSString *NSAnimationTriggerOrderOut;
     NSTimeInterval _startTime;
 }
 
-- initWithDuration:(NSTimeInterval)duration animationCurve:(NSAnimationCurve)curve;
+- (id)initWithDuration:(NSTimeInterval)duration animationCurve:(NSAnimationCurve)curve;
 
 - (NSTimeInterval)duration;
 - (NSAnimationCurve)animationCurve;
 - (float)frameRate;
 - (NSAnimationBlockingMode)animationBlockingMode;
-- delegate;
+- (id)delegate;
 - (NSArray *)progressMarks;
 
 - (void)setDuration:(NSTimeInterval)interval;

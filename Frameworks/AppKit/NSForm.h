@@ -12,7 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @interface NSForm : NSMatrix
 
-- cellAtIndex:(NSInteger)index;
+- (id)cellAtIndex:(NSInteger)index;
 - (NSInteger)indexOfCellWithTag:(NSInteger)tag;
 - (NSInteger)indexOfSelectedItem;
 

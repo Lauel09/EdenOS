@@ -21,7 +21,7 @@ static NSString * const NSPopUpButtonBindingObservationContext=@"NSPopUpButtonBi
    return [NSPopUpButtonCell class];
 }
 
--initWithFrame:(NSRect)frame pullsDown:(BOOL)pullsDown {
+-(id)initWithFrame:(NSRect)frame pullsDown:(BOOL)pullsDown {
    [super initWithFrame:frame];
    [self setPullsDown:pullsDown];
    return self;
@@ -192,7 +192,6 @@ static NSString * const NSPopUpButtonBindingObservationContext=@"NSPopUpButtonBi
 - (void)setTitle:(NSString *)title
 {
     if ([self pullsDown]) {
-        // The title gets stored in the zero index item in the menu - it made sense to Apple at some point...
         [[_cell itemAtIndex: 0] setTitle: title];
         [self synchronizeTitleAndSelectedItem];
     } else {
@@ -271,7 +270,7 @@ static NSString * const NSPopUpButtonBindingObservationContext=@"NSPopUpButtonBi
     [_cell removeAllItems];
     [_cell addItemsWithTitles:values];
     
-	if ([self indexOfSelectedItem] >= values.count) {
+	if ([self indexOfSelectedItem] >= (NSInteger)values.count) {
 		[self selectItem:nil];
 	}
 	[self synchronizeTitleAndSelectedItem];

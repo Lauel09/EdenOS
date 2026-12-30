@@ -16,7 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSTextViewSharedData
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
 
@@ -33,6 +33,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 
    return self;
+}
+
+-(void)encodeWithCoder:(NSCoder *)coder {
+   if(![coder allowsKeyedCoding])
+      return;
+   [coder encodeObject:_backgroundColor forKey:@"NSBackgroundColor"];
+   [coder encodeObject:_defaultParagraphStyle forKey:@"NSDefaultParagraphStyle"];
+   [coder encodeInt:(int)_flags forKey:@"NSFlags"];
+   [coder encodeObject:_insertionColor forKey:@"NSInsertionColor"];
+   [coder encodeObject:_linkAttributes forKey:@"NSLinkAttributes"];
+   [coder encodeObject:_markedAttributes forKey:@"NSMarkedAttributes"];
+   [coder encodeObject:_selectedAttributes forKey:@"NSSelectedAttributes"];
 }
 
 -(void)dealloc {

@@ -14,7 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSInteger _stopCode;
 }
 
-+ sessionWithWindow:(NSWindow *)window;
++ (id)sessionWithWindow:(NSWindow *)window;
 
 - (void)stopModalWithCode:(NSInteger)code;
 - (NSWindow *)modalWindow;

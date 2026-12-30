@@ -23,17 +23,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 static char kWCContentViewControllerKey;
 static char kWCStoryboardKey;
 static char kWCSegueTemplatesKey;
+static char kWCRetainedSelfKey;
 
 @implementation NSWindowController
 
--initWithWindow:(NSWindow *)window {
-   _window=[window retain];
-   [_window setWindowController:self];
-   [_window setReleasedWhenClosed:NO];
-   
-   if(_window!=nil)
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_windowWillClose:) name:NSWindowWillCloseNotification object:_window];
-
+-(id)initWithWindow:(NSWindow *)window {
    _nibName=nil;
    _nibPath=nil;
    _owner=self;
@@ -41,14 +35,15 @@ static char kWCSegueTemplatesKey;
    _shouldCloseDocument=NO;
    _shouldCascadeWindows=YES;
    _windowFrameAutosaveName=nil;
+   [self setWindow:window];
    return self;
 }
 
--initWithWindowNibName:(NSString *)nibName {
+-(id)initWithWindowNibName:(NSString *)nibName {
    return [self initWithWindowNibName:nibName owner:self];
 }
 
--initWithWindowNibName:(NSString *)nibName owner:owner {
+-(id)initWithWindowNibName:(NSString *)nibName owner:owner {
    [self initWithWindow:nil];
    _nibName=[nibName copy];
    _nibPath=nil;
@@ -56,7 +51,7 @@ static char kWCSegueTemplatesKey;
    return self;
 }
 
--initWithWindowNibPath:(NSString *)nibPath owner:owner {
+-(id)initWithWindowNibPath:(NSString *)nibPath owner:owner {
    [self initWithWindow:nil];
    _nibName=[[[nibPath lastPathComponent] stringByDeletingPathExtension] copy];
    _nibPath=[nibPath copy];
@@ -64,11 +59,11 @@ static char kWCSegueTemplatesKey;
    return self;
 }
 
--init {
+-(id)init {
    return [self initWithWindow:nil];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    id custom=[NSStoryboard _invokeActiveCreatorWithCoder:coder];
    if(custom!=nil){
     [self release];
@@ -98,52 +93,72 @@ static char kWCSegueTemplatesKey;
 
 -(void)dealloc {
    [[NSNotificationCenter defaultCenter] removeObserver:self];
-   if([_window delegate] == self)
-    [_window setDelegate:nil];
-   [_window setWindowController:nil];
-   [_window release];
-   _window=nil;
+   if(_window != nil){
+    if([_window delegate] == self)
+     [_window setDelegate:nil];
+    if([_window windowController] == self)
+     [_window setWindowController:nil];
+    if([_window nextResponder] == self)
+     [_window setNextResponder:nil];
+    [_window release];
+    _window=nil;
+   }
    [_nibName release];
    [_nibPath release];
    [_windowFrameAutosaveName release];
-	[_topLevelObjects makeObjectsPerformSelector:@selector(release)];
+   [_topLevelObjects makeObjectsPerformSelector:@selector(release)];
    [_topLevelObjects release];
    [super dealloc];
 }
 
 -(NSWindow *)window {
    if(_window==nil && [self windowNibPath]!=nil){
+    [[self retain] autorelease];
     [self windowWillLoad];
     [_document windowControllerWillLoadNib:self];
-
     [self loadWindow];
-
     [self windowDidLoad];
     [_document windowControllerDidLoadNib:self];
    }
-
    return _window;
 }
 
+-(void)_edenSetRetainedSelf:(BOOL)retained {
+   if(retained)
+    objc_setAssociatedObject(self, &kWCRetainedSelfKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   else
+    objc_setAssociatedObject(self, &kWCRetainedSelfKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 -(void)setWindow:(NSWindow *)window {
-   NSNotificationCenter *center=[NSNotificationCenter defaultCenter];
-   
-   
-   if (_window)
-    [center removeObserver:self name:NSWindowWillCloseNotification object:_window];
-    
-   window=[window retain];
+   if(_window == window)
+    return;
 
-   [_window setWindowController:nil];
-   [_window release];
+   NSWindow *oldWindow=_window;
+   if(oldWindow != nil){
+    if([oldWindow windowController] == self)
+     [oldWindow setWindowController:nil];
+    if([oldWindow nextResponder] == self)
+     [oldWindow setNextResponder:nil];
+   }
 
-   _window=window;
-   
-   [_window setWindowController:self];
-   [_window setReleasedWhenClosed:NO];
-   
-   if (_window)
-    [center addObserver:self selector:@selector(_windowWillClose:) name:NSWindowWillCloseNotification object:_window];
+   _window=[window retain];
+   [oldWindow release];
+
+   if(_window != nil){
+    [_window setWindowController:self];
+    if([self contentViewController] != nil){
+     if([_window contentViewController] == nil)
+      [_window setContentViewController:[self contentViewController]];
+    }
+    [_window setNextResponder:self];
+    [_window setReleasedWhenClosed:NO];
+    if(_windowFrameAutosaveName != nil && [_windowFrameAutosaveName length] != 0)
+     [_window setFrameAutosaveName:_windowFrameAutosaveName];
+    [self _edenSetRetainedSelf:YES];
+   } else {
+    [self _edenSetRetainedSelf:NO];
+   }
 }
 
 -(NSViewController *)contentViewController {
@@ -177,18 +192,27 @@ static char kWCSegueTemplatesKey;
    objc_setAssociatedObject(self, &kWCStoryboardKey, storyboard, OBJC_ASSOCIATION_ASSIGN);
 }
 
--(void)_windowWillClose:(NSNotification *)note {
-	[self setWindow:nil];
+-(void)_windowDidClose {
+   // Fixed _windowDidClose to forward to _edenWindowDidClose because NSWindow notifies its controller using that selector when the window closes.
+   [self _edenWindowDidClose];
+}
 
-	if (_document){
+-(void)_edenWindowDidClose {
    [[self retain] autorelease];
-
-   if([self shouldCloseDocument] || [[_document windowControllers] count]==1)
-    [_document close];
-   else {
-    [_document removeWindowController:self];
+   NSDocument *doc=_document;
+   if(doc != nil){
+    if(_window != nil){
+     if([_window delegate] == doc)
+      [_window setDelegate:nil];
+    }
+    [self setWindow:nil];
+    [doc removeWindowController:self];
+    if([self shouldCloseDocument] || [[doc windowControllers] count] == 0)
+     [doc close];
+   } else {
+    [self setWindow:nil];
    }
-  }
+   objc_setAssociatedObject(self, &kWCRetainedSelfKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(BOOL)isWindowLoaded {
@@ -240,7 +264,10 @@ static char kWCSegueTemplatesKey;
 }
 
 -(void)close {
-   [_window close];
+   if(_window != nil)
+    [_window close];
+   else
+    [self _edenWindowDidClose];
 }
 
 -(BOOL)shouldCloseDocument {
@@ -251,7 +278,7 @@ static char kWCSegueTemplatesKey;
    _shouldCloseDocument=flag;
 }
 
--owner {
+-(id)owner {
    return _owner;
 }
 
@@ -296,7 +323,6 @@ static char kWCSegueTemplatesKey;
    if(_document!=nil && _window!=nil){
     NSString *displayName=[_document displayName];
     NSString *title=[self windowTitleForDocumentDisplayName:displayName];
-    NSString *path=[_document fileName];
 
     [_window setTitle:title];
    }

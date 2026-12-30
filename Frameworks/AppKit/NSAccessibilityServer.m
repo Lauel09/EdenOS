@@ -348,6 +348,7 @@ static void ax_push_to_observer_socket(const char *obs_path, uint64_t token, NSS
     close(fd);
 }
 
+void _NSAccessibilityServerPostNotification(id element, NSString *notification);
 void _NSAccessibilityServerPostNotification(id element, NSString *notification) {
     if (!element || !notification) return;
     NSAccessibilityServerStart();
@@ -765,7 +766,36 @@ static char kAXOverrideValuesKey;
 }
 
 - (void)accessibilityPerformAction:(NSString *)action {
-    (void)action;
+    if (action == nil) {
+        return;
+    }
+    SEL selector = NULL;
+    if ([action isEqualToString:NSAccessibilityPressAction]) {
+        selector = @selector(accessibilityPerformPress);
+    } else if ([action isEqualToString:NSAccessibilityCancelAction]) {
+        selector = @selector(accessibilityPerformCancel);
+    } else if ([action isEqualToString:NSAccessibilityConfirmAction]) {
+        selector = @selector(accessibilityPerformConfirm);
+    } else if ([action isEqualToString:NSAccessibilityDecrementAction]) {
+        selector = @selector(accessibilityPerformDecrement);
+    } else if ([action isEqualToString:NSAccessibilityDeleteAction]) {
+        selector = @selector(accessibilityPerformDelete);
+    } else if ([action isEqualToString:NSAccessibilityIncrementAction]) {
+        selector = @selector(accessibilityPerformIncrement);
+    } else if ([action isEqualToString:NSAccessibilityPickAction]) {
+        selector = @selector(accessibilityPerformPick);
+    } else if ([action isEqualToString:NSAccessibilityRaiseAction]) {
+        selector = @selector(accessibilityPerformRaise);
+    } else if ([action isEqualToString:NSAccessibilityShowMenuAction]) {
+        selector = @selector(accessibilityPerformShowMenu);
+    } else if ([action isEqualToString:@"AXShowAlternateUI"]) {
+        selector = @selector(accessibilityPerformShowAlternateUI);
+    } else if ([action isEqualToString:@"AXShowDefaultUI"]) {
+        selector = @selector(accessibilityPerformShowDefaultUI);
+    }
+    if (selector != NULL && [self respondsToSelector:selector]) {
+        (void)[self performSelector:selector];
+    }
 }
 
 - (BOOL)accessibilityIsIgnored {

@@ -25,9 +25,9 @@ APPKIT_EXPORT NSString *const NSNibTopLevelObjects;
  * Returns `path` itself for a flat file. */
 + (NSString *)componentPathForNibPath:(NSString *)path;
 
-- initWithContentsOfFile:(NSString *)path;
-- initWithContentsOfURL:(NSURL *)url;
-- initWithNibNamed:(NSString *)name bundle:(NSBundle *)bundle;
+- (id)initWithContentsOfFile:(NSString *)path;
+- (id)initWithContentsOfURL:(NSURL *)url;
+- (id)initWithNibNamed:(NSString *)name bundle:(NSBundle *)bundle;
 - (instancetype)initWithNibData:(NSData *)nibData bundle:(NSBundle *)bundle;
 
 - (BOOL)instantiateNibWithExternalNameTable:(NSDictionary *)nameTable;

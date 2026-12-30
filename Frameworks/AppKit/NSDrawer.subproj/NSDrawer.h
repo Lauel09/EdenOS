@@ -39,7 +39,7 @@ APPKIT_EXPORT NSString *const NSDrawerDidCloseNotification;
     NSSize _maxContentSize;
 }
 
-// Geometry methods. Not in Apple's AppKit.
+// Geometry methods. Not in the system AppKit.
 + (NSRect)drawerFrameWithContentSize:(NSSize)contentSize parentWindow:(NSWindow *)parentWindow leadingOffset:(CGFloat)leadingOffset trailingOffset:(CGFloat)trailingOffset edge:(NSRectEdge)edge state:(NSDrawerState)state;
 
 + (NSRectEdge)visibleEdgeWithPreferredEdge:(NSRectEdge)preferredEdge parentWindow:(NSWindow *)parentWindow drawerWindow:(NSWindow *)drawerWindow;

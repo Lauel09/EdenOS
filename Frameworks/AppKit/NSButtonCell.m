@@ -32,6 +32,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSPopUpButtonCell.h>
 #import <AppKit/NSSound.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSButton.h>
 
 @interface NSCell (EdenUpdateControlView)
 - (void)_edenUpdateControlView;
@@ -148,7 +149,7 @@ static const float kImageMargin = 2.;
    [coder encodeInteger:_keyEquivalentModifierMask forKey:@"NSButtonCell keyEquivalentModifierMask"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -239,7 +240,7 @@ static const float kImageMargin = 2.;
     else
      _alternateImage=nil;
 
-/* _normalImage is a private ivar in Apple's AppKit. Third party library BGHUDAppKit uses it to
+/* _normalImage is a internal ivar in the system AppKit. Third party library BGHUDAppKit uses it to
    figure out what kind of standard button is being drawn. We emulate it for BGHUDAppKit. */
     _normalImage=[_image retain];
 
@@ -254,7 +255,7 @@ static const float kImageMargin = 2.;
    return self;
 }
 
--initTextCell:(NSString *)string {
+-(id)initTextCell:(NSString *)string {
    [super initTextCell:string];
    _titleOrAttributedTitle=[string copy];
    _alternateTitle=@"";
@@ -276,7 +277,7 @@ static const float kImageMargin = 2.;
    return self;
 }
 
--initImageCell:(NSImage *)image {
+-(id)initImageCell:(NSImage *)image {
    [super initImageCell:image];
    _titleOrAttributedTitle=@""; // empty string, not nil
    _imagePosition=NSImageOnly;
@@ -285,7 +286,7 @@ static const float kImageMargin = 2.;
    return self;
 }
 
--init {
+-(id)init {
    return [self initTextCell:@"Button"];
 }
 
@@ -303,7 +304,7 @@ static const float kImageMargin = 2.;
 
 static char _edenButtonTypeAssocKey;
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSButtonCell *result=[super copyWithZone:zone];
 
    result->_titleOrAttributedTitle=[_titleOrAttributedTitle copy];
@@ -340,6 +341,8 @@ static char _edenButtonTypeAssocKey;
 }
 
 -(NSString *)alternateTitle {
+   if([_alternateTitle isKindOfClass:[NSAttributedString class]])
+    return [(NSAttributedString *)_alternateTitle string];
    return _alternateTitle;
 }
 
@@ -374,6 +377,8 @@ static char _edenButtonTypeAssocKey;
 }
 
 -(NSAttributedString *)attributedAlternateTitle {
+   if([_alternateTitle isKindOfClass:[NSAttributedString class]])
+    return _alternateTitle;
    NSMutableDictionary *attributes=[NSMutableDictionary dictionary];
    NSMutableParagraphStyle *paraStyle=[[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
    NSFont              *font=[self font];
@@ -504,7 +509,9 @@ static char _edenButtonTypeAssocKey;
 }
 
 -(void)setAttributedAlternateTitle:(NSAttributedString *)title {
-   NSUnimplementedMethod();
+   title=[title copy];
+   [_alternateTitle release];
+   _alternateTitle=title;
 }
 
 -(void)setHighlightsBy:(NSUInteger)type {
@@ -813,6 +820,8 @@ static void _edenButtonFillVertGrad(NSBezierPath *path, NSRect r,
                 frame.origin.x    = 3;
                 frame.origin.y    = 4;
                 break;
+            default:
+                break;
         }
     }
     else if ([self isKindOfClass:[NSPopUpButtonCell class]])
@@ -918,7 +927,7 @@ static void _edenButtonFillVertGrad(NSBezierPath *path, NSRect r,
     CGContextRestoreGState(ctx);
 }
 
-static void drawRoundedBezel(CGContextRef context,CGRect frame){
+static void __attribute__((unused)) drawRoundedBezel(CGContextRef context,CGRect frame){
    CGFloat radius=frame.size.height/2;
 
    CGContextBeginPath(context);
@@ -963,7 +972,7 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
      {
       BOOL mouseInside=NO;
       if([controlView respondsToSelector:@selector(_isMouseInside)])
-       mouseInside=(BOOL)[(id)controlView _isMouseInside];
+       mouseInside=(BOOL)[(NSButton *)controlView _isMouseInside];
       BOOL active = [self isHighlighted] || [self isVisuallyHighlighted] || ([self state] != NSOffState) || mouseInside;
       if ([self isBordered] && active) {
        BOOL dark = _edenButtonCellAppearanceIsDark();
@@ -984,7 +993,7 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
      {
       BOOL mouseInside=NO;
       if([_controlView respondsToSelector:@selector(_isMouseInside)])
-       mouseInside=(BOOL)[(id)_controlView _isMouseInside];
+       mouseInside=(BOOL)[(NSButton *)_controlView _isMouseInside];
 
       if(![self isBordered]){
        if ([self isHighlighted] || mouseInside) {
@@ -1347,8 +1356,6 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
 
    NSAttributedString *title=[self titleForHighlight];
    NSImage            *image=[self imageForHighlight];
-   BOOL                enabled=[self isEnabled]?YES:![self imageDimsWhenDisabled];
-   BOOL                mixed=([self state]==NSMixedState)?YES:NO;
     NSRect             imageRect = [self imageRectForBounds: frame];
     NSSize              imageSize=imageRect.size;
    NSPoint             imageOrigin=imageRect.origin;
@@ -1453,8 +1460,9 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
     imageSize=NSMakeSize(0,0);
    else if(_controlView)
     imageSize=[[_controlView graphicsStyle] sizeOfButtonImage:image enabled:enabled mixed:mixed];
-   else
+   else {
     imageSize=[image size];
+   }
 
     if(title==nil) {
         titleSize=NSMakeSize(0,0);
@@ -1534,11 +1542,15 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
 }
 
 -(void)mouseEntered:(NSEvent *)event {
-   NSUnimplementedMethod();
+   (void)event;
+   [self setHighlighted:YES];
+   [[self controlView] setNeedsDisplay:YES];
 }
 
 -(void)mouseExited:(NSEvent *)event {
-   NSUnimplementedMethod();
+   (void)event;
+   [self setHighlighted:NO];
+   [[self controlView] setNeedsDisplay:YES];
 }
 
 @end

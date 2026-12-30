@@ -61,7 +61,7 @@ typedef NS_ENUM(NSUInteger, NSGradientType) {
 
 @interface NSButtonCell : NSActionCell {
     NSImage *_normalImage;
-    NSString *_alternateTitle;
+    id _alternateTitle;
     NSImage *_alternateImage;
     int _imagePosition;
     unsigned _highlightsBy : 4;

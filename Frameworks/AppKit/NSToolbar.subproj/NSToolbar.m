@@ -18,15 +18,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFont.h>
 #import <AppKit/NSRaise.h>
 
+extern NSSize _NSToolbarSizeRegular;
 NSSize _NSToolbarSizeRegular = { 36, 28 };
+extern NSSize _NSToolbarSizeSmall;
 NSSize _NSToolbarSizeSmall = { 30, 22 };
+extern NSSize _NSToolbarIconSizeRegular;
 NSSize _NSToolbarIconSizeRegular = { 28, 28 };
+extern NSSize _NSToolbarIconSizeSmall;
 NSSize _NSToolbarIconSizeSmall = { 22, 22 };
 
 NSString * const NSToolbarWillAddItemNotification = @"NSToolbarWillAddItemNotification";
 NSString * const NSToolbarDidRemoveItemNotification = @"NSToolbarDidRemoveItemNotification";
 
 // private inter-toolbar notification
+extern NSString * const NSToolbarChangeAppearanceNotification;
 NSString * const NSToolbarChangeAppearanceNotification = @"__NSToolbarChangeAppearanceNotification";
 
 @interface NSWindow(NSToolbarPrivate)
@@ -67,7 +72,7 @@ NSString * const NSToolbarChangeAppearanceNotification = @"__NSToolbarChangeAppe
    return [self _labelAttributesForSizeMode:_sizeMode];
 }
 
--initWithIdentifier:(NSString *)identifier {
+-(id)initWithIdentifier:(NSString *)identifier {
    _identifier=[identifier copy];
    _delegate=nil;
    _items=[[NSMutableArray alloc] init];
@@ -152,7 +157,7 @@ NSString * const NSToolbarChangeAppearanceNotification = @"__NSToolbarChangeAppe
    return _identifier;
 }
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 
@@ -315,7 +320,6 @@ static BOOL isStandardItemIdentifier(NSString *identifier){
    if(![[toolbar identifier] isEqualToString:_identifier])
     return;
     
-   NSToolbarItem *item=[[note userInfo] objectForKey:@"item"];
    NSInteger      index=[[[note userInfo] objectForKey:@"index"] integerValue];
 
    [self _removeItemAtIndex:index];
@@ -574,9 +578,12 @@ static BOOL isStandardItemIdentifier(NSString *identifier){
    return result;
 }
 
--initWithCoder:(NSCoder *)coder {
-   if(![coder allowsKeyedCoding])
-      NSUnimplementedMethod();
+-(id)initWithCoder:(NSCoder *)coder {
+   if(![coder allowsKeyedCoding]){
+      [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] requires keyed coding",[self class],sel_getName(_cmd)];
+      [self release];
+      return nil;
+   }
    else {
       _identifier=[[coder decodeObjectForKey:@"NSToolbarIdentifier"] retain];
       [self setDelegate:[coder decodeObjectForKey:@"NSToolbarDelegate"]];

@@ -40,8 +40,6 @@ typedef NS_ENUM(NSInteger, NSTableViewRowSizeStyle) {
 @end
 
 @interface NSView (NSUserInterfaceItemIdentification) <NSUserInterfaceItemIdentification>
-- (NSUserInterfaceItemIdentifier)identifier;
-- (void)setIdentifier:(NSUserInterfaceItemIdentifier)identifier;
 - (void)prepareForReuse;
 @end
 

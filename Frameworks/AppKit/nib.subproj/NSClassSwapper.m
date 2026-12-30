@@ -14,7 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSClassSwapper
 
 // The simplest way to do the replacement accurately
-+allocWithKeyedUnarchiver:(NSKeyedUnarchiver *)keyed {
++(id)allocWithKeyedUnarchiver:(NSKeyedUnarchiver *)keyed {
    NSString *className=[keyed decodeObjectForKey:@"NSClassName"];
    Class     class=NSClassFromString(className);
    
