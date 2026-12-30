@@ -5122,6 +5122,10 @@ standardAboutPanel] retain];
 -(void)_removeWindow:(NSWindow *)window {
    if(window == nil)
     return;
+   if(_keyWindow == window)
+    _keyWindow = nil;
+   if(_mainWindow == window)
+    _mainWindow = nil;
    os_unfair_lock_lock(&sWindowsLock);
    /* Avoid removeObject:'s retain/release of the argument: NSWindow -dealloc
     * reaches here for an object already deallocating. */

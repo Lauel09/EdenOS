@@ -893,6 +893,7 @@ static BOOL _nsviewIsSuppressingFrameNotif(NSView *view) {
         _bounds.size=CGSizeApplyAffineTransform(size, transform);
     }
     _frame.size=size;
+    [self setNeedsLayout:YES];
 
     [_window invalidateCursorRectsForView:self]; // this also invalidates tracking areas
 

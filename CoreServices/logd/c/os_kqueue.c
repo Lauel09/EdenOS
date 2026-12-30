@@ -5,13 +5,6 @@
  * Bloom index, and /var/run/logd.policy live in elog_store.c.
  */
 
-#define main denim_logd_selftest_main
-#include "logd_denim.c"
-#undef main
-
-#include "elog_wire.h"
-#include "elog_store.h"
-
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
@@ -30,6 +23,13 @@
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+
+#define main denim_logd_selftest_main
+#include "logd_denim.c"
+#undef main
+
+#include "elog_wire.h"
+#include "elog_store.h"
 
 #define MAX_CLIENTS       64
 #define CLIENT_Q_MAX      (2 * 1024 * 1024)
@@ -559,7 +559,7 @@ static void handle_stream_accept(int lfd, denim_ty_logd_Engine *eng, elog_store_
             elog_store_get_totals(store, &scnt, &sbytes);
             eng->f_stats.f_segment_count = scnt;
             eng->f_stats.f_segment_bytes = sbytes;
-            denim_rt_list_u8 st = denim_fn_logd_engine_dump_stats(*eng);
+            denim_rt_list_u8 st = denim_fn_logd_engine_dump_stats(eng);
             client_t *c = client_alloc(cfd, false, true);
             if (c && st.len > 0 && st.data != NULL) {
                 (void)client_enqueue_raw(c, st.data, (size_t)st.len);

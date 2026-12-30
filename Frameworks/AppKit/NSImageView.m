@@ -10,7 +10,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSImageCell.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSColor.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
+
+static char kImageViewContentTintColorKey;
 
 @implementation NSImageView
 
@@ -113,6 +117,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)setImageScaling:(NSImageScaling)scaling {
    [_cell setImageScaling:scaling];
    [self setNeedsDisplay:YES];
+}
+
+-(NSColor *)contentTintColor {
+   return objc_getAssociatedObject(self, &kImageViewContentTintColorKey);
+}
+
+-(void)setContentTintColor:(NSColor *)color {
+   objc_setAssociatedObject(self, &kImageViewContentTintColorKey, color, OBJC_ASSOCIATION_COPY_NONATOMIC);
+   [self setNeedsDisplay:YES];
+}
+
+-(void)mouseDown:(NSEvent *)event {
+   if (![self isEditable] && [self action] == NULL) {
+      [[self nextResponder] mouseDown:event];
+      return;
+   }
+   [super mouseDown:event];
 }
 
 @end

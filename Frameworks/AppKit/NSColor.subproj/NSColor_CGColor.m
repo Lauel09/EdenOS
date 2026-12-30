@@ -85,6 +85,46 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[self _edenResolvedColor] alphaComponent];
 }
 
+-(void)getRed:(CGFloat *)red green:(CGFloat *)green blue:(CGFloat *)blue alpha:(CGFloat *)alpha {
+   [[self _edenResolvedColor] getRed:red green:green blue:blue alpha:alpha];
+}
+
+-(void)getWhite:(CGFloat *)white alpha:(CGFloat *)alpha {
+   [[self _edenResolvedColor] getWhite:white alpha:alpha];
+}
+
+-(void)getHue:(CGFloat *)hue saturation:(CGFloat *)saturation brightness:(CGFloat *)brightness alpha:(CGFloat *)alpha {
+   [[self _edenResolvedColor] getHue:hue saturation:saturation brightness:brightness alpha:alpha];
+}
+
+-(void)getCyan:(CGFloat *)cyan magenta:(CGFloat *)magenta yellow:(CGFloat *)yellow black:(CGFloat *)black alpha:(CGFloat *)alpha {
+   [[self _edenResolvedColor] getCyan:cyan magenta:magenta yellow:yellow black:black alpha:alpha];
+}
+
+-(NSColor *)colorWithAlphaComponent:(CGFloat)alpha {
+   return [[self _edenResolvedColor] colorWithAlphaComponent:alpha];
+}
+
+-(CGColorRef)CGColorRef {
+   return [[self _edenResolvedColor] CGColorRef];
+}
+
+-(CGColorRef)CGColor {
+   return [[self _edenResolvedColor] CGColor];
+}
+
+-(void)setFill {
+   [[self _edenResolvedColor] setFill];
+}
+
+-(void)setStroke {
+   [[self _edenResolvedColor] setStroke];
+}
+
+-(void)set {
+   [[self _edenResolvedColor] set];
+}
+
 -(NSColor *)colorUsingColorSpaceName:(NSString *)space device:(NSDictionary *)device {
    NSColor *resolved = [self _edenResolvedColor];
    if (space == nil)
@@ -521,6 +561,10 @@ static inline CGFloat calibratedWhiteFromRGB(CGFloat r, CGFloat g, CGFloat b) {
 
 -(CGColorRef)CGColorRef {
    return CGColorRetain(_colorRef);
+}
+
+-(CGColorRef)CGColor {
+   return _colorRef;
 }
 
 -(void)setStroke {

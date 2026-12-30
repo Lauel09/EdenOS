@@ -28,6 +28,8 @@
 #import <AppKit/NSWindow+ToolbarStyle.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSWindowTabGroup.h>
+#import <AppKit/NSTitlebarAccessoryViewController.h>
+#import <AppKit/NSView+AutoLayout.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSGraphics.h>
@@ -908,9 +910,61 @@ static const char kEdenThemeFrameTitlebarOverlayKey = 0;
     O2ContextRestoreGState(context);
 }
 
+-(void)_edenLayoutTitlebarAccessories {
+   NSWindow *win = [self window];
+   if (win == nil)
+      return;
+   NSArray *controllers = [win titlebarAccessoryViewControllers];
+   if ([controllers count] == 0)
+      return;
+
+   NSRect titleBar = [self _titleBarRect];
+   if (NSIsEmptyRect(titleBar))
+      return;
+
+   CGFloat rightX = NSMaxX(titleBar);
+   CGFloat leftX = NSMaxX(_zoomButtonRect) + 8.0;
+   if (leftX < titleBar.origin.x + 8.0)
+      leftX = titleBar.origin.x + 8.0;
+
+   for (NSTitlebarAccessoryViewController *vc in controllers) {
+      NSView *v = [vc view];
+      if (v == nil)
+         continue;
+      if ([vc isHidden]) {
+         if ([v superview] == self)
+            [v removeFromSuperview];
+         continue;
+      }
+      if ([v superview] != self)
+         [self addSubview:v];
+
+      CGFloat w = [v frame].size.width;
+      if (w <= 0.0) {
+         NSSize intr = [v intrinsicContentSize];
+         if (intr.width > 0.0)
+            w = intr.width;
+      }
+      if (w <= 0.0)
+         w = 64.0;
+
+      NSLayoutAttribute attr = [vc layoutAttribute];
+      if (attr == NSLayoutAttributeRight || attr == NSLayoutAttributeTrailing) {
+         rightX -= w;
+         [v setFrame:NSMakeRect(rightX, titleBar.origin.y, w, titleBar.size.height)];
+      } else if (attr == NSLayoutAttributeLeft || attr == NSLayoutAttributeLeading) {
+         [v setFrame:NSMakeRect(leftX, titleBar.origin.y, w, titleBar.size.height)];
+         leftX += w;
+      }
+      [v setNeedsLayout:YES];
+      [v layoutSubtreeIfNeeded];
+   }
+}
+
 -(void)resizeSubviewsWithOldSize:(NSSize)oldSize {
    NSToolbarView *toolbarView=nil;
    NSView *contentView=nil;
+   NSView *winContentView=[[self window] contentView];
 
 // tile the subviews, when/if we add titlebars and such do it here
    for(NSView *view in _subviews){
@@ -918,7 +972,7 @@ static const char kEdenThemeFrameTitlebarOverlayKey = 0;
      continue;
     if([view isKindOfClass:[NSToolbarView class]])
      toolbarView=(NSToolbarView *)view;
-    else
+    else if(winContentView == nil || view == winContentView)
      contentView=view;
    }
 
@@ -937,6 +991,7 @@ static const char kEdenThemeFrameTitlebarOverlayKey = 0;
       contentFrame.size.height = fmax(0.0, contentFrame.size.height - tabBar.size.height);
    [contentView setFrame:contentFrame];
    [self _edenSyncJoinedTitlebarOverlay];
+   [self _edenLayoutTitlebarAccessories];
 }
 
 -(void)_updateWindowControlRects {

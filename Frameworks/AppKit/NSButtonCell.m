@@ -1220,6 +1220,22 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
     [self _drawModernRadioInRect:localRect];
    } else if (_bezelStyle == NSDisclosureBezelStyle) {
     [self _drawModernDisclosureInRect:localRect];
+   } else if ([image isTemplate]) {
+    NSColor *tint = nil;
+    if ([controlView respondsToSelector:@selector(contentTintColor)]) {
+     tint = [(id)controlView contentTintColor];
+    }
+    if (tint == nil) {
+     tint = enabled ? [NSColor labelColor] : [NSColor disabledControlTextColor];
+    } else if (!enabled) {
+     tint = [tint colorWithAlphaComponent:0.45];
+    }
+    CGContextBeginTransparencyLayerWithRect(ctx, localRect, NULL);
+    [image drawInRect:localRect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1.0];
+    CGContextSetBlendMode(ctx, kCGBlendModeSourceIn);
+    [tint setFill];
+    CGContextFillRect(ctx, localRect);
+    CGContextEndTransparencyLayer(ctx);
    } else {
     [[controlView graphicsStyle] drawButtonImage:image inRect:localRect enabled:enabled mixed:mixed];
    }

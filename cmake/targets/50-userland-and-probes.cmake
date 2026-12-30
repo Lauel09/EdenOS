@@ -342,6 +342,26 @@ add_custom_command(
 )
 add_custom_target(eden-app-system-information DEPENDS "${_sysinfo_bin}")
 
+file(GLOB _console_swift_srcs CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/Applications/Console/Sources/Console/*.swift"
+)
+set(_console_bin "${EDEN_SYSROOT}/System/Applications/Utilities/Console.app/Contents/MacOS/Console")
+add_custom_command(
+    OUTPUT "${_console_bin}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Applications/Console"
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        stage-arch
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Applications/Console/Makefile"
+        "${CMAKE_SOURCE_DIR}/Applications/Console/Resources/Info.plist"
+        ${_console_swift_srcs}
+        Cocoa
+        framework-class-reexports
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Console.app"
+)
+add_custom_target(eden-app-console DEPENDS "${_console_bin}")
+
 set(_sys_settings_bin "${EDEN_SYSROOT}/System/Applications/System Settings.app/Contents/MacOS/System Settings")
 add_custom_command(
     OUTPUT "${_sys_settings_bin}"

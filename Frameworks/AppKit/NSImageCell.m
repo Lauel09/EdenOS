@@ -329,7 +329,24 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
             CGContextConcatCTM(ctx,flip);
         }
 
-        [[self _imageValue] drawInRect:drawInRect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1.0];
+        NSImage *img = [self _imageValue];
+        if ([img isTemplate]) {
+            NSColor *tint = nil;
+            if ([control respondsToSelector:@selector(contentTintColor)]) {
+                tint = [(id)control contentTintColor];
+            }
+            if (tint == nil) {
+                tint = [NSColor labelColor];
+            }
+            CGContextBeginTransparencyLayerWithRect(ctx, drawInRect, NULL);
+            [img drawInRect:drawInRect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1.0];
+            CGContextSetBlendMode(ctx, kCGBlendModeSourceIn);
+            [tint setFill];
+            CGContextFillRect(ctx, drawInRect);
+            CGContextEndTransparencyLayer(ctx);
+        } else {
+            [img drawInRect:drawInRect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1.0];
+        }
 
         CGContextRestoreGState(ctx);
     }

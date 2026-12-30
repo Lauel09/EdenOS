@@ -15,6 +15,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSTrackingArea.h>
+#import <AppKit/NSColor.h>
+#import <objc/runtime.h>
+
+static char kButtonContentTintColorKey;
+static char kButtonImageHugsTitleKey;
 
 @implementation NSButton
 
@@ -257,6 +262,33 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setButtonType:(NSButtonType)value {
    [_cell setButtonType:value];
+   [self setNeedsDisplay:YES];
+}
+
+-(NSColor *)contentTintColor {
+   return objc_getAssociatedObject(self, &kButtonContentTintColorKey);
+}
+
+-(void)setContentTintColor:(NSColor *)color {
+   objc_setAssociatedObject(self, &kButtonContentTintColorKey, color, OBJC_ASSOCIATION_COPY_NONATOMIC);
+   [self setNeedsDisplay:YES];
+}
+
+-(BOOL)imageHugsTitle {
+   return [objc_getAssociatedObject(self, &kButtonImageHugsTitleKey) boolValue];
+}
+
+-(void)setImageHugsTitle:(BOOL)flag {
+   objc_setAssociatedObject(self, &kButtonImageHugsTitleKey, [NSNumber numberWithBool:flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [self setNeedsDisplay:YES];
+}
+
+-(NSImageScaling)imageScaling {
+   return [_cell imageScaling];
+}
+
+-(void)setImageScaling:(NSImageScaling)scaling {
+   [_cell setImageScaling:scaling];
    [self setNeedsDisplay:YES];
 }
 

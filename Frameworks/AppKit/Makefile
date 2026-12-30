@@ -165,7 +165,6 @@ SRCS = \
     NSMenuToolbarItem.m \
     NSModalSessionX.m \
     NSMutableAttributedString.m \
-    NSMutableParagraphStyle.m \
     NSOpenGL/NSOpenGLContext.m \
     NSOpenGL/NSOpenGLDrawable.m \
     NSOpenGL/NSOpenGLPixelBuffer.m \
@@ -179,7 +178,6 @@ SRCS = \
     NSPageLayout.m \
     NSPanGestureRecognizer.m \
     NSPanel.m \
-    NSParagraphStyle.m \
     NSPasteboard.m \
     NSPathCell.m \
     NSPathComponentCell.m \
@@ -259,13 +257,7 @@ SRCS = \
     NSTableViewRowAction.m \
     NSTableView.m \
     NSText.m \
-    NSTextElement.m \
-    NSTextContentManager.m \
-    NSTextContentStorage.m \
     NSTextListElement.m \
-    NSTextLayoutManager.m \
-    NSTextLayoutFragment.m \
-    NSTextLineFragment.m \
     NSTextSelectionNavigation.m \
     NSTextViewportLayoutController.m \
     NSTextAlternatives.m \
@@ -277,7 +269,6 @@ SRCS = \
     NSTextInsertionIndicator.m \
     NSTextList.m \
     NSTextCheckingController.m \
-    NSTextRange.m \
     NSTextSelection.m \
     NSTextTable/NSTextBlock.m \
     NSTextTable/NSTextTable.m \
@@ -290,7 +281,6 @@ SRCS = \
     NSTextView.subproj/NSSecureTextView.m \
     NSTextView.subproj/NSTextContainer.m \
     NSTextView.subproj/NSTextStorage.m \
-    NSTextView.subproj/NSTextStorage_concrete.m \
     NSTextView.subproj/NSTextTab.m \
     NSTextView.subproj/NSTextView.m \
     NSTextView.subproj/NSTextViewSharedData.m \
