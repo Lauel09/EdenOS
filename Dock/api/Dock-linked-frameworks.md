@@ -1,0 +1,383 @@
+# Dock — linked libraries and imported symbols
+
+Source: macOS 26.3.1 (25D2128), Dock 1.8 (2427.2.4.101).
+
+Dock does **not** link AppKit. AppKit-using work is delegated to XPC services inside `Dock.app/Contents/XPCServices/` (see `../documentation.md`).
+
+## Directly linked images (77)
+
+- `/usr/lib/libc++.1.dylib`
+- `/usr/lib/libbsm.0.dylib`
+- `/System/Library/PrivateFrameworks/MobileContainerManager.framework/Versions/A/MobileContainerManager`
+- `/usr/appleinternal/lib/liblinkguard.dylib`
+- `/usr/lib/libLaunchServicesSupport.dylib`
+- `/usr/lib/libquit.dylib`
+- `/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight`
+- `/System/Library/PrivateFrameworks/UserActivity.framework/Versions/A/UserActivity`
+- `/System/Library/Frameworks/DiskArbitration.framework/Versions/A/DiskArbitration`
+- `/System/Library/PrivateFrameworks/DynamicDesktop.framework/Versions/A/DynamicDesktop`
+- `/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox`
+- `/System/Library/PrivateFrameworks/CacheDelete.framework/Versions/A/CacheDelete`
+- `/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices`
+- `/System/Library/PrivateFrameworks/CrashReporterSupport.framework/Versions/A/CrashReporterSupport`
+- `/System/Library/PrivateFrameworks/DesktopServicesPriv.framework/Versions/A/DesktopServicesPriv`
+- `/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation`
+- `/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit`
+- `/System/Library/PrivateFrameworks/IconServices.framework/Versions/A/IconServices`
+- `/System/Library/PrivateFrameworks/MultitouchSupport.framework/Versions/A/MultitouchSupport`
+- `/System/Library/PrivateFrameworks/RunningBoardServices.framework/Versions/A/RunningBoardServices`
+- `/System/Library/PrivateFrameworks/PerformanceAnalysis.framework/Versions/A/PerformanceAnalysis`
+- `/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore`
+- `/System/Library/Frameworks/QuickLook.framework/Versions/A/QuickLook`
+- `/System/Library/Frameworks/Security.framework/Versions/A/Security`
+- `/System/Library/PrivateFrameworks/Sharing.framework/Versions/A/Sharing`
+- `/usr/lib/libSystem.B.dylib`
+- `/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration`
+- `/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC`
+- `/System/Library/PrivateFrameworks/Uninstall.framework/Versions/A/Uninstall`
+- `/System/Library/PrivateFrameworks/UniversalControl.framework/Versions/A/UniversalControl`
+- `/System/Library/PrivateFrameworks/Wallpaper.framework/Versions/A/Wallpaper`
+- `/System/Library/PrivateFrameworks/WindowManager.framework/Versions/A/WindowManager`
+- `/System/Library/PrivateFrameworks/DFRFoundation.framework/Versions/A/DFRFoundation`
+- `/System/Library/PrivateFrameworks/DeviceManagement.framework/Versions/A/DeviceManagement`
+- `/System/Library/PrivateFrameworks/CoreAnalytics.framework/Versions/A/CoreAnalytics`
+- `/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers`
+- `/usr/lib/libsqlite3.dylib`
+- `/usr/lib/libobjc.A.dylib`
+- `/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices`
+- `/System/Library/Frameworks/Combine.framework/Versions/A/Combine`
+- `/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation`
+- `/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics`
+- `/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText`
+- `/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO`
+- `/System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore`
+- `/System/Library/PrivateFrameworks/AssistantServices.framework/Versions/A/AssistantServices`
+- `/System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Versions/A/BackgroundTaskManagement`
+- `/System/Library/PrivateFrameworks/ChronoServices.framework/Versions/A/ChronoServices`
+- `/System/Library/PrivateFrameworks/CoreUI.framework/Versions/A/CoreUI`
+- `/System/Library/PrivateFrameworks/DesignLibrary.framework/Versions/A/DesignLibrary`
+- `/System/Library/PrivateFrameworks/GenerativeModels.framework/Versions/A/GenerativeModels`
+- `/System/Library/PrivateFrameworks/IconFoundation.framework/Versions/A/IconFoundation`
+- `/System/Library/PrivateFrameworks/RenderBox.framework/Versions/A/RenderBox`
+- `/System/Library/PrivateFrameworks/Synapse.framework/Versions/A/Synapse`
+- `/System/Library/PrivateFrameworks/WindowManagement.framework/Versions/A/WindowManagement`
+- `/usr/lib/libMobileGestalt.dylib`
+- `/usr/lib/swift/libswiftAccelerate.dylib`
+- `/usr/lib/swift/libswiftCore.dylib`
+- `/usr/lib/swift/libswiftCoreAudio.dylib`
+- `/usr/lib/swift/libswiftCoreFoundation.dylib`
+- `/usr/lib/swift/libswiftCoreLocation.dylib`
+- `/usr/lib/swift/libswiftCoreMIDI.dylib`
+- `/usr/lib/swift/libswiftDarwin.dylib`
+- `/usr/lib/swift/libswiftDispatch.dylib`
+- `/usr/lib/swift/libswiftIOKit.dylib`
+- `/usr/lib/swift/libswiftMetal.dylib`
+- `/usr/lib/swift/libswiftOSLog.dylib`
+- `/usr/lib/swift/libswiftObjectiveC.dylib`
+- `/usr/lib/swift/libswiftQuartzCore.dylib`
+- `/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib`
+- `/usr/lib/swift/libswiftXPC.dylib`
+- `/usr/lib/swift/libswift_Builtin_float.dylib`
+- `/usr/lib/swift/libswift_Concurrency.dylib`
+- `/usr/lib/swift/libswift_DarwinFoundation2.dylib`
+- `/usr/lib/swift/libswift_DarwinFoundation3.dylib`
+- `/usr/lib/swift/libswiftos.dylib`
+- `/usr/lib/swift/libswiftsimd.dylib`
+
+## Imported symbols per image (top 30)
+
+| Image | Imported symbols |
+|---|---:|
+| `libswiftCore` | 623 |
+| `CoreGraphics` | 354 |
+| `libSystem` | 281 |
+| `Foundation` | 231 |
+| `SwiftUICore` | 227 |
+| `CoreFoundation` | 178 |
+| `CoreServices` | 147 |
+| `QuartzCore` | 139 |
+| `SkyLight` | 138 |
+| `WindowManager` | 109 |
+| `ApplicationServices` | 72 |
+| `libswiftDispatch` | 59 |
+| `libobjc` | 47 |
+| `libswiftXPC` | 37 |
+| `libsqlite3` | 31 |
+| `libswiftos` | 31 |
+| `DesignLibrary` | 29 |
+| `CoreText` | 27 |
+| `ImageIO` | 23 |
+| `libswift_Concurrency` | 19 |
+| `Combine` | 18 |
+| `Security` | 16 |
+| `Wallpaper` | 16 |
+| `DiskArbitration` | 15 |
+| `libc++` | 14 |
+| `Sharing` | 14 |
+| `QuickLook` | 13 |
+| `libbsm` | 8 |
+| `UniversalControl` | 8 |
+| `libswiftCoreFoundation` | 8 |
+
+Total: 3015 imported symbols from 59 images.
+
+## SkyLight imports (138)
+
+These are the WindowServer-facing calls: windows, spaces, managed displays, transactions, window queries, coordinated notifications, and icon-appearance configuration.
+
+```text
+_OBJC_CLASS_$_SLSIconAppearanceConfiguration
+_SLSConnectionGetPIDAndVersion
+_SLSCoordinatedLocalNotificationCenter
+_SLSCopyCoordinatedDistributedNotificationContinuationBlock
+_SLSCopyCoordinatedDistributedNotificationFencePort
+_SLSCopyWindowsWithOptionsAndTagsAndSpaceOptions
+_SLSDisplayGetTiming
+_SLSDisplayManagerRequestDisplaysIdle
+_SLSDonateActivationToken
+_SLSGetAppearanceThemeLegacy
+_SLSGetDisplayAppleThemeLegacyRect
+_SLSGetDisplayMenubarHeight
+_SLSGetSystemUIHasRTLDirectionLegacy
+_SLSGetWindowFrameBounds
+_SLSManagedDisplayIteratorCopyManagedSpaces
+_SLSManagedDisplayIteratorCopyRoleWindows
+_SLSManagedDisplayIteratorGetAttributes
+_SLSManagedDisplayIteratorGetBounds
+_SLSManagedDisplayIteratorGetCount
+_SLSManagedDisplayIteratorGetUUIDBytes
+_SLSNewWindowWithOpaqueShapeAndContext
+_SLSSetCursorDragLock
+_SLSSetCursorRegionLock
+_SLSSetDockRectWithOrientation
+_SLSSpaceIteratorGetAbsoluteLevel
+_SLSSpaceIteratorGetAttributes
+_SLSSpaceIteratorGetCount
+_SLSSpaceIteratorGetParentSpaceID
+_SLSSpaceIteratorGetSpaceID
+_SLSSpaceIteratorGetType
+_SLSTrackingRegionSetRespectsSystemAlphaThreshold
+_SLSTransactionAddPostDecodeAction
+_SLSTransactionAddWindowToSpace
+_SLSTransactionAddWindowToSpaceAndRemoveFromSpaces
+_SLSTransactionBatchReassociateWindowsToSpace
+_SLSTransactionClearMenuBarSystemOverrideAlphas
+_SLSTransactionClearWindowLockedBounds
+_SLSTransactionClearWindowSystemLevel
+_SLSTransactionCommit
+_SLSTransactionCommitUsingMethod
+_SLSTransactionCreate
+_SLSTransactionDeferWindowMoveEvents
+_SLSTransactionDestroySpace
+_SLSTransactionGetFencingContext
+_SLSTransactionHideSpace
+_SLSTransactionMoveWindowWithGroup
+_SLSTransactionMoveWindowsToManagedSpace
+_SLSTransactionOrderWindow
+_SLSTransactionOrderWindowGroup
+_SLSTransactionOverrideAppSleepNotifications
+_SLSTransactionPostBroadcastNotification
+_SLSTransactionPostNotificationToConnection
+_SLSTransactionRemoveWindowFromSpace
+_SLSTransactionResetSpaceMenuBar
+_SLSTransactionSetClientAdvisory
+_SLSTransactionSetEventCapture
+_SLSTransactionSetManagedDisplayCurrentSpace
+_SLSTransactionSetManagedDisplayIsAnimating
+_SLSTransactionSetMenuBarSystemOverrideAlpha
+_SLSTransactionSetSafeApertureOverride
+_SLSTransactionSetSafeApertureSpaceReveal
+_SLSTransactionSetSpaceAbsoluteLevel
+_SLSTransactionSetSpaceAlpha
+_SLSTransactionSetSpaceOrderingWeight
+_SLSTransactionSetSpaceShape
+_SLSTransactionSetSpaceTransform
+_SLSTransactionSetSurfaceLayerBackingOptions
+_SLSTransactionSetWindowAlpha
+_SLSTransactionSetWindowBrightness
+_SLSTransactionSetWindowGlobalClipShape
+_SLSTransactionSetWindowLevel
+_SLSTransactionSetWindowLockedBounds
+_SLSTransactionSetWindowProperty
+_SLSTransactionSetWindowResolution
+_SLSTransactionSetWindowShape
+_SLSTransactionSetWindowSubLevel
+_SLSTransactionSetWindowSystemAlpha
+_SLSTransactionSetWindowSystemLevel
+_SLSTransactionSetWindowTags
+_SLSTransactionSetWindowTransform
+_SLSTransactionSetWindowWarp
+_SLSTransactionShowSpace
+_SLSTransactionSpaceTileMoveToSpaceAtIndex
+_SLSTransactionUpdateRegion
+_SLSTransactionWait
+_SLSTransactionWillSwitchSpaces
+_SLSWindowIteratorCopyAttachedWindows
+_SLSWindowIteratorCopySpaces
+_SLSWindowIteratorCopyTitle
+_SLSWindowIteratorGetAlpha
+_SLSWindowIteratorGetAttachedWindowCount
+_SLSWindowIteratorGetAttributes
+_SLSWindowIteratorGetBounds
+_SLSWindowIteratorGetConstraints
+_SLSWindowIteratorGetCornerMaskFlags
+_SLSWindowIteratorGetCornerRadii
+_SLSWindowIteratorGetCount
+_SLSWindowIteratorGetFrameBounds
+_SLSWindowIteratorGetLastNonEmptyFrameBounds
+_SLSWindowIteratorGetLevel
+_SLSWindowIteratorGetMatchingSpaceID
+_SLSWindowIteratorGetOwner
+_SLSWindowIteratorGetPID
+_SLSWindowIteratorGetPSN
+_SLSWindowIteratorGetParentID
+_SLSWindowIteratorGetScreenRect
+_SLSWindowIteratorGetSpaceAttributes
+_SLSWindowIteratorGetSpaceCount
+_SLSWindowIteratorGetSpaceTypeMask
+_SLSWindowIteratorGetTags
+_SLSWindowIteratorGetWindowID
+_SLSWindowIteratorIsInSpace
+_SLSWindowQueryCopyValue
+_SLSWindowQueryCreate
+_SLSWindowQueryKeyExcludeProcess
+_SLSWindowQueryKeyExcludeTags
+_SLSWindowQueryKeyIncludeTags
+_SLSWindowQueryKeyOwner
+_SLSWindowQueryKeySpaceListOptions
+_SLSWindowQueryKeySpaces
+_SLSWindowQueryKeyWorkspaceWindowListOptions
+_SLSWindowQueryResultCopyManagedDisplays
+_SLSWindowQueryResultCopySpaces
+_SLSWindowQueryResultCopyWindows
+_SLSWindowQueryResultGetManagedDisplayCount
+_SLSWindowQueryResultGetSpaceCount
+_SLSWindowQueryResultGetWindowCount
+_SLSWindowQueryRun
+_SLSWindowQuerySetValue
+_SLSWindowQueryWindows
+_SLSWindowSetTrustedForObscuring
+_kSLSActivationTokenPrivilegedKey
+_kSLSActivationTokenTimestampKey
+_kSLSCoordinatedIconAppearanceConfigurationChangeNotificationName
+_kSLSCoordinatedLoginNotificationName
+_kSLSCoordinatedLogoutNotificationName
+_kSLSCoordinatedScreenLockNotificationName
+_kSLSCoordinatedScreenUnlockNotificationName
+```
+
+## WindowManager imports (109)
+
+WindowManager is the Swift framework that owns Mission Control/Exposé layout and remote-transition coordination; Dock imports its Swift interface directly.
+
+```text
+_$s13WindowManager0A17TransitionDisplayV4rect9animationACSo6CGRectV_AA0aC9AnimationOtcfC
+_$s13WindowManager0A17TransitionDisplayVMa
+_$s13WindowManager0A17TransitionDisplayVMn
+_$s13WindowManager0A19TransitionAnimationO11nonanimatedyA2CmFWC
+_$s13WindowManager0A19TransitionAnimationO8animatedyA2CmFWC
+_$s13WindowManager0A19TransitionAnimationO8trackingyA2CmFWC
+_$s13WindowManager0A19TransitionAnimationOMa
+_$s13WindowManager0A19TransitionAnimationOMn
+_$s13WindowManager0aB10ExposeModeO03appC0yAcA0ab3AppC6TargetOcACmFWC
+_$s13WindowManager0aB10ExposeModeO11showDesktopyA2CmFWC
+_$s13WindowManager0aB10ExposeModeO14missionControlyA2CmFWC
+_$s13WindowManager0aB10ExposeModeO3offyA2CmFWC
+_$s13WindowManager0aB10ExposeModeOMa
+_$s13WindowManager0aB11LayoutStateV0A10PropertiesV10windowTypeAC0aG0Ovg
+_$s13WindowManager0aB11LayoutStateV0A10PropertiesV13optionalFrame5alpha10windowTypeAESo6CGRectVSg_12CoreGraphics7CGFloatVAC0aJ0OtcfC
+_$s13WindowManager0aB11LayoutStateV0A10PropertiesV13optionalFrameSo6CGRectVSgvg
+_$s13WindowManager0aB11LayoutStateV0A10PropertiesV5alpha12CoreGraphics7CGFloatVvg
+_$s13WindowManager0aB11LayoutStateV0A10PropertiesV5frame5alpha10windowTypeAESo6CGRectV_12CoreGraphics7CGFloatVAC0aI0OtcfC
+_$s13WindowManager0aB11LayoutStateV0A10PropertiesV5frameSo6CGRectVvg
+_$s13WindowManager0aB11LayoutStateV0A10PropertiesVMa
+_$s13WindowManager0aB11LayoutStateV0A10PropertiesVMn
+_$s13WindowManager0aB11LayoutStateV0A4TypeO12desktopIconsyA2EmFWC
+_$s13WindowManager0aB11LayoutStateV0A4TypeO2eeoiySbAE_AEtFZ
+_$s13WindowManager0aB11LayoutStateV0A4TypeO6widgetyA2EmFWC
+_$s13WindowManager0aB11LayoutStateV0A4TypeO8standardyA2EmFWC
+_$s13WindowManager0aB11LayoutStateV0A4TypeOMa
+_$s13WindowManager0aB11LayoutStateV0A4TypeOMn
+_$s13WindowManager0aB11LayoutStateV15SpacePropertiesVMa
+_$s13WindowManager0aB11LayoutStateV7windows6strips6spacesACSDys6UInt32VAC0A10PropertiesVG_SayAC05StripI0VGSDys6UInt64VAC05SpaceI0VGtcfC
+_$s13WindowManager0aB11LayoutStateV7windowsSDys6UInt32VAC0A10PropertiesVGvM
+_$s13WindowManager0aB11LayoutStateV7windowsSDys6UInt32VAC0A10PropertiesVGvg
+_$s13WindowManager0aB11LayoutStateVMa
+_$s13WindowManager0aB11LayoutStateVMn
+_$s13WindowManager0aB13LayoutControlC021synchronouslyActivateA0yys6UInt32VKFTj
+_$s13WindowManager0aB13LayoutControlC6layoutAA0abC5StateVvgTj
+_$s13WindowManager0aB13LayoutControlCMn
+_$s13WindowManager0aB15AppExposeTargetO6bundleyACSScACmFWC
+_$s13WindowManager0aB15AppExposeTargetO7processyACSo19ProcessSerialNumberVcACmFWC
+_$s13WindowManager0aB15AppExposeTargetOMa
+_$s13WindowManager0aB15AppExposeTargetOMn
+_$s13WindowManager0aB15AppExposeTargetOs23CustomStringConvertibleAAMc
+_$s13WindowManager0aB16RemoteTransitionMp
+_$s13WindowManager0aB16RemoteTransitionP6cancelyyKFTj
+_$s13WindowManager0aB16RemoteTransitionP6update7percentySd_tKFTj
+_$s13WindowManager0aB16RemoteTransitionP8finalizeyyKFTj
+_$s13WindowManager0aB18DesktopPeekMonitorC09spaceIDToC5StateSDys6UInt64VAC0cH0VGvgTj
+_$s13WindowManager0aB18DesktopPeekMonitorC0C5StateV13widgetsHiddenSbvg
+_$s13WindowManager0aB18DesktopPeekMonitorC0C5StateV18desktopIconsHiddenSbvg
+_$s13WindowManager0aB18DesktopPeekMonitorC0C5StateVMa
+_$s13WindowManager0aB18DesktopPeekMonitorC0D5StateO16SpringParametersVMa
+_$s13WindowManager0aB18DesktopPeekMonitorC0D5StateO25widgetRevealAssertionHeldyA2E16SpringParametersV_tcAEmFWC
+_$s13WindowManager0aB18DesktopPeekMonitorC0D5StateOMa
+_$s13WindowManager0aB18DesktopPeekMonitorC5beginyyKFTj
+_$s13WindowManager0aB18DesktopPeekMonitorC8delegateAA0abcdE8Delegate_pSgvsTj
+_$s13WindowManager0aB18DesktopPeekMonitorCMn
+_$s13WindowManager0aB21PreferencesControllerC15enableAppExposeSbvg
+_$s13WindowManager0aB21PreferencesControllerC17enableShowDesktopSbvg
+_$s13WindowManager0aB21PreferencesControllerC20enableMissionControlSbvg
+_$s13WindowManager0aB21PreferencesControllerC29enableTilingOptionAcceleratorSbvg
+_$s13WindowManager0aB21PreferencesControllerC7Combine16ObservableObjectAAMc
+_$s13WindowManager0aB21PreferencesControllerCACycfC
+_$s13WindowManager0aB21PreferencesControllerCMa
+_$s13WindowManager0aB21PreferencesControllerCMn
+_$s13WindowManager0aB22ExposeToggleTransitionO8standardyA2CmFWC
+_$s13WindowManager0aB22ExposeToggleTransitionOMa
+_$s13WindowManager0aB26DesktopPeekMonitorDelegateMp
+_$s13WindowManager0aB26DesktopPeekMonitorDelegateP09spaceIDTocD14StateDidChangeyySDys6UInt64VAA0abcdE0C0dI0OGFTq
+_$s13WindowManager0aB27RemoteTransitionCoordinatorC08activateA0yys6UInt32VKFTj
+_$s13WindowManager0aB27RemoteTransitionCoordinatorC0D4TypeO11showDesktopyA2EmFWC
+_$s13WindowManager0aB27RemoteTransitionCoordinatorC0D4TypeO14missionControlyA2EmFWC
+_$s13WindowManager0aB27RemoteTransitionCoordinatorC0D4TypeO5twoUpyA2EmFWC
+_$s13WindowManager0aB27RemoteTransitionCoordinatorC0D4TypeO9appExposeyA2EmFWC
+_$s13WindowManager0aB27RemoteTransitionCoordinatorC0D4TypeOMa
+_$s13WindowManager0aB27RemoteTransitionCoordinatorC13initialLayoutAA0abG5StateVvgTj
+_$s13WindowManager0aB27RemoteTransitionCoordinatorC2in2to16windowAnimations07displayI07options10startingAtQrAA0aB11LayoutStateV_SDys6UInt32VAA0aD9AnimationOGSayAA0aD7DisplayVGAA0cD7OptionsVSdtKFQOMQ
+_$s13WindowManager0aB27RemoteTransitionCoordinatorC2in2to16windowAnimations07displayI07options10startingAtQrAA0aB11LayoutStateV_SDys6UInt32VAA0aD9AnimationOGSayAA0aD7DisplayVGAA0cD7OptionsVSdtKFTj
+_$s13WindowManager0aB27RemoteTransitionCoordinatorC3out4from16windowAnimations07displayI07options10startingAtQrAA0aB11LayoutStateV_SDys6UInt32VAA0aD9AnimationOGSayAA0aD7DisplayVGAA0cD7OptionsVSdtKFQOMQ
+_$s13WindowManager0aB27RemoteTransitionCoordinatorC3out4from16windowAnimations07displayI07options10startingAtQrAA0aB11LayoutStateV_SDys6UInt32VAA0aD9AnimationOGSayAA0aD7DisplayVGAA0cD7OptionsVSdtKFTj
+_$s13WindowManager0aB27RemoteTransitionCoordinatorCMa
+_$s13WindowManager0aB27RemoteTransitionCoordinatorCMn
+_$s13WindowManager17ExposeCoordinatorC06createC16GestureAssertion9directionAA0cfG0CAG9DirectionO_tKFTj
+_$s13WindowManager17ExposeCoordinatorC4modeAA0abC4ModeOvgTj
+_$s13WindowManager17ExposeCoordinatorC5beginyyKFTj
+_$s13WindowManager17ExposeCoordinatorC6toggle4mode10transition10completionyAA0abC4ModeO_AA0abC16ToggleTransitionOys5Error_pSgctFTj
+_$s13WindowManager17ExposeCoordinatorC8delegateAA0cD8Delegate_pSgvsTj
+_$s13WindowManager17ExposeCoordinatorCMn
+_$s13WindowManager22ExposeGestureAssertionC9DirectionO6radialyA2EmFWC
+_$s13WindowManager22ExposeGestureAssertionC9DirectionOMa
+_$s13WindowManager22ExposeGestureAssertionCMn
+_$s13WindowManager23RemoteTransitionOptionsV24ignoreUnspecifiedWindowsACvgZ
+_$s13WindowManager23RemoteTransitionOptionsVMa
+_$s13WindowManager23RemoteTransitionOptionsVMn
+_$s13WindowManager23RemoteTransitionOptionsVs10SetAlgebraAAMc
+_$s13WindowManager25ExposeCoordinatorDelegateMp
+_$s13WindowManager25ExposeCoordinatorDelegateP19exposeModeDidChangeyyAA0abcG0OFTq
+_$s13WindowManager25ExposeCoordinatorDelegateP32minimumDockRevealAmountDidChangeyySdFTq
+_$s13WindowManagerAAC11preferencesAA0aB21PreferencesControllerCvg
+_$s13WindowManagerAAC13assignWindows_8toSpaces12removingFrom5fenceySays6UInt32VG_Says6UInt64VGSo19CGSSpaceListOptionsVSo13CAFenceHandleCSgtKF
+_$s13WindowManagerAAC23createExposeCoordinatorAA0dE0CyF
+_$s13WindowManagerAAC24createDesktopPeekMonitorAA0abdeF0CyF
+_$s13WindowManagerAAC29provideVisibilityHintForSpace03forG0ys6UInt64V_tKF
+_$s13WindowManagerAAC31synchronouslyRequestLayoutStateAA0abeF0VyKF
+_$s13WindowManagerAAC33synchronouslyCommitPendingUpdatesyyF
+_$s13WindowManagerAAC33synchronouslyRequestLayoutControlAA0abeF0CyKF
+_$s13WindowManagerAAC3add_2to10completionySays6UInt32VG_s6UInt64VySbctF
+_$s13WindowManagerAAC47synchronouslyRequestRemoteTransitionCoordinator6ofTypeAA0abefG0CAF0fI0O_tKF
+_$s13WindowManagerAAC6sharedABvgZ
+_$s13WindowManagerAACMa
+_$s13WindowManagerAACMn
+```
