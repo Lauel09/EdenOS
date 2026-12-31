@@ -9,6 +9,41 @@
 #import "SIIconFactory.h"
 #import "SILayoutMetrics.h"
 
+static NSString *const kSIZoomScaleDefaultsKey = @"SIZoomScale";
+
+@interface SIMainWindow : NSWindow
+@end
+
+@implementation SIMainWindow
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    NSEventModifierFlags mods =
+        [event modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagOption |
+                                  NSEventModifierFlagControl);
+    if (mods == NSEventModifierFlagCommand) {
+        NSString *chars = [event charactersIgnoringModifiers];
+        id wc = [self windowController];
+        if ([wc isKindOfClass:[SIMainWindowController class]]) {
+            SIMainWindowController *ctrl = (SIMainWindowController *)wc;
+            if ([chars isEqualToString:@"+"] || [chars isEqualToString:@"="]) {
+                [ctrl zoomIn:self];
+                return YES;
+            }
+            if ([chars isEqualToString:@"-"] || [chars isEqualToString:@"_"]) {
+                [ctrl zoomOut:self];
+                return YES;
+            }
+            if ([chars isEqualToString:@"0"]) {
+                [ctrl resetZoom:self];
+                return YES;
+            }
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
+
+@end
+
 #pragma mark - SISidebarRowView
 
 @interface SISidebarRowView : NSTableRowView
@@ -217,9 +252,18 @@
 @property (nonatomic, copy) NSString *computerName;
 @property (nonatomic, copy) NSString *sectionTitle;
 @property (nonatomic, assign) BOOL isPortable;
+@property (nonatomic, assign) CGFloat fontSize;
 @end
 
 @implementation SIBottomBarView
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _fontSize = kSIBottomBarFontSize;
+    }
+    return self;
+}
 
 - (BOOL)isFlipped {
     return YES;
@@ -237,6 +281,11 @@
 
 - (void)setIsPortable:(BOOL)isPortable {
     _isPortable = isPortable;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)setFontSize:(CGFloat)fontSize {
+    _fontSize = fontSize;
     [self setNeedsDisplay:YES];
 }
 
@@ -263,7 +312,8 @@
     NSString *sec = self.sectionTitle.length > 0 ? self.sectionTitle : @"Hardware";
     NSString *crumb = [NSString stringWithFormat:@"%@ \u203A %@", comp, sec];
 
-    NSFont *font = [NSFont systemFontOfSize:kSIBottomBarFontSize weight:NSFontWeightRegular];
+    CGFloat effectiveFontSize = _fontSize > 0.0 ? _fontSize : kSIBottomBarFontSize;
+    NSFont *font = [NSFont systemFontOfSize:effectiveFontSize weight:NSFontWeightRegular];
     NSMutableParagraphStyle *pStyle = [[NSMutableParagraphStyle alloc] init];
     [pStyle setLineBreakMode:NSLineBreakByTruncatingTail];
     NSDictionary *attrs = @{
@@ -312,20 +362,23 @@
     NSTextView *_detailTextView;
     SIBottomBarView *_bottomBar;
     BOOL _suppressSelectionChange;
+    CGFloat _zoomScale;
 }
 @end
 
 @implementation SIMainWindowController
+
+@synthesize zoomScale = _zoomScale;
 
 - (instancetype)initWithModel:(SIHardwareModel *)model {
     NSRect contentRect =
         NSMakeRect(120.0, 140.0, kSIWindowDefaultWidth, kSIWindowDefaultContentHeight);
     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                               NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
-    NSWindow *win = [[NSWindow alloc] initWithContentRect:contentRect
-                                                styleMask:style
-                                                  backing:NSBackingStoreBuffered
-                                                    defer:NO];
+    NSWindow *win = [[SIMainWindow alloc] initWithContentRect:contentRect
+                                                    styleMask:style
+                                                      backing:NSBackingStoreBuffered
+                                                        defer:NO];
     NSString *winTitle = model.hardwareOverview.modelName.length > 0
                              ? model.hardwareOverview.modelName
                              : @"System Information";
@@ -337,6 +390,12 @@
     self = [super initWithWindow:win];
     if (self) {
         _model = model;
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        if ([defaults objectForKey:kSIZoomScaleDefaultsKey] != nil) {
+            _zoomScale = (CGFloat)SIZoomClampScale([defaults doubleForKey:kSIZoomScaleDefaultsKey]);
+        } else {
+            _zoomScale = (CGFloat)kSIZoomScaleDefault;
+        }
         [win setDelegate:self];
         [self buildContentHierarchyForWindow:win];
         [self reloadSidebarPreservingIdentifier:@"hardware"];
@@ -352,6 +411,7 @@
     NSView *root = [window contentView];
     NSRect bounds = [root bounds];
     BOOL dark = SIIsDarkAppearance(root);
+    SIZoomScaledMetrics zm = SIZoomComputeMetrics((double)_zoomScale);
 
     _bottomBar = [[SIBottomBarView alloc]
         initWithFrame:NSMakeRect(0.0, 0.0, bounds.size.width, kSIBottomBarTotalHeight)];
@@ -359,6 +419,7 @@
     [_bottomBar setComputerName:_model.hardwareOverview.computerName];
     [_bottomBar setSectionTitle:@"Hardware"];
     [_bottomBar setIsPortable:_model.hardwareOverview.isPortable];
+    [_bottomBar setFontSize:(CGFloat)zm.bottomBarFontSize];
     [root addSubview:_bottomBar];
 
     CGFloat splitH = MAX(0.0, bounds.size.height - kSIBottomBarTotalHeight);
@@ -383,7 +444,7 @@
     [_outlineView setHeaderView:nil];
     [_outlineView setStyle:NSTableViewStylePlain];
     [_outlineView setSelectionHighlightStyle:NSTableViewSelectionHighlightStyleRegular];
-    [_outlineView setRowHeight:kSISidebarRowHeight];
+    [_outlineView setRowHeight:(CGFloat)zm.sidebarRowHeight];
     [_outlineView setIntercellSpacing:NSMakeSize(0.0, 0.0)];
     [_outlineView setIndentationPerLevel:(kSISidebarChildLabelX - kSISidebarGroupLabelX)];
     [_outlineView setIndentationMarkerFollowsCell:YES];
@@ -499,18 +560,21 @@
     NSArray<SIDetailSection *> *sections = [_model detailSectionsForNode:node];
     NSMutableAttributedString *doc = [[NSMutableAttributedString alloc] init];
 
-    NSFont *headingFont = [NSFont boldSystemFontOfSize:kSIDetailHeadingFontSize];
-    NSFont *bodyFont = [NSFont systemFontOfSize:kSIDetailBodyFontSize weight:NSFontWeightRegular];
+    SIZoomScaledMetrics zm = SIZoomComputeMetrics((double)_zoomScale);
 
-    CGFloat labelIndent = kSIDetailLabelX - kSIDetailHeadingX;
-    CGFloat valueTabX = kSIDetailValueX - kSIDetailHeadingX;
+    NSFont *headingFont = [NSFont boldSystemFontOfSize:(CGFloat)zm.detailHeadingFontSize];
+    NSFont *bodyFont = [NSFont systemFontOfSize:(CGFloat)zm.detailBodyFontSize
+                                         weight:NSFontWeightRegular];
+
+    CGFloat labelIndent = (kSIDetailLabelX - kSIDetailHeadingX) * (CGFloat)zm.scale;
+    CGFloat valueTabX = (CGFloat)zm.valueTabX;
 
     NSMutableParagraphStyle *headingStyle = [[NSMutableParagraphStyle alloc] init];
     [headingStyle setFirstLineHeadIndent:0.0];
     [headingStyle setHeadIndent:0.0];
-    [headingStyle setMinimumLineHeight:kSIDetailLineHeight];
-    [headingStyle setMaximumLineHeight:kSIDetailLineHeight];
-    [headingStyle setParagraphSpacing:kSIDetailHeadingAfterSpacing];
+    [headingStyle setMinimumLineHeight:(CGFloat)zm.detailLineHeight];
+    [headingStyle setMaximumLineHeight:(CGFloat)zm.detailLineHeight];
+    [headingStyle setParagraphSpacing:(CGFloat)zm.detailHeadingAfterSpacing];
 
     NSTextTab *valueTab = [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft
                                                           location:valueTabX
@@ -519,14 +583,14 @@
     [rowStyle setFirstLineHeadIndent:labelIndent];
     [rowStyle setHeadIndent:valueTabX];
     [rowStyle setTabStops:@[ valueTab ]];
-    [rowStyle setMinimumLineHeight:kSIDetailLineHeight];
-    [rowStyle setMaximumLineHeight:kSIDetailLineHeight];
+    [rowStyle setMinimumLineHeight:(CGFloat)zm.detailLineHeight];
+    [rowStyle setMaximumLineHeight:(CGFloat)zm.detailLineHeight];
     [rowStyle setParagraphSpacing:0.0];
 
     NSMutableParagraphStyle *emptyStyle = [[NSMutableParagraphStyle alloc] init];
     [emptyStyle setFirstLineHeadIndent:labelIndent];
     [emptyStyle setHeadIndent:labelIndent];
-    [emptyStyle setMinimumLineHeight:kSIDetailLineHeight + 2.0];
+    [emptyStyle setMinimumLineHeight:(CGFloat)zm.detailLineHeight + 2.0];
 
     NSDictionary *headingAttrs = @{
         NSFontAttributeName : headingFont,
@@ -590,6 +654,46 @@
     [_bottomBar setComputerName:_model.hardwareOverview.computerName];
     [_bottomBar setSectionTitle:node.title ?: @"Hardware"];
     [_bottomBar setIsPortable:_model.hardwareOverview.isPortable];
+}
+
+#pragma mark - Zoom Actions
+
+- (void)applyZoomScale:(CGFloat)newScale persist:(BOOL)persist {
+    CGFloat clamped = (CGFloat)SIZoomClampScale((double)newScale);
+    if (fabs((double)clamped - (double)_zoomScale) < 0.0001 && persist) {
+        return;
+    }
+    _zoomScale = clamped;
+    if (persist) {
+        [[NSUserDefaults standardUserDefaults] setDouble:(double)_zoomScale
+                                                  forKey:kSIZoomScaleDefaultsKey];
+    }
+
+    SIZoomScaledMetrics zm = SIZoomComputeMetrics((double)_zoomScale);
+    NSString *selId = [self selectedNode].identifier ?: @"hardware";
+    NSSet<NSString *> *expandedIds = [self currentExpandedGroupIdentifiers];
+
+    [_outlineView setRowHeight:(CGFloat)zm.sidebarRowHeight];
+    [self reloadSidebarPreservingIdentifier:selId expandedGroupIdentifiers:expandedIds];
+    [_bottomBar setFontSize:(CGFloat)zm.bottomBarFontSize];
+
+    SISidebarNode *selNode = [self selectedNode] ?: _model.rootGroups.firstObject;
+    [self renderDetailForNode:selNode];
+}
+
+- (IBAction)zoomIn:(id)sender {
+    (void)sender;
+    [self applyZoomScale:(CGFloat)SIZoomStepUp((double)_zoomScale) persist:YES];
+}
+
+- (IBAction)zoomOut:(id)sender {
+    (void)sender;
+    [self applyZoomScale:(CGFloat)SIZoomStepDown((double)_zoomScale) persist:YES];
+}
+
+- (IBAction)resetZoom:(id)sender {
+    (void)sender;
+    [self applyZoomScale:(CGFloat)SIZoomResetScale() persist:YES];
 }
 
 #pragma mark - Public Actions & Introspection
@@ -702,7 +806,7 @@
 - (CGFloat)outlineView:(NSOutlineView *)outlineView heightOfRowByItem:(id)item {
     (void)outlineView;
     (void)item;
-    return kSISidebarRowHeight;
+    return (CGFloat)SIZoomComputeMetrics((double)_zoomScale).sidebarRowHeight;
 }
 
 - (BOOL)outlineView:(NSOutlineView *)outlineView shouldSelectItem:(id)item {
@@ -728,14 +832,15 @@
     if (colW <= 0.0) {
         colW = kSISidebarDefaultWidth;
     }
+    SIZoomScaledMetrics zm = SIZoomComputeMetrics((double)_zoomScale);
+    CGFloat rowH = (CGFloat)zm.sidebarRowHeight;
     SISidebarCellView *cell =
-        [[SISidebarCellView alloc] initWithFrame:NSMakeRect(0.0, 0.0, colW, kSISidebarRowHeight)];
+        [[SISidebarCellView alloc] initWithFrame:NSMakeRect(0.0, 0.0, colW, rowH)];
     [cell setIdentifier:@"SISidebarCell"];
 
-    /* Bold-free regular 11 pt font for both group rows and child rows (Catalina spec) */
+    /* Bold-free regular font scaled by zoomScale for both group and child rows */
     NSTextField *tf = [[NSTextField alloc]
-        initWithFrame:NSMakeRect(0.0, 1.0, MAX(0.0, colW - kSISidebarRightInset),
-                                 kSISidebarRowHeight - 2.0)];
+        initWithFrame:NSMakeRect(0.0, 1.0, MAX(0.0, colW - kSISidebarRightInset), rowH - 2.0)];
     [tf setStringValue:node.title ?: @""];
     [tf setBezeled:NO];
     [tf setBordered:NO];
@@ -743,7 +848,7 @@
     [tf setEditable:NO];
     [tf setSelectable:NO];
     [tf setRefusesFirstResponder:YES];
-    [tf setFont:[NSFont systemFontOfSize:kSISidebarFontSize weight:NSFontWeightRegular]];
+    [tf setFont:[NSFont systemFontOfSize:(CGFloat)zm.sidebarFontSize weight:NSFontWeightRegular]];
     [[tf cell] setLineBreakMode:NSLineBreakByTruncatingTail];
     [[tf cell] setWraps:NO];
     [tf setAutoresizingMask:NSViewWidthSizable];

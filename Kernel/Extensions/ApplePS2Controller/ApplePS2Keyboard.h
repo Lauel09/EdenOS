@@ -16,6 +16,7 @@ class ApplePS2KeyboardEventService : public IOHIDEventService
 public:
     virtual bool init(OSDictionary * dict = NULL) APPLE_KEXT_OVERRIDE;
     void postHidKey(UInt8 usage, bool down);
+    void postConsumerKey(UInt16 usage, bool down);
 };
 
 class ApplePS2Keyboard : public IOHIKeyboard
