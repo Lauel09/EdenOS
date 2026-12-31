@@ -1345,43 +1345,134 @@ static void sui_sync_strip_layout_locked(const SUIStatusStripLayout *layout) {
     }
 }
 
-void sui_write_ready_locked(void) {
+static pthread_mutex_t g_ready_io_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_ready_pending_buf[8192];
+static size_t g_ready_pending_len = 0;
+static int g_ready_pending_dirty = 0;
+static int g_ready_flush_scheduled = 0;
+static dispatch_queue_t g_ready_io_queue = NULL;
+
+static void sui_ready_write_file(const char *data, size_t len) {
     FILE *f = fopen("/tmp/systemuiserver.ready", "w");
     if (!f)
         return;
+    if (len > 0)
+        (void)fwrite(data, 1, len, f);
+    fclose(f);
+}
+
+static void sui_ready_drain_bg(void *ctx) {
+    (void)ctx;
+    char local[8192];
+    for (;;) {
+        size_t len = 0;
+        pthread_mutex_lock(&g_ready_io_lock);
+        if (!g_ready_pending_dirty) {
+            g_ready_flush_scheduled = 0;
+            pthread_mutex_unlock(&g_ready_io_lock);
+            return;
+        }
+        len = g_ready_pending_len;
+        if (len > sizeof(local))
+            len = sizeof(local);
+        memcpy(local, g_ready_pending_buf, len);
+        g_ready_pending_dirty = 0;
+        pthread_mutex_unlock(&g_ready_io_lock);
+
+        sui_ready_write_file(local, len);
+    }
+}
+
+void sui_write_ready_locked(void) {
+    static char s_last_ready_buf[8192];
+    static size_t s_last_ready_len = 0;
+    static int s_ready_written_once = 0;
+
+    char buf[8192];
+    size_t pos = 0;
     uint32_t open_surf = ((g_active_menu_idx >= 0) ? 1u : 0u) +
                          ((g_sui.active_popover != SUI_POPOVER_NONE) ? 1u : 0u);
     int active_sub_row = (g_open_depth > 1) ? g_levels[0].open_child_row : -1;
-    fprintf(f,
-            "ready=1 pid=%d x=%d y=0 w=%d h=%d disp_w=%d disp_h=%d dark=%d locked=%d scale=%.1f "
-            "popover=%u menu=%d submenu=%d open_surfaces=%u hover_builtin=%d hover_item=%d "
-            "clock=\"%s\" net=%d wifi=%d ipv4=\"%s\" vol=%.2f muted=%d\n",
-            (int)getpid(), g_sui.strip_x, g_sui.strip_w, SUI_STRIP_H, g_sui.disp_w, g_sui.disp_h,
-            g_sui.dark_mode, g_sui.locked ? 1 : 0, g_sui.scale, g_sui.active_popover,
-            g_active_menu_idx, active_sub_row, open_surf, g_sui.hover_builtin, g_sui.hover_item_id,
-            g_sui.clock_str, g_sui.net_up, g_sui.wifi_up, g_sui.ipv4_str, g_sui.audio_vol,
-            g_sui.audio_muted);
-    for (int i = 0; i < g_mb_title_count; i++) {
-        fprintf(f, "menubar[%d]=%s cx=%d cy=%d x=%d w=%d\n", i, g_mb_titles[i].title,
-                g_mb_titles[i].x + g_mb_titles[i].w / 2, SUI_STRIP_H / 2, g_mb_titles[i].x,
-                g_mb_titles[i].w);
+    int n = snprintf(
+        buf + pos, sizeof(buf) - pos,
+        "ready=1 pid=%d x=%d y=0 w=%d h=%d disp_w=%d disp_h=%d dark=%d locked=%d scale=%.1f "
+        "popover=%u menu=%d submenu=%d open_surfaces=%u hover_builtin=%d hover_item=%d "
+        "clock=\"%s\" net=%d wifi=%d ipv4=\"%s\" vol=%.2f muted=%d\n",
+        (int)getpid(), g_sui.strip_x, g_sui.strip_w, SUI_STRIP_H, g_sui.disp_w, g_sui.disp_h,
+        g_sui.dark_mode, g_sui.locked ? 1 : 0, g_sui.scale, g_sui.active_popover,
+        g_active_menu_idx, active_sub_row, open_surf, g_sui.hover_builtin, g_sui.hover_item_id,
+        g_sui.clock_str, g_sui.net_up, g_sui.wifi_up, g_sui.ipv4_str, g_sui.audio_vol,
+        g_sui.audio_muted);
+    if (n > 0)
+        pos += ((size_t)n < sizeof(buf) - pos) ? (size_t)n : (sizeof(buf) - pos - 1);
+
+    for (int i = 0; i < g_mb_title_count && pos + 1 < sizeof(buf); i++) {
+        n = snprintf(buf + pos, sizeof(buf) - pos, "menubar[%d]=%s cx=%d cy=%d x=%d w=%d\n", i,
+                     g_mb_titles[i].title, g_mb_titles[i].x + g_mb_titles[i].w / 2,
+                     SUI_STRIP_H / 2, g_mb_titles[i].x, g_mb_titles[i].w);
+        if (n > 0)
+            pos += ((size_t)n < sizeof(buf) - pos) ? (size_t)n : (sizeof(buf) - pos - 1);
     }
-    fprintf(f, "builtin sound_cx=%d net_cx=%d theme_cx=%d clock_cx=%d cy=%d\n",
-            g_sui.strip_x + g_sui.vol_x + g_sui.vol_w / 2,
-            g_sui.strip_x + g_sui.wifi_x + g_sui.wifi_w / 2,
-            g_sui.strip_x + g_sui.theme_x + g_sui.theme_w / 2,
-            g_sui.strip_x + g_sui.clock_x + g_sui.clock_w / 2, SUI_STRIP_H / 2);
+
+    if (pos + 1 < sizeof(buf)) {
+        n = snprintf(buf + pos, sizeof(buf) - pos,
+                     "builtin sound_cx=%d net_cx=%d theme_cx=%d clock_cx=%d cy=%d\n",
+                     g_sui.strip_x + g_sui.vol_x + g_sui.vol_w / 2,
+                     g_sui.strip_x + g_sui.wifi_x + g_sui.wifi_w / 2,
+                     g_sui.strip_x + g_sui.theme_x + g_sui.theme_w / 2,
+                     g_sui.strip_x + g_sui.clock_x + g_sui.clock_w / 2, SUI_STRIP_H / 2);
+        if (n > 0)
+            pos += ((size_t)n < sizeof(buf) - pos) ? (size_t)n : (sizeof(buf) - pos - 1);
+    }
+
     int order[SUI_MAX_CLIENT_ITEMS];
-    int n = sui_collect_sorted_visible_items_locked(order);
-    for (int k = 0; k < n; k++) {
+    int count = sui_collect_sorted_visible_items_locked(order);
+    for (int k = 0; k < count && pos + 1 < sizeof(buf); k++) {
         sui_client_item_t *it = &g_sui.items[order[k]];
         if (it->local_w <= 0)
             continue;
-        fprintf(f, "item[%u]=%s cx=%d cy=%d x=%d w=%d sid=%u\n", it->item_id, it->title,
-                g_sui.strip_x + it->local_x + it->local_w / 2, SUI_STRIP_H / 2,
-                g_sui.strip_x + it->local_x, it->local_w, it->icon_surface_id);
+        n = snprintf(buf + pos, sizeof(buf) - pos, "item[%u]=%s cx=%d cy=%d x=%d w=%d sid=%u\n",
+                     it->item_id, it->title, g_sui.strip_x + it->local_x + it->local_w / 2,
+                     SUI_STRIP_H / 2, g_sui.strip_x + it->local_x, it->local_w,
+                     it->icon_surface_id);
+        if (n > 0)
+            pos += ((size_t)n < sizeof(buf) - pos) ? (size_t)n : (sizeof(buf) - pos - 1);
     }
-    fclose(f);
+
+    if (s_ready_written_once && pos == s_last_ready_len &&
+        memcmp(buf, s_last_ready_buf, pos) == 0)
+        return;
+    memcpy(s_last_ready_buf, buf, pos);
+    s_last_ready_len = pos;
+
+    if (!s_ready_written_once) {
+        s_ready_written_once = 1;
+        sui_ready_write_file(buf, pos);
+        return;
+    }
+
+    if (g_ready_io_queue == NULL) {
+        g_ready_io_queue =
+            dispatch_queue_create("com.apple.systemuiserver.readyfile", DISPATCH_QUEUE_SERIAL);
+    }
+    if (g_ready_io_queue == NULL) {
+        sui_ready_write_file(buf, pos);
+        return;
+    }
+
+    int need_schedule = 0;
+    pthread_mutex_lock(&g_ready_io_lock);
+    memcpy(g_ready_pending_buf, buf, pos);
+    g_ready_pending_len = pos;
+    g_ready_pending_dirty = 1;
+    if (!g_ready_flush_scheduled) {
+        g_ready_flush_scheduled = 1;
+        need_schedule = 1;
+    }
+    pthread_mutex_unlock(&g_ready_io_lock);
+
+    if (need_schedule)
+        dispatch_async_f(g_ready_io_queue, NULL, sui_ready_drain_bg);
 }
 
 void sui_render_locked(void) {

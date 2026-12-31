@@ -3705,6 +3705,77 @@ static __attribute__((noinline)) void test_r22_root_port_retry_limit() {
           rig.sim.dmaAfterFreeCount());
 }
 
+/* ============================================================================
+ * R23: MSI index selection, USBSTS.EINT ack, silent-IRQ 1 ms fallback, and
+ *      no 50 ms lost-wakeup stall in waitTransferEvent().
+ * ============================================================================ */
+static void test_r23_msi_selection_eint_and_no_lost_wakeup() {
+    printf("=== TEST R23: MSI index selection, EINT ack, and no lost-wakeup stall ===\n");
+    auto rig = std::make_unique<TestRig>(64, false);
+    CHECK(rig->ok, "TestRig(r23) init failed");
+    if (!rig->ok)
+        return;
+
+    /* 1. IOPCIDevice exposes legacy INTx at index 0 and MSI at index 1.
+     *    EdenXHCIPort::start() must choose index 1 (MSI). */
+    CHECK(rig->pci->registeredInterruptIndex() == 1,
+          "R23 expected MSI source index 1, got %d", rig->pci->registeredInterruptIndex());
+
+    /* 2. Silent-IRQ fallback: before any interrupt has fired, a delayed
+     *    transfer (3 ms) must resolve via the 1 ms polling fallback, NOT
+     *    stall for the 50 ms doorbell-recovery tick. */
+    {
+        XHCISimReply delayed;
+        delayed.data = makePattern(64, 0x23);
+        delayed.holdUntilReleased = true;
+        rig->sim.enqueueReply(rig->btSlot, 5, delayed);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        IOByteCount got = 0;
+        std::thread releaser([&]() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            rig->sim.releaseHeldTransfer(rig->btSlot, 5);
+        });
+        int64_t t0 = nowMs();
+        IOReturn kr = rig->btBulkIn->Read(buf, 500, 500, 64, kSync, &got);
+        int64_t dt = nowMs() - t0;
+        releaser.join();
+        buf->release();
+
+        CHECK(kr == kIOReturnSuccess && got == 64,
+              "R23 silent-IRQ read failed kr=0x%x got=%llu", kr, (unsigned long long)got);
+        CHECK(dt < 30, "R23 silent-IRQ read stalled %lld ms (expected < 30 ms, not 50 ms)",
+              (long long)dt);
+    }
+
+    /* 3. Triggering MSI wakes waitTransferEvent() immediately and does not
+     *    suffer a 50 ms lost-wakeup stall across repeated fast transfers. */
+    rig->pci->triggerMSI();
+    for (int iter = 0; iter < 10; iter++) {
+        XHCISimReply fast;
+        fast.data = makePattern(64, (uint8_t)(0x40 + iter));
+        fast.holdUntilReleased = true;
+        rig->sim.enqueueReply(rig->btSlot, 5, fast);
+
+        IOBufferMemoryDescriptor *buf = IOBufferMemoryDescriptor::withCapacity(64, kIODirectionIn);
+        IOByteCount got = 0;
+        std::thread releaser([&]() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            rig->sim.releaseHeldTransfer(rig->btSlot, 5);
+            rig->pci->triggerMSI();
+        });
+        int64_t t0 = nowMs();
+        IOReturn kr = rig->btBulkIn->Read(buf, 500, 500, 64, kSync, &got);
+        int64_t dt = nowMs() - t0;
+        releaser.join();
+        buf->release();
+
+        CHECK(kr == kIOReturnSuccess && got == 64,
+              "R23 MSI read iter=%d failed kr=0x%x got=%llu", iter, kr, (unsigned long long)got);
+        CHECK(dt < 30, "R23 MSI read iter=%d stalled %lld ms (lost wakeup!)", iter, (long long)dt);
+    }
+}
+
 int main(int argc, char **argv) {
     if (getenv("USB1_VERBOSE"))
         gHostVerboseLog = true;
@@ -3766,6 +3837,8 @@ int main(int argc, char **argv) {
         test_r21_teardown_failure_recovery();
     if (which == "r22" || which == "all")
         test_r22_root_port_retry_limit();
+    if (which == "r23" || which == "all")
+        test_r23_msi_selection_eint_and_no_lost_wakeup();
 
     if (gFailures == 0) {
         printf("RESULT [%s]: PASS (0 failures)\n", which.c_str());

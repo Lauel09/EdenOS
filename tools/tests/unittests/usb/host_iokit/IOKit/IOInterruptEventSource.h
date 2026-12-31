@@ -22,6 +22,10 @@ class IOInterruptEventSource : public IOEventSource {
                                                         IOService *provider = NULL,
                                                         int intIndex = 0);
 
+    int intIndex() const {
+        return fIntIndex;
+    }
+
     void fireInterrupt(int count = 1) {
         if (enabled && fAction) {
             fAction(owner, this, count);

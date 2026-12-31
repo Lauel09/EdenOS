@@ -377,6 +377,7 @@ bool EdenXHCIPort::start(IOService *provider)
     fWorkLoop = NULL;
     fInterruptSource = NULL;
     fInterruptsEnabled = false;
+    fInterruptsMessaged = false;
     fEventWaitLock = NULL;
     fEventWaitChannel = 0;
     fEventSeq = 0;
@@ -445,25 +446,45 @@ bool EdenXHCIPort::start(IOService *provider)
     XHCI_Log("checkpoint after ring/DCBAA setup: USBCMD=%08x USBSTS=%08x",
             opRead32(XHCI_USBCMD), opRead32(XHCI_USBSTS));
 
-    /* Try MSI: IOPCIFamily's resolveMSIInterrupts() already ran at nub
-     * publish and, if allocation succeeded, wired an interrupt source at
-     * index 0. doCommand()/waitTransferEvent() poll serviceEventRing()
-     * regardless (see EdenXHCIPort.h), so this only shortens their wait -
-     * a failed registration here just leaves fInterruptsEnabled false and
-     * everything behaves exactly as before. */
+    /* Scan PCI interrupt indices: IOPCIBridge resolves legacy INTx at index 0
+     * and MSI/MSI-X at index 1+ (msiDefault == false). Prefer a messaged
+     * interrupt (MSI/MSI-X) when present; fall back to legacy INTx otherwise.
+     * waitTransferEvent() stays on adaptive polling until at least one real IRQ
+     * has fired (fEventSeq > 0), so silent/unrouted IRQs never stall I/O. */
     fEventWaitLock = IOLockAlloc();
     fWorkLoop = fEventWaitLock ? IOWorkLoop::workLoop() : NULL;
     if (fWorkLoop) {
-        fInterruptSource = IOInterruptEventSource::interruptEventSource(
-            this, &EdenXHCIPort::interruptOccurredStatic, fProvider, 0);
-        if (fInterruptSource && fWorkLoop->addEventSource(fInterruptSource) == kIOReturnSuccess) {
-            fInterruptSource->enable();
-            opWrite32(XHCI_USBCMD, opRead32(XHCI_USBCMD) | XHCI_USBCMD_INTE);
-            fInterruptsEnabled = true;
-            XHCI_Log("using MSI interrupt (source 0)");
+        int chosenIdx = -1;
+        bool chosenMessaged = false;
+        for (int idx = 0; idx < 8; idx++) {
+            int type = 0;
+            if (fProvider->getInterruptType(idx, &type) != kIOReturnSuccess)
+                continue;
+            if (type & kIOInterruptTypePCIMessaged) {
+                chosenIdx = idx;
+                chosenMessaged = true;
+                break;
+            }
+            if (chosenIdx < 0)
+                chosenIdx = idx;
+        }
+        if (chosenIdx >= 0) {
+            fInterruptSource = IOInterruptEventSource::interruptEventSource(
+                this, &EdenXHCIPort::interruptOccurredStatic, fProvider, chosenIdx);
+            if (fInterruptSource && fWorkLoop->addEventSource(fInterruptSource) == kIOReturnSuccess) {
+                fInterruptSource->enable();
+                opWrite32(XHCI_USBCMD, opRead32(XHCI_USBCMD) | XHCI_USBCMD_INTE);
+                fInterruptsEnabled = true;
+                fInterruptsMessaged = chosenMessaged;
+                XHCI_Log("using %s interrupt (source %d)",
+                         chosenMessaged ? "MSI" : "legacy INTx", chosenIdx);
+            } else {
+                if (fInterruptSource) { fInterruptSource->release(); fInterruptSource = NULL; }
+                XHCI_Log("interrupt registration failed (source %d), event ring stays polling-only",
+                         chosenIdx);
+            }
         } else {
-            if (fInterruptSource) { fInterruptSource->release(); fInterruptSource = NULL; }
-            XHCI_Log("MSI registration failed, event ring stays polling-only");
+            XHCI_Log("no PCI interrupt source available, event ring stays polling-only");
         }
     }
 
@@ -860,8 +881,12 @@ void EdenXHCIPort::interruptOccurredStatic(OSObject *owner, IOInterruptEventSour
 
 void EdenXHCIPort::interruptOccurred(IOInterruptEventSource *sender, int count)
 {
-    /* IMAN.IP (Interrupt Pending) is write-1-to-clear; ack it so the
-     * controller can post the next interrupt. */
+    /* xHCI 1.2 §4.17.5: clear USBSTS.EINT (RW1C) and IMAN.IP (RW1C) so both
+     * legacy level-triggered INTx and MSI/MSI-X can re-arm cleanly. */
+    UInt32 usbsts = opRead32(XHCI_USBSTS);
+    if (usbsts & XHCI_USBSTS_EINT)
+        opWrite32(XHCI_USBSTS, XHCI_USBSTS_EINT);
+
     UInt32 iman = rtRead32(XHCI_RT_IR0 + XHCI_IR_IMAN);
     rtWrite32(XHCI_RT_IR0 + XHCI_IR_IMAN, iman);
 
@@ -1107,6 +1132,13 @@ bool EdenXHCIPort::doCommand(UInt64 param, UInt32 status, UInt32 controlNoCycle,
 
     bool ok = false;
     for (UInt64 waited = 0; waited < timeoutMs; waited++) {
+        UInt64 seenSeq = 0;
+        if (fEventWaitLock) {
+            IOLockLock(fEventWaitLock);
+            seenSeq = fEventSeq;
+            IOLockUnlock(fEventWaitLock);
+        }
+
         serviceEventRing();
         if (fCmdDonePending && fCmdDoneParam == cmdTRBPhys) {
             if (outCC) *outCC = fCmdDoneCC;
@@ -1115,11 +1147,13 @@ bool EdenXHCIPort::doCommand(UInt64 param, UInt32 status, UInt32 controlNoCycle,
             ok = true;
             break;
         }
-        if (fInterruptsEnabled) {
+        if (fInterruptsEnabled && fEventWaitLock) {
             AbsoluteTime deadline;
             clock_interval_to_deadline(1, kMillisecondScale, &deadline);
             IOLockLock(fEventWaitLock);
-            IOLockSleepDeadline(fEventWaitLock, &fEventWaitChannel, deadline, THREAD_UNINT);
+            if (fEventSeq == seenSeq) {
+                IOLockSleepDeadline(fEventWaitLock, &fEventWaitChannel, deadline, THREAD_UNINT);
+            }
             IOLockUnlock(fEventWaitLock);
         } else {
             IOSleep(1);
@@ -1186,11 +1220,11 @@ bool EdenXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, 
         if (now >= endDeadline)
             return false;
 
-        if (fInterruptsEnabled && fEventWaitLock) {
-            /* Interrupt-driven wait: ringDoorbell() already issued a full
-             * memory barrier before its MMIO write, so sleep until an
-             * interrupt advances fEventSeq, an abort arrives, or endDeadline
-             * expires. */
+        if (fInterruptsEnabled && fEventWaitLock && seenSeq > 0) {
+            /* Verified interrupt-driven wait: at least one real IRQ has fired
+             * (fEventSeq > 0), and ringDoorbell() already issued a full memory
+             * barrier before its MMIO write, so sleep until an interrupt
+             * advances fEventSeq, an abort arrives, or endDeadline expires. */
             IOLockLock(fEventWaitLock);
             if (fAbortRequested[slotId][epDCI]) {
                 IOLockUnlock(fEventWaitLock);
@@ -1209,8 +1243,9 @@ bool EdenXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, 
             continue;
         }
 
-        /* Polling fallback when MSI is unavailable: stay responsive at 1 ms
-         * for the first few ticks, then back off up to 16 ms while idle. */
+        /* Polling fallback when MSI is unavailable or before the first IRQ is
+         * observed: stay responsive at 1 ms for the first few ticks, then back
+         * off up to 16 ms while idle. */
         UInt32 pollMs = 1;
         if (pollIter >= 4) {
             UInt32 shift = pollIter - 3;
@@ -1230,7 +1265,9 @@ bool EdenXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, 
                 if (outAborted) *outAborted = true;
                 return false;
             }
-            IOLockSleepDeadline(fEventWaitLock, &fEventWaitChannel, sliceDeadline, THREAD_UNINT);
+            if (fEventSeq == seenSeq) {
+                IOLockSleepDeadline(fEventWaitLock, &fEventWaitChannel, sliceDeadline, THREAD_UNINT);
+            }
             bool aborted = fAbortRequested[slotId][epDCI];
             IOLockUnlock(fEventWaitLock);
             if (aborted) {
