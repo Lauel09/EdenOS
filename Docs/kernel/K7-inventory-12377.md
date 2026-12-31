@@ -17,6 +17,10 @@ Verdicts: **12377** already there; **patch NN** ported in `tools/xnu/patches`;
 
 ## arm64 boot (QEMU virt, EdenBoot)
 
+The compressor submap is a static kmem claim of 16 times a small RAM, which
+does not fit the small arm64 kernel address space next to the zones. Patch 08
+limits it to a quarter of the largest free hole.
+
 | Feature | Matters | Verdict |
 |---|---|---|
 | QEMU virt board, `MASTER.arm64.qemu_virt`, GICv3, PSCI, PL011 | high | patch 01, 03 |
@@ -62,21 +66,22 @@ Verdicts: **12377** already there; **patch NN** ported in `tools/xnu/patches`;
 
 ## amd64 laptop (Acer Aspire 5, i5-1035G1)
 
-None of this is ported: the amd64 kernel has not been configured from the
-patch stack yet. The last column says what 12377 has.
+Patch 09 holds the x86_64 changes. Verdicts come from reading source and
+building; nothing here was verified by a boot.
 
-| Feature | 12377 | Verdict |
+| Feature | Matters | Verdict |
 |---|---|---|
-| `EFER.NXE` | `start.s` sets it | 12377 |
-| x2APIC left on by firmware | `lapic_init` keeps the mode it finds | 12377 |
-| Ice Lake CPU family, core and thread count | model 0x7E, MSR 0x35 | 12377 |
-| TSC frequency | assumes a 24 MHz crystal unless EFI gives `ARTFrequency`; CPUID 0x15 ECX is not read | to port: Intel SDM, CPUID leaf 15H (Ice Lake reports its crystal there) |
-| Start of the other CPUs | INIT, 100 us, one STARTUP | to check on the laptop; else SDM "MP initialization protocol" |
-| Framebuffer above 4 GB during early boot | no early mapping found | to port |
-| Intel stolen graphics memory | no clipping; relies on the EFI map | to check on the laptop |
-| TSC monotonicity across CPUs | Apple's sync only | to check on the laptop |
-| Early trap output and panic text on the framebuffer | Apple panic console only | to port |
-| Keyboard, touchpad, USB (#165, #544) | kext changes, no kernel part | rebuild the kexts |
+| `EFER.NXE` | high | 12377 (`start.s`) |
+| x2APIC left on by firmware | high | 12377 (`lapic_init` keeps the mode it finds) |
+| Ice Lake CPU family, core and thread count | high | 12377 (model 0x7E, MSR 0x35) |
+| TSC frequency: crystal clock from CPUID 15H, base frequency from 16H | high | patch 09 |
+| CPU start: INIT, 10 ms, STARTUP, 200 us, STARTUP | high | patch 09 |
+| Framebuffer above 4 GB | medium | 12377 maps the 64-bit address after `i386_vm_init`; no screen output before that |
+| Panic text on the framebuffer | high | patch 09 |
+| Intel stolen graphics memory | medium | to check on the laptop (relies on the EFI map) |
+| TSC monotonicity across CPUs | medium | Apple's sync; to check on the laptop |
+| Keyboard, touchpad, USB | high | kext changes, no kernel part |
+| Other x86 QEMU changes of K1-inventory (`cpuid`, `commpage`, `start.s`, `mtrr`, exports) | medium | to decide |
 
 ## Build and headers
 
