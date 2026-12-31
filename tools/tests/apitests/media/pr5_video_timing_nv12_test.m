@@ -24,6 +24,9 @@
 #import <IOSurface/IOSurface.h>
 
 #include <mach/mach_time.h>
+#ifdef EDENOS
+#include <objc/runtime.h>
+#endif
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -663,6 +666,53 @@ static void test_av1_10bit_pts(const char *av1Path) {
     printf("INFO av1_10bit decoded=%d ptsExact=%d nonBlank=%d\n", decoded, ptsExact, nonBlank);
     check("av1_10bit_decode_and_pts", decoded >= 3 && ptsExact == 1 && nonBlank == 1);
 }
+
+static int sbdl_pacer_is_running(AVSampleBufferDisplayLayer *layer) {
+    Ivar iv = class_getInstanceVariable([AVSampleBufferDisplayLayer class], "_pacerRunning");
+    if (!iv) return -1;
+    const uint8_t *base = (const uint8_t *)(__bridge const void *)layer;
+    BOOL val = *(const BOOL *)(base + ivar_getOffset(iv));
+    return val ? 1 : 0;
+}
+
+static void test_sbdl_idle_pacer_stops(void) {
+    AVSampleBufferDisplayLayer *layer = [[AVSampleBufferDisplayLayer alloc] init];
+    CMTimebaseRef tb = NULL;
+    CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &tb);
+    CMTimebaseSetTime(tb, kCMTimeZero);
+    CMTimebaseSetRate(tb, 0.0);
+    layer.controlTimebase = tb;
+
+    CVPixelBufferRef pb = NULL;
+    CVPixelBufferCreate(kCFAllocatorDefault, 32, 32,
+                        kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, NULL, &pb);
+    int ok = 0;
+    if (pb) {
+        fill_nv12_solid(pb, 81, 90, 240);
+        CMSampleBufferRef futureSB = make_video_sample_buffer(pb, CMTimeMake(1, 1), CMTimeMake(1, 30), NO);
+        CMSampleBufferRef immSB = make_video_sample_buffer(pb, kCMTimeZero, CMTimeMake(1, 30), YES);
+        int runningQueued = -1, stoppedFlush = -1, stoppedDrain = -1, restarted = -1;
+        if (futureSB && immSB) {
+            [layer enqueueSampleBuffer:futureSB];
+            runningQueued = sbdl_pacer_is_running(layer);
+            [layer flush];
+            stoppedFlush = sbdl_pacer_is_running(layer);
+            [layer enqueueSampleBuffer:immSB];
+            stoppedDrain = sbdl_pacer_is_running(layer);
+            [layer enqueueSampleBuffer:futureSB];
+            restarted = sbdl_pacer_is_running(layer);
+            [layer flush];
+        }
+        printf("INFO sbdl_pacer queued=%d flush=%d drain=%d restart=%d\n",
+               runningQueued, stoppedFlush, stoppedDrain, restarted);
+        ok = (runningQueued == 1 && stoppedFlush == 0 && stoppedDrain == 0 && restarted == 1);
+        if (futureSB) CFRelease(futureSB);
+        if (immSB) CFRelease(immSB);
+        CVPixelBufferRelease(pb);
+    }
+    if (tb) CFRelease(tb);
+    check("sbdl_idle_pacer_stops", ok);
+}
 #endif
 
 int main(int argc, char **argv) {
@@ -686,6 +736,7 @@ int main(int argc, char **argv) {
         if (av1Path) {
             test_av1_10bit_pts(av1Path);
         }
+        test_sbdl_idle_pacer_stops();
 #else
         (void)av1Path;
 #endif
