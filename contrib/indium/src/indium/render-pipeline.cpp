@@ -250,23 +250,43 @@ Indium::PrivateRenderPipelineState::PrivateRenderPipelineState(std::shared_ptr<P
 	layoutCreateInfo.setLayoutCount = setLayouts.size();
 	layoutCreateInfo.pSetLayouts = setLayouts.data();
 
-	// the per-draw texture flags of the functions that read them (see FunctionReflection::textureFlags)
+	// Merge per-stage push constant ranges so no two VkPushConstantRange entries share a shader stage bit
+	// (Vulkan VUID-VkPipelineLayoutCreateInfo-pPushConstantRanges-00292).
 	std::vector<VkPushConstantRange> pushRanges;
+	auto addPushRange = [&](VkShaderStageFlags stage, uint32_t offset, uint32_t size) {
+		if (size == 0) return;
+		const uint32_t end = offset + size;
+		for (auto& existing: pushRanges) {
+			if (existing.stageFlags == stage) {
+				const uint32_t existingEnd = existing.offset + existing.size;
+				const uint32_t mergedStart = std::min(existing.offset, offset);
+				const uint32_t mergedEnd = std::max(existingEnd, end);
+				existing.offset = mergedStart;
+				existing.size = mergedEnd - mergedStart;
+				return;
+			}
+		}
+		pushRanges.push_back({ stage, offset, size });
+	};
 	for (const auto& [function, stage]: { std::pair { _vertexFunction, _tessellationStages
 		? VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT : VK_SHADER_STAGE_VERTEX_BIT },
 		std::pair { _fragmentFunction, VK_SHADER_STAGE_FRAGMENT_BIT } }) {
 		if (function) {
-			if (auto flags = function->functionInfo().textureFlags) {
-				pushRanges.push_back({ static_cast<VkShaderStageFlags>(stage), flags->pushConstantOffset, flags->pushConstantSize });
+			const auto& info = function->functionInfo();
+			if (auto flags = info.textureFlags) {
+				addPushRange(static_cast<VkShaderStageFlags>(stage), flags->pushConstantOffset, flags->pushConstantSize);
+			}
+			for (const auto& mip: info.storageMipCounts) {
+				addPushRange(static_cast<VkShaderStageFlags>(stage), mip.pushConstantOffset, sizeof(uint32_t));
 			}
 		}
 	}
-	if (_vertexFunction && _vertexFunction->functionInfo().readsDrawParameters) {
-		pushRanges.push_back({ VK_SHADER_STAGE_VERTEX_BIT, 64, 2 * sizeof(int32_t) });
+	if (_vertexFunction && _vertexFunction->functionInfo().readsDrawParameters && !_tessellationStages) {
+		addPushRange(VK_SHADER_STAGE_VERTEX_BIT, _vertexFunction->functionInfo().drawParametersOffset, 2 * sizeof(int32_t));
 	}
 	if (_tessellationStages) {
-		pushRanges.push_back({ VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT,
-			tessellationDrawAddressOffset, sizeof(uint64_t) });
+		addPushRange(VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT,
+			tessellationDrawAddressOffset, sizeof(uint64_t));
 	}
 	layoutCreateInfo.pushConstantRangeCount = pushRanges.size();
 	layoutCreateInfo.pPushConstantRanges = pushRanges.data();
@@ -415,20 +435,34 @@ Indium::PrivateRenderPipelineState::PrivateRenderPipelineState(std::shared_ptr<P
 	layoutCreateInfo.setLayoutCount = setLayouts.size();
 	layoutCreateInfo.pSetLayouts = setLayouts.data();
 	std::vector<VkPushConstantRange> pushRanges;
+	auto addMeshPushRange = [&](VkShaderStageFlags stage, uint32_t offset, uint32_t size) {
+		if (size == 0) return;
+		const uint32_t end = offset + size;
+		for (auto& existing: pushRanges) {
+			if (existing.stageFlags == stage) {
+				const uint32_t existingEnd = existing.offset + existing.size;
+				const uint32_t mergedStart = std::min(existing.offset, offset);
+				const uint32_t mergedEnd = std::max(existingEnd, end);
+				existing.offset = mergedStart;
+				existing.size = mergedEnd - mergedStart;
+				return;
+			}
+		}
+		pushRanges.push_back({ stage, offset, size });
+	};
 	for (const auto& [function, stage]: {
 		std::pair { _objectFunction, VK_SHADER_STAGE_TASK_BIT_EXT },
 		std::pair { _meshFunction, VK_SHADER_STAGE_MESH_BIT_EXT },
 		std::pair { _fragmentFunction, VK_SHADER_STAGE_FRAGMENT_BIT },
 	}) {
-		if (function && function->functionInfo().textureFlags) {
-			auto flags = *function->functionInfo().textureFlags;
-			for (const auto& range: pushRanges) {
-				if (uint64_t { flags.pushConstantOffset } < uint64_t { range.offset } + range.size &&
-					uint64_t { range.offset } < uint64_t { flags.pushConstantOffset } + flags.pushConstantSize) {
-					throw std::invalid_argument("Mesh pipeline texture flags use overlapping push constant ranges");
-				}
+		if (function) {
+			const auto& info = function->functionInfo();
+			if (auto flags = info.textureFlags) {
+				addMeshPushRange(static_cast<VkShaderStageFlags>(stage), flags->pushConstantOffset, flags->pushConstantSize);
 			}
-			pushRanges.push_back({ static_cast<VkShaderStageFlags>(stage), flags.pushConstantOffset, flags.pushConstantSize });
+			for (const auto& mip: info.storageMipCounts) {
+				addMeshPushRange(static_cast<VkShaderStageFlags>(stage), mip.pushConstantOffset, sizeof(uint32_t));
+			}
 		}
 	}
 	layoutCreateInfo.pushConstantRangeCount = pushRanges.size();

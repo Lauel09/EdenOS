@@ -580,6 +580,12 @@ namespace Indium {
 		};
 		std::optional<TextureFlags> textureFlags;
 
+		struct StorageMipCount {
+			size_t metalIndex = 0;
+			uint32_t pushConstantOffset = 0;
+		};
+		std::vector<StorageMipCount> storageMipCounts;
+
 		/**
 		 * For a kernel only: its threadgroup memory arguments. Their indices must be distinct, and their
 		 * SpecIds distinct from each other and from the ids above, and not 0 to 2.

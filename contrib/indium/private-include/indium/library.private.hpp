@@ -44,7 +44,7 @@ namespace Indium {
 	bool spirvWithoutStageIOFeature(std::vector<uint32_t>& words, StageIOFeature feature,
 		std::unordered_set<std::string>& functions);
 	bool spirvLowerDrawParametersToPushConstants(std::vector<uint32_t>& words,
-		std::unordered_set<std::string>& functions);
+		std::unordered_map<std::string, uint32_t>& functionOffsets);
 	uint32_t spirvDeclaredStageIOFeatures(const uint32_t* words, size_t wordCount);
 	bool spirvStageIOFeatureFunctions(const uint32_t* words, size_t wordCount, StageIOFeature feature,
 		std::unordered_set<std::string>& functions);
@@ -132,6 +132,8 @@ namespace Indium {
 		std::vector<FunctionReflection::TileAttachmentInfo> tileAttachments;
 		// see FunctionReflection::textureFlags
 		std::optional<FunctionReflection::TextureFlags> textureFlags;
+		// see FunctionReflection::storageMipCounts
+		std::vector<FunctionReflection::StorageMipCount> storageMipCounts;
 		// see FunctionReflection::threadgroupArguments
 		std::vector<ThreadgroupArgumentInfo> threadgroupArguments;
 		size_t staticThreadgroupMemoryLength = 0;
@@ -167,6 +169,7 @@ namespace Indium {
 		bool usesResourceHeap = false;
 		// EdenOS: DrawParameters lowered to a vertex push-constant block {baseVertex, baseInstance} on devices without shaderDrawParameters (SwiftShader)
 		bool readsDrawParameters = false;
+		uint32_t drawParametersOffset = 64;
 	};
 
 	/** How many descriptors of each class a function's descriptor set has; a texel buffer counts with the images of its access. */
