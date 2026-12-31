@@ -1,0 +1,230 @@
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ *
+ * eden_usb_osdep.h on POSIX threads, so the port runs under host sanitizers.
+ */
+#include <errno.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "eden_usb_osdep.h"
+
+/* One condition for every wait channel; sleepers recheck their condition. */
+static pthread_mutex_t wake_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t wake_cond = PTHREAD_COND_INITIALIZER;
+static unsigned long wake_seq;
+
+void *eden_os_alloc(size_t n) {
+    return calloc(1, n);
+}
+void eden_os_free(void *p) {
+    free(p);
+}
+
+void *eden_os_lock_alloc(void) {
+    pthread_mutex_t *m = malloc(sizeof(*m));
+
+    pthread_mutex_init(m, NULL);
+    return m;
+}
+
+void eden_os_lock_free(void *l) {
+    pthread_mutex_destroy(l);
+    free(l);
+}
+void eden_os_lock(void *l) {
+    pthread_mutex_lock(l);
+}
+void eden_os_unlock(void *l) {
+    pthread_mutex_unlock(l);
+}
+
+int eden_os_sleep(void *lock, void *event, uint32_t ms) {
+    struct timespec ts;
+    unsigned long seq;
+    int error = 0;
+
+    (void)event;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += ms / 1000;
+    ts.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) {
+        ts.tv_sec++;
+        ts.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&wake_lock);
+    seq = wake_seq;
+    pthread_mutex_unlock(lock);
+    while (seq == wake_seq && error != ETIMEDOUT)
+        error = ms ? pthread_cond_timedwait(&wake_cond, &wake_lock, &ts)
+                   : pthread_cond_wait(&wake_cond, &wake_lock);
+    pthread_mutex_unlock(&wake_lock);
+    pthread_mutex_lock(lock);
+    return error == ETIMEDOUT;
+}
+
+void eden_os_wakeup(void *lock, void *event, int one) {
+    (void)lock;
+    (void)event;
+    (void)one;
+    pthread_mutex_lock(&wake_lock);
+    wake_seq++;
+    pthread_cond_broadcast(&wake_cond);
+    pthread_mutex_unlock(&wake_lock);
+}
+
+void *eden_os_thread_self(void) {
+    return (void *)pthread_self();
+}
+
+int eden_os_thread_start(void (*fn)(void *), void *arg) {
+    pthread_t t;
+
+    if (pthread_create(&t, NULL, (void *(*)(void *))(void (*)(void))fn, arg) != 0)
+        return 1;
+    pthread_detach(t);
+    return 0;
+}
+
+void eden_os_thread_exit(void) {
+    pthread_exit(NULL);
+}
+
+/* One thread per armed timer; a generation number cancels it. */
+struct host_timer {
+    pthread_mutex_t lock;
+    pthread_cond_t idle;
+    void (*fn)(void *);
+    void *arg;
+    unsigned long generation;
+    int pending, running, threads;
+};
+
+struct host_shot {
+    struct host_timer *t;
+    unsigned long generation;
+    uint32_t ms;
+};
+
+static void *host_timer_thread(void *arg) {
+    struct host_shot shot = *(struct host_shot *)arg;
+    struct host_timer *t = shot.t;
+
+    free(arg);
+    usleep(shot.ms * 1000);
+    pthread_mutex_lock(&t->lock);
+    if (t->pending && t->generation == shot.generation) {
+        t->pending = 0;
+        t->running++;
+        pthread_mutex_unlock(&t->lock);
+        t->fn(t->arg);
+        pthread_mutex_lock(&t->lock);
+        t->running--;
+    }
+    t->threads--;
+    pthread_cond_broadcast(&t->idle);
+    pthread_mutex_unlock(&t->lock);
+    return NULL;
+}
+
+void *eden_os_timer_alloc(void (*fn)(void *), void *arg) {
+    struct host_timer *t = calloc(1, sizeof(*t));
+
+    pthread_mutex_init(&t->lock, NULL);
+    pthread_cond_init(&t->idle, NULL);
+    t->fn = fn;
+    t->arg = arg;
+    return t;
+}
+
+void eden_os_timer_arm(void *timer, uint32_t ms) {
+    struct host_timer *t = timer;
+    struct host_shot *shot = malloc(sizeof(*shot));
+    pthread_t thread;
+
+    pthread_mutex_lock(&t->lock);
+    t->pending = 1;
+    shot->t = t;
+    shot->generation = ++t->generation;
+    shot->ms = ms;
+    t->threads++;
+    pthread_mutex_unlock(&t->lock);
+    pthread_create(&thread, NULL, host_timer_thread, shot);
+    pthread_detach(thread);
+}
+
+int eden_os_timer_cancel(void *timer) {
+    struct host_timer *t = timer;
+    int was;
+
+    pthread_mutex_lock(&t->lock);
+    was = t->pending;
+    t->pending = 0;
+    pthread_mutex_unlock(&t->lock);
+    return was;
+}
+
+void eden_os_timer_free(void *timer) {
+    struct host_timer *t = timer;
+
+    eden_os_timer_cancel(t);
+    pthread_mutex_lock(&t->lock);
+    while (t->threads != 0)
+        pthread_cond_wait(&t->idle, &t->lock);
+    pthread_mutex_unlock(&t->lock);
+    free(t);
+}
+
+void eden_os_delay_us(uint32_t us) {
+    usleep(us);
+}
+void eden_os_sleep_ms(uint32_t ms) {
+    usleep(ms * 1000);
+}
+
+uint64_t eden_os_uptime_ms(void) {
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+void eden_os_log(const char *f, va_list ap) {
+    vfprintf(stderr, f, ap);
+}
+
+int eden_os_vsnprintf(char *b, size_t n, const char *f, va_list ap) {
+    return vsnprintf(b, n, f, ap);
+}
+
+void *eden_os_dma_alloc(size_t size, size_t align, uint64_t high, void **handle) {
+    void *p = NULL;
+
+    (void)high;
+    if (posix_memalign(&p, align < sizeof(void *) ? sizeof(void *) : align, size) != 0)
+        return NULL;
+    *handle = p;
+    return p;
+}
+
+void eden_os_dma_free(void *h) {
+    free(h);
+}
+
+/* Identity "physical" addresses with a discontiguity after every page. */
+uint64_t eden_os_phys(const void *va, size_t len, size_t *run) {
+    size_t room = 4096 - ((uintptr_t)va & 4095);
+
+    *run = len < room ? len : room;
+    return (uint64_t)(uintptr_t)va & 0xffffffffffffULL;
+}
+
+void eden_os_dma_sync(void) {
+    __sync_synchronize();
+}
