@@ -56,11 +56,18 @@ static size_t iokit_enumerate_displays(void *ctx, sl_display_candidate_t *out_li
     if (out_list == NULL || max_count == 0u)
         return 0u;
 
-    CFMutableDictionaryRef match = CFDictionaryCreateMutable(
-        kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFMutableDictionaryRef match = IOServiceMatching("IOService");
     if (match == NULL)
         return 0u;
-    CFDictionarySetValue(match, CFSTR(EDEN_GPU_PROP_DISPLAY), kCFBooleanTrue);
+    CFMutableDictionaryRef prop_match = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (prop_match == NULL) {
+        CFRelease(match);
+        return 0u;
+    }
+    CFDictionarySetValue(prop_match, CFSTR(EDEN_GPU_PROP_DISPLAY), kCFBooleanTrue);
+    CFDictionarySetValue(match, CFSTR(kIOPropertyMatchKey), prop_match);
+    CFRelease(prop_match);
 
     io_iterator_t iter = IO_OBJECT_NULL;
     kern_return_t kr = IOServiceGetMatchingServices(kIOMasterPortDefault, match, &iter);
