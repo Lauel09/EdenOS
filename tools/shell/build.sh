@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the ravynOS boot shell (tools/shell/shell_efi.c).
+# Build the EdenOS boot shell (tools/shell/shell_efi.c).
 #
 #   ./build.sh [-o PATH] [--clean] [-q]
 #

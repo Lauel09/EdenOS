@@ -1279,6 +1279,77 @@ static void fill_rect_bgra(uint8_t *dst_base, uint32_t dst_stride, struct ca_cli
     }
 }
 
+static inline uint32_t ca_nv12_sample_to_bgra(uint8_t yv, uint8_t cb_u8, uint8_t cr_u8,
+                                              int full_range, int bt709) {
+    int Y = (int)yv;
+    int Cb = (int)cb_u8 - 128;
+    int Cr = (int)cr_u8 - 128;
+    int r, g, b;
+    if (full_range) {
+        if (bt709) {
+            r = Y + ((403 * Cr + 128) >> 8);
+            g = Y - ((48 * Cb + 120 * Cr + 128) >> 8);
+            b = Y + ((475 * Cb + 128) >> 8);
+        } else {
+            r = Y + ((359 * Cr + 128) >> 8);
+            g = Y - ((88 * Cb + 183 * Cr + 128) >> 8);
+            b = Y + ((454 * Cb + 128) >> 8);
+        }
+    } else {
+        int C = Y - 16;
+        if (C < 0)
+            C = 0;
+        int cy = 298 * C;
+        if (bt709) {
+            r = (cy + 459 * Cr + 128) >> 8;
+            g = (cy - 55 * Cb - 136 * Cr + 128) >> 8;
+            b = (cy + 541 * Cb + 128) >> 8;
+        } else {
+            r = (cy + 409 * Cr + 128) >> 8;
+            g = (cy - 100 * Cb - 208 * Cr + 128) >> 8;
+            b = (cy + 516 * Cb + 128) >> 8;
+        }
+    }
+    if (r < 0)
+        r = 0;
+    else if (r > 255)
+        r = 255;
+    if (g < 0)
+        g = 0;
+    else if (g > 255)
+        g = 255;
+    if (b < 0)
+        b = 0;
+    else if (b > 255)
+        b = 255;
+    return 0xff000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+}
+
+static int ca_iosurface_get_nv12_planes(IOSurfaceRef src, const uint8_t **out_y, size_t *out_ybpr,
+                                        const uint8_t **out_uv, size_t *out_uvbpr,
+                                        int *out_full_range) {
+    uint32_t pf = IOSurfaceGetPixelFormat(src);
+    if (pf != 0x34323076u /* '420v' */ && pf != 0x34323066u /* '420f' */)
+        return 0;
+    if (IOSurfaceGetPlaneCount(src) < 2)
+        return 0;
+    size_t sw = IOSurfaceGetWidth(src);
+    size_t sh = IOSurfaceGetHeight(src);
+    const uint8_t *y_base = (const uint8_t *)IOSurfaceGetBaseAddressOfPlane(src, 0);
+    const uint8_t *uv_base = (const uint8_t *)IOSurfaceGetBaseAddressOfPlane(src, 1);
+    size_t y_bpr = IOSurfaceGetBytesPerRowOfPlane(src, 0);
+    size_t uv_bpr = IOSurfaceGetBytesPerRowOfPlane(src, 1);
+    size_t uv_min = ((sw + 1) / 2) * 2;
+    if (sw == 0 || sh == 0 || y_base == NULL || uv_base == NULL || y_bpr < sw || uv_bpr < uv_min)
+        return 0;
+    *out_y = y_base;
+    *out_ybpr = y_bpr;
+    *out_uv = uv_base;
+    *out_uvbpr = uv_bpr;
+    *out_full_range = (pf == 0x34323066u);
+    return 1;
+}
+
 static void blit_iosurface_ref_ex_bgra(uint8_t *dst_base, uint32_t dst_stride, struct ca_clip clip,
                                        int rx0, int ry0, int rw, int rh, IOSurfaceRef src,
                                        float opacity, int force_opaque) {
@@ -1287,11 +1358,49 @@ static void blit_iosurface_ref_ex_bgra(uint8_t *dst_base, uint32_t dst_stride, s
         return;
     if (IOSurfaceLock(src, kIOSurfaceLockReadOnly, NULL) != KERN_SUCCESS)
         return;
-    const uint8_t *src_base = (const uint8_t *)IOSurfaceGetBaseAddress(src);
     size_t sw = IOSurfaceGetWidth(src);
     size_t sh = IOSurfaceGetHeight(src);
-    size_t sbpr = IOSurfaceGetBytesPerRow(src);
     uint32_t op88 = ca_opacity_88(opacity);
+
+    const uint8_t *y_base = NULL, *uv_base = NULL;
+    size_t y_bpr = 0, uv_bpr = 0;
+    int full_range = 0;
+    if (ca_iosurface_get_nv12_planes(src, &y_base, &y_bpr, &uv_base, &uv_bpr, &full_range)) {
+        int bt709 = (sw >= 1280 || sh >= 720);
+        int is_1to1_x = (rw == (int)sw);
+        int is_1to1_y = (rh == (int)sh);
+        uint64_t step_x = is_1to1_x ? (1ull << 16) : (((uint64_t)sw << 16) / (uint64_t)rw);
+        uint64_t start_x =
+            is_1to1_x ? 0ull : ((((uint64_t)(clip.x0 - rx0) * (uint64_t)sw) << 16) / (uint64_t)rw);
+        for (int y = clip.y0; y < clip.y1; y++) {
+            size_t sy =
+                is_1to1_y ? (size_t)(y - ry0) : (size_t)(((int64_t)(y - ry0) * (int64_t)sh) / rh);
+            if (sy >= sh)
+                sy = sh - 1;
+            const uint8_t *yrow = y_base + sy * y_bpr;
+            const uint8_t *uvrow = uv_base + (sy >> 1) * uv_bpr;
+            uint32_t *drow = (uint32_t *)(dst_base + (size_t)y * dst_stride);
+            uint64_t acc_x = start_x;
+            for (int x = clip.x0; x < clip.x1; x++, acc_x += step_x) {
+                size_t sx = is_1to1_x ? (size_t)(x - rx0) : (size_t)(acc_x >> 16);
+                if (sx >= sw)
+                    sx = sw - 1;
+                size_t uvo = (sx >> 1) * 2;
+                uint32_t px =
+                    ca_nv12_sample_to_bgra(yrow[sx], uvrow[uvo], uvrow[uvo + 1], full_range, bt709);
+                if (op88 >= 256u) {
+                    drow[x] = px;
+                } else {
+                    drow[x] = ca_composite_surface_pixel_bgra(drow[x], px, 1, op88);
+                }
+            }
+        }
+        IOSurfaceUnlock(src, kIOSurfaceLockReadOnly, NULL);
+        return;
+    }
+
+    const uint8_t *src_base = (const uint8_t *)IOSurfaceGetBaseAddress(src);
+    size_t sbpr = IOSurfaceGetBytesPerRow(src);
 
     if (src_base != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4) {
         int is_1to1_x = (rw == (int)sw);
@@ -1351,6 +1460,14 @@ static void blit_iosurface_rounded_cropped_premul_bgra(
         return;
     if (IOSurfaceLock(src, kIOSurfaceLockReadOnly, NULL) != KERN_SUCCESS)
         return;
+    const uint8_t *y_base = NULL, *uv_base = NULL;
+    size_t y_bpr = 0, uv_bpr = 0;
+    int full_range = 0;
+    if (ca_iosurface_get_nv12_planes(src, &y_base, &y_bpr, &uv_base, &uv_bpr, &full_range)) {
+        IOSurfaceUnlock(src, kIOSurfaceLockReadOnly, NULL);
+        blit_iosurface_ref_ex_bgra(dst_base, dst_stride, clip, rx0, ry0, rw, rh, src, opacity, 1);
+        return;
+    }
     const uint8_t *src_base = (const uint8_t *)IOSurfaceGetBaseAddress(src);
     size_t sw = IOSurfaceGetWidth(src);
     size_t sh = IOSurfaceGetHeight(src);
@@ -1417,6 +1534,14 @@ static void blit_iosurface_rounded_cropped_opaque_bgra(
         return;
     if (IOSurfaceLock(src, kIOSurfaceLockReadOnly, NULL) != KERN_SUCCESS)
         return;
+    const uint8_t *y_base = NULL, *uv_base = NULL;
+    size_t y_bpr = 0, uv_bpr = 0;
+    int full_range = 0;
+    if (ca_iosurface_get_nv12_planes(src, &y_base, &y_bpr, &uv_base, &uv_bpr, &full_range)) {
+        IOSurfaceUnlock(src, kIOSurfaceLockReadOnly, NULL);
+        blit_iosurface_ref_ex_bgra(dst_base, dst_stride, clip, rx0, ry0, rw, rh, src, opacity, 1);
+        return;
+    }
     const uint32_t *src_base = (const uint32_t *)IOSurfaceGetBaseAddress(src);
     uint32_t sw = (uint32_t)IOSurfaceGetWidth(src);
     uint32_t sh = (uint32_t)IOSurfaceGetHeight(src);
@@ -1553,7 +1678,37 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf, struct ca_clip
         return 0;
     }
 
-    if (g_disp.depth == 32 && sbpe == 4) {
+    const uint8_t *y_base = NULL, *uv_base = NULL;
+    size_t y_bpr = 0, uv_bpr = 0;
+    int full_range = 0;
+    int is_nv12 = ca_iosurface_get_nv12_planes(surf, &y_base, &y_bpr, &uv_base, &uv_bpr, &full_range);
+
+    if (is_nv12 && (g_disp.depth == 32 || g_disp.depth == 16)) {
+        int bt709 = (sw >= 1280 || sh >= 720);
+        for (int y = r.y0; y < r.y1; y++) {
+            const uint8_t *yrow = y_base + (size_t)y * y_bpr;
+            const uint8_t *uvrow = uv_base + ((size_t)y >> 1) * uv_bpr;
+            if (g_disp.depth == 32) {
+                uint32_t *drow = (uint32_t *)(g_disp.fb_map + (size_t)y * g_disp.stride);
+                for (int x = r.x0; x < r.x1; x++) {
+                    size_t uvo = ((size_t)x >> 1) * 2;
+                    drow[x] = ca_nv12_sample_to_bgra(yrow[x], uvrow[uvo], uvrow[uvo + 1],
+                                                     full_range, bt709);
+                }
+            } else {
+                uint16_t *drow = (uint16_t *)(g_disp.fb_map + (size_t)y * g_disp.stride);
+                for (int x = r.x0; x < r.x1; x++) {
+                    size_t uvo = ((size_t)x >> 1) * 2;
+                    uint32_t p = ca_nv12_sample_to_bgra(yrow[x], uvrow[uvo], uvrow[uvo + 1],
+                                                        full_range, bt709);
+                    uint16_t b = (uint16_t)((p & 0xffu) >> 3);
+                    uint16_t g = (uint16_t)(((p >> 8) & 0xffu) >> 2);
+                    uint16_t r_ = (uint16_t)(((p >> 16) & 0xffu) >> 3);
+                    drow[x] = (uint16_t)((r_ << 11) | (g << 5) | b);
+                }
+            }
+        }
+    } else if (g_disp.depth == 32 && sbpe == 4) {
         if (r.x0 == 0 && r.x1 == (int)g_disp.width && sbpr == g_disp.stride) {
             size_t y_off = (size_t)r.y0 * g_disp.stride;
             size_t bytes = (size_t)(r.y1 - r.y0) * g_disp.stride;
@@ -1593,7 +1748,11 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf, struct ca_clip
      * does not touch the 64x64 top-left hash sample and no caller asked for CRC. */
     uint32_t crc = g_disp.last_frame_crc;
     if (out_crc != NULL || g_disp.present_seq == 0 || (r.x0 < 64 && r.y0 < 64)) {
-        crc = fb_checksum(src, copy_w, copy_h, (uint32_t)(sbpe * 8), (uint32_t)sbpr);
+        if (is_nv12) {
+            crc = fb_checksum(y_base, copy_w, copy_h, 8u, (uint32_t)y_bpr);
+        } else {
+            crc = fb_checksum(src, copy_w, copy_h, (uint32_t)(sbpe * 8), (uint32_t)sbpr);
+        }
     }
     g_disp.present_seq++;
     g_disp.last_frame_crc = crc;

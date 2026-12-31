@@ -38,7 +38,7 @@ print_str:
 2:	ret
 
 msg:
-	.asciz	"RAVYNOS-MACHO-OK64\n"
+	.asciz	"EDENOS-MACHO-OK64\n"
 msg_baok:
 	.asciz	"BAOK64\n"
 msg_banone:

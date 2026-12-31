@@ -23,6 +23,10 @@ extern "C" void eden_block_register_driver(void);
 
 static const uint64_t kRequestTimeoutMs = 5000;
 static const uint64_t kSyncWaitTimeoutMs = 30000;
+// Without an interrupt, a completion is found by polling. The step stays small
+// so that a finished request is not left waiting for the next look.
+static const unsigned kPollStepMaxUs = 4;
+static const unsigned kPollSpinUs = 128;
 
 IOReturn
 IOVirtIOBlock::errorToIOReturn(int error, bool timedOut)
@@ -384,6 +388,7 @@ void
 IOVirtIOBlock::watchdogLoop()
 {
     unsigned pollDelayUs = 1;
+    unsigned pollSpunUs = 0;
 
     for (;;) {
         IOLockLock(fLock);
@@ -395,6 +400,7 @@ IOVirtIOBlock::watchdogLoop()
         }
         if (fRequests == NULL && !fResetting) {
             pollDelayUs = 1;
+            pollSpunUs = 0;
             IOLockSleep(fLock, &fRequests, THREAD_UNINT);
             IOLockUnlock(fLock);
             continue;
@@ -430,17 +436,21 @@ IOVirtIOBlock::watchdogLoop()
             IOLockLock(fLock);
             if (fCompletionSeq != seqBefore || fRequests == NULL) {
                 pollDelayUs = 1;
+                pollSpunUs = 0;
                 IOLockUnlock(fLock);
                 continue;
             }
-            if (pollDelayUs <= 64) {
+            if (pollSpunUs < kPollSpinUs) {
                 unsigned delayUs = pollDelayUs;
-                pollDelayUs <<= 1;
+                pollSpunUs += delayUs;
+                if (pollDelayUs < kPollStepMaxUs)
+                    pollDelayUs <<= 1;
                 IOLockUnlock(fLock);
                 IODelay(delayUs);
                 continue;
             }
             pollDelayUs = 1;
+            pollSpunUs = 0;
         }
 
         uint64_t deadline;

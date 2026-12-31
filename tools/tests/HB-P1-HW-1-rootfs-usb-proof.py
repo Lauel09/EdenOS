@@ -304,7 +304,7 @@ def main():
         "missing_root_no_kernel_boot": "Darwin Kernel Version" not in bad_text,
         "ramdisk_root_md0": "BSD root: md0" in ram_timing["serial"],
         "partition_root_disk": "BSD root: disk" in b1["serial"] and
-                               "RAVYNROOT@2" in b1["serial"],
+                               "EDENROOT@2" in b1["serial"],
     }
     with open(os.path.join(args.evidence, "rootfs-usb-proof.json"), "w") as fh:
         json.dump(result, fh, indent=2)

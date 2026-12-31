@@ -1,5 +1,5 @@
 /*
- * ravynOS boot shell -- /EFI/SHELL.EFI
+ * EdenOS boot shell -- /EFI/SHELL.EFI
  *
  * A freestanding UEFI application that gives the operator a prompt on the
  * serial console before any kernel work is involved: the loader chain-loads
@@ -19,8 +19,8 @@
  *           echo <text>, reboot, exit.
  *
  * Milestone markers (Docs/Pipeline.md §4):
- *   RAVYNOS-SHELL-OK      the interactive loop is up
- *   RAVYNOS-SHELL-EXIT    `exit` (or ESC) ended the loop
+ *   EDENOS-SHELL-OK      the interactive loop is up
+ *   EDENOS-SHELL-EXIT    `exit` (or ESC) ended the loop
  *
  * Build: ./build.sh (clang + lld-link, or zig as a fallback)
  */
@@ -843,7 +843,7 @@ static int read_line(char *line)
 /* ---------------------------------------------------------------------- */
 static void cmd_help(void)
 {
-    out_str("ravynOS shell builtins:\n"
+    out_str("EdenOS shell builtins:\n"
             "  help            this list\n"
             "  ver             shell and firmware identity\n"
             "  ls [dir]        list a directory (default: current)\n"
@@ -859,7 +859,7 @@ static void cmd_help(void)
 
 static void cmd_ver(void)
 {
-    out_str("ravynOS boot shell 0.2 (uefi, freestanding)\n");
+    out_str("EdenOS boot shell 0.2 (uefi, freestanding)\n");
     out_str("firmware table revision 0x");
     out_hex(gST->Hdr.Revision, 8);
     out_str("\nconsole: COM1 115200 8n1");
@@ -1001,18 +1001,18 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
         }
     }
 
-    out_str("ravynOS boot shell -- type 'help' for commands\n");
-    out_str("RAVYNOS-SHELL-OK\n");
+    out_str("EdenOS boot shell -- type 'help' for commands\n");
+    out_str("EDENOS-SHELL-OK\n");
 
     for (;;) {
         out_str(gCwd[0] ? gCwd : "\\");
-        out_str("ravyn> ");
+        out_str("eden> ");
         if (read_line(line) < 0) {
-            out_str("RAVYNOS-SHELL-EXIT\n");
+            out_str("EDENOS-SHELL-EXIT\n");
             break;
         }
         if (execute(line)) {
-            out_str("RAVYNOS-SHELL-EXIT\n");
+            out_str("EDENOS-SHELL-EXIT\n");
             break;
         }
     }

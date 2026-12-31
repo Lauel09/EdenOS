@@ -192,7 +192,7 @@ IOReturn EdenXHCIUSBBus::UIMReadWrite(IOMemoryDescriptor *buffer, USBDeviceAddre
     if (endpoint->transferType == kUSBInterrupt) {
         if (isWrite)
             return kIOReturnUnsupported;
-        UInt32 timeoutMs = resolveTimeoutMs(noDataTimeout, completionTimeout, 20);
+        UInt32 timeoutMs = resolveTimeoutMs(noDataTimeout, completionTimeout, 1000);
         UInt32 actual = 0;
         IOReturn ret = fPort->interruptTransferOwned(slotId, token, endpoint->number,
                                                      buffer, len, timeoutMs, &actual);

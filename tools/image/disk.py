@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble and verify a two-partition MBR disk for real ravynOS boots.
+"""Assemble and verify a two-partition MBR disk for real EdenOS boots.
 
 The other writers in this directory make single filesystems: ``fat.py`` emits a
 bare FAT16 volume (or a one-partition GPT disk) and ``hfs.py`` emits a bare
@@ -13,8 +13,8 @@ It is deliberately pure Python: no root, no mount, no mdconfig/hdiutil, so the
 same bytes are produced on macOS and Linux.  Used by ``mkimage.sh --format
 real`` and checkable with ``verify.py``-style CLI::
 
-    disk.py build --esp ESP.img --hfs ROOT.img -o out/ravynos.img
-    disk.py verify out/ravynos.img
+    disk.py build --esp ESP.img --hfs ROOT.img -o out/edenos.img
+    disk.py verify out/edenos.img
 
 Exit status: 0 = valid, 1 = invalid, 2 = usage error.
 """

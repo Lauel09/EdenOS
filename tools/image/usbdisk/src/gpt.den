@@ -419,7 +419,7 @@ fn crc32_of(data: []u8) -> u64 {
 
 fn det_guid_le(seed: string) -> [..]u8 {
     mut sb := strings.Builder.with_cap(48)
-    sb.write("ravynos-image:")
+    sb.write("edenos-image:")
     sb.write(seed.clone())
     digest := sha256(owned_bytes(sb.finish()))
     mut d := [..]u8{}
@@ -468,7 +468,7 @@ fn esp_guid_le() -> [..]u8 {
 
 fn serial_bytes(label_s: string) -> [..]u8 {
     mut sb := strings.Builder.with_cap(32)
-    sb.write("ravynos-fat:")
+    sb.write("edenos-fat:")
     sb.write(label_s.clone())
     digest := sha256(owned_bytes(sb.finish()))
     mut out := [..]u8{}
@@ -621,7 +621,7 @@ fn gpt_entries_u(partition_start: u64, partition_end: u64
         put_le64(mut r, 32, root_start)
         put_le64(mut r, 40, root_end)
         put_le64(mut r, 48, 0)
-        put_bytes_at(mut r, 56, utf16le_name("RAVYNROOT"))
+        put_bytes_at(mut r, 56, utf16le_name("EDENROOT"))
         put_bytes_at(mut entries, 128, r.clone())
     }
     return entries

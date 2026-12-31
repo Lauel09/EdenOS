@@ -19,7 +19,7 @@ All other lanes: propose changes in your own `Docs/arm64/<lane>.md`; A2 merges h
   `mkimage --format real --dtb FILE`; absent = current behaviour byte-identical).
 * Loader-only mode (no kernel payload): prints `[loader] ...` lines to PL011
   UART0 + ConOut mirror, appends black box to `\ravyn\loader.log`, prints
-  `RAVYNOS-LOADER-OK64`, returns to firmware. Never hangs silently.
+  `EDENOS-LOADER-OK64`, returns to firmware. Never hangs silently.
 
 ## 2. Serial console (loader and kernel)
 
@@ -358,7 +358,7 @@ sum (A1c proposal 2).
 callers hold `coord/buildlock`); mkimage still prefers a loader staged in
 the root, and a custom `--loader`/`--no-build` path is reused as found.
 `A64-ladder.sh` is the consumer of record for §1–§3 markers: R1
-`RAVYNOS-LOADER-OK64`, R2 `\ravyn\loader.log`, R3 `RAVYNOS-KERNEL-LOAD64` —
+`EDENOS-LOADER-OK64`, R2 `\ravyn\loader.log`, R3 `EDENOS-KERNEL-LOAD64` —
 see `Docs/arm64/A4b.md` §2 for the full rung table. No contract change
 proposed. One wart for A2b: `build-arm64.sh` leaves `uefi_stub_arm64.o` in
 `tools/bootloader/`.

@@ -678,9 +678,12 @@ typedef enum bus_dma_lock_op {
 	BUS_DMA_LOCK = 0,
 	BUS_DMA_UNLOCK = 1
 } bus_dma_lock_op_t;
+struct eden_io_seg;
 struct bus_dmamap {
 	struct bus_dma_tag *tag;
 	bus_dma_segment_t *segs;
+	/* Scratch for the segment walk of a load, so that I/O does not allocate. */
+	struct eden_io_seg *walk;
 	int nsegs;
 	int maxsegs;
 	void *dma_handle;

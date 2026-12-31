@@ -124,7 +124,7 @@ expect_ok "--help exits 0"        "$TOOLS/mkimage.sh" --help
 expect_ok "--list-tools"          "$TOOLS/mkimage.sh" --list-tools
 expect_fail "no mode is rejected"  "$TOOLS/mkimage.sh"
 expect_fail "bad option is rejected" "$TOOLS/mkimage.sh" --stub --nonsense
-expect_fail "root is refused"     env RAVYNOS_ALLOW_ROOT=0 sh -c 'id -u | grep -qx 0 && exec "$0" --stub || exit 1' "$TOOLS/mkimage.sh"
+expect_fail "root is refused"     env EDENOS_ALLOW_ROOT=0 sh -c 'id -u | grep -qx 0 && exec "$0" --stub || exit 1' "$TOOLS/mkimage.sh"
 expect_fail "bootcheck needs an image" "$TOOLS/bootcheck.sh"
 expect_fail "bootcheck rejects a missing image" "$TOOLS/bootcheck.sh" "$TMP/nope.iso"
 

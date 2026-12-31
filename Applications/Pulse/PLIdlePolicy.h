@@ -115,6 +115,40 @@ static inline bool pl_idle_window_is_drawable(bool has_window, bool is_visible,
     return has_window && is_visible && !is_miniaturized;
 }
 
+static inline bool pl_idle_window_is_visible_and_unoccluded(bool has_window, bool is_visible,
+                                                            bool is_miniaturized,
+                                                            bool is_occluded) {
+    return pl_idle_window_is_drawable(has_window, is_visible, is_miniaturized) && !is_occluded;
+}
+
+/* Throttle periodic sampling when Pulse is visible but backgrounded/inactive. */
+static inline double pl_idle_effective_interval(double base_interval, bool is_active) {
+    if (base_interval < 0.5)
+        base_interval = 2.0;
+    if (is_active)
+        return base_interval;
+    double throttled = base_interval * 3.0;
+    if (throttled < 3.0)
+        throttled = 3.0;
+    if (throttled > 10.0)
+        throttled = 10.0;
+    return throttled;
+}
+
+/* Only query IOBlockStorageDriver IORegistry stats when the Disk tab or an
+ * inspector/forced refresh needs disk I/O counters. */
+static inline bool pl_idle_scope_needs_disk_io(int active_tab, bool has_inspectors,
+                                               bool force_refresh) {
+    return force_refresh || has_inspectors || (active_tab == 3);
+}
+
+/* Network tab shows interfaces rather than processes; skip full per-PID walks
+ * on periodic ticks while Network tab is active and no inspectors are open. */
+static inline bool pl_idle_scope_needs_processes(int active_tab, bool has_inspectors,
+                                                 bool force_refresh) {
+    return force_refresh || has_inspectors || (active_tab != 4);
+}
+
 /* Decide whether _sampleAndUpdateUI should sample and redraw UI now.
  * Periodic timer ticks skip work and mark deferred_refresh when the window is
  * hidden or miniaturized; explicit user actions or launch pass force_redraw. */

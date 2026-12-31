@@ -228,7 +228,7 @@ read whole. `binary` = build products kept as evidence.
 
 | File | Type | First comment |
 |---|---|---|
-| `N1-vmstick.host.txt` | capture | Expected lines in \ravyn\loader.log after a no-UART USB-stick boot of the |
+| `N1-vmstick.host.txt` | capture | Expected lines in \eden\loader.log after a no-UART USB-stick boot of the |
 
 ## P3 (3)
 

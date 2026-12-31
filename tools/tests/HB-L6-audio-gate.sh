@@ -262,7 +262,7 @@ PY
     check_re() {
         if grep -aEq "$2" "$ser"; then echo "  PASS: $1"; else echo "  FAIL: $1 (missing: $2)"; fails=$((fails+1)); fi
     }
-    check_re "R1/R3 kernel handoff" "RAVYNOS-KERNEL-LOAD|Darwin Kernel Version"
+    check_re "R1/R3 kernel handoff" "EDENOS-KERNEL-LOAD|Darwin Kernel Version"
     check_re "R4 XNU banner"        "Darwin Kernel Version|kernel_bootstrap"
     check_re "R6 kexts loaded"      "corecrypto|Starting pthread|EdenIntelHDA"
     check_re "R7 root HFS+ mounted" "hfs: mounted"

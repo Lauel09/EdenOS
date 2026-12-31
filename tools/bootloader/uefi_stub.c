@@ -1,5 +1,5 @@
 /*
- * ravynOS UEFI loader skeleton -- Step B of Docs/BootLoader.md.
+ * EdenOS UEFI loader skeleton -- Step B of Docs/BootLoader.md.
  *
  * A freestanding PE32+ UEFI application with no dependencies beyond the
  * compiler: the few firmware types and tables it needs are declared here, in
@@ -186,7 +186,9 @@ _Static_assert(sizeof(EFI_LOADED_IMAGE_PROTOCOL) == 96,
     { 0x09576E91, 0x6D3F, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
 #define EFI_BLOCK_IO_PROTOCOL_GUID \
     { 0x964E5B21, 0x6459, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
-#define ROOT_PART_NAME "RAVYNROOT"
+#define ROOT_PART_NAME "EDENROOT"
+/* Disks written by older image tools use this name; still accepted. */
+#define ROOT_PART_NAME_OLD "RAVYNROOT"
 
 /* ---------------------------------------------------------------------- */
 /* Console output                                                          */
@@ -1212,11 +1214,13 @@ static EFI_STATUS efi_read_rel_file(EFI_BOOT_SERVICES *bs, EFI_FILE *base_dir,
  * ml_static_ptovirt() (machine_routines.c:128-132: paddr | VM_MIN_KERNEL_
  * ADDRESS), which is only valid inside the booter region [kaddr,
  * kaddr+ksize) that Idle_PTs_init() maps, the same region the kexts and boot
- * data live in.  So \ravyn\root.img is read here into a high staging buffer
+ * data live in.  So \eden\root.img is read here into a high staging buffer
  * and placed in that region by stage_boot_data_window(); xnu_copy_kernel()
  * copies it after ExitBootServices, exactly like the booter kexts. */
-#define RAVYN_RAMDISK_PATH    L"ravyn\\root.img"
-#define RAVYN_RAMDISK_CHUNK   (32u << 20)
+#define EDEN_RAMDISK_PATH    L"eden\\root.img"
+/* USB sticks written by older image tools keep the RAM disk here. */
+#define EDEN_RAMDISK_PATH_OLD L"ravyn\\root.img"
+#define EDEN_RAMDISK_CHUNK   (32u << 20)
 
 static UINT8 *gRamdiskStage = 0;
 static UINT64 gRamdiskSize = 0;
@@ -1249,14 +1253,15 @@ static void stage_ramdisk(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle)
     if (EFI_ERROR(fs->OpenVolume(fs, &root))) {
         return;
     }
-    if (EFI_ERROR(root->Open(root, &f, (void *)RAVYN_RAMDISK_PATH, 1 /*READ*/, 0))) {
+    if (EFI_ERROR(root->Open(root, &f, (void *)EDEN_RAMDISK_PATH, 1 /*READ*/, 0)) &&
+        EFI_ERROR(root->Open(root, &f, (void *)EDEN_RAMDISK_PATH_OLD, 1 /*READ*/, 0))) {
         root->Close(root);
         return;                          /* no RAM disk: normal disk boot */
     }
     /* SetPosition(0xFFFF...) moves to end of file (spec 13.5). */
     if (EFI_ERROR(f->SetPosition(f, ~0ULL)) || EFI_ERROR(f->GetPosition(f, &size)) ||
         EFI_ERROR(f->SetPosition(f, 0)) || size == 0 || (size & (EFI_PAGE_SIZE - 1)) != 0) {
-        loader_log(LOG_ERROR, "ramdisk: cannot size \\ravyn\\root.img (%llu bytes)", size);
+        loader_log(LOG_ERROR, "ramdisk: cannot size \\eden\\root.img (%llu bytes)", size);
         goto out;
     }
     if (size >= XNU_BOOT_DATA_MAX_END) {
@@ -1272,8 +1277,8 @@ static void stage_ramdisk(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle)
     }
     loader_log(LOG_INFO, "ramdisk: reading %llu MiB to stage 0x%016llx", size >> 20, (UINT64)addr);
     while (done < size) {
-        UINTN want = (size - done) > RAVYN_RAMDISK_CHUNK ?
-                     RAVYN_RAMDISK_CHUNK : (UINTN)(size - done);
+        UINTN want = (size - done) > EDEN_RAMDISK_CHUNK ?
+                     EDEN_RAMDISK_CHUNK : (UINTN)(size - done);
         UINTN got = want;
         stt = f->Read(f, &got, (void *)(UINTN)(addr + done));
         if (EFI_ERROR(stt) || got == 0) {
@@ -1375,7 +1380,7 @@ static EFI_STATUS esp_read_file(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle,
     return stt;
 }
 
-/* D3 black box: append the loader log we have accumulated to \ravyn\loader.log
+/* D3 black box: append the loader log we have accumulated to \eden\loader.log
  * on the very volume the payload came from.  Source: UEFI spec 13.5
  * (EFI_FILE_PROTOCOL Open with CREATE, SetPosition(~0) = end of file, Write),
  * cross-checked against EDK2 MdePkg Include/Protocol/SimpleFileSystem.h.
@@ -1390,7 +1395,7 @@ static void blackbox_flush_to_esp(void)
     if (gBlackboxFlushed || !gFs) {
         return;
     }
-    loader_log(LOG_INFO, "blackbox: appending %llu bytes to \\ravyn\\loader.log",
+    loader_log(LOG_INFO, "blackbox: appending %llu bytes to \\eden\\loader.log",
                (UINT64)gBlackboxLen);
     gBlackboxFlushed = 1;
 
@@ -1398,24 +1403,24 @@ static void blackbox_flush_to_esp(void)
         loader_log(LOG_ERROR, "blackbox: OpenVolume failed");
         return;
     }
-    stt = root->Open(root, &f, (void *)u"\\ravyn\\loader.log",
+    stt = root->Open(root, &f, (void *)u"\\eden\\loader.log",
                      EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE |
                      EFI_FILE_MODE_CREATE, 0);
     if (EFI_ERROR(stt)) {
-        /* A fat:rw: staging folder has no \ravyn yet; create it (UEFI
+        /* A fat:rw: staging folder has no \eden yet; create it (UEFI
          * 13.5.1: CREATE + EFI_FILE_DIRECTORY makes a directory). */
         EFI_FILE *dir = 0;
-        if (!EFI_ERROR(root->Open(root, &dir, (void *)u"\\ravyn",
+        if (!EFI_ERROR(root->Open(root, &dir, (void *)u"\\eden",
                                   EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE |
                                   EFI_FILE_MODE_CREATE, EFI_FILE_DIRECTORY))) {
             dir->Close(dir);
-            stt = root->Open(root, &f, (void *)u"\\ravyn\\loader.log",
+            stt = root->Open(root, &f, (void *)u"\\eden\\loader.log",
                              EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE |
                              EFI_FILE_MODE_CREATE, 0);
         }
     }
     if (EFI_ERROR(stt)) {
-        loader_log(LOG_ERROR, "blackbox: open \\ravyn\\loader.log failed (0x%llx)",
+        loader_log(LOG_ERROR, "blackbox: open \\eden\\loader.log failed (0x%llx)",
                    (UINT64)stt);
         root->Close(root);
         return;
@@ -1928,7 +1933,7 @@ static int load_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN size,
     *entry_out = entry;
     if (kphys_base_out) { *kphys_base_out = lo; }
     if (kphys_size_out) { *kphys_size_out = hi - lo; }
-    say("RAVYNOS-KERNEL-LOAD ");
+    say("EDENOS-KERNEL-LOAD ");
     say_dec(size);
     say(" bytes, image 0x");
     say_hex(lo, 16);
@@ -2101,7 +2106,7 @@ static int load_macho_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN
     if (kphys_base_out) { *kphys_base_out = min_phys; }
     if (kphys_size_out) { *kphys_size_out = max_phys - min_phys; }
 
-    say("RAVYNOS-KERNEL-LOAD (macho) entry 0x");
+    say("EDENOS-KERNEL-LOAD (macho) entry 0x");
     say_hex(*entry_out, 16);
     say(" (");
     say_dec(gKernelSegCount);
@@ -2389,6 +2394,7 @@ static EFI_GUID gGopProtocolGuid = {
 };
 static EFI_GUID gEdidActiveGuid = EDENBOOT_EDID_ACTIVE_GUID_INIT;
 static EFI_GUID gEdidDiscoveredGuid = EDENBOOT_EDID_DISCOVERED_GUID_INIT;
+static EFI_GRAPHICS_OUTPUT_PROTOCOL *gGopProto = 0;
 
 /* Fill boot_args.Video from EFI GOP with UEFI 2.10 QueryMode/SetMode and
  * optional EDID 1.x preferred resolution selection.  Populates gDisplayInfo
@@ -2547,6 +2553,7 @@ static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
     gFbPitchPx = pitch;
     gFbWidth = width;
     gFbHeight = height;
+    gGopProto = gop;
 
     loader_log(LOG_INFO, "GOP framebuffer base=0x%016llx size=%llu geometry=%ux%u pitch=%u fmt=%u",
                (UINT64)base, (UINT64)fb_size, (unsigned)width, (unsigned)height,
@@ -2735,7 +2742,21 @@ static int root_read_block(EFI_BLOCK_IO_PROTOCOL *bio, UINT64 lba, UINT8 *buf)
                                       (UINTN)bio->Media->BlockSize, buf));
 }
 
-/* Find the Apple_HFS GPT partition named RAVYNROOT on the disk we booted
+/* GPT partition names are 36 UTF-16LE units at offset 56 of the entry. */
+static int gpt_name_is(const UINT8 *ent, const char *name)
+{
+    for (UINTN j = 0;; j++) {
+        UINT8 want = (UINT8)name[j];
+        if (ent[56 + j * 2 + 1] != 0 || ent[56 + j * 2] != want) {
+            return 0;
+        }
+        if (want == 0) {
+            return 1;
+        }
+    }
+}
+
+/* Find the Apple_HFS GPT partition named EDENROOT on the disk we booted
  * from and return its unique GPT partition UUID.  The kernel's
  * AppleFileSystemDriver publishes that IOMedia as boot-uuid-media when
  * /chosen/boot-uuid names this UUID, so the root is selected by a stable
@@ -2755,7 +2776,6 @@ static root_select_t find_root_partition_uuid(EFI_BOOT_SERVICES *bs,
         0x00,0x53,0x46,0x48,0x00,0x00,0xAA,0x11,
         0xAA,0x11,0x00,0x30,0x65,0x43,0xEC,0xAC
     };
-    static const char root_name[] = "RAVYNROOT";
     EFI_DEVICE_PATH_HEADER *boot_dp = 0;
     EFI_HANDLE *handles = 0;
     EFI_BLOCK_IO_PROTOCOL *bio = 0;
@@ -2856,7 +2876,6 @@ static root_select_t find_root_partition_uuid(EFI_BOOT_SERVICES *bs,
             UINTN off = (UINTN)(ent_byte % block_size);
             UINT8 ent_copy[512];
             UINT8 *ent;
-            int name_ok = 1;
 
             if (off + entry_size <= block_size) {
                 if (cached_lba != lba) {
@@ -2892,16 +2911,10 @@ static root_select_t find_root_partition_uuid(EFI_BOOT_SERVICES *bs,
             if (!mem_eq(ent, apple_hfs_guid, 16)) {
                 continue;
             }
-            for (UINTN j = 0; j < sizeof(root_name); j++) {
-                UINT8 want = (UINT8)root_name[j];
-                UINT8 unit_lo = ent[56 + j * 2];
-                UINT8 unit_hi = ent[56 + j * 2 + 1];
-                if (unit_hi != 0 || (want == 0 ? unit_lo != 0 : unit_lo != want)) {
-                    name_ok = 0;
-                    break;
-                }
-            }
-            if (!name_ok) {
+            const char *found_name =
+                gpt_name_is(ent, ROOT_PART_NAME) ? ROOT_PART_NAME :
+                gpt_name_is(ent, ROOT_PART_NAME_OLD) ? ROOT_PART_NAME_OLD : 0;
+            if (!found_name) {
                 continue;
             }
             {
@@ -2913,7 +2926,7 @@ static root_select_t find_root_partition_uuid(EFI_BOOT_SERVICES *bs,
             }
             format_gpt_guid_upper(ent + 16, out);
             loader_log(LOG_INFO, "root: boot-uuid %s (%s GPT partition at LBA %llu)",
-                       out, root_name, rd64le(ent + 32));
+                       out, found_name, rd64le(ent + 32));
             result = ROOT_SELECT_UUID;
             goto done;
         }
@@ -3370,12 +3383,14 @@ static void init_boot_splash_and_menu(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *s
     int step;
 
     if (!bs || !st || is_ci) {
+        if (!gSerial) gMirrorConOut = 1;
         return;
     }
 
     bs->SetMem(&early_video, sizeof(early_video), 0);
     fill_video_from_gop(bs, &early_video);
     if (!gFbBase || gFbWidth < 320 || gFbHeight < 240) {
+        if (!gSerial) gMirrorConOut = 1;
         return;
     }
 
@@ -3383,24 +3398,26 @@ static void init_boot_splash_and_menu(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *s
     gMirrorConOut = 0;
     gBootSplashEnabled = 1;
     gBootDebugMode = 0;
+    eden_splash_set_gop(&gBootSplash, gGopProto,
+                        gGopProto ? (EDEN_GOP_BLT_FN)gGopProto->Blt : 0);
     eden_splash_begin(&gBootSplash, gFbBase, gFbPitchPx, gFbWidth, gFbHeight, 1);
 
-    /* Drain any stale buffered keystrokes before starting the 2-second window. */
+    /* Drain any stale buffered keystrokes before starting the 1-second window. */
     if (st->ConIn && st->ConIn->ReadKeyStroke) {
         while (!EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
             opened = 1;
         }
     }
 
-    /* 2-second non-blocking boot options window (80 x 25 ms). */
-    for (step = 0; !opened && step < 80; step++) {
+    /* 1-second non-blocking boot options window (40 x 25 ms). */
+    for (step = 0; !opened && step < 40; step++) {
         if (st->ConIn && st->ConIn->ReadKeyStroke &&
             !EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
             opened = 1;
             break;
         }
-        if ((step % 8) == 0) {
-            eden_splash_progress(&gBootSplash, (UINT32)(4 + (step * 14) / 80));
+        if ((step % 5) == 0) {
+            eden_splash_progress(&gBootSplash, (UINT32)(4 + (step * 14) / 40));
         }
         if (bs->Stall) {
             bs->Stall(25000);
@@ -3524,7 +3541,7 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
      * and IOACPIFamily/Info.plist:34); 4 children: chosen, efi, ACPI and
      * options (IOPlatformExpert.cpp:1062).  /defaults is deliberately NOT
      * published: its presence makes Apple's IOPMrootDomain require a PM gate
-     * that ravyn's power-management glue does not implement yet
+     * that EdenOS's power-management glue does not implement yet
      * (observed panic "RootDomain: not inside PM gate", out/E6-dt). */
     WU32(2); WU32(4);
     WPROP_STR("name", "");
@@ -3751,8 +3768,19 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     }
 
     /* D14: hand the EFI GOP linear framebuffer to the kernel via boot_args.
-     * Leaving Video zeroed when GOP is absent preserves the old behavior. */
-    fill_video_from_gop(bs, &ba->Video);
+     * Reuse the already-probed GOP state from the splash screen to avoid a
+     * redundant LocateHandleBuffer/QueryMode scan. */
+    if (gDisplayInfo.valid && gDisplayInfo.fb_base) {
+        ba->Video.v_display  = GRAPHICS_MODE;
+        ba->Video.v_baseAddr = gDisplayInfo.fb_base;
+        ba->Video.v_rowBytes = gDisplayInfo.row_bytes;
+        ba->Video.v_width    = gDisplayInfo.width;
+        ba->Video.v_height   = gDisplayInfo.height;
+        ba->Video.v_depth    = 32;
+        ba->Video.v_rotate   = 0;
+    } else {
+        fill_video_from_gop(bs, &ba->Video);
+    }
 
     /* E6 boot probe: pexpert/i386/pe_init.c:201-227 reads the extended
      * Boot_Video when Video.v_baseAddr != 0 and only then falls back to the
@@ -4109,7 +4137,7 @@ static void try_start_shell(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
         loader_log(LOG_ERROR, "shell: LoadImage(/EFI/SHELL.EFI) failed -- not on ESP?");
         return;
     }
-    say("RAVYNOS-SHELL-LOADED\n");
+    say("EDENOS-SHELL-LOADED\n");
     status = bs->StartImage(shell_handle, 0, 0);
     if (EFI_ERROR(status)) {
         loader_log(LOG_ERROR, "shell: StartImage failed");
@@ -4151,7 +4179,7 @@ static void handoff_to_xnu(EFI_BOOT_SERVICES *bs, EFI_HANDLE image_handle,
      * events need not. */
     {
         UINTN cap, attempt;
-        int stale_test = boot_args_file_has("ravyn_ebs_test=1") ||
+        int stale_test = boot_args_file_has("eden_ebs_test=1") ||
                          boot_args_file_has("eden_ebs_test=1");
 
         bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
@@ -4210,13 +4238,16 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
      * ambiguity that cost several CI runs.  Keep this first.
      */
     uart_init();
-    serial_puts("RAVYNOS-ENTRY\n");
+    serial_puts("EDENOS-ENTRY\n");
 
     find_console(st);
+    /* Suppress ConOut text mirroring until splash discovery finishes so no
+     * raw UEFI text flashes over the display before the boot logo appears. */
+    gMirrorConOut = 0;
 
     /* From here on the UART is driven directly, so these lines appear even
      * when the firmware installs no Serial I/O protocol. */
-    say("ravynOS UEFI loader\n");
+    say("EdenOS UEFI loader\n");
     if (!gUartPresent) {
         loader_log(LOG_INFO, "console: no COM1 UART (scratch probe failed); ConOut only");
     } else if (gSerial) {
@@ -4225,14 +4256,14 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     } else {
         loader_log(LOG_INFO, "console: COM1 115200 8N1 (no EFI Serial I/O; ConOut mirrored)");
     }
-    say("RAVYNOS-LOADER-OK\n");
+    say("EDENOS-LOADER-OK\n");
 
     /*
      * K2/K3 (Docs/KernelHandoff.md): try to load /EFI/KERNEL.ELF off the
      * ESP via SimpleFileSystem.  On success we never return: bootinfo is
      * written, ExitBootServices() runs and control jumps to the ELF entry.
      * On any failure we drop back to the shell chain-load (design decision
-     * 4: "no kernel" -> ravyn> prompt), keeping SHELL-OK behavior intact.
+     * 4: "no kernel" -> eden> prompt), keeping SHELL-OK behavior intact.
      */
     {
         EFI_BOOT_SERVICES *bs = st->BootServices;

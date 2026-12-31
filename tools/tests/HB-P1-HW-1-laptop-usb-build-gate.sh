@@ -57,9 +57,9 @@ if opt_magic != 0x020B:
 subsystem = struct.unpack_from("<H", data, opt_off + 68)[0]
 if subsystem != 10:
     sys.exit(f"BOOTX64.EFI wrong subsystem: {subsystem} (expected 10 EFI_APPLICATION)")
-needle = "\\ravyn\\loader.log".encode("utf-16-le")
+needle = "\\eden\\loader.log".encode("utf-16-le")
 if needle not in data:
-    sys.exit("BOOTX64.EFI missing UTF-16LE \\ravyn\\loader.log path")
+    sys.exit("BOOTX64.EFI missing UTF-16LE \\eden\\loader.log path")
 print(f"PE32+ OK: {path} ({len(data)} bytes, machine=0x{machine:04x}, subsystem={subsystem}, loader.log=present)")
 PY
 
@@ -77,7 +77,7 @@ if [ -n "$AVX_HITS" ]; then
     printf '%s\n' "$AVX_HITS" | head -n 20 >&2
     fail "BOOTX64.EFI contains AVX/AVX2/FMA instructions"
 fi
-pass "BOOTX64.EFI verified (PE32+ x86_64, subsystem 10, zero-AVX, \\ravyn\\loader.log)"
+pass "BOOTX64.EFI verified (PE32+ x86_64, subsystem 10, zero-AVX, \\eden\\loader.log)"
 
 echo "=== [2/5] Verify amd64 kernel and core userland binaries (zero leaks, zero-AVX) ==="
 KERNEL="$SYSROOT/System/Library/Kernels/kernel"
@@ -125,8 +125,8 @@ printf '%s\n' "$MINFO_OUT" | grep -q 'EDENUSB' || fail "ESP missing EDENUSB volu
 
 mdir -i "$ESP_IMG" ::/EFI/BOOT | grep -qi 'BOOTX64' || fail "ESP missing /EFI/BOOT/BOOTX64.EFI"
 mdir -i "$ESP_IMG" ::/System/Library/Kernels | grep -qi 'kernel' || fail "ESP missing /System/Library/Kernels/kernel"
-if mdir -i "$ESP_IMG" ::/ravyn 2>/dev/null | grep -qi 'root.img'; then
-    fail "default partition-root ESP still contains /ravyn/root.img"
+if mdir -i "$ESP_IMG" ::/eden 2>/dev/null | grep -qi 'root.img'; then
+    fail "default partition-root ESP still contains /eden/root.img"
 fi
 if mtype -i "$ESP_IMG" ::/boot-args 2>/dev/null | grep -q 'rd=md0'; then
     fail "default partition-root ESP /boot-args still asks for rd=md0"
