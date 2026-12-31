@@ -6,15 +6,88 @@
  */
 
 #import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/CATransaction.h>
 #import <IOSurface/IOSurface.h>
 #import <CoreFoundation/CoreFoundation.h>
+#include <eden/EdenDisplayVBlank.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <mach/mach_time.h>
 #include <objc/message.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
+#include <unistd.h>
+
+@interface CATransaction (EdenMetalPrivate)
++ (BOOL)_hasOpenTransaction;
+@end
+
+static pthread_mutex_t g_metal_vblank_map_lock = PTHREAD_MUTEX_INITIALIZER;
+static const eden_vblank_page_t *g_metal_vblank_page = NULL;
+static mach_timebase_info_data_t g_metal_tb = { 0, 0 };
+static pthread_once_t g_metal_tb_once = PTHREAD_ONCE_INIT;
+
+static void eden_qc_metal_init_tb(void) {
+    mach_timebase_info_data_t tb = { 1, 1 };
+    (void)mach_timebase_info(&tb);
+    if (tb.numer == 0) tb.numer = 1;
+    if (tb.denom == 0) tb.denom = 1;
+    g_metal_tb = tb;
+}
+
+static uint64_t eden_qc_host_time_to_ns(uint64_t hostTime) {
+    pthread_once(&g_metal_tb_once, eden_qc_metal_init_tb);
+    __uint128_t v = ((__uint128_t)hostTime * (__uint128_t)g_metal_tb.numer) /
+                    (__uint128_t)g_metal_tb.denom;
+    return (uint64_t)v;
+}
+
+static uint64_t eden_qc_now_ns(void) {
+    return eden_qc_host_time_to_ns(mach_absolute_time());
+}
+
+static const eden_vblank_page_t *eden_qc_vblank_page(void) {
+    const eden_vblank_page_t *p = __atomic_load_n(&g_metal_vblank_page, __ATOMIC_ACQUIRE);
+    if (p != NULL) {
+        return p;
+    }
+    pthread_mutex_lock(&g_metal_vblank_map_lock);
+    p = g_metal_vblank_page;
+    if (p == NULL) {
+        int fd = open(EDEN_DISPLAY_VBLANK_PATH, O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            void *m = mmap(NULL, (size_t)EDEN_DISPLAY_VBLANK_PAGE_SIZE, PROT_READ, MAP_SHARED,
+                           fd, 0);
+            close(fd);
+            if (m != MAP_FAILED) {
+                const eden_vblank_page_t *vp = (const eden_vblank_page_t *)m;
+                if (eden_vblank_page_valid(vp)) {
+                    __atomic_store_n(&g_metal_vblank_page, vp, __ATOMIC_RELEASE);
+                    p = vp;
+                } else {
+                    munmap(m, (size_t)EDEN_DISPLAY_VBLANK_PAGE_SIZE);
+                }
+            }
+        }
+    }
+    p = g_metal_vblank_page;
+    pthread_mutex_unlock(&g_metal_vblank_map_lock);
+    return p;
+}
+
+static void eden_qc_sleep_ns(uint64_t ns) {
+    if (ns == 0) return;
+    struct timespec req, rem;
+    req.tv_sec = (time_t)(ns / 1000000000ULL);
+    req.tv_nsec = (long)(ns % 1000000000ULL);
+    while (nanosleep(&req, &rem) == -1 && errno == EINTR) {
+        req = rem;
+    }
+}
 
 /* MTLPixelFormat constants (matching Metal/MTLPixelFormat.h) */
 enum {
@@ -87,6 +160,7 @@ typedef struct {
 @interface CAMetalLayer ()
 - (void)_presentSlotIndex:(NSUInteger)slotIndex generation:(uint64_t)generation;
 - (void)_retireSlotIndex:(NSUInteger)slotIndex generation:(uint64_t)generation;
+- (void)_pacePresentationIfNeeded;
 @end
 
 @interface EdenCAMetalDrawable : NSObject <CAMetalDrawable> {
@@ -94,26 +168,78 @@ typedef struct {
     CAMetalLayer *_layer;
     id _texture;
     IOSurfaceRef _iosurface;
+    id _pendingCommandBuffer;
     NSUInteger _slotIndex;
     uint64_t _ringGeneration;
     BOOL _presented;
 }
+- (void)_edenSetPendingCommandBuffer:(id)cmdBuf;
 @end
 
 @implementation EdenCAMetalDrawable
 - (id<MTLTexture>)texture { return (id<MTLTexture>)_texture; }
 - (CAMetalLayer *)layer { return _layer; }
 
-- (void)present {
-    if (_presented) return;
-    _presented = YES;
-    if (_texture && [_texture respondsToSelector:@selector(syncToIOSurface)]) {
-        ((void (*)(id, SEL))objc_msgSend)(_texture, @selector(syncToIOSurface));
-    }
+- (void)_edenSetPendingCommandBuffer:(id)cmdBuf {
+    if (_pendingCommandBuffer == cmdBuf) return;
+    [_pendingCommandBuffer release];
+    _pendingCommandBuffer = [cmdBuf retain];
+}
+
+- (void)_commitPresentation {
     if (_iosurface) {
         _layer.contents = (id)_iosurface;
     }
     [_layer _presentSlotIndex:_slotIndex generation:_ringGeneration];
+}
+
+- (void)present {
+    if (_presented) return;
+    _presented = YES;
+
+    BOOL withTransaction = _layer ? _layer.presentsWithTransaction : NO;
+    if (withTransaction) {
+        id cb = _pendingCommandBuffer;
+        _pendingCommandBuffer = nil;
+        if (cb) {
+            if ([cb respondsToSelector:@selector(waitUntilCompleted)]) {
+                ((void (*)(id, SEL))objc_msgSend)(cb, @selector(waitUntilCompleted));
+            }
+            [cb release];
+        }
+        if (_texture && [_texture respondsToSelector:@selector(_edenWaitForPendingCommandBuffer)]) {
+            ((void (*)(id, SEL))objc_msgSend)(_texture, @selector(_edenWaitForPendingCommandBuffer));
+        }
+    }
+
+    if (_texture && [_texture respondsToSelector:@selector(syncToIOSurface)]) {
+        ((void (*)(id, SEL))objc_msgSend)(_texture, @selector(syncToIOSurface));
+    }
+
+    if (_layer) {
+        [_layer _pacePresentationIfNeeded];
+    }
+
+    if (withTransaction) {
+        if ([CATransaction respondsToSelector:@selector(_hasOpenTransaction)] &&
+            [CATransaction _hasOpenTransaction]) {
+            EdenCAMetalDrawable *retainedSelf = [self retain];
+            BOOL queued = [CATransaction addCommitHandler:^{
+                [retainedSelf _commitPresentation];
+                [retainedSelf release];
+            } forPhase:kCATransactionPhasePreCommit];
+            if (!queued) {
+                [retainedSelf _commitPresentation];
+                [retainedSelf release];
+            }
+        } else {
+            [self _commitPresentation];
+            [CATransaction flush];
+        }
+        return;
+    }
+
+    [self _commitPresentation];
 }
 
 - (void)dealloc {
@@ -123,6 +249,7 @@ typedef struct {
     if (_iosurface) {
         CFRelease(_iosurface);
     }
+    [_pendingCommandBuffer release];
     [_texture release];
     [_layer release];
     [super dealloc];
@@ -150,6 +277,7 @@ typedef struct {
     uint32_t _ringWidth;
     uint32_t _ringHeight;
     NSUInteger _ringFormat;
+    uint64_t _lastPresentNs;
 }
 
 @synthesize device = _device;
@@ -220,6 +348,66 @@ typedef struct {
     _nextCursor = 0;
     _displayedSlot = NSNotFound;
     pthread_cond_broadcast(&_ringCond);
+}
+
+- (void)_pacePresentationIfNeeded {
+    if (!_displaySyncEnabled) {
+        return;
+    }
+
+    uint64_t nowNs = eden_qc_now_ns();
+    uint64_t refreshNs = EDEN_DISPLAY_VBLANK_DEFAULT_REFRESH_NS;
+    uint64_t anchorNs = 0;
+    BOOL liveVblank = NO;
+
+    const eden_vblank_page_t *vp = eden_qc_vblank_page();
+    eden_vblank_sample_t sample;
+    if (vp != NULL && eden_vblank_page_read(vp, &sample) &&
+        eden_vblank_refresh_valid(sample.refresh_ns)) {
+        refreshNs = sample.refresh_ns;
+        if (sample.host_time != 0) {
+            uint64_t sampleNs = eden_qc_host_time_to_ns(sample.host_time);
+            if (nowNs >= sampleNs && (nowNs - sampleNs) <= 4ULL * refreshNs) {
+                anchorNs = sampleNs;
+                liveVblank = YES;
+            }
+        }
+    }
+
+    pthread_mutex_lock(&_ringLock);
+    uint64_t lastNs = _lastPresentNs;
+    pthread_mutex_unlock(&_ringLock);
+
+    uint64_t waitNs = 0;
+    if (liveVblank) {
+        uint64_t baseNs = nowNs > lastNs ? nowNs : lastNs;
+        uint64_t targetNs;
+        if (baseNs < anchorNs) {
+            targetNs = anchorNs;
+        } else {
+            uint64_t steps = ((baseNs - anchorNs) / refreshNs) + 1ULL;
+            targetNs = anchorNs + steps * refreshNs;
+        }
+        if (targetNs > nowNs) {
+            waitNs = targetNs - nowNs;
+        }
+    } else if (lastNs != 0 && nowNs < lastNs + refreshNs) {
+        waitNs = (lastNs + refreshNs) - nowNs;
+    }
+
+    /* Clamp wait to at most 1 * refreshNs so stale/absent vblank pages never stall headless runs. */
+    if (waitNs > refreshNs) {
+        waitNs = refreshNs;
+    }
+
+    if (waitNs > 0) {
+        eden_qc_sleep_ns(waitNs);
+    }
+
+    uint64_t doneNs = eden_qc_now_ns();
+    pthread_mutex_lock(&_ringLock);
+    _lastPresentNs = doneNs;
+    pthread_mutex_unlock(&_ringLock);
 }
 
 - (void)_presentSlotIndex:(NSUInteger)slotIndex generation:(uint64_t)generation {
