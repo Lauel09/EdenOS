@@ -7,8 +7,9 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSObject.h>
 #import <Onyx2D/O2Geometry.h>
+#import <Onyx2D/O2AffineTransform.h>
 
-@class O2Font, O2Encoding;
+@class O2Font, O2Encoding, O2Path;
 
 typedef O2Font *O2FontRef;
 
@@ -83,6 +84,7 @@ typedef enum {
 - (O2Glyph)glyphForUnicode:(uint16_t)code;
 - (O2Glyph)glyphForCodePoint:(uint32_t)code;
 - (CGRect)inkBoundsForGlyph:(O2Glyph)glyph;
+- (O2Path *)createPathForGlyph:(O2Glyph)glyph transform:(const O2AffineTransform *)xform;
 - (NSString *)copyGlyphNameForGlyph:(O2Glyph)glyph;
 
 - (NSCharacterSet *)coveredCharacterSet;

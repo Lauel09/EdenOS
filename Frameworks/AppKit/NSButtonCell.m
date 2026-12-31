@@ -32,6 +32,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSPopUpButtonCell.h>
 #import <AppKit/NSSound.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSButton.h>
 
 @interface NSCell (EdenUpdateControlView)
 - (void)_edenUpdateControlView;
@@ -148,7 +149,7 @@ static const float kImageMargin = 2.;
    [coder encodeInteger:_keyEquivalentModifierMask forKey:@"NSButtonCell keyEquivalentModifierMask"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -239,7 +240,7 @@ static const float kImageMargin = 2.;
     else
      _alternateImage=nil;
 
-/* _normalImage is a private ivar in Apple's AppKit. Third party library BGHUDAppKit uses it to
+/* _normalImage is a internal ivar in the system AppKit. Third party library BGHUDAppKit uses it to
    figure out what kind of standard button is being drawn. We emulate it for BGHUDAppKit. */
     _normalImage=[_image retain];
 
@@ -254,7 +255,7 @@ static const float kImageMargin = 2.;
    return self;
 }
 
--initTextCell:(NSString *)string {
+-(id)initTextCell:(NSString *)string {
    [super initTextCell:string];
    _titleOrAttributedTitle=[string copy];
    _alternateTitle=@"";
@@ -276,7 +277,7 @@ static const float kImageMargin = 2.;
    return self;
 }
 
--initImageCell:(NSImage *)image {
+-(id)initImageCell:(NSImage *)image {
    [super initImageCell:image];
    _titleOrAttributedTitle=@""; // empty string, not nil
    _imagePosition=NSImageOnly;
@@ -285,7 +286,7 @@ static const float kImageMargin = 2.;
    return self;
 }
 
--init {
+-(id)init {
    return [self initTextCell:@"Button"];
 }
 
@@ -303,7 +304,7 @@ static const float kImageMargin = 2.;
 
 static char _edenButtonTypeAssocKey;
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSButtonCell *result=[super copyWithZone:zone];
 
    result->_titleOrAttributedTitle=[_titleOrAttributedTitle copy];
@@ -340,6 +341,8 @@ static char _edenButtonTypeAssocKey;
 }
 
 -(NSString *)alternateTitle {
+   if([_alternateTitle isKindOfClass:[NSAttributedString class]])
+    return [(NSAttributedString *)_alternateTitle string];
    return _alternateTitle;
 }
 
@@ -374,6 +377,8 @@ static char _edenButtonTypeAssocKey;
 }
 
 -(NSAttributedString *)attributedAlternateTitle {
+   if([_alternateTitle isKindOfClass:[NSAttributedString class]])
+    return _alternateTitle;
    NSMutableDictionary *attributes=[NSMutableDictionary dictionary];
    NSMutableParagraphStyle *paraStyle=[[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
    NSFont              *font=[self font];
@@ -504,7 +509,9 @@ static char _edenButtonTypeAssocKey;
 }
 
 -(void)setAttributedAlternateTitle:(NSAttributedString *)title {
-   NSUnimplementedMethod();
+   title=[title copy];
+   [_alternateTitle release];
+   _alternateTitle=title;
 }
 
 -(void)setHighlightsBy:(NSUInteger)type {
@@ -700,10 +707,32 @@ static BOOL _edenButtonCellAppearanceIsDark(void) {
 }
 
 static CGFloat _edenHarmonyControlCornerRadius(void) {
-   double r = 6.0;
-   CUIHarmonyThemeGetMetric((CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily],
-                            "controlCornerRadius", &r);
-   return (CGFloat)r;
+   NSHarmonyControlTheme ct;
+   [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
+   return ct.controlCornerRadius;
+}
+
+static void _edenButtonFillVertGrad(NSBezierPath *path, NSRect r,
+                                    const CGFloat top[4], const CGFloat bot[4],
+                                    CGFloat alphaScale) {
+   CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+   if (!ctx) return;
+   CGContextSaveGState(ctx);
+   [path addClip];
+   CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+   CGFloat comps[8] = {
+       top[0], top[1], top[2], top[3] * alphaScale,
+       bot[0], bot[1], bot[2], bot[3] * alphaScale
+   };
+   CGFloat locs[2] = { 0.0, 1.0 };
+   CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+   /* Checkbox/radio localRect is unflipped (y increases upward) */
+   CGContextDrawLinearGradient(ctx, grad,
+                               CGPointMake(NSMidX(r), NSMaxY(r)),
+                               CGPointMake(NSMidX(r), NSMinY(r)), 0);
+   CGGradientRelease(grad);
+   CGColorSpaceRelease(cs);
+   CGContextRestoreGState(ctx);
 }
 
 -(BOOL)_isCheckboxButton {
@@ -790,6 +819,8 @@ static CGFloat _edenHarmonyControlCornerRadius(void) {
                 frame.size.height = 4;
                 frame.origin.x    = 3;
                 frame.origin.y    = 4;
+                break;
+            default:
                 break;
         }
     }
@@ -896,7 +927,7 @@ static CGFloat _edenHarmonyControlCornerRadius(void) {
     CGContextRestoreGState(ctx);
 }
 
-static void drawRoundedBezel(CGContextRef context,CGRect frame){
+static void __attribute__((unused)) drawRoundedBezel(CGContextRef context,CGRect frame){
    CGFloat radius=frame.size.height/2;
 
    CGContextBeginPath(context);
@@ -941,7 +972,7 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
      {
       BOOL mouseInside=NO;
       if([controlView respondsToSelector:@selector(_isMouseInside)])
-       mouseInside=(BOOL)[(id)controlView _isMouseInside];
+       mouseInside=(BOOL)[(NSButton *)controlView _isMouseInside];
       BOOL active = [self isHighlighted] || [self isVisuallyHighlighted] || ([self state] != NSOffState) || mouseInside;
       if ([self isBordered] && active) {
        BOOL dark = _edenButtonCellAppearanceIsDark();
@@ -962,7 +993,7 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
      {
       BOOL mouseInside=NO;
       if([_controlView respondsToSelector:@selector(_isMouseInside)])
-       mouseInside=(BOOL)[(id)_controlView _isMouseInside];
+       mouseInside=(BOOL)[(NSButton *)_controlView _isMouseInside];
 
       if(![self isBordered]){
        if ([self isHighlighted] || mouseInside) {
@@ -998,30 +1029,44 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
    BOOL checked = (st == NSOnState || st == NSMixedState);
    BOOL pressed = [self isHighlighted];
    CGFloat alphaScale = enabled ? 1.0 : 0.45;
+   NSHarmonyControlTheme ct;
+   [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
 
    CGFloat side = MIN(rect.size.width, rect.size.height);
    NSRect box = NSMakeRect(floor(NSMidX(rect) - side * 0.5) + 0.5,
                            floor(NSMidY(rect) - side * 0.5) + 0.5,
                            side - 1.0, side - 1.0);
-   CGFloat radius = MAX(3.0, side * 0.24);
+   CGFloat radius = ct.buttonClassic ? 3.0 : MAX(3.0, side * 0.24);
    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:box xRadius:radius yRadius:radius];
 
    if (checked) {
-    NSColor *accent = [[NSColor controlAccentColor] colorWithAlphaComponent:alphaScale];
-    [accent setFill];
-    [path fill];
-
-    NSRect topEdge = NSMakeRect(box.origin.x + 2.0, NSMaxY(box) - 1.5, MAX(0.0, box.size.width - 4.0), 1.0);
-    [[NSColor colorWithCalibratedWhite:1.0 alpha:(pressed ? 0.05 : 0.24) * alphaScale] setFill];
-    NSRectFillUsingOperation(topEdge, NSCompositeSourceOver);
-    if (pressed) {
-     [[NSColor colorWithCalibratedWhite:0.0 alpha:0.15] setFill];
+    if (ct.buttonClassic) {
+     _edenButtonFillVertGrad(path, box, ct.checkTop, ct.checkBottom, alphaScale);
+     if (pressed) {
+      [[NSColor colorWithCalibratedWhite:0.0 alpha:0.16] setFill];
+      [path fill];
+     }
+     [[NSColor colorWithSRGBRed:ct.buttonAccentBorder[0] green:ct.buttonAccentBorder[1]
+                           blue:ct.buttonAccentBorder[2] alpha:ct.buttonAccentBorder[3] * alphaScale] setStroke];
+     [path setLineWidth:1.0];
+     [path stroke];
+    } else {
+     NSColor *accent = [[NSColor controlAccentColor] colorWithAlphaComponent:alphaScale];
+     [accent setFill];
      [path fill];
-    }
 
-    [[NSColor colorWithCalibratedWhite:0.0 alpha:0.12 * alphaScale] setStroke];
-    [path setLineWidth:0.5];
-    [path stroke];
+     NSRect topEdge = NSMakeRect(box.origin.x + 2.0, NSMaxY(box) - 1.5, MAX(0.0, box.size.width - 4.0), 1.0);
+     [[NSColor colorWithCalibratedWhite:1.0 alpha:(pressed ? 0.05 : 0.24) * alphaScale] setFill];
+     NSRectFillUsingOperation(topEdge, NSCompositeSourceOver);
+     if (pressed) {
+      [[NSColor colorWithCalibratedWhite:0.0 alpha:0.15] setFill];
+      [path fill];
+     }
+
+     [[NSColor colorWithCalibratedWhite:0.0 alpha:0.12 * alphaScale] setStroke];
+     [path setLineWidth:0.5];
+     [path stroke];
+    }
 
     NSBezierPath *glyph = [NSBezierPath bezierPath];
     [glyph setLineWidth:MAX(1.6, side * 0.13)];
@@ -1035,18 +1080,34 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
      [glyph lineToPoint:NSMakePoint(box.origin.x + box.size.width * 0.43, box.origin.y + box.size.height * 0.28)];
      [glyph lineToPoint:NSMakePoint(box.origin.x + box.size.width * 0.77, box.origin.y + box.size.height * 0.72)];
     }
-    [[NSColor colorWithCalibratedWhite:1.0 alpha:alphaScale] setStroke];
+    if (ct.buttonClassic) {
+     [[NSColor colorWithSRGBRed:ct.checkGlyph[0] green:ct.checkGlyph[1]
+                           blue:ct.checkGlyph[2] alpha:ct.checkGlyph[3] * alphaScale] setStroke];
+    } else {
+     [[NSColor colorWithCalibratedWhite:1.0 alpha:alphaScale] setStroke];
+    }
     [glyph stroke];
    } else {
-    NSColor *fill = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:(pressed ? 0.18 : 0.10) * alphaScale]
-                         : [NSColor colorWithCalibratedWhite:(pressed ? 0.92 : 1.0) alpha:alphaScale];
-    [fill setFill];
-    [path fill];
-    NSColor *border = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.28 * alphaScale]
-                           : [NSColor colorWithCalibratedWhite:0.0 alpha:0.24 * alphaScale];
-    [border setStroke];
-    [path setLineWidth:0.75];
-    [path stroke];
+    if (ct.buttonClassic) {
+     _edenButtonFillVertGrad(path, box,
+                            pressed ? ct.buttonPressedTop : ct.buttonTop,
+                            pressed ? ct.buttonPressedBottom : ct.buttonBottom,
+                            alphaScale);
+     [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                           blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3] * alphaScale] setStroke];
+     [path setLineWidth:1.0];
+     [path stroke];
+    } else {
+     NSColor *fill = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:(pressed ? 0.18 : 0.10) * alphaScale]
+                          : [NSColor colorWithCalibratedWhite:(pressed ? 0.92 : 1.0) alpha:alphaScale];
+     [fill setFill];
+     [path fill];
+     NSColor *border = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.28 * alphaScale]
+                            : [NSColor colorWithCalibratedWhite:0.0 alpha:0.24 * alphaScale];
+     [border setStroke];
+     [path setLineWidth:0.75];
+     [path stroke];
+    }
    }
 }
 
@@ -1056,6 +1117,8 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
    BOOL checked = ([self state] == NSOnState);
    BOOL pressed = [self isHighlighted];
    CGFloat alphaScale = enabled ? 1.0 : 0.45;
+   NSHarmonyControlTheme ct;
+   [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
 
    CGFloat side = MIN(rect.size.width, rect.size.height);
    NSRect circle = NSMakeRect(floor(NSMidX(rect) - side * 0.5) + 0.5,
@@ -1064,36 +1127,67 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
    NSBezierPath *outer = [NSBezierPath bezierPathWithOvalInRect:circle];
 
    if (checked) {
-    NSColor *accent = [[NSColor controlAccentColor] colorWithAlphaComponent:alphaScale];
-    [accent setFill];
-    [outer fill];
-    if (pressed) {
-     [[NSColor colorWithCalibratedWhite:0.0 alpha:0.15] setFill];
-     [outer fill];
-    }
-    [[NSColor colorWithCalibratedWhite:0.0 alpha:0.12 * alphaScale] setStroke];
-    [outer setLineWidth:0.5];
-    [outer stroke];
+    if (ct.buttonClassic) {
+     _edenButtonFillVertGrad(outer, circle, ct.checkTop, ct.checkBottom, alphaScale);
+     if (pressed) {
+      [[NSColor colorWithCalibratedWhite:0.0 alpha:0.16] setFill];
+      [outer fill];
+     }
+     [[NSColor colorWithSRGBRed:ct.buttonAccentBorder[0] green:ct.buttonAccentBorder[1]
+                           blue:ct.buttonAccentBorder[2] alpha:ct.buttonAccentBorder[3] * alphaScale] setStroke];
+     [outer setLineWidth:1.0];
+     [outer stroke];
 
-    CGFloat dotSize = MAX(5.0, round(side * 0.40));
-    NSRect dotRect = NSMakeRect(NSMidX(circle) - dotSize * 0.5,
-                                NSMidY(circle) - dotSize * 0.5,
-                                dotSize, dotSize);
-    NSRect shadowDot = NSOffsetRect(dotRect, 0.0, -0.5);
-    [[NSColor colorWithCalibratedWhite:0.0 alpha:0.18 * alphaScale] setFill];
-    [[NSBezierPath bezierPathWithOvalInRect:shadowDot] fill];
-    [[NSColor colorWithCalibratedWhite:1.0 alpha:alphaScale] setFill];
-    [[NSBezierPath bezierPathWithOvalInRect:dotRect] fill];
+     CGFloat dotSize = MAX(4.5, round(side * 0.36));
+     NSRect dotRect = NSMakeRect(NSMidX(circle) - dotSize * 0.5,
+                                 NSMidY(circle) - dotSize * 0.5,
+                                 dotSize, dotSize);
+     [[NSColor colorWithSRGBRed:ct.checkGlyph[0] green:ct.checkGlyph[1]
+                           blue:ct.checkGlyph[2] alpha:ct.checkGlyph[3] * alphaScale] setFill];
+     [[NSBezierPath bezierPathWithOvalInRect:dotRect] fill];
+    } else {
+     NSColor *accent = [[NSColor controlAccentColor] colorWithAlphaComponent:alphaScale];
+     [accent setFill];
+     [outer fill];
+     if (pressed) {
+      [[NSColor colorWithCalibratedWhite:0.0 alpha:0.15] setFill];
+      [outer fill];
+     }
+     [[NSColor colorWithCalibratedWhite:0.0 alpha:0.12 * alphaScale] setStroke];
+     [outer setLineWidth:0.5];
+     [outer stroke];
+
+     CGFloat dotSize = MAX(5.0, round(side * 0.40));
+     NSRect dotRect = NSMakeRect(NSMidX(circle) - dotSize * 0.5,
+                                 NSMidY(circle) - dotSize * 0.5,
+                                 dotSize, dotSize);
+     NSRect shadowDot = NSOffsetRect(dotRect, 0.0, -0.5);
+     [[NSColor colorWithCalibratedWhite:0.0 alpha:0.18 * alphaScale] setFill];
+     [[NSBezierPath bezierPathWithOvalInRect:shadowDot] fill];
+     [[NSColor colorWithCalibratedWhite:1.0 alpha:alphaScale] setFill];
+     [[NSBezierPath bezierPathWithOvalInRect:dotRect] fill];
+    }
    } else {
-    NSColor *fill = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:(pressed ? 0.18 : 0.10) * alphaScale]
-                         : [NSColor colorWithCalibratedWhite:(pressed ? 0.92 : 1.0) alpha:alphaScale];
-    [fill setFill];
-    [outer fill];
-    NSColor *border = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.28 * alphaScale]
-                           : [NSColor colorWithCalibratedWhite:0.0 alpha:0.24 * alphaScale];
-    [border setStroke];
-    [outer setLineWidth:0.75];
-    [outer stroke];
+    if (ct.buttonClassic) {
+     _edenButtonFillVertGrad(outer, circle,
+                            pressed ? ct.buttonPressedTop : ct.buttonTop,
+                            pressed ? ct.buttonPressedBottom : ct.buttonBottom,
+                            alphaScale);
+     [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                           blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3] * alphaScale] setStroke];
+     [outer setLineWidth:1.0];
+     [outer stroke];
+    } else {
+     NSColor *fill = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:(pressed ? 0.18 : 0.10) * alphaScale]
+                          : [NSColor colorWithCalibratedWhite:(pressed ? 0.92 : 1.0) alpha:alphaScale];
+     [fill setFill];
+     [outer fill];
+     NSColor *border = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.28 * alphaScale]
+                            : [NSColor colorWithCalibratedWhite:0.0 alpha:0.24 * alphaScale];
+     [border setStroke];
+     [outer setLineWidth:0.75];
+     [outer stroke];
+    }
    }
 }
 
@@ -1135,6 +1229,22 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
     [self _drawModernRadioInRect:localRect];
    } else if (_bezelStyle == NSDisclosureBezelStyle) {
     [self _drawModernDisclosureInRect:localRect];
+   } else if ([image isTemplate]) {
+    NSColor *tint = nil;
+    if ([controlView respondsToSelector:@selector(contentTintColor)]) {
+     tint = [(id)controlView contentTintColor];
+    }
+    if (tint == nil) {
+     tint = enabled ? [NSColor labelColor] : [NSColor disabledControlTextColor];
+    } else if (!enabled) {
+     tint = [tint colorWithAlphaComponent:0.45];
+    }
+    CGContextBeginTransparencyLayerWithRect(ctx, localRect, NULL);
+    [image drawInRect:localRect fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1.0];
+    CGContextSetBlendMode(ctx, kCGBlendModeSourceIn);
+    [tint setFill];
+    CGContextFillRect(ctx, localRect);
+    CGContextEndTransparencyLayer(ctx);
    } else {
     [[controlView graphicsStyle] drawButtonImage:image inRect:localRect enabled:enabled mixed:mixed];
    }
@@ -1246,8 +1356,6 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
 
    NSAttributedString *title=[self titleForHighlight];
    NSImage            *image=[self imageForHighlight];
-   BOOL                enabled=[self isEnabled]?YES:![self imageDimsWhenDisabled];
-   BOOL                mixed=([self state]==NSMixedState)?YES:NO;
     NSRect             imageRect = [self imageRectForBounds: frame];
     NSSize              imageSize=imageRect.size;
    NSPoint             imageOrigin=imageRect.origin;
@@ -1352,8 +1460,9 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
     imageSize=NSMakeSize(0,0);
    else if(_controlView)
     imageSize=[[_controlView graphicsStyle] sizeOfButtonImage:image enabled:enabled mixed:mixed];
-   else
+   else {
     imageSize=[image size];
+   }
 
     if(title==nil) {
         titleSize=NSMakeSize(0,0);
@@ -1433,11 +1542,15 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize,NSSize frameSize,NSIma
 }
 
 -(void)mouseEntered:(NSEvent *)event {
-   NSUnimplementedMethod();
+   (void)event;
+   [self setHighlighted:YES];
+   [[self controlView] setNeedsDisplay:YES];
 }
 
 -(void)mouseExited:(NSEvent *)event {
-   NSUnimplementedMethod();
+   (void)event;
+   [self setHighlighted:NO];
+   [[self controlView] setNeedsDisplay:YES];
 }
 
 @end

@@ -10,13 +10,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSEvent_CoreGraphics
 
--initWithCoreGraphicsEvent:(CGEvent *)event window:(NSWindow *)window {
+-(id)initWithCoreGraphicsEvent:(CGEvent *)event window:(NSWindow *)window {
    [super initWithType:NSPlatformSpecific location:NSMakePoint(0,0) modifierFlags:0 window:window];
    _coreGraphicsEvent=[event retain];
    return self;
 }
 
--initWithDisplayEvent:(CGEvent *)event {
+-(id)initWithDisplayEvent:(CGEvent *)event {
    [super initWithType:NSPlatformSpecificDisplayEvent location:NSMakePoint(0,0) modifierFlags:0 window:nil];
    _coreGraphicsEvent=[event retain];
    return self;

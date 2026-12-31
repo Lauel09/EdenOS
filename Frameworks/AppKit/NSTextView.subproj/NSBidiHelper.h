@@ -23,7 +23,7 @@ unsigned long NSBidiHelperParagraph(int *baselevel, unichar *text, uint8_t *leve
 void NSBidiHelperProcessLine(int baselevel, uint32_t *glyphs, unichar *text, uint8_t *levels, int mirror, unsigned long length);
 
 // Return YES if the BIDI tables are available
-BOOL NSBidiHelperBidiInfoAvailable();
+BOOL NSBidiHelperBidiInfoAvailable(void);
 #ifdef __cplusplus
 }
 #endif

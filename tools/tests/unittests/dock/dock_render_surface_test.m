@@ -16,6 +16,7 @@
 
 #include "DockLayoutMath.h"
 #include "DockSurfaceDraw.h"
+#include "DockStyle.h"
 
 /* Base class stub so real PrivateFrameworks/CoreUI/CoreUISymbols.m links on host. */
 @interface CUICatalog : NSObject
@@ -211,7 +212,7 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
     memset(&theme, 0, sizeof(theme));
     bool loaded = HSUIThemeLoadFor(family, app, CUIHarmonyAccentTeal, false, false, &theme);
     if (!loaded || !theme.valid) {
-        dock_surface_fallback_theme(&theme, dark ? 1 : 0, (uint32_t)family, 0);
+        (void)HSUIThemeLoadFallback(&theme, dark, false);
     }
     CHECK(theme.valid, "%s: valid theme", tag);
 
@@ -227,7 +228,24 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
 
     img_buf_t pill = img_alloc(pill_w_pt, pill_h_pt, scale);
     dock_surface_draw_pill(&pill.canvas, &theme);
-    check_premul_and_corners(&pill, tag, true);
+    if (is_classic) {
+        /* Classic Mavericks bottom shelf: sloped top corners are transparent,
+         * bottom front lip spans full width and touches the screen edge. */
+        check_premul_and_corners(&pill, tag, false);
+        CHECK(px_alpha(&pill, 0, 0) == 0, "%s: shelf top-left must be transparent (a=%u)", tag,
+              px_alpha(&pill, 0, 0));
+        CHECK(px_alpha(&pill, pill.w - 1, 0) == 0,
+              "%s: shelf top-right must be transparent (a=%u)", tag,
+              px_alpha(&pill, pill.w - 1, 0));
+        CHECK(px_alpha(&pill, 0, pill.h - 1) > 150,
+              "%s: shelf bottom-left front lip must be visible (a=%u)", tag,
+              px_alpha(&pill, 0, pill.h - 1));
+        CHECK(px_alpha(&pill, pill.w - 1, pill.h - 1) > 150,
+              "%s: shelf bottom-right front lip must be visible (a=%u)", tag,
+              px_alpha(&pill, pill.w - 1, pill.h - 1));
+    } else {
+        check_premul_and_corners(&pill, tag, true);
+    }
 
     if (!is_classic) {
         /* Verify the Modern top rim highlight fades smoothly down both left and
@@ -278,7 +296,8 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
     double icon_sz = is_classic ? 42.0 : 44.0;
     double cursor_x = 16.0;
     HSUIRectPt icon0 = HSUIRectMake(cursor_x, baseline_y_pt - icon_sz, icon_sz, icon_sz);
-    dock_surface_draw_icon_pixels(&icons.canvas, icon0, test_icon, 64, 64, false, is_classic);
+    dock_surface_draw_icon_pixels(&icons.canvas, icon0, test_icon, 64, 64, false,
+                                  is_classic ? (1.0 / 6.0) : 0.22);
     /* Top-left corner of icon0 is inside the transparent margin: MUST stay alpha == 0 */
     int m_x = hm_pt_to_px(icon0.x + 1.0, scale);
     int m_y = hm_pt_to_px(icon0.y + 1.0, scale);
@@ -458,26 +477,148 @@ static void run_config(double scale, bool dark, CUIHarmonyThemeFamily family, co
  * Verify that across 1x/2x x light/dark x modern/classic, resizing the pill
  * across multiple widths always keeps all 4 corner pixels transparent (alpha=0)
  * and premultiplied BGRA valid. */
+static void test_dock_styles_hit_reflection_and_mag(void) {
+    HSUITheme mod_t, cls_t;
+    (void)HSUIThemeLoadForId("modern", CUIHarmonyAppearanceLight, CUIHarmonyAccentTeal, true, false,
+                             &mod_t);
+    (void)HSUIThemeLoadForId("classic", CUIHarmonyAppearanceLight, CUIHarmonyAccentTeal, true,
+                             false, &cls_t);
+    if (!mod_t.valid)
+        (void)HSUIThemeLoadFallback(&mod_t, false, false);
+    if (!cls_t.valid) {
+        (void)HSUIThemeLoadFallback(&cls_t, false, false);
+        snprintf(cls_t.styles.dockShape, sizeof(cls_t.styles.dockShape), "shelf");
+        snprintf(cls_t.styles.dockReflection, sizeof(cls_t.styles.dockReflection), "shelf");
+    }
+
+    const dock_style_ops_t *pill = dock_style_resolve("pill");
+    const dock_style_ops_t *shelf = dock_style_resolve("shelf");
+    HSUIRectPt b = HSUIRectMake(0.0, 0.0, 400.0, 52.0);
+
+    /* Modern pill hit_shape excludes outer rounded corner and includes center. */
+    CHECK(!pill->hit_shape(&mod_t, DOCK_ORIENT_BOTTOM, b, 1.0, 1.0),
+          "modern pill: (1,1) outside rounded corner");
+    CHECK(pill->hit_shape(&mod_t, DOCK_ORIENT_BOTTOM, b, 200.0, 26.0),
+          "modern pill: center inside");
+
+    /* Classic shelf bottom hit_shape excludes sloped top corner, includes center & front lip. */
+    CHECK(!shelf->hit_shape(&cls_t, DOCK_ORIENT_BOTTOM, b, 2.0, 2.0),
+          "classic shelf: (2,2) outside sloped top-left corner");
+    CHECK(shelf->hit_shape(&cls_t, DOCK_ORIENT_BOTTOM, b, 200.0, 26.0),
+          "classic shelf: center inside trapezoid");
+    CHECK(shelf->hit_shape(&cls_t, DOCK_ORIENT_BOTTOM, b, 2.0, 50.0),
+          "classic shelf: front lip corner inside");
+
+    /* Classic left/right flat strip: outer screen edge square, inner corners rounded. */
+    HSUIRectPt vb = HSUIRectMake(0.0, 0.0, 62.0, 320.0);
+    CHECK(shelf->hit_shape(&cls_t, DOCK_ORIENT_LEFT, vb, 1.0, 1.0),
+          "classic left strip: outer screen edge corner inside");
+    CHECK(!shelf->hit_shape(&cls_t, DOCK_ORIENT_LEFT, vb, 61.0, 1.0),
+          "classic left strip: outside rounded inner top-right corner");
+    CHECK(shelf->hit_shape(&cls_t, DOCK_ORIENT_RIGHT, vb, 61.0, 1.0),
+          "classic right strip: outer screen edge corner inside");
+    CHECK(!shelf->hit_shape(&cls_t, DOCK_ORIENT_RIGHT, vb, 1.0, 1.0),
+          "classic right strip: outside rounded inner top-left corner");
+
+    /* Classic shelf reflection produces visible premul pixels below icon, clipped above lip. */
+    img_buf_t rcv = img_alloc(100.0, 80.0, 2.0);
+    uint32_t icon_px[64 * 64];
+    make_transparent_margin_icon(icon_px, 64);
+    shelf->draw_reflection(&rcv.canvas, &cls_t, DOCK_ORIENT_BOTTOM,
+                           HSUIRectMake(24.0, 6.0, 52.0, 52.0), icon_px, 64, 64);
+    int refl_non_empty = 0;
+    for (int y = hm_pt_to_px(58.0, 2.0); y < hm_pt_to_px(75.0, 2.0); y++) {
+        for (int x = hm_pt_to_px(24.0, 2.0); x < hm_pt_to_px(76.0, 2.0); x++) {
+            if (px_alpha(&rcv, x, y) > 0)
+                refl_non_empty++;
+        }
+    }
+    CHECK(refl_non_empty > 200, "classic shelf: reflection must draw pixels (%d)", refl_non_empty);
+    CHECK(px_alpha(&rcv, hm_pt_to_px(50.0, 2.0), rcv.h - 1) == 0,
+          "classic shelf: reflection must clip above front lip");
+    img_free(&rcv);
+
+    /* Modern pill height does not change with magnification boost. */
+    dock_style_layout_metrics_t sm;
+    pill->layout_metrics(&mod_t, DOCK_ORIENT_BOTTOM, &sm);
+    dock_layout_metrics_t m0, m1;
+    dock_layout_compute_metrics_orient(DOCK_ORIENT_BOTTOM, 2560, 1600, 2.0, &sm, 8, 1, 52.0, 0.0f,
+                                       &m0);
+    dock_layout_compute_metrics_orient(DOCK_ORIENT_BOTTOM, 2560, 1600, 2.0, &sm, 8, 1, 52.0, 0.65f,
+                                       &m1);
+    CHECK(m0.pill_thick_px == m1.pill_thick_px,
+          "modern pill: height unchanged by magnification (%d vs %d)", m0.pill_thick_px,
+          m1.pill_thick_px);
+
+    /* Classic shelf bounce dirty rect must cover the full 18pt reflection strip
+     * at both rest and bounced positions so partial redraws leave zero stale pixels. */
+    dock_style_layout_metrics_t csm;
+    shelf->layout_metrics(&cls_t, DOCK_ORIENT_BOTTOM, &csm);
+    dock_layout_metrics_t cm;
+    dock_layout_compute_metrics_orient(DOCK_ORIENT_BOTTOM, 2560, 1600, 2.0, &csm, 6, 1, 52.0, 0.0f,
+                                       &cm);
+    int groups[6] = {0, 0, 0, 0, 2, 2};
+    dock_layout_tile_t ltiles[6];
+    dock_layout_rect_t pill_r, rest_r;
+    dock_layout_compute_tiles_anim(&cm, groups, 6, 0.0f, -1.0f, ltiles, &pill_r, &rest_r);
+    dock_layout_rect_t vr_rest =
+        dock_layout_tile_visual_rect_with_reflection(&cm, &ltiles[1], 0, 0, 0.0, 0, 18.0);
+    dock_layout_rect_t vr_bounce =
+        dock_layout_tile_visual_rect_with_reflection(&cm, &ltiles[1], 0, 0, -14.0, 0, 18.0);
+    dock_layout_rect_t dirty = dock_layout_rect_union(vr_rest, vr_bounce);
+
+    double sc = cm.backing_scale;
+    double pill_y_pt = (double)cm.pill_cross_local / sc;
+    double pill_h_pt = (double)cm.pill_thick_px / sc;
+    double base_y_pt = pill_y_pt + pill_h_pt - cm.baseline_inset_pt;
+    double sz_pt = (double)ltiles[1].draw_size / sc;
+    int refl_bot_rest_px = (int)ceil((base_y_pt + 18.0) * sc);
+    if (refl_bot_rest_px > cm.dock_h)
+        refl_bot_rest_px = cm.dock_h;
+    CHECK(dirty.y + dirty.h >= refl_bot_rest_px,
+          "classic shelf bounce dirty rect covers rest reflection bottom (%d >= %d)",
+          dirty.y + dirty.h, refl_bot_rest_px);
+
+    /* Render reflection at rest, then clear+redraw only the dirty rect at bounce=-14pt
+     * and confirm no stale reflection pixels remain below the bounced reflection. */
+    img_buf_t bcv = img_alloc((double)cm.dock_w / sc, (double)cm.dock_h / sc, sc);
+    double tx_pt = (double)ltiles[1].local_x / sc - sz_pt * 0.5;
+    double ty_rest_pt = base_y_pt - sz_pt;
+    double ty_bounce_pt = ty_rest_pt - 14.0;
+    shelf->draw_reflection(&bcv.canvas, &cls_t, DOCK_ORIENT_BOTTOM,
+                           HSUIRectMake(tx_pt, ty_rest_pt, sz_pt, sz_pt), icon_px, 64, 64);
+    int rest_refl_y = hm_pt_to_px(ty_rest_pt + sz_pt + 10.0, sc);
+    int rest_refl_x = hm_pt_to_px(tx_pt + sz_pt * 0.5, sc);
+    CHECK(rest_refl_y < bcv.h && px_alpha(&bcv, rest_refl_x, rest_refl_y) > 0,
+          "classic shelf bounce test: rest reflection visible before partial redraw");
+    /* Simulate partial redraw: clear only dirty rect, redraw bounced reflection. */
+    for (int y = dirty.y; y < dirty.y + dirty.h && y < bcv.h; y++) {
+        for (int x = dirty.x; x < dirty.x + dirty.w && x < bcv.w; x++) {
+            memset(bcv.px + (size_t)y * bcv.bpr + (size_t)x * 4u, 0, 4u);
+        }
+    }
+    shelf->draw_reflection(&bcv.canvas, &cls_t, DOCK_ORIENT_BOTTOM,
+                           HSUIRectMake(tx_pt, ty_bounce_pt, sz_pt, sz_pt), icon_px, 64, 64);
+    CHECK(px_alpha(&bcv, rest_refl_x, rest_refl_y) == 0,
+          "classic shelf bounce test: no stale reflection pixels after partial redraw (a=%u)",
+          px_alpha(&bcv, rest_refl_x, rest_refl_y));
+    img_free(&bcv);
+}
+
 static void test_pill_resize_preserves_rounded_corners(void) {
     static const double widths_pt[] = {320.0, 384.0, 448.0, 560.0, 412.0, 320.0};
     static const double scales[] = {1.0, 2.0};
     static const bool darks[] = {false, true};
-    static const CUIHarmonyThemeFamily families[] = {
-        CUIHarmonyThemeFamilyModern,
-        CUIHarmonyThemeFamilyClassic,
-    };
 
     for (size_t si = 0; si < 2; si++) {
         for (size_t di = 0; di < 2; di++) {
-            for (size_t fi = 0; fi < 2; fi++) {
-                HSUITheme theme;
-                dock_surface_fallback_theme(&theme, darks[di] ? 1 : 0, (uint32_t)families[fi], 0);
-                for (size_t wi = 0; wi < sizeof(widths_pt) / sizeof(widths_pt[0]); wi++) {
-                    img_buf_t b = img_alloc(widths_pt[wi], 62.0, scales[si]);
-                    dock_surface_draw_pill(&b.canvas, &theme);
-                    check_premul_and_corners(&b, "issue101_pill_resize", true);
-                    img_free(&b);
-                }
+            HSUITheme theme;
+            (void)HSUIThemeLoadFallback(&theme, darks[di], false);
+            for (size_t wi = 0; wi < sizeof(widths_pt) / sizeof(widths_pt[0]); wi++) {
+                img_buf_t b = img_alloc(widths_pt[wi], 62.0, scales[si]);
+                dock_surface_draw_pill(&b.canvas, &theme);
+                check_premul_and_corners(&b, "issue101_pill_resize", true);
+                img_free(&b);
             }
         }
     }
@@ -486,7 +627,7 @@ static void test_pill_resize_preserves_rounded_corners(void) {
 static void test_small_pill_height_clamps_radius(void) {
     static const double heights[] = {16.0, 24.0, 32.0};
     HSUITheme theme;
-    dock_surface_fallback_theme(&theme, 0, (uint32_t)CUIHarmonyThemeFamilyModern, 0);
+    (void)HSUIThemeLoadFallback(&theme, false, false);
     for (size_t i = 0; i < sizeof(heights) / sizeof(heights[0]); i++) {
         img_buf_t b = img_alloc(120.0, heights[i], 2.0);
         dock_surface_draw_pill(&b.canvas, &theme);
@@ -529,6 +670,7 @@ int main(int argc, char **argv) {
         }
         test_pill_resize_preserves_rounded_corners();
         test_small_pill_height_clamps_radius();
+        test_dock_styles_hit_reflection_and_mag();
 
         if (g_fails == 0) {
             printf("PASS: dock_render_surface_test (%d configs: 1x/1.5x/2x x light/dark x "

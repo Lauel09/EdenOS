@@ -79,7 +79,7 @@ static void* NSBinderChangeContext;
 	return ret;
 }
 
--valueTransformer {
+-(id)valueTransformer {
    id result=[_options objectForKey:NSValueTransformerBindingOption];
    
    if(result==nil){
@@ -181,7 +181,7 @@ static void* NSBinderChangeContext;
 	return [_source _defaultBindingOptionsForBinding:thisBinding];
 }
 
--options {
+-(id)options {
     return _options;
 }
 
@@ -225,7 +225,7 @@ static void* NSBinderChangeContext;
     if(context==&NSBinderChangeContext) {
       [self stopObservingChanges];
 
-      NSBindingDebugLog(kNSBindingDebugLogLevel2, @"bind event from %@.%@ alias %@ to %@.%@ (%@)", [_source className], _binding, _bindingPath, [_destination className], _keyPath, self);
+      NSBindingDebugLog(kNSBindingDebugLogLevel2, @"bind event from %@.%@ alias %@ to %@.%@ (%@)", NSStringFromClass([_source class]), _binding, _bindingPath, NSStringFromClass([_destination class]), _keyPath, self);
       NSBindingDebugLog(kNSBindingDebugLogLevel2, @"new value %@", [_source valueForKeyPath:_bindingPath]);
 		NSBindingDebugLog(kNSBindingDebugLogLevel2, @"DST setting %@, for %@",[_source valueForKeyPath:_bindingPath],_keyPath);
       
@@ -296,8 +296,8 @@ static void* NSBinderChangeContext;
                 BOOL peer = YES;
                 if ([checkBinding length] == [baseName length] + 1) {
                     // Only keep the binder if it has a 1..9 at the end
-                    NSRange numberAtEnd=NSMakeRange([checkBinding length]-1, 1);
-                    if([[checkBinding substringWithRange:numberAtEnd] intValue]==0) {
+                    NSRange numberAtEndRange=NSMakeRange([checkBinding length]-1, 1);
+                    if([[checkBinding substringWithRange:numberAtEndRange] intValue]==0) {
                         peer = NO;
                     }
                 }

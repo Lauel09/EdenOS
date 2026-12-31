@@ -40,7 +40,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return [NSString stringWithFormat:@"<%@ 0x%x> %@", [self class], self, _graphicsPort];
 }
 
--initWithWindow:(NSWindow *)window {
+-(id)initWithWindow:(NSWindow *)window {
    _graphicsPort=CGContextRetain([window cgContext]);
    _focusStack=[NSMutableArray new];
    _isDrawingToScreen=YES;
@@ -52,7 +52,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithGraphicsPort:(CGContextRef)context flipped:(BOOL)flipped {
+-(id)initWithGraphicsPort:(CGContextRef)context flipped:(BOOL)flipped {
    _graphicsPort=CGContextRetain(context);
    _focusStack=[NSMutableArray new];
     _isDrawingToScreen=CGContextIsBitmapContext(context);
@@ -64,7 +64,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithBitmapImageRep:(NSBitmapImageRep *)imageRep {
+-(id)initWithBitmapImageRep:(NSBitmapImageRep *)imageRep {
    if(imageRep==nil){
     [self dealloc];
     return nil;
@@ -134,7 +134,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[[self alloc] initWithBitmapImageRep:imageRep] autorelease];
 }
 
-static NSMutableArray *_contextStack() {
+static NSMutableArray *_contextStack(void) {
    NSMutableDictionary *shared=[NSCurrentThread() sharedDictionary];
    NSMutableArray      *stack=[shared objectForKey:@"NSGraphicsContext.stack"];
 
@@ -146,7 +146,7 @@ static NSMutableArray *_contextStack() {
    return stack;
 }
 
-static NSGraphicsContext *_currentContext() {
+static NSGraphicsContext *_currentContext(void) {
    NSMutableDictionary *shared=[NSCurrentThread() sharedDictionary];
    id result=[shared objectForKey:@"NSGraphicsContext"];
    
@@ -156,14 +156,16 @@ static NSGraphicsContext *_currentContext() {
    return result;
 }
 
-CGContextRef NSCurrentGraphicsPort() {
+CGContextRef NSCurrentGraphicsPort(void);
+CGContextRef NSCurrentGraphicsPort(void) {
    if(_currentContext()==nil)
     return NULL;
     
    return _currentContext()->_graphicsPort;
 }
 
-NSMutableArray *NSCurrentFocusStack() {
+NSMutableArray *NSCurrentFocusStack(void);
+NSMutableArray *NSCurrentFocusStack(void) {
    if(_currentContext()==nil)
     return nil;
 
@@ -281,7 +283,7 @@ NSMutableArray *NSCurrentFocusStack() {
 }
 
 - (NSImageInterpolation)imageInterpolation {
-    return CGContextGetInterpolationQuality(_graphicsPort);
+    return (NSImageInterpolation)CGContextGetInterpolationQuality(_graphicsPort);
 }
 
 - (NSColorRenderingIntent)colorRenderingIntent {

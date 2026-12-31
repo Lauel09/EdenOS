@@ -32,7 +32,7 @@ typedef NS_ENUM(NSInteger, NSOpenGLContextParameter) {
 + (NSOpenGLContext *)currentContext;
 + (void)clearCurrentContext;
 
-- initWithFormat:(NSOpenGLPixelFormat *)pixelFormat shareContext:(NSOpenGLContext *)shareContext;
+- (id)initWithFormat:(NSOpenGLPixelFormat *)pixelFormat shareContext:(NSOpenGLContext *)shareContext;
 
 - (NSView *)view;
 - (NSOpenGLPixelBuffer *)pixelBuffer;

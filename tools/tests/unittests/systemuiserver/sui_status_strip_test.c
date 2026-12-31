@@ -804,10 +804,67 @@ static void test_lock_unlock_and_start_while_locked(void) {
     printf("PASS test_lock_unlock_and_start_while_locked\n");
 }
 
+static void test_classic_menubar_gradient_and_active_highlight(void) {
+    HSUITheme classic, modern;
+    memset(&classic, 0, sizeof(classic));
+    memset(&modern, 0, sizeof(modern));
+    assert(HSUIThemeLoadForId("classic", CUIHarmonyAppearanceLight, CUIHarmonyAccentTeal, false,
+                              false, &classic));
+    assert(HSUIThemeLoadForId("modern", CUIHarmonyAppearanceLight, CUIHarmonyAccentTeal, true,
+                              false, &modern));
+    assert(strcmp(classic.styles.menuBarStyle, "classic") == 0);
+    assert(strcmp(modern.styles.menuBarStyle, "modern") == 0);
+    assert(classic.palette.menuBarTop.r8 > classic.palette.menuBarBottom.r8);
+    assert(classic.palette.menuBarBottom.r8 > classic.palette.menuBarSeparator.r8);
+
+    SUIStatusStripSnapshot snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.clockText = "Tue 1:00 PM";
+    snap.activePopover = SUI_POPOVER_SOUND;
+    snap.wifiUp = true;
+    snap.audioVolume = 0.6f;
+
+    SUIStatusStripLayout layout;
+    assert(SUIStatusStripComputeLayout(&classic, 1440.0, 30.0, 2.0, &snap, &layout));
+    int32_t wPx = (int32_t)llround(layout.widthPt * 2.0);
+    int32_t hPx = 60;
+    size_t bpr = (size_t)wPx * 4u;
+    uint8_t *buf = (uint8_t *)calloc(1, bpr * (size_t)hPx);
+    assert(buf != NULL);
+
+    HSUICanvas canvas;
+    assert(HSUICanvasInit(&canvas, buf, wPx, hPx, bpr, 2.0));
+    assert(SUIStatusStripDrawCanvas(&canvas, &classic, &snap, &layout));
+
+    /* Background column at x=2px (left margin): opaque gradient top > bottom > dark hairline. */
+    uint8_t *topPx = buf + 2u * bpr + 2u * 4u;
+    uint8_t *botPx = buf + 56u * bpr + 2u * 4u;
+    uint8_t *sepPx = buf + 59u * bpr + 2u * 4u;
+    assert(topPx[3] == 255 && botPx[3] == 255 && sepPx[3] == 255);
+    assert(topPx[2] > botPx[2]);
+    assert(botPx[2] > sepPx[2]);
+
+    /* Active sound slot: full-height blue Mavericks gradient (B > R at y=2px and y=56px). */
+    int32_t sx = (int32_t)llround((layout.soundRect.x + 2.0) * 2.0);
+    uint8_t *actTop = buf + 2u * bpr + (size_t)sx * 4u;
+    uint8_t *actBot = buf + 56u * bpr + (size_t)sx * 4u;
+    assert(actTop[3] == 255 && actBot[3] == 255);
+    assert(actTop[0] > actTop[2] + 80);
+    assert(actBot[0] > actBot[2] + 80);
+
+    /* Modern status strip background remains transparent (alpha == 0 at margin). */
+    assert(SUIStatusStripDrawCanvas(&canvas, &modern, &snap, &layout));
+    assert(buf[2u * bpr + 2u * 4u + 3u] == 0);
+
+    free(buf);
+    printf("PASS test_classic_menubar_gradient_and_active_highlight\n");
+}
+
 int main(void) {
     test_dynamic_width_and_invariance();
     test_render_resize_icon_and_scales();
     test_lock_unlock_and_start_while_locked();
+    test_classic_menubar_gradient_and_active_highlight();
     printf("ALL SUI STATUS STRIP TESTS PASSED\n");
     return 0;
 }

@@ -48,6 +48,7 @@ SPIRV_CMAKE="${SPIRV_CMAKE:-${SPIRV_PREFIX:+$SPIRV_PREFIX/share/cmake/SPIRV-Head
 
 ARCH_ARG="both"
 DO_CLEAN=0
+SYSROOT_OVERRIDE=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -58,8 +59,12 @@ while [ $# -gt 0 ]; do
         --clean)
             DO_CLEAN=1
             ;;
+        --sysroot)
+            shift
+            SYSROOT_OVERRIDE="${1:-}"
+            ;;
         -h|--help)
-            echo "Usage: $0 [--arch arm64|amd64|both] [--clean]"
+            echo "Usage: $0 [--arch arm64|amd64|both] [--clean] [--sysroot PATH]"
             exit 0
             ;;
         *)
@@ -250,7 +255,7 @@ build_arch() {
     local sysroot sdk triple cmake_proc osx_arch lipo_arch
     local cpu_flags cmake_cpu_args
 
-    sysroot="$BUILD_ROOT/sysroot-$arch"
+    sysroot="${SYSROOT_OVERRIDE:-$BUILD_ROOT/sysroot-$arch}"
     if [ "$arch" = "arm64" ]; then
         sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
         triple="arm64-apple-darwin21"

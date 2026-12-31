@@ -10,10 +10,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSSecureTextView.h>
 #import <AppKit/NSSecureLayoutManager.h>
 #import <AppKit/NSTextStorage.h>
+#import <AppKit/NSGraphics.h>
 
 @implementation NSSecureTextView
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    NSLayoutManager       *removeManager;
    NSSecureLayoutManager *secureManager=[[NSSecureLayoutManager new] autorelease];
 
@@ -32,21 +33,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [(NSSecureLayoutManager *)[self layoutManager] setEchosBullets:yorn];
 }
 
+-(NSArray *)writablePasteboardTypes {
+   return [NSArray array];
+}
+
 -(BOOL)writeSelectionToPasteboard:(NSPasteboard *)pboard type:(NSString *)type {
+   // MACOS-NOOP: macOS secure text view rejects pasteboard writes and returns NO.
+   (void)pboard;
+   (void)type;
    return NO;
 }
 
 -(BOOL)writeSelectionToPasteboard:(NSPasteboard *)pboard types:(NSArray *)types {
+   // MACOS-NOOP: macOS secure text view rejects pasteboard writes and returns NO.
+   (void)pboard;
+   (void)types;
    return NO;
 }
 
 -(void)cut:sender {
+   (void)sender;
+   if([self selectedRange].length>0)
+      NSBeep();
 }
 
 -(void)copy:sender {
+   (void)sender;
+   NSBeep();
 }
 
 -(void)paste:sender {
+   [super paste:sender];
 }
 
 @end

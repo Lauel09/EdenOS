@@ -23,6 +23,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFont.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSParagraphStyle.h>
+#import <AppKit/NSColor.h>
 #include <float.h>
 
 @interface _EdenAlertPanel : NSPanel
@@ -41,7 +42,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
  NSCriticalAlertStyle - large yellow /!\ triangle w/ small app icon
  */
 
--init {
+-(id)init {
    _style=NSWarningAlertStyle;
    _icon=[[NSImage imageNamed:@"NSAlertPanelExclamation"] retain];
    _messageText=[NSLocalizedStringFromTableInBundle(@"Alert", nil, [NSBundle bundleForClass: [NSAlert class]], @"Default message text for NSAlert") copy];
@@ -74,9 +75,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 +(NSAlert *)alertWithError:(NSError *)error {
    NSArray  *titles=[error localizedRecoveryOptions];
-   NSString *defaultTitle=([titles count]>0)?[titles objectAtIndex:0]:nil;
-   NSString *alternateTitle=([titles count]>1)?[titles objectAtIndex:1]:nil;
-   NSString *otherTitle=([titles count]>2)?[titles objectAtIndex:2]:nil;
 
    NSAlert *result=[[[self alloc] init] autorelease];
 
@@ -113,7 +111,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 
@@ -157,7 +155,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _suppressionButton;
 }
 
--window {
+-(id)window {
    return _window;
 }
 

@@ -134,7 +134,7 @@ extern NSSize _NSToolbarIconSizeSmall;
    }
 }
 
--initWithItemIdentifier:(NSString *)identifier {
+-(id)initWithItemIdentifier:(NSString *)identifier {
    _itemIdentifier=[identifier retain];
    _toolbar=nil;
    _enclosingView=[[NSToolbarItemView alloc] init];
@@ -181,7 +181,7 @@ extern NSSize _NSToolbarIconSizeSmall;
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
 // FIXME: copying views, ugh
    NSToolbarItem *copy=NSCopyObject(self, 0, zone);
 
@@ -388,7 +388,7 @@ extern NSSize _NSToolbarIconSizeSmall;
    return _image;
 }
 
--target {
+-(id)target {
    if ([_view respondsToSelector:@selector(target)])
     return [(id)_view target];
 
@@ -453,8 +453,9 @@ extern NSSize _NSToolbarIconSizeSmall;
 
 -(void)setEnabled:(BOOL)enabled {
    _isEnabled=enabled;
-   if([_view respondsToSelector:@selector(setEnabled:)])
+   if([_view respondsToSelector:@selector(setEnabled:)]) {
     [(id)_view setEnabled:enabled];
+   }
     [self _didChange];
 }
 
@@ -548,7 +549,6 @@ extern NSSize _NSToolbarIconSizeSmall;
 
     if ([self action] == nil && [self view] != nil) {
         // Views can be arbitrarily complex - so let's not try to figure out what they
-        // want. Apple docs say use a subclass to do more sophisticated validation in this case.
         enabled = YES;
     } else if ((target == nil) || ![target respondsToSelector:[self action]]) {
         enabled = NO;
@@ -740,9 +740,12 @@ extern NSSize _NSToolbarIconSizeSmall;
         [self class], self, _itemIdentifier, _label, [self image], _view];
 }
 
--initWithCoder:(NSCoder *)coder {
-   if(![coder allowsKeyedCoding])
-    NSUnimplementedMethod();
+-(id)initWithCoder:(NSCoder *)coder {
+   if(![coder allowsKeyedCoding]){
+    [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] requires keyed coding",[self class],sel_getName(_cmd)];
+    [self release];
+    return nil;
+   }
    else {
     _itemIdentifier=[[coder decodeObjectForKey:@"NSToolbarItemIdentifier"] retain];
 

@@ -415,7 +415,7 @@ static NSPoint EdenAnchorPointForEdges(NSDirectionalRectEdge edges) {
     c->_contentInsets = _contentInsets;
     c->_edgeSpacing = [_edgeSpacing copyWithZone:zone];
     c->_supplementaryItems = [_supplementaryItems copyWithZone:zone];
-    c->_name = [_name copyWithZone:zone];
+    c->_name = [_name copy];
     c->_identifier = [_identifier retain];
     return c;
 }
@@ -481,7 +481,7 @@ static BOOL EdenLayoutObjectEqual(id a, id b) {
 
 - (id)copyWithZone:(NSZone *)zone {
     NSCollectionLayoutSupplementaryItem *c = [super copyWithZone:zone];
-    c->_elementKind = [_elementKind copyWithZone:zone];
+    c->_elementKind = [_elementKind copy];
     c->_containerAnchor = [_containerAnchor retain];
     c->_itemAnchor = [_itemAnchor retain];
     c->_zIndex = _zIndex;

@@ -141,8 +141,11 @@ static inline size_t ca_collect_blur_clip_targets(ca_blur_clip_target_t *targets
         float blur_r =
             sl_backdrop_resolve_blur_radius(w->backdrop_material, w->backdrop_blur_radius, scale);
         int32_t pad = sl_backdrop_blur_pad(blur_r);
+        int32_t roi_y0 = fy - pad;
+        if (menubar_h > 0 && fy >= menubar_h && roi_y0 < menubar_h)
+            roi_y0 = menubar_h;
         targets[n].frame = (ca_dirty_rect_t){fx, fy, fx + fw, fy + fh};
-        targets[n].roi = (ca_dirty_rect_t){fx - pad, fy - pad, fx + fw + pad, fy + fh + pad};
+        targets[n].roi = (ca_dirty_rect_t){fx - pad, roi_y0, fx + fw + pad, fy + fh + pad};
         n++;
     }
     return n;
@@ -343,7 +346,7 @@ int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels, uint32_t w
 void ca_render_server_evict_surface(uint32_t iosurface_id);
 
 /* Synchronize Harmony opt-in backdrop blur and theme style under g_ca_lock. */
-void ca_render_server_sync_blur_policy(int enabled, uint32_t theme_family, uint32_t high_contrast);
+void ca_render_server_sync_blur_policy(int enabled, const char *theme_id, uint32_t high_contrast);
 
 /* Query total bytes currently allocated in the active backend's blur cache. */
 size_t ca_render_server_get_blur_cache_bytes(void);
@@ -1447,6 +1450,59 @@ static inline void ca_fb_copy_row(uint8_t *dst, const uint8_t *src, size_t bytes
 #endif
 }
 
+/* Sort non-overlapping dirty rects top-to-bottom (y0 ascending, then x0
+ * ascending) so write-only /dev/fb presentation streams sequentially in
+ * scanline order with a single clean pass per composite. */
+static inline void ca_sort_dirty_rects_scanline(ca_dirty_rect_t *rects, int count) {
+    if (rects == NULL || count < 2)
+        return;
+    for (int i = 1; i < count; i++) {
+        ca_dirty_rect_t key = rects[i];
+        int j = i - 1;
+        while (j >= 0 && (rects[j].y0 > key.y0 || (rects[j].y0 == key.y0 && rects[j].x0 > key.x0))) {
+            rects[j + 1] = rects[j];
+            j--;
+        }
+        rects[j + 1] = key;
+    }
+}
+
+/* Stream write-only BGRA32 dirty rects from cached RAM into /dev/fb VRAM.
+ * Never reads from fb_dst; returns total pixels written. */
+static inline uint64_t ca_fb_present_dirty_rects_bgra32(uint8_t *fb_dst, uint32_t fb_stride,
+                                                        uint32_t fb_w, uint32_t fb_h,
+                                                        const uint8_t *ram_src, size_t src_stride,
+                                                        const ca_dirty_rect_t *rects, int count) {
+    if (fb_dst == NULL || ram_src == NULL || rects == NULL || count <= 0 || fb_w == 0u ||
+        fb_h == 0u || fb_stride < fb_w * 4u || src_stride < (size_t)fb_w * 4u)
+        return 0ULL;
+    uint64_t pixels = 0ULL;
+    for (int i = 0; i < count; i++) {
+        int32_t x0 = rects[i].x0 < 0 ? 0 : rects[i].x0;
+        int32_t y0 = rects[i].y0 < 0 ? 0 : rects[i].y0;
+        int32_t x1 = rects[i].x1 > (int32_t)fb_w ? (int32_t)fb_w : rects[i].x1;
+        int32_t y1 = rects[i].y1 > (int32_t)fb_h ? (int32_t)fb_h : rects[i].y1;
+        if (x0 >= x1 || y0 >= y1)
+            continue;
+        int32_t w = x1 - x0;
+        int32_t h = y1 - y0;
+        if (x0 == 0 && x1 == (int32_t)fb_w && src_stride == (size_t)fb_stride) {
+            size_t y_off = (size_t)y0 * (size_t)fb_stride;
+            size_t bytes = (size_t)h * (size_t)fb_stride;
+            ca_fb_copy_row(fb_dst + y_off, ram_src + y_off, bytes);
+        } else {
+            size_t x_off = (size_t)x0 * 4u;
+            size_t row_bytes = (size_t)w * 4u;
+            for (int32_t y = y0; y < y1; y++) {
+                ca_fb_copy_row(fb_dst + (size_t)y * (size_t)fb_stride + x_off,
+                               ram_src + (size_t)y * src_stride + x_off, row_bytes);
+            }
+        }
+        pixels += (uint64_t)w * (uint64_t)h;
+    }
+    return pixels;
+}
+
 static inline int64_t ca_dirty_rect_area(ca_dirty_rect_t r) {
     int64_t w = (int64_t)r.x1 - (int64_t)r.x0;
     int64_t h = (int64_t)r.y1 - (int64_t)r.y0;
@@ -1886,7 +1942,8 @@ static inline float ca_resolve_window_corner_radius_px(float base_cr, float corn
                                                        int titled, int opaque, int32_t material,
                                                        int menubar_extra, int32_t level, int32_t w,
                                                        int32_t h, uint32_t disp_w, uint32_t disp_h,
-                                                       uint32_t theme_family, float backing_scale) {
+                                                       float window_corner_radius_pt,
+                                                       float backing_scale) {
     (void)material;
     if (menubar_extra != 0)
         return 0.0f;
@@ -1911,7 +1968,8 @@ static inline float ca_resolve_window_corner_radius_px(float base_cr, float corn
         return base_cr;
     if (!titled && w >= WM_MIN_WIN_W && h >= WM_MIN_WIN_H) {
         double sc = hm_clamp_scale((double)(backing_scale >= 1.0f ? backing_scale : 1.0f));
-        double pt = (theme_family == SL_HARMONY_THEME_CLASSIC) ? 6.0 : HM_CORNER_RADIUS_WINDOW_PT;
+        double pt = (window_corner_radius_pt > 0.0f) ? (double)window_corner_radius_pt
+                                                     : HM_CORNER_RADIUS_WINDOW_PT;
         return (float)(pt * sc);
     }
     return base_cr;

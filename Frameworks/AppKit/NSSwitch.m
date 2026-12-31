@@ -141,11 +141,39 @@ static BOOL _edenSwitchIsDarkAppearance(void) {
     CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
     CGContextSaveGState(ctx);
 
+    NSHarmonyControlTheme ct;
+    [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
+
     NSBezierPath *trackPath = [NSBezierPath bezierPathWithRoundedRect:trackRect
                                                               xRadius:radius
                                                               yRadius:radius];
 
-    if (isOn) {
+    /* Designed Classic Mavericks look for NSSwitch (NSSwitch arrived in macOS 10.15):
+     * glossy Aqua blue track when ON, inset metallic track when OFF, raised silver thumb. */
+    if (ct.buttonClassic) {
+        CGContextSaveGState(ctx);
+        [trackPath addClip];
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        const CGFloat *tTop = isOn ? ct.buttonAccentTop : ct.switchOffTop;
+        const CGFloat *tBot = isOn ? ct.buttonAccentBottom : ct.switchOffBottom;
+        CGFloat comps[8] = {
+            tTop[0], tTop[1], tTop[2], tTop[3] * alphaMult,
+            tBot[0], tBot[1], tBot[2], tBot[3] * alphaMult
+        };
+        CGFloat locs[2] = { 0.0, 1.0 };
+        CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+        CGContextDrawLinearGradient(ctx, grad,
+                                    CGPointMake(NSMidX(trackRect), NSMinY(trackRect)),
+                                    CGPointMake(NSMidX(trackRect), NSMaxY(trackRect)), 0);
+        CGGradientRelease(grad);
+        CGColorSpaceRelease(cs);
+        CGContextRestoreGState(ctx);
+
+        const CGFloat *bCol = isOn ? ct.buttonAccentBorder : ct.buttonBorder;
+        [[NSColor colorWithSRGBRed:bCol[0] green:bCol[1] blue:bCol[2] alpha:bCol[3] * alphaMult] setStroke];
+        [trackPath setLineWidth:1.0];
+        [trackPath stroke];
+    } else if (isOn) {
         NSColor *accent = [[NSColor controlAccentColor] colorWithAlphaComponent:alphaMult];
         [accent setFill];
         [trackPath fill];
@@ -168,12 +196,9 @@ static BOOL _edenSwitchIsDarkAppearance(void) {
         [offFill setFill];
         [trackPath fill];
 
-        double bw = 0.75;
-        CUIHarmonyThemeGetMetric((CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily],
-                                 "borderWidth", &bw);
         NSColor *offBorder = [[NSColor separatorColor] colorWithAlphaComponent:alphaMult];
         [offBorder setStroke];
-        [trackPath setLineWidth:(CGFloat)MAX(bw, 0.75)];
+        [trackPath setLineWidth:(CGFloat)MAX(ct.borderWidth, 0.75)];
         [trackPath stroke];
     }
 
@@ -199,16 +224,38 @@ static BOOL _edenSwitchIsDarkAppearance(void) {
     [[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:(dark ? 0.18 : 0.10) * alphaMult] setFill];
     [shadow2 fill];
 
-    /* Crisp white thumb fill + subtle hairline rim */
     NSBezierPath *thumbPath = [NSBezierPath bezierPathWithRoundedRect:thumbRect
                                                               xRadius:thumbR
                                                               yRadius:thumbR];
-    [[NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:alphaMult] setFill];
-    [thumbPath fill];
+    if (ct.buttonClassic) {
+        CGContextSaveGState(ctx);
+        [thumbPath addClip];
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGFloat comps[8] = {
+            ct.switchThumbTop[0], ct.switchThumbTop[1], ct.switchThumbTop[2], ct.switchThumbTop[3] * alphaMult,
+            ct.switchThumbBottom[0], ct.switchThumbBottom[1], ct.switchThumbBottom[2], ct.switchThumbBottom[3] * alphaMult
+        };
+        CGFloat locs[2] = { 0.0, 1.0 };
+        CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+        CGContextDrawLinearGradient(ctx, grad,
+                                    CGPointMake(NSMidX(thumbRect), NSMinY(thumbRect)),
+                                    CGPointMake(NSMidX(thumbRect), NSMaxY(thumbRect)), 0);
+        CGGradientRelease(grad);
+        CGColorSpaceRelease(cs);
+        CGContextRestoreGState(ctx);
 
-    [[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:(dark ? 0.20 : 0.10) * alphaMult] setStroke];
-    [thumbPath setLineWidth:0.5];
-    [thumbPath stroke];
+        [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                              blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3] * alphaMult] setStroke];
+        [thumbPath setLineWidth:0.75];
+        [thumbPath stroke];
+    } else {
+        [[NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:alphaMult] setFill];
+        [thumbPath fill];
+
+        [[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:(dark ? 0.20 : 0.10) * alphaMult] setStroke];
+        [thumbPath setLineWidth:0.5];
+        [thumbPath stroke];
+    }
 
     CGContextRestoreGState(ctx);
 }

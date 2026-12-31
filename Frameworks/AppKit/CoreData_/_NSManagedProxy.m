@@ -23,7 +23,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation _NSManagedProxy
 
-- initWithCoder: (NSCoder *) coder {
+- (id)initWithCoder: (NSCoder *) coder {
 
    if([coder allowsKeyedCoding]){
     _object = nil;
@@ -46,7 +46,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
--initWithParent: (_NSManagedProxy *) parent object: (NSManagedObject *) object {
+-(id)initWithParent: (_NSManagedProxy *) parent object: (NSManagedObject *) object {
    _object = [object retain];
    _entity = [parent entity];
    _entityName = [parent entityName];
@@ -112,7 +112,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (id) objectAtIndex: (NSUInteger) index {
     if(!_context || !_fetchRequest) return nil;
-    id object = [[_fetchRequest _resultsInContext: _context] objectAtIndex: index];
+    id object = [[_context executeFetchRequest:_fetchRequest error:NULL] objectAtIndex: index];
     return [[_NSManagedProxy alloc] initWithParent: self object: object];
 }
 
@@ -120,7 +120,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSUInteger) count {
     NSUInteger result;
     if(!_context || !_fetchRequest) result = 0;
-    else result = (NSUInteger)[_fetchRequest _countInContext: _context];
+    else result = [_context countForFetchRequest:_fetchRequest error:NULL];
     NSLog(@"%@ being asked about its count and saying %lu; %@ %@\n", self, result,
           _context, _fetchRequest);
     return result;
@@ -137,7 +137,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
           _object,
           observer,
           keyPath,
-          options);
+          (unsigned int)options);
     _NSManagedProxy_observerInfo *observerInfo
         = [[_NSManagedProxy_observerInfo alloc] init];
     [observerInfo setObserver: observer];
@@ -154,6 +154,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    fromObjectsAtIndexes: (NSIndexSet *) indexes
              forKeyPath: (NSString *) keyPath
 {
+    // Fixed removeObserver:fromObjectsAtIndexes:forKeyPath: to remove matching observer records because keeping stale records leaves observers attached after removal.
+    if(_observers==nil)
+        return;
+    NSMutableArray *remove=[NSMutableArray array];
+    for(_NSManagedProxy_observerInfo *info in _observers){
+        if([info observer]!=observer && ![[info observer] isEqual:observer])
+            continue;
+        if(![[info keyPath] isEqualToString:keyPath])
+            continue;
+        if(indexes==nil || [info indexSet]==nil || [[info indexSet] isEqualToIndexSet:indexes]){
+            [remove addObject:info];
+            continue;
+        }
+        if([indexes count]>0 && [[info indexSet] intersectsIndexesInRange:NSMakeRange([indexes firstIndex],[indexes lastIndex]-[indexes firstIndex]+1)]){
+            NSMutableIndexSet *remaining=[[[info indexSet] mutableCopy] autorelease];
+            [remaining removeIndexes:indexes];
+            if([remaining count]==0)
+                [remove addObject:info];
+            else
+                [info setIndexSet:remaining];
+        }
+    }
+    [_observers removeObjectsInArray:remove];
 }
 
 

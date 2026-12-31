@@ -31,10 +31,6 @@ typedef NS_ENUM(NSUInteger, NSEventType) {
     NSPlatformSpecific = 15,
     NSPlatformSpecificDisplayEvent = 16,
     NSAppKitSystem = 17,
-    /* SDK: NSEventTypeScrollWheel = 22 (AppKit/NSEvent.h on the reference
-     * Mac; host probe: CG scroll event -> NSEvent type 22).  The old ravyn
-     * value 18 is NSEventTypeRotate on Apple and broke unmodified binaries
-     * that compare event.type against NSScrollWheel. */
     NSScrollWheel = 22,
     NSOtherMouseDown = 25,
     NSOtherMouseUp = 26,
@@ -213,7 +209,7 @@ enum {
 + (NSPoint)mouseLocation;
 + (NSUInteger)modifierFlags;
 
-- initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window;
+- (id)initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(unsigned)modifierFlags window:(NSWindow *)window;
 
 // FIXME: get rid of
 + (NSEvent *)mouseEventWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window clickCount:(NSInteger)clickCount deltaX:(CGFloat)deltaX deltaY:(CGFloat)deltaY;

@@ -13,7 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSOpenGLPixelFormat
 
--initWithAttributes:(NSOpenGLPixelFormatAttribute *)attributes {
+-(id)initWithAttributes:(const NSOpenGLPixelFormatAttribute *)attributes {
    CGLChoosePixelFormat(attributes,(CGLPixelFormatObj *)&_cglPixelFormat,&_numberOfVirtualScreens);
    return self;
 }
@@ -23,7 +23,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [super dealloc];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSData                      *data=[coder decodeObjectForKey:@"NSPixelAttributes"];
     unsigned                     i,length=[data length];
@@ -51,8 +51,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      
     return [self initWithAttributes:attributes];
    }
-   else
-    NSUnimplementedMethod();
+   else {
+    [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] requires keyed coding",[self class],sel_getName(_cmd)];
+    [self release];
+    return nil;
+   }
 
    return self;
 }

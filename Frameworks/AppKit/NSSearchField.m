@@ -31,4 +31,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [[self _searchCell] setRecentsAutosaveName:name];
 }
 
+-(BOOL)sendsWholeSearchString {
+   return [[self _searchCell] sendsWholeSearchString];
+}
+
+-(void)setSendsWholeSearchString:(BOOL)flag {
+   [[self _searchCell] setSendsWholeSearchString:flag];
+}
+
+-(BOOL)sendsSearchStringImmediately {
+   return [[self _searchCell] sendsSearchStringImmediately];
+}
+
+-(void)setSendsSearchStringImmediately:(BOOL)flag {
+   [[self _searchCell] setSendsSearchStringImmediately:flag];
+}
+
 @end

@@ -11,7 +11,7 @@
     NSView *_view;
 }
 
-- initWithNibName:(NSString *)name bundle:(NSBundle *)bundle;
+- (id)initWithNibName:(NSString *)name bundle:(NSBundle *)bundle;
 
 - (NSString *)nibName;
 - (NSBundle *)nibBundle;
@@ -24,7 +24,7 @@
 - (NSView *)viewIfLoaded;
 - (BOOL)isViewLoaded;
 - (NSString *)title;
-- representedObject;
+- (id)representedObject;
 
 - (void)setRepresentedObject:object;
 

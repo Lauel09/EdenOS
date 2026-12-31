@@ -182,9 +182,13 @@ static int g_fast_probed = 0;
 static int g_fast_available = 0;
 static uint32_t g_fast_disp_w = CA_DEFAULT_DISP_WIDTH;
 static uint32_t g_fast_disp_h = CA_DEFAULT_DISP_HEIGHT;
+static uint32_t g_fast_disp_depth = 32;
+static uint32_t g_fast_disp_stride = CA_DEFAULT_DISP_WIDTH * 4;
 static uint32_t g_fast_present_seq = 0;
 static uint32_t g_fast_frame_crc = 0;
 static float g_fast_scale = 1.0f;
+static float g_fast_default_scale = 1.0f;
+static uint32_t g_fast_active_ctx = 0;
 static uint64_t g_dead_reply_count = 0;
 static uint64_t g_reply_err_count = 0;
 
@@ -238,15 +242,24 @@ static void ca_publish_stats_snapshot_locked(void) {
     snap.direct_fb_active =
         (g_disp.available && g_disp.depth == 32 && g_disp.fb_map != NULL) ? 1u : 0u;
 
+    uint32_t active_ctx = 0;
+    for (int i = 0; i < CA_MAX_CONTEXTS; i++)
+        if (g_contexts[i].used)
+            active_ctx++;
+
     pthread_mutex_lock(&g_stats_lock);
     g_stats_snap = snap;
     g_fast_probed = g_disp.probed;
     g_fast_available = g_disp.available;
     g_fast_disp_w = g_disp.available ? g_disp.width : CA_DEFAULT_DISP_WIDTH;
     g_fast_disp_h = g_disp.available ? g_disp.height : CA_DEFAULT_DISP_HEIGHT;
+    g_fast_disp_depth = g_disp.depth;
+    g_fast_disp_stride = g_disp.stride;
     g_fast_present_seq = g_disp.present_seq;
     g_fast_frame_crc = g_disp.last_frame_crc;
     g_fast_scale = snap.backing_scale;
+    g_fast_default_scale = (g_disp.default_scale >= 1.0f) ? g_disp.default_scale : 1.0f;
+    g_fast_active_ctx = active_ctx;
     pthread_mutex_unlock(&g_stats_lock);
 }
 
@@ -1031,18 +1044,31 @@ int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels, uint32_t w
         return -1;
     uint32_t buf[64 * 64];
     memset(buf, 0, sizeof(buf));
+    uint32_t scale = (g_disp.backing_scale >= 1.5f && width <= 32u && height <= 32u) ? 2u : 1u;
     for (uint32_t y = 0; y < height; y++) {
         for (uint32_t x = 0; x < width; x++) {
             const uint8_t *p = rgba_pixels + ((size_t)y * width + x) * 4u;
             /* Convert RGBA8888 to BGRA8888 */
-            buf[(size_t)y * 64u + x] = ((uint32_t)p[3] << 24) | ((uint32_t)p[0] << 16) |
-                                       ((uint32_t)p[1] << 8) | (uint32_t)p[2];
+            uint32_t bgra = ((uint32_t)p[3] << 24) | ((uint32_t)p[0] << 16) |
+                            ((uint32_t)p[1] << 8) | (uint32_t)p[2];
+            if (scale == 2u) {
+                size_t dy = (size_t)y * 2u;
+                size_t dx = (size_t)x * 2u;
+                buf[dy * 64u + dx] = bgra;
+                buf[dy * 64u + dx + 1u] = bgra;
+                buf[(dy + 1u) * 64u + dx] = bgra;
+                buf[(dy + 1u) * 64u + dx + 1u] = bgra;
+            } else {
+                buf[(size_t)y * 64u + x] = bgra;
+            }
         }
     }
     if (hot_x < 0)
         hot_x = 0;
     if (hot_y < 0)
         hot_y = 0;
+    hot_x *= (int32_t)scale;
+    hot_y *= (int32_t)scale;
     uint64_t in[4] = {64ULL, 64ULL, 0ULL, 0ULL};
     kern_return_t kr = IOConnectCallMethod(g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage, in, 4,
                                            buf, sizeof(buf), NULL, NULL, NULL, NULL);
@@ -1064,11 +1090,12 @@ void ca_render_server_evict_surface(uint32_t iosurface_id) {
     pthread_mutex_unlock(&g_ca_lock);
 }
 
-void ca_render_server_sync_blur_policy(int enabled, uint32_t theme_family, uint32_t high_contrast) {
+void ca_render_server_sync_blur_policy(int enabled, const char *theme_id, uint32_t high_contrast) {
     pthread_mutex_lock(&g_ca_lock);
-    sl_backdrop_set_blur_enabled(enabled ? 1 : 0);
-    sl_backdrop_set_harmony_style((int)theme_family, high_contrast ? 1 : 0);
-    if (!enabled && sl_vk_comp_is_active()) {
+    sl_backdrop_set_harmony_theme(theme_id, high_contrast ? 1 : 0);
+    int effective = (enabled && sl_backdrop_theme_supports_blur()) ? 1 : 0;
+    sl_backdrop_set_blur_enabled(effective);
+    if (!effective && sl_vk_comp_is_active()) {
         sl_vk_comp_drop_blur_targets();
     }
     pthread_mutex_unlock(&g_ca_lock);
@@ -1389,9 +1416,7 @@ static void apply_backdrop_fast_or_blur_bgra(uint8_t *base, uint32_t fb_w, uint3
         } else if (material == SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
             tint_a = dark_mode ? 0.58f : 0.62f;
         } else {
-            tint_a = (sl_backdrop_get_harmony_theme_family() == SL_HARMONY_THEME_CLASSIC)
-                         ? 0.98f
-                         : (dark_mode ? 0.95f : 0.96f);
+            tint_a = sl_backdrop_get_theme_data()->no_blur_tint_alpha[dark_mode ? 1 : 0];
         }
         if (sl_backdrop_get_harmony_high_contrast() &&
             material != SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
@@ -2467,11 +2492,11 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
     int tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
     int tb_y = y - tb_h;
     int total_h = h + tb_h;
+    const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
     uint32_t theme_family = desk ? desk->theme_family : SL_HARMONY_THEME_MODERN;
     uint32_t accent_color = desk ? desk->accent_color : SL_HARMONY_ACCENT_TEAL;
     int high_contrast = (desk && desk->increase_contrast) ? 1 : 0;
-    int classic = (theme_family == SL_HARMONY_THEME_CLASSIC) ? 1 : 0;
-    int r = classic ? (6 * smul) : lut->corner_r;
+    int r = (int)lroundf(td->window_corner_radius_pt * (float)smul);
     if (r > lut->corner_r)
         r = lut->corner_r;
     if (r > w / 2)
@@ -2483,64 +2508,25 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
     /* Note: two-layer drop shadow & 1px hairline rim are rendered around the
      * full window frame in composite_single_rect_locked. */
 
-    /* 2. Harmony titlebar (26pt -> 26px @ 1x, 52px @ 2x) */
+    /* 2. Harmony titlebar gradient from cached theme data */
     struct ca_clip tb_clip = clip_intersect(full, (struct ca_clip){x, tb_y, x + w, y});
     int has_backdrop = (win->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
                         win->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+    int d_idx = dark_mode ? 1 : 0;
     if (!has_backdrop) {
+        const uint8_t *top_rgb =
+            win->focused ? td->titlebar_top_focused[d_idx] : td->titlebar_top_unfocused[d_idx];
+        const uint8_t *bot_rgb =
+            win->focused ? td->titlebar_bot_focused[d_idx] : td->titlebar_bot_unfocused[d_idx];
+        float dr = (float)bot_rgb[0] - (float)top_rgb[0];
+        float dg = (float)bot_rgb[1] - (float)top_rgb[1];
+        float db = (float)bot_rgb[2] - (float)top_rgb[2];
         for (int py = tb_clip.y0; py < tb_clip.y1; py++) {
             int ty_rel = py - tb_y;
             float t = (float)ty_rel / (float)(tb_h - 1);
-            uint8_t tr, tg, tb;
-            if (dark_mode) {
-                if (classic) {
-                    if (win->focused) {
-                        /* Classic Dark beveled: #2B2824 -> #24211E */
-                        tr = (uint8_t)(43.0f - t * 7.0f + 0.5f);
-                        tg = (uint8_t)(40.0f - t * 7.0f + 0.5f);
-                        tb = (uint8_t)(36.0f - t * 6.0f + 0.5f);
-                    } else {
-                        tr = (uint8_t)(35.0f - t * 4.0f + 0.5f);
-                        tg = (uint8_t)(33.0f - t * 4.0f + 0.5f);
-                        tb = (uint8_t)(30.0f - t * 3.0f + 0.5f);
-                    }
-                } else {
-                    if (win->focused) {
-                        /* Modern Dark warm obsidian: #24221F -> #211F1C */
-                        tr = (uint8_t)(36.0f - t * 3.0f + 0.5f);
-                        tg = (uint8_t)(34.0f - t * 3.0f + 0.5f);
-                        tb = (uint8_t)(31.0f - t * 3.0f + 0.5f);
-                    } else {
-                        tr = (uint8_t)(30.0f - t * 2.0f + 0.5f);
-                        tg = (uint8_t)(28.0f - t * 2.0f + 0.5f);
-                        tb = (uint8_t)(26.0f - t * 2.0f + 0.5f);
-                    }
-                }
-            } else {
-                if (classic) {
-                    if (win->focused) {
-                        /* Classic Light beveled parchment: #DCD7CC -> #D3CEC2 */
-                        tr = (uint8_t)(220.0f - t * 9.0f + 0.5f);
-                        tg = (uint8_t)(215.0f - t * 9.0f + 0.5f);
-                        tb = (uint8_t)(204.0f - t * 10.0f + 0.5f);
-                    } else {
-                        tr = (uint8_t)(214.0f - t * 6.0f + 0.5f);
-                        tg = (uint8_t)(210.0f - t * 6.0f + 0.5f);
-                        tb = (uint8_t)(202.0f - t * 6.0f + 0.5f);
-                    }
-                } else {
-                    if (win->focused) {
-                        /* Modern Light warm parchment: #F2EFE9 -> #EFECE5 */
-                        tr = (uint8_t)(242.0f - t * 3.0f + 0.5f);
-                        tg = (uint8_t)(239.0f - t * 3.0f + 0.5f);
-                        tb = (uint8_t)(233.0f - t * 4.0f + 0.5f);
-                    } else {
-                        tr = (uint8_t)(234.0f - t * 3.0f + 0.5f);
-                        tg = (uint8_t)(231.0f - t * 3.0f + 0.5f);
-                        tb = (uint8_t)(224.0f - t * 3.0f + 0.5f);
-                    }
-                }
-            }
+            uint8_t tr = (uint8_t)((float)top_rgb[0] + t * dr + 0.5f);
+            uint8_t tg = (uint8_t)((float)top_rgb[1] + t * dg + 0.5f);
+            uint8_t tb = (uint8_t)((float)top_rgb[2] + t * db + 0.5f);
             uint32_t solid_px =
                 (255u << 24) | ((uint32_t)tr << 16) | ((uint32_t)tg << 8) | (uint32_t)tb;
             uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
@@ -2568,12 +2554,8 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
             }
         }
     } else if (!dark_mode) {
-        /* Subtle warm-parchment translucent wash so Light-mode translucent titlebars
-         * harmonize with the content body and preserve crisp dark title text contrast. */
-        uint8_t wr = win->focused ? 244 : 236;
-        uint8_t wg = win->focused ? 241 : 233;
-        uint8_t wb = win->focused ? 235 : 226;
-        uint8_t wa = win->focused ? 168 : 148;
+        const uint8_t *wash = win->focused ? td->titlebar_wash_focused : td->titlebar_wash_unfocused;
+        uint8_t wr = wash[0], wg = wash[1], wb = wash[2], wa = wash[3];
         for (int py = tb_clip.y0; py < tb_clip.y1; py++) {
             int ty_rel = py - tb_y;
             uint32_t *row = (uint32_t *)(base + (size_t)py * stride);
@@ -2600,12 +2582,22 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
 
     /* Subtle top inner specular highlight across the straight titlebar crown */
     if (w > 2 * r) {
-        uint8_t hi_a = dark_mode ? (win->focused ? 46 : 24) : (win->focused ? 148 : 84);
-        fill_solid_bgra(base, stride, tb_clip, x + r, tb_y + 1, w - 2 * r, 1, 255, 252, 246, hi_a);
+        uint8_t hi_a =
+            win->focused ? td->titlebar_crown_focused_a[d_idx] : td->titlebar_crown_unfocused_a[d_idx];
+        if (td->window_style_classic && !dark_mode) {
+            fill_solid_bgra(base, stride, tb_clip, x + r, tb_y, w - 2 * r, smul, 241, 241, 241,
+                            hi_a);
+        } else {
+            fill_solid_bgra(base, stride, tb_clip, x + r, tb_y + 1, w - 2 * r, 1, 255, 252, 246,
+                            hi_a);
+        }
     }
 
     /* Hairline bottom titlebar separator */
-    if (dark_mode) {
+    if (td->window_style_classic) {
+        const uint8_t *sep = td->titlebar_sep[d_idx];
+        fill_solid_bgra(base, stride, full, x, y - smul, w, smul, sep[0], sep[1], sep[2], 255);
+    } else if (dark_mode) {
         fill_solid_bgra(base, stride, full, x, y - 1, w, 1, 0, 0, 0,
                         high_contrast ? 168 : (has_backdrop ? 72 : 112));
         fill_solid_bgra(base, stride, full, x, y - 2, w, 1, 255, 250, 242, has_backdrop ? 18 : 12);
@@ -3231,7 +3223,7 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
     cr = ca_resolve_window_corner_radius_px(
         cr, win->backdrop_corner_radius, win->titled, win->opaque, win->backdrop_material,
         win->menubar_extra, win->level, win->w, win->h, g_disp.width, g_disp.height,
-        desk ? desk->theme_family : SL_HARMONY_THEME_MODERN, g_disp.backing_scale);
+        sl_backdrop_get_theme_data()->window_corner_radius_pt, g_disp.backing_scale);
     int alpha_shape = sl_shadow_uses_alpha_shape(win->titled, win->opaque, has_backdrop,
                                                  win->backdrop_corner_radius, cr);
     int eff_dark = (win->backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT)  ? 0
@@ -3368,7 +3360,7 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
         cr = ca_resolve_window_corner_radius_px(
             cr, wins[i].backdrop_corner_radius, wins[i].titled, wins[i].opaque,
             wins[i].backdrop_material, wins[i].menubar_extra, wins[i].level, wins[i].w, wins[i].h,
-            g_disp.width, g_disp.height, desk ? desk->theme_family : SL_HARMONY_THEME_MODERN,
+            g_disp.width, g_disp.height, sl_backdrop_get_theme_data()->window_corner_radius_pt,
             g_disp.backing_scale);
         /* Only the surface rectangle actually blitted is opaque.  During a
          * live resize with a stale client surface, the fixed-edge no-stretch
@@ -3657,24 +3649,19 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
             nclips = ca_merge_overlapping_clips(clips, nclips);
         }
         if (nclips > 0) {
-            /* P1-LIVE-67 / P8-PERF-3: Composite into cached RAM (comp_surface) to avoid
-             * uncached/WC VRAM read-modify-writes during backdrop blur, shadows, rims,
-             * and alpha blends, then stream ONLY dirty rects write-only to /dev/fb. */
+            /* P1-LIVE-67 / P8-PERF-3: Always composite in cached RAM (comp_surface)
+             * so we NEVER read-modify-write WC/UC /dev/fb VRAM during backdrop blur,
+             * shadows, rims, alpha blends, or checksums, then stream ONLY dirty rects
+             * write-only top-to-bottom to /dev/fb in a single clean pass. */
             int use_direct_fb = (g_disp.depth == 32 && g_disp.fb_map != NULL);
             uint8_t *base = NULL;
             size_t bpr = 0;
             int locked_comp = 0;
-            int composited_in_ram = 0;
             if (g_disp.comp_surface != NULL &&
                 IOSurfaceLock(g_disp.comp_surface, 0, NULL) == KERN_SUCCESS) {
                 base = (uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
                 bpr = IOSurfaceGetBytesPerRow(g_disp.comp_surface);
                 locked_comp = 1;
-                composited_in_ram = (base != NULL);
-            }
-            if (base == NULL && use_direct_fb) {
-                base = g_disp.fb_map;
-                bpr = g_disp.stride;
             }
             if (base != NULL) {
                 int vk_used = 0;
@@ -3768,6 +3755,8 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                 }
                 clock_gettime(CLOCK_MONOTONIC, &t_comp_end);
                 if (use_direct_fb) {
+                    ca_dirty_rect_t ordered[CA_MAX_DIRTY_RECTS];
+                    int nordered = 0;
                     int touched_top_left = 0;
                     for (int i = 0; i < nclips; i++) {
                         int w_i = clips[i].x1 - clips[i].x0;
@@ -3780,23 +3769,17 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                             total_dirty_h = h_i;
                         if (clips[i].x0 < 64 && clips[i].y0 < 64)
                             touched_top_left = 1;
-                        if (composited_in_ram) {
-                            if (clips[i].x0 == 0 && clips[i].x1 == (int)g_disp.width &&
-                                bpr == g_disp.stride) {
-                                size_t y_off = (size_t)clips[i].y0 * g_disp.stride;
-                                size_t bytes = (size_t)h_i * g_disp.stride;
-                                ca_fb_copy_row(g_disp.fb_map + y_off, base + y_off, bytes);
-                            } else {
-                                size_t x_off = (size_t)clips[i].x0 * 4u;
-                                size_t row_bytes = (size_t)w_i * 4u;
-                                for (int y = clips[i].y0; y < clips[i].y1; y++) {
-                                    ca_fb_copy_row(g_disp.fb_map + (size_t)y * g_disp.stride +
-                                                       x_off,
-                                                   base + (size_t)y * bpr + x_off, row_bytes);
-                                }
-                            }
-                        }
-                        virtiogpu_flush_rect_locked(clips[i].x0, clips[i].y0, w_i, h_i);
+                        ordered[nordered++] = (ca_dirty_rect_t){
+                            clips[i].x0, clips[i].y0, clips[i].x1, clips[i].y1};
+                    }
+                    ca_sort_dirty_rects_scanline(ordered, nordered);
+                    (void)ca_fb_present_dirty_rects_bgra32(g_disp.fb_map, g_disp.stride,
+                                                           g_disp.width, g_disp.height, base, bpr,
+                                                           ordered, nordered);
+                    for (int i = 0; i < nordered; i++) {
+                        virtiogpu_flush_rect_locked(ordered[i].x0, ordered[i].y0,
+                                                    ordered[i].x1 - ordered[i].x0,
+                                                    ordered[i].y1 - ordered[i].y0);
                         presented = 1;
                         flushed_rects++;
                     }
@@ -3925,38 +3908,25 @@ void ca_render_server_run_compositor_loop(void) {
     }
 }
 
-static void sync_fb_to_comp_surface_locked(void) {
-    if (!g_disp.available || g_disp.depth != 32 || g_disp.fb_map == NULL ||
-        g_disp.comp_surface == NULL)
-        return;
-    if (IOSurfaceLock(g_disp.comp_surface, 0, NULL) != KERN_SUCCESS)
-        return;
-    uint8_t *cbase = (uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
-    size_t cbpr = IOSurfaceGetBytesPerRow(g_disp.comp_surface);
-    size_t cw = IOSurfaceGetWidth(g_disp.comp_surface);
-    size_t ch = IOSurfaceGetHeight(g_disp.comp_surface);
-    if (cbase != NULL && cw > 0 && ch > 0) {
-        uint32_t copy_w = (uint32_t)(cw < g_disp.width ? cw : g_disp.width);
-        uint32_t copy_h = (uint32_t)(ch < g_disp.height ? ch : g_disp.height);
-        size_t row_bytes = (size_t)copy_w * 4u;
-        for (uint32_t y = 0; y < copy_h; y++) {
-            memcpy(cbase + (size_t)y * cbpr, g_disp.fb_map + (size_t)y * g_disp.stride, row_bytes);
-        }
-    }
-    IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
-}
-
 uint32_t ca_render_server_capture_attach(void) {
+    int need_damage = 0;
     pthread_mutex_lock(&g_ca_lock);
     if (!g_disp.available)
         ca_display_probe_locked();
     uint32_t prev = g_disp.capture_clients;
     g_disp.capture_clients++;
-    if (prev == 0)
-        sync_fb_to_comp_surface_locked();
+    /* comp_surface is always the cached-RAM composite target, so never read
+     * back from WC/UC /dev/fb VRAM; only trigger an initial full composite if
+     * no frame has been rendered into comp_surface yet. */
+    if (prev == 0 && g_disp.present_seq == 0) {
+        ca_damage_mark_full();
+        need_damage = 1;
+    }
     uint32_t count = g_disp.capture_clients;
     ca_publish_stats_snapshot_locked();
     pthread_mutex_unlock(&g_ca_lock);
+    if (need_damage)
+        ca_damage_notify();
     return count;
 }
 
@@ -4063,6 +4033,42 @@ static void handle_display_properties(mach_msg_header_t *h) {
     ca_msg_disp_props_req_t *req = (ca_msg_disp_props_req_t *)h;
     ca_msg_disp_props_rep_t rep;
     memset(&rep, 0, sizeof(rep));
+
+    /* Serve read-only property queries from the leaf stats snapshot so client
+     * display queries (e.g. SLMainDisplayID / SLDisplayPixelsWide) never stall
+     * behind g_ca_lock during a composite/present pass. */
+    if (req->action == CA_DISP_PROP_GET) {
+        pthread_mutex_lock(&g_stats_lock);
+        int probed = g_fast_probed;
+        if (probed) {
+            uint32_t pw = g_fast_disp_w;
+            uint32_t ph = g_fast_disp_h;
+            float bs = (g_fast_scale >= 1.0f) ? g_fast_scale : 1.0f;
+            rep.status = 0;
+            rep.fb_available = (uint32_t)g_fast_available;
+            rep.pixel_width = pw;
+            rep.pixel_height = ph;
+            rep.logical_width = (uint32_t)llround((double)pw / (double)bs);
+            rep.logical_height = (uint32_t)llround((double)ph / (double)bs);
+            rep.disp_bpp = g_fast_disp_depth;
+            rep.disp_stride = g_fast_disp_stride;
+            rep.backing_scale = bs;
+            rep.default_scale = (g_fast_default_scale >= 1.0f) ? g_fast_default_scale : 1.0f;
+            rep.present_seq = g_fast_present_seq;
+            rep.last_frame_crc = g_fast_frame_crc;
+            rep.active_contexts = g_fast_active_ctx;
+        }
+        pthread_mutex_unlock(&g_stats_lock);
+        if (probed) {
+            ca_server_stats_t st;
+            sls_get_server_stats(&st);
+            rep.active_windows = st.active_windows;
+            rep.active_surfaces = st.active_surfaces;
+            rep.active_connections = st.active_connections;
+            send_reply(&rep.header, h->msgh_remote_port, CA_MSG_DISPLAY_PROPERTIES, sizeof(rep));
+            return;
+        }
+    }
 
     int status = 0;
     int need_notify = 0;

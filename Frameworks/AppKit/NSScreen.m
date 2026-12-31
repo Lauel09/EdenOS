@@ -28,6 +28,7 @@
 #import <AppKit/NSWindow.h>
 #import <Onyx2D/O2ColorSpace.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <math.h>
 
 extern int SLSGetDisplayBackingScaleFactor(unsigned int display, double *outScale);
@@ -48,6 +49,7 @@ static CGFloat _edenEnvBackingScale(void) {
     return 1.0;
 }
 
+void _appkit_screen_logical_frames(CGRect physFrame, CGRect physVisFrame, double scale, CGRect *outFrame, CGRect *outVisFrame);
 __attribute__((visibility("default"))) void
 _appkit_screen_logical_frames(CGRect physFrame, CGRect physVisFrame, double scale,
                               CGRect *outFrame, CGRect *outVisFrame) {
@@ -102,7 +104,7 @@ static NSDictionary *_edenBuildDeviceDescription(NSSize logicalSize,
 
 @synthesize minimumRefreshInterval = _minimumRefreshInterval;
 
--initWithFrame:(NSRect)frame visibleFrame:(NSRect)visibleFrame {
+-(id)initWithFrame:(NSRect)frame visibleFrame:(NSRect)visibleFrame {
     self = [super init];
     if (self == nil)
         return nil;
@@ -124,7 +126,7 @@ static NSDictionary *_edenBuildDeviceDescription(NSSize logicalSize,
 }
 
 /*
- * Private API used by NSDisplay to set up the properties of the screen.
+ * Internal API used by NSDisplay to set up the properties of the screen.
  * Experiments show that 'depth' is the Bits Per Sample (component) in the lowest byte
  * and a colorspace number in the higher 24 bits. The only valid values found through
  * enumerating this 24 bits are:
@@ -146,7 +148,7 @@ static NSDictionary *_edenBuildDeviceDescription(NSSize logicalSize,
                 // spaces where 1.0 = white since that's how RGB behaves.
                 _depth |= 0x0100; break; // NSCalibratedWhiteColorSpace
             case kCGColorSpaceModelRGB:
-                if(O2ColorSpaceIsPlatformRGB(cs))
+                if(O2ColorSpaceIsPlatformRGB((O2ColorSpaceRef)cs))
                     _depth |= 0x0200; // NSCalibratedRGBColorSpace
                 else
                     _depth |= 0x0600; // NSDeviceRGBColorSpace
@@ -189,7 +191,7 @@ static NSDictionary *_edenBuildDeviceDescription(NSSize logicalSize,
     }
     _safeAreaInsets = NSEdgeInsetsZero;
 
-    free((void *)_supportedWindowDepths);
+    free((void *)(uintptr_t)_supportedWindowDepths);
     unsigned int *p = malloc(sizeof(int)*2);
     if (p != NULL) {
         p[0] = (unsigned int)_depth;
@@ -246,14 +248,17 @@ static NSDictionary *_edenBuildDeviceDescription(NSSize logicalSize,
 }
 
 +(BOOL)screensHaveSeparateSpaces {
-    return NO; // FIXME: implement spaces
+    NSDictionary *spaces = [[NSUserDefaults standardUserDefaults] persistentDomainForName:@"com.apple.spaces"];
+    id spans = [spaces objectForKey:@"spans-displays"];
+    BOOL separate = spans != nil ? ![spans boolValue] : YES;
+    return separate; // FIXME: implement spaces
 }
 
 -(void)dealloc {
     [_deviceDescription release];
     [_colorSpace release];
     [_localizedName release];
-    free((void *)_supportedWindowDepths);
+    free((void *)(uintptr_t)_supportedWindowDepths);
     [super dealloc];
 }
 

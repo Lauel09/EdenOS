@@ -22,7 +22,45 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/Win32Window.h>
 #endif
 
+#include <string.h>
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
+#include "../../CoreServices/SystemUIServer/StatusBarIPC.h"
+
+@interface NSStatusBarButton : NSButton {
+    NSStatusItem *_statusItem;
+}
+- (id)initWithStatusItem:(NSStatusItem *)item;
+@end
+
+@implementation NSStatusBarButton
+- (id)initWithStatusItem:(NSStatusItem *)item {
+    self = [super initWithFrame:NSMakeRect(0, 0, 26, 26)];
+    if (self) {
+        _statusItem = item;
+    }
+    return self;
+}
+- (void)setTitle:(NSString *)title {
+    [super setTitle:title];
+    [_statusItem setTitle:title];
+}
+- (void)setImage:(NSImage *)image {
+    [super setImage:image];
+    [_statusItem setImage:image];
+}
+- (void)setTarget:(id)target {
+    [super setTarget:target];
+    [_statusItem setTarget:target];
+}
+- (void)setAction:(SEL)action {
+    [super setAction:action];
+    [_statusItem setAction:action];
+}
+@end
+
 @implementation NSStatusItem
+
 
 #pragma mark Private Methods
 
@@ -116,7 +154,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)_setHICONFromImage:(NSImage *)image{
     //Taken from NSCursor.m
 
-    /// move to the platform files
     size_t width=[self length];
     size_t height=width;
 
@@ -234,46 +271,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 #endif
-@end
 
-#include <string.h>
-#include <mach/mach.h>
-#include <servers/bootstrap.h>
-#include "../../CoreServices/SystemUIServer/StatusBarIPC.h"
-
-@interface NSStatusBarButton : NSButton {
-    NSStatusItem *_statusItem;
-}
-- (id)initWithStatusItem:(NSStatusItem *)item;
-@end
-
-@implementation NSStatusBarButton
-- (id)initWithStatusItem:(NSStatusItem *)item {
-    self = [super initWithFrame:NSMakeRect(0, 0, 26, 26)];
-    if (self) {
-        _statusItem = item;
-    }
-    return self;
-}
-- (void)setTitle:(NSString *)title {
-    [super setTitle:title];
-    [_statusItem setTitle:title];
-}
-- (void)setImage:(NSImage *)image {
-    [super setImage:image];
-    [_statusItem setImage:image];
-}
-- (void)setTarget:(id)target {
-    [super setTarget:target];
-    [_statusItem setTarget:target];
-}
-- (void)setAction:(SEL)action {
-    [super setAction:action];
-    [_statusItem setAction:action];
-}
-@end
-
-@implementation NSStatusItem (EdenPublic)
 
 #pragma mark Public Methods
 
@@ -495,6 +493,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (void)popUpStatusItemMenu:(NSMenu *)menu{
+    if(menu==nil)
+        return;
+    NSView *anchor=_button!=nil ? _button : (NSView *)self;
+    if(anchor!=nil && [anchor isKindOfClass:[NSView class]]){
+        NSPoint location=NSMakePoint(0.0,NSHeight([anchor bounds]));
+        if([anchor isFlipped])
+            location.y=0.0;
+        [menu popUpMenuPositioningItem:nil atLocation:location inView:anchor];
+    }
 }
 
 - (void)_showContextMenu{
@@ -518,7 +525,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (void)drawStatusBarBackgroundInRect:(NSRect)rect withHighlight:(BOOL)highlight{
-    NSUnimplementedMethod();
+    if(highlight)
+        [[NSColor selectedMenuItemColor] setFill];
+    else
+        [[NSColor clearColor] setFill];
+    NSRectFill(rect);
 }
 
 // Coder support
@@ -573,6 +584,30 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         format:@"%@ can not initWithCoder:%@", [self class], [coder class]];
     }
     return self;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    NSStatusItem *copy = [[[self class] allocWithZone:zone] init];
+    if (copy == nil)
+        return nil;
+    copy->_length = _length;
+    copy->_menu = [_menu retain];
+    copy->_action = _action;
+    copy->_doubleAction = _doubleAction;
+    copy->_target = _target;
+    copy->_image = [_image copyWithZone:zone];
+    copy->_alternateImage = [_alternateImage copyWithZone:zone];
+    copy->_title = [_title copy];
+    copy->_atrTitle = [_atrTitle copyWithZone:zone];
+    copy->_view = [_view copy];
+    copy->_highlightMode = _highlightMode;
+    copy->_enabled = _enabled;
+    copy->_actionMask = _actionMask;
+    copy->_visible = _visible;
+    copy->_toolTip = [_toolTip copy];
+    copy->_behavior = _behavior;
+    copy->_autosaveName = [_autosaveName copy];
+    return copy;
 }
 
 @end

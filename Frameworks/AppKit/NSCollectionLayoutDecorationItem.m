@@ -47,7 +47,7 @@
     copy->_contentInsets = _contentInsets;
     copy->_edgeSpacing = [_edgeSpacing copyWithZone:zone];
     copy->_supplementaryItems = [_supplementaryItems copyWithZone:zone];
-    copy->_elementKind = [_elementKind copyWithZone:zone];
+    copy->_elementKind = [_elementKind copy];
     copy->_zIndex = _zIndex;
     return copy;
 }

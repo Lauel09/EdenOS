@@ -26,7 +26,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -observer { return _observer; }
 
 -(void)postNotification:(NSNotification *)note {
-   [_observer performSelector:_selector withObject:note];
+   id obs = [_observer retain];
+   SEL sel = _selector;
+   if (obs != nil && sel != NULL)
+      [obs performSelector:sel withObject:note];
+   [obs release];
 }
 
 @end

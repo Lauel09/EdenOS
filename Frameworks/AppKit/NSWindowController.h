@@ -23,10 +23,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSArray *_topLevelObjects;
 }
 
-- initWithWindow:(NSWindow *)window;
-- initWithWindowNibName:(NSString *)nibName;
-- initWithWindowNibName:(NSString *)nibName owner:owner;
-- initWithWindowNibPath:(NSString *)nibPath owner:owner;
+- (id)initWithWindow:(NSWindow *)window;
+- (id)initWithWindowNibName:(NSString *)nibName;
+- (id)initWithWindowNibName:(NSString *)nibName owner:owner;
+- (id)initWithWindowNibPath:(NSString *)nibPath owner:owner;
 
 - (NSWindow *)window;
 - (void)setWindow:(NSWindow *)window;
@@ -43,14 +43,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)showWindow:sender;
 
 - (void)setDocument:(NSDocument *)document;
-- document;
+- (id)document;
 - (void)setDocumentEdited:(BOOL)flag;
 
 - (void)close;
 - (BOOL)shouldCloseDocument;
 - (void)setShouldCloseDocument:(BOOL)flag;
 
-- owner;
+- (id)owner;
 - (NSString *)windowNibName;
 - (NSString *)windowNibPath;
 

@@ -1047,7 +1047,11 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 
 - (void)selectThemeFamilySegment:(NSSegmentedControl *)sender {
     NSInteger seg = [sender selectedSegment];
-    [[SSBackend sharedBackend] setHarmonyThemeFamily:(seg == 1 ? 1 : 0)];
+    NSArray<NSDictionary<NSString *, NSString *> *> *themes = [SSTheme installedThemes];
+    if (seg >= 0 && (NSUInteger)seg < themes.count) {
+        NSString *tid = themes[(NSUInteger)seg][@"id"];
+        [[SSBackend sharedBackend] setHarmonyThemeId:tid];
+    }
 }
 
 - (void)selectAccentSwatch:(SSAccentSwatchView *)sender {
@@ -1086,62 +1090,74 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 
         SSTheme *curTheme = [SSTheme currentTheme];
         BOOL dark = curTheme.dark;
-        NSInteger themeFamily = curTheme.themeFamily;
+        NSString *activeThemeId = curTheme.themeId ?: [SSTheme harmonyThemeId];
         NSInteger accentIdx = curTheme.accentIndex;
         BOOL blurEnabled = curTheme.backdropBlurEnabled;
+        NSArray<NSDictionary<NSString *, NSString *> *> *themes = [SSTheme installedThemes];
 
-        /* 1. Light / Dark Appearance Card */
-        SSFlippedView *appCard = SSMakeCard(NSMakeRect(24, y, cardW, 108));
-        [appCard addSubview:SSMakeLabel(NSMakeRect(16, 28, 220, 20), @"Appearance", 13.0,
-                                        NSFontWeightMedium, [NSColor labelColor])];
-        [appCard addSubview:SSMakeLabel(NSMakeRect(16, 50, 240, 18),
-                                        dark ? @"Warm obsidian dark palette"
-                                             : @"Warm parchment light palette",
-                                        11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+        /* 1. Light / Dark Appearance Card (shown if active theme supports "appearance") */
+        if ([SSTheme activeThemeSupportsOption:@"appearance"]) {
+            SSFlippedView *appCard = SSMakeCard(NSMakeRect(24, y, cardW, 108));
+            [appCard addSubview:SSMakeLabel(NSMakeRect(16, 28, 220, 20), @"Appearance", 13.0,
+                                            NSFontWeightMedium, [NSColor labelColor])];
+            [appCard addSubview:SSMakeLabel(NSMakeRect(16, 50, 240, 18),
+                                            dark ? @"Warm obsidian dark palette"
+                                                 : @"Warm parchment light palette",
+                                            11.0, NSFontWeightRegular,
+                                            [NSColor secondaryLabelColor])];
 
-        CGFloat swatchW = 92.0;
-        CGFloat swatchH = 78.0;
-        SSAppearanceSwatchView *lightSwatch = [[SSAppearanceSwatchView alloc]
-            initWithFrame:NSMakeRect(cardW - 16 - swatchW * 2 - 14, 15, swatchW, swatchH)];
-        lightSwatch.previewDark = NO;
-        lightSwatch.selected = !dark;
-        lightSwatch.title = @"Light";
-        lightSwatch.target = self;
-        lightSwatch.action = @selector(selectLightMode:);
-        [lightSwatch setAutoresizingMask:NSViewMinXMargin];
-        [appCard addSubview:lightSwatch];
+            CGFloat swatchW = 92.0;
+            CGFloat swatchH = 78.0;
+            SSAppearanceSwatchView *lightSwatch = [[SSAppearanceSwatchView alloc]
+                initWithFrame:NSMakeRect(cardW - 16 - swatchW * 2 - 14, 15, swatchW, swatchH)];
+            lightSwatch.previewDark = NO;
+            lightSwatch.selected = !dark;
+            lightSwatch.title = @"Light";
+            lightSwatch.target = self;
+            lightSwatch.action = @selector(selectLightMode:);
+            [lightSwatch setAutoresizingMask:NSViewMinXMargin];
+            [appCard addSubview:lightSwatch];
 
-        SSAppearanceSwatchView *darkSwatch = [[SSAppearanceSwatchView alloc]
-            initWithFrame:NSMakeRect(cardW - 16 - swatchW, 15, swatchW, swatchH)];
-        darkSwatch.previewDark = YES;
-        darkSwatch.selected = dark;
-        darkSwatch.title = @"Dark";
-        darkSwatch.target = self;
-        darkSwatch.action = @selector(selectDarkMode:);
-        [darkSwatch setAutoresizingMask:NSViewMinXMargin];
-        [appCard addSubview:darkSwatch];
+            SSAppearanceSwatchView *darkSwatch = [[SSAppearanceSwatchView alloc]
+                initWithFrame:NSMakeRect(cardW - 16 - swatchW, 15, swatchW, swatchH)];
+            darkSwatch.previewDark = YES;
+            darkSwatch.selected = dark;
+            darkSwatch.title = @"Dark";
+            darkSwatch.target = self;
+            darkSwatch.action = @selector(selectDarkMode:);
+            [darkSwatch setAutoresizingMask:NSViewMinXMargin];
+            [appCard addSubview:darkSwatch];
 
-        [root addSubview:appCard];
-        y += 120.0;
+            [root addSubview:appCard];
+            y += 120.0;
+        }
 
-        /* 2. Harmony Theme Family Card (Modern vs Classic) */
+        /* 2. Harmony Theme Card (populated dynamically from installed theme registry) */
         SSFlippedView *famCard = SSMakeCard(NSMakeRect(24, y, cardW, 64));
         [famCard addSubview:SSMakeLabel(NSMakeRect(16, 12, 240, 19), @"Theme Family", 13.0,
                                         NSFontWeightMedium, [NSColor labelColor])];
         [famCard addSubview:SSMakeLabel(NSMakeRect(16, 33, MAX(220.0, cardW - 210.0), 17),
-                                        (themeFamily == 1)
+                                        (curTheme.themeFamily == 1)
                                             ? @"Beveled chrome, 6pt corners, anchored shelf"
                                             : @"Unified surfaces, 10pt corners, floating dock",
                                         11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
 
-        NSSegmentedControl *famSeg =
-            [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(cardW - 16 - 176, 18, 176, 28)];
-        [famSeg setSegmentCount:2];
-        [famSeg setLabel:@"Modern" forSegment:0];
-        [famSeg setLabel:@"Classic" forSegment:1];
-        [famSeg setWidth:84.0 forSegment:0];
-        [famSeg setWidth:84.0 forSegment:1];
-        [famSeg setSelectedSegment:(themeFamily == 1 ? 1 : 0)];
+        NSUInteger tCount = themes.count;
+        CGFloat segItemW = (tCount <= 2) ? 84.0 : floor(MIN(84.0, 260.0 / (CGFloat)tCount));
+        CGFloat segTotalW = (tCount <= 2) ? 176.0 : (segItemW * (CGFloat)tCount + 8.0);
+        NSSegmentedControl *famSeg = [[NSSegmentedControl alloc]
+            initWithFrame:NSMakeRect(cardW - 16 - segTotalW, 18, segTotalW, 28)];
+        [famSeg setSegmentCount:(NSInteger)tCount];
+        NSInteger selSeg = 0;
+        for (NSUInteger ti = 0; ti < tCount; ti++) {
+            NSDictionary<NSString *, NSString *> *entry = themes[ti];
+            [famSeg setLabel:(entry[@"name"] ?: entry[@"id"]) forSegment:(NSInteger)ti];
+            [famSeg setWidth:segItemW forSegment:(NSInteger)ti];
+            if ([entry[@"id"] isEqualToString:activeThemeId]) {
+                selSeg = (NSInteger)ti;
+            }
+        }
+        [famSeg setSelectedSegment:selSeg];
         [famSeg setTarget:self];
         [famSeg setAction:@selector(selectThemeFamilySegment:)];
         [famSeg setAutoresizingMask:NSViewMinXMargin];
@@ -1149,58 +1165,59 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         [root addSubview:famCard];
         y += 76.0;
 
-        /* 3. Eden Accent Color Card (6 Swatches) */
-        SSFlippedView *accCard = SSMakeCard(NSMakeRect(24, y, cardW, 86));
-        [accCard addSubview:SSMakeLabel(NSMakeRect(16, 10, 220, 19), @"Accent Color", 13.0,
-                                        NSFontWeightMedium, [NSColor labelColor])];
+        /* 3. Eden Accent Color Card (shown if active theme supports "accent") */
+        if ([SSTheme activeThemeSupportsOption:@"accent"]) {
+            SSFlippedView *accCard = SSMakeCard(NSMakeRect(24, y, cardW, 86));
+            [accCard addSubview:SSMakeLabel(NSMakeRect(16, 10, 220, 19), @"Accent Color", 13.0,
+                                            NSFontWeightMedium, [NSColor labelColor])];
 
-        static NSString *const kAccentLabels[6] = {@"Teal",       @"Sage",   @"Amber",
-                                                   @"Terracotta", @"Indigo", @"Graphite"};
-        NSArray<NSColor *> *accentColors = @[
-            [NSColor colorWithSRGBRed:0.059 green:0.463 blue:0.431 alpha:1.0], /* Teal #0F766E */
-            [NSColor colorWithSRGBRed:0.247 green:0.384 blue:0.071 alpha:1.0], /* Sage #3F6212 */
-            [NSColor colorWithSRGBRed:0.706 green:0.325 blue:0.035 alpha:1.0], /* Amber #B45309 */
-            [NSColor colorWithSRGBRed:0.761
-                                green:0.255
-                                 blue:0.047
-                                alpha:1.0], /* Terracotta #C2410C */
-            [NSColor colorWithSRGBRed:0.216 green:0.188 blue:0.639 alpha:1.0], /* Indigo #3730A3 */
-            [NSColor colorWithSRGBRed:0.267 green:0.251 blue:0.235 alpha:1.0] /* Graphite #44403C */
-        ];
-        CGFloat swCellW = floor((cardW - 32.0) / 6.0);
-        for (NSInteger i = 0; i < 6; i++) {
-            SSAccentSwatchView *sw = [[SSAccentSwatchView alloc]
-                initWithFrame:NSMakeRect(16.0 + i * swCellW, 32.0, swCellW, 48.0)];
-            sw.swatchColor = accentColors[(NSUInteger)i];
-            sw.title = kAccentLabels[i];
-            sw.selected = (accentIdx == i);
-            sw.accentTag = i;
-            sw.target = self;
-            sw.action = @selector(selectAccentSwatch:);
-            [accCard addSubview:sw];
+            static NSString *const kAccentLabels[6] = {@"Teal",       @"Sage",   @"Amber",
+                                                       @"Terracotta", @"Indigo", @"Graphite"};
+            NSArray<NSColor *> *accentColors = @[
+                [NSColor colorWithSRGBRed:0.059 green:0.463 blue:0.431 alpha:1.0],
+                [NSColor colorWithSRGBRed:0.247 green:0.384 blue:0.071 alpha:1.0],
+                [NSColor colorWithSRGBRed:0.706 green:0.325 blue:0.035 alpha:1.0],
+                [NSColor colorWithSRGBRed:0.761 green:0.255 blue:0.047 alpha:1.0],
+                [NSColor colorWithSRGBRed:0.216 green:0.188 blue:0.639 alpha:1.0],
+                [NSColor colorWithSRGBRed:0.267 green:0.251 blue:0.235 alpha:1.0]
+            ];
+            CGFloat swCellW = floor((cardW - 32.0) / 6.0);
+            for (NSInteger i = 0; i < 6; i++) {
+                SSAccentSwatchView *sw = [[SSAccentSwatchView alloc]
+                    initWithFrame:NSMakeRect(16.0 + i * swCellW, 32.0, swCellW, 48.0)];
+                sw.swatchColor = accentColors[(NSUInteger)i];
+                sw.title = kAccentLabels[i];
+                sw.selected = (accentIdx == i);
+                sw.accentTag = i;
+                sw.target = self;
+                sw.action = @selector(selectAccentSwatch:);
+                [accCard addSubview:sw];
+            }
+            [root addSubview:accCard];
+            y += 98.0;
         }
-        [root addSubview:accCard];
-        y += 98.0;
 
-        /* 4. Opt-In Backdrop Blur Card (OFF by default) */
-        SSFlippedView *blurCard = SSMakeCard(NSMakeRect(24, y, cardW, 64));
-        [blurCard addSubview:SSMakeLabel(NSMakeRect(16, 12, 260, 19), @"Backdrop Blur (Opt-In)",
-                                         13.0, NSFontWeightMedium, [NSColor labelColor])];
-        [blurCard
-            addSubview:
-                SSMakeLabel(
-                    NSMakeRect(16, 33, cardW - 100, 17),
-                    blurEnabled
-                        ? @"Frosted translucency enabled behind sidebars, menus, and Dock"
-                        : @"Off by default for crisp legibility and zero compositor blur overhead",
-                    11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+        /* 4. Opt-In Backdrop Blur Card (shown if active theme supports "backdropBlur") */
+        if ([SSTheme activeThemeSupportsOption:@"backdropBlur"]) {
+            SSFlippedView *blurCard = SSMakeCard(NSMakeRect(24, y, cardW, 64));
+            [blurCard addSubview:SSMakeLabel(NSMakeRect(16, 12, 260, 19), @"Backdrop Blur (Opt-In)",
+                                             13.0, NSFontWeightMedium, [NSColor labelColor])];
+            [blurCard
+                addSubview:
+                    SSMakeLabel(
+                        NSMakeRect(16, 33, cardW - 100, 17),
+                        blurEnabled
+                            ? @"Frosted translucency enabled behind sidebars, menus, and Dock"
+                            : @"Off by default for crisp legibility and zero compositor blur overhead",
+                        11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
 
-        NSSwitch *blurSw = SSMakeSwitch(NSMakeRect(cardW - 54, 21, 38, 22), blurEnabled, self,
-                                        @selector(toggleBackdropBlur:));
-        [blurCard addSubview:blurSw];
-        self.blurSwitch = blurSw;
-        [root addSubview:blurCard];
-        y += 78.0;
+            NSSwitch *blurSw = SSMakeSwitch(NSMakeRect(cardW - 54, 21, 38, 22), blurEnabled, self,
+                                            @selector(toggleBackdropBlur:));
+            [blurCard addSubview:blurSw];
+            self.blurSwitch = blurSw;
+            [root addSubview:blurCard];
+            y += 78.0;
+        }
     } else {
         /* Desktop Pictures section header + rounded aspect-fill wallpaper grid */
         if (!self.wallpaperPaths) {

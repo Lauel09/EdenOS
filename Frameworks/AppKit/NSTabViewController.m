@@ -9,6 +9,7 @@
 #import "NSTabViewItem.h"
 #import "NSTabView.h"
 #import <AppKit/NSToolbarItem.h>
+#import <AppKit/NSWindow.h>
 #import <AppKit/NSViewController+Hosting.h>
 
 @implementation NSTabViewController {
@@ -38,8 +39,52 @@
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
-    (void)coder;
-    return [self initWithNibName:nil bundle:nil];
+    self = [super initWithCoder:coder];
+    if (self != nil) {
+        _items = [[NSMutableArray alloc] init];
+        _selectedIndex = -1;
+        _tabStyle = NSTabViewControllerTabStyleSegmentedControlOnTop;
+        _transitionOptions = 4096;
+        _canPropagateSelectedChildViewControllerTitle = YES;
+        _tabView = nil;
+        if ([coder allowsKeyedCoding]) {
+            NSArray *decodedItems = [coder decodeObjectForKey:@"NSTabViewItems"];
+            if ([decodedItems isKindOfClass:[NSArray class]]) {
+                for (id item in decodedItems) {
+                    if (![item isKindOfClass:[NSTabViewItem class]])
+                        continue;
+                    if ([item viewController] != nil)
+                        [self addTabViewItem:(NSTabViewItem *)item];
+                    else
+                        [_items addObject:(NSTabViewItem *)item];
+                }
+            }
+            if ([coder containsValueForKey:@"NSSelectedTabViewItemIndex"])
+                _selectedIndex = [coder decodeIntegerForKey:@"NSSelectedTabViewItemIndex"];
+            if ([coder containsValueForKey:@"NSTabStyle"])
+                _tabStyle = (NSTabViewControllerTabStyle)[coder decodeIntegerForKey:@"NSTabStyle"];
+            if ([coder containsValueForKey:@"NSTransitionOptions"])
+                _transitionOptions = (NSUInteger)[coder decodeIntegerForKey:@"NSTransitionOptions"];
+            if ([coder containsValueForKey:@"NSCanPropagateSelectedChildViewControllerTitle"])
+                _canPropagateSelectedChildViewControllerTitle =
+                    [coder decodeBoolForKey:@"NSCanPropagateSelectedChildViewControllerTitle"];
+            if (_selectedIndex >= (NSInteger)_items.count)
+                _selectedIndex = (NSInteger)_items.count - 1;
+        }
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if (![coder allowsKeyedCoding])
+        return;
+    [coder encodeObject:_items forKey:@"NSTabViewItems"];
+    [coder encodeInteger:_selectedIndex forKey:@"NSSelectedTabViewItemIndex"];
+    [coder encodeInteger:(NSInteger)_tabStyle forKey:@"NSTabStyle"];
+    [coder encodeInteger:(NSInteger)_transitionOptions forKey:@"NSTransitionOptions"];
+    [coder encodeBool:_canPropagateSelectedChildViewControllerTitle
+               forKey:@"NSCanPropagateSelectedChildViewControllerTitle"];
 }
 
 - (void)dealloc {
@@ -215,15 +260,33 @@
     return YES;
 }
 
+- (void)_edenPropagateTitleForItem:(NSTabViewItem *)tabViewItem {
+    if (!_canPropagateSelectedChildViewControllerTitle || tabViewItem == nil)
+        return;
+    NSViewController *controller = [tabViewItem viewController];
+    if (controller == nil)
+        return;
+    NSString *title = [controller title];
+    if (title != nil) {
+        [self setTitle:title];
+        NSWindow *window = [[self viewIfLoaded] window];
+        if (window != nil && [window contentViewController] == self)
+            [window setTitle:title];
+    }
+}
+
 - (void)tabView:(NSTabView *)tabView willSelectTabViewItem:(NSTabViewItem *)tabViewItem {
     (void)tabView;
-    (void)tabViewItem;
+    NSUInteger idx = tabViewItem ? [_items indexOfObjectIdenticalTo:tabViewItem] : NSNotFound;
+    _selectedIndex = (idx == NSNotFound) ? -1 : (NSInteger)idx;
+    [self _edenPropagateTitleForItem:tabViewItem];
 }
 
 - (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(NSTabViewItem *)tabViewItem {
     (void)tabView;
     NSUInteger idx = tabViewItem ? [_items indexOfObjectIdenticalTo:tabViewItem] : NSNotFound;
     _selectedIndex = (idx == NSNotFound) ? -1 : (NSInteger)idx;
+    [self _edenPropagateTitleForItem:tabViewItem];
 }
 
 - (NSToolbarItem *)toolbar:(NSToolbar *)toolbar

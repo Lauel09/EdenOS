@@ -28,11 +28,7 @@ typedef struct dock_squircle_style {
     int is_generic_app;
 } dock_squircle_style_t;
 
-/* Populate a deterministic valid HSUITheme fallback when live CoreUI catalog
- * is unavailable (e.g. very early startup or headless tests). */
-void dock_surface_fallback_theme(HSUITheme *out, int dark, uint32_t family, uint32_t blur);
-
-/* Resolve canonical corner radius in logical points from HarmonyMetrics.h. */
+/* Resolve canonical corner radius in logical points from the active HSUITheme. */
 double dock_surface_corner_radius_pt(uint32_t surface_kind, const HSUITheme *theme);
 
 /* Draw Harmony surface chrome (rounded fill when blur OFF, border + Classic bevel). */
@@ -77,7 +73,7 @@ void dock_surface_draw_badge(HSUICanvas *canvas, const HSUITheme *theme, const c
  * Only draws a subtle pressed overlay when pressed is true. */
 void dock_surface_draw_icon_pixels(HSUICanvas *canvas, HSUIRectPt dst_pt,
                                    const uint32_t *premul_bgra, int src_w, int src_h, bool pressed,
-                                   bool is_classic);
+                                   double pressed_radius_ratio);
 
 /* Render continuous squircle fallback icon + CoreUI vector symbol via HSUICanvas. */
 void dock_surface_draw_squircle_icon(HSUICanvas *canvas, const HSUITheme *theme, HSUIRectPt dst_pt,

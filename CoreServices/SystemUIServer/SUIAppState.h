@@ -56,6 +56,7 @@ extern "C" {
 #define SUI_MAX_MENU_ROWS 512
 
 typedef struct SUIPopoverHost SUIPopoverHost;
+typedef struct SUIHudOSD SUIHudOSD;
 typedef struct SUISoundPopover SUISoundPopover;
 typedef struct SUIWiFiPopover SUIWiFiPopover;
 typedef struct SUIClockPopover SUIClockPopover;
@@ -103,6 +104,7 @@ typedef struct SUIAppState {
     int pop_w;
     int pop_h;
     SUIPopoverHost *popover_host;
+    SUIHudOSD *hud_osd;
     SUISoundPopover *sound_popover;
     SUIWiFiPopover *wifi_popover;
     SUIClockPopover *clock_popover;
@@ -160,6 +162,8 @@ typedef struct SUIAppState {
     AudioDeviceID audio_dev;
     int audio_muted;
     float audio_vol;
+    float kbd_backlight_level;
+    uint64_t last_brightness_key_ns;
 
     uint32_t dismiss_count;
     uint32_t dead_reap_count;
@@ -189,6 +193,7 @@ int sui_query_display_geometry(int *out_w_px, int *out_h_px, double *out_scale);
 int sui_query_comp_state(int *out_dark, int *out_locked);
 int sui_sync_harmony_prefs(int pre_dark, int *out_dark, uint32_t *out_family, uint32_t *out_accent,
                            uint32_t *out_blur);
+void sui_apply_harmony_theme_id(const char *theme_id);
 int sui_read_cf_dark_mode(void);
 void sui_apply_harmony_prefs(int new_dark, int new_family, int new_blur);
 void sui_apply_appearance_toggle(int new_dark);
@@ -198,6 +203,11 @@ void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer, CFNoti
 /* Display brightness persistence (com.apple.windowserver). */
 void sui_start_brightness_persistence(void);
 void sui_stop_brightness_persistence(void);
+
+/* Fn / Consumer / Apple vendor media key handling + Harmony OSD. */
+void sui_brightness_step_and_osd(int direction);
+void sui_volume_step_and_osd(int direction, bool toggle_mute);
+void sui_handle_media_key(int media_action, bool down);
 
 /* CoreAudio HAL helpers. */
 void sui_read_audio_state(AudioDeviceID dev, float *out_vol, int *out_muted);

@@ -16,7 +16,7 @@ NSString * const NSTextDidChangeNotification=@"NSTextDidChangeNotification";
 
 @implementation NSText
 
--delegate {
+-(id)delegate {
    NSInvalidAbstractInvocation();
    return nil;
 }

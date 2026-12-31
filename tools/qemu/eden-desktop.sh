@@ -41,7 +41,6 @@ HEADLESS=0
 QMP_SOCK=""
 SERIAL_LOG=""
 DRY_RUN=0
-PRINT_MCP_ARGS=0
 PREPARE_IMG=0
 ZOOM_TO_FIT="auto"
 COCOA_SCALING="headless"
@@ -95,7 +94,6 @@ Options:
   --qmp PATH                    Expose QMP control socket at unix:PATH
   --serial-log FILE             Tee serial console output to FILE
   --prepare-img                 Stage/build disk images without launching QEMU
-  --print-mcp-args              Print JSON arguments for earzu-qemu-mcp qemu_boot and exit
   --dry-run                     Print resolved plan and QEMU command without running
   -h, --help                    Show this help message
 
@@ -186,7 +184,6 @@ while [ $# -gt 0 ]; do
         --serial-log)  [ $# -ge 2 ] || die "--serial-log requires a file path"; SERIAL_LOG="$2"; shift 2 ;;
         --serial-log=*) SERIAL_LOG="${1#*=}"; shift ;;
         --prepare-img) PREPARE_IMG=1; shift ;;
-        --print-mcp-args) PRINT_MCP_ARGS=1; shift ;;
         --dry-run)     DRY_RUN=1; shift ;;
         -h|--help)     usage; exit 0 ;;
         *)             die "unknown option: $1 (try --help)" ;;
@@ -526,67 +523,7 @@ print_summary() {
     printf '  Sysroot    : %s (read-only)\n' "$SYSROOT"
 }
 
-print_mcp_json() {
-    if [ "$ARCH" = "arm64" ]; then
-        _mcp_arch="aarch64"
-        _mcp_machine="virt,gic-version=3,highmem=on"
-        _mcp_accel="hvf"
-        _mcp_cpu="host"
-        _mcp_extra="-bios ${FW_PATH} -device virtio-rng-device -device ahci,id=ahci0 -drive if=none,id=root,format=raw,file=${HFS_IMG}${LOCK_OPT} -device ide-hd,drive=root,bus=ahci0.0 -device virtio-gpu-pci,xres=${RES_W},yres=${RES_H}"
-    else
-        _mcp_arch="x86_64"
-        _mcp_machine="q35"
-        _mcp_accel="tcg"
-        _mcp_cpu="Penryn"
-        _mcp_extra="-device virtio-rng-pci -drive file=${HFS_IMG},format=raw${LOCK_OPT} -drive if=pflash,format=raw,readonly=on,file=${FW_PATH} -vga none -device virtio-gpu-pci,xres=${RES_W},yres=${RES_H}"
-    fi
-    _mcp_extra="${_mcp_extra} -device virtio-keyboard-pci,id=vkbd -device virtio-tablet-pci,id=vtab"
-    if [ "$NO_AUDIO" -eq 0 ]; then
-        _mcp_extra="${_mcp_extra} -audiodev none,id=aud0 -device ich9-intel-hda -device hda-duplex,audiodev=aud0"
-    fi
-    if [ "$NO_NET" -eq 0 ]; then
-        if [ -n "$SSH_PORT" ]; then
-            _mcp_extra="${_mcp_extra} -netdev user,id=net0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22 -device virtio-net-pci,netdev=net0"
-        else
-            _mcp_extra="${_mcp_extra} -netdev user,id=net0 -device virtio-net-pci,netdev=net0"
-        fi
-    fi
-    if [ -n "$SHARE_DIR" ]; then
-        _mcp_extra="${_mcp_extra} -fsdev local,id=hostshare,path=${SHARE_DIR},security_model=none -device virtio-9p-pci,fsdev=hostshare,mount_tag=edenhost,disable-legacy=on"
-    fi
-    if [ "$PERSISTENT" -eq 0 ]; then
-        _mcp_extra="${_mcp_extra} -snapshot"
-    fi
-    /usr/bin/python3 - "$ARCH" "$_mcp_arch" "$_mcp_machine" "$_mcp_accel" "$_mcp_cpu" "$RAM_MB" "$SMP" "$ESP_IMG" "$_mcp_extra" <<'PY'
-import json, sys
-arch_label, qarch, machine, accel, cpu, ram_mb, smp, disk, extra = sys.argv[1:10]
-payload = {
-    "name": f"edenos-{arch_label}",
-    "arch": qarch,
-    "machine": machine,
-    "accel": accel,
-    "cpu": cpu,
-    "memory_mb": int(ram_mb),
-    "smp": int(smp),
-    "disk": disk,
-    "auto_tablet": False,
-    "no_reboot": True,
-    "no_shutdown": True,
-    "max_runtime_s": 300,
-    "extra_args": extra,
-}
-print(json.dumps(payload, indent=2))
-PY
-}
-
-if [ "$PRINT_MCP_ARGS" -eq 1 ] && [ "$PREPARE_IMG" -eq 0 ]; then
-    print_mcp_json
-    exit 0
-fi
-
-if [ "$PRINT_MCP_ARGS" -eq 0 ]; then
-    print_summary
-fi
+print_summary
 
 if [ "$DRY_RUN" -eq 1 ]; then
     printf '\nDRY-RUN QEMU COMMAND:\n'
@@ -693,6 +630,9 @@ if [ "$NEED_STAGE" -eq 1 ]; then
             "$STAGE_ROOT/Applications/WMBeta.app" \
             "$STAGE_ROOT/Applications/Y9-HostApp.app" \
             "$STAGE_ROOT/Applications"/HB-*.app
+        if [ "${EDEN_KEEP_TEST_APPS:-0}" != 1 ]; then
+            rm -rf "$STAGE_ROOT/Applications/Alacritty.app"
+        fi
     fi
 
     mkdir -p "$STAGE_ROOT/etc"
@@ -753,10 +693,6 @@ fi
 
 [ -f "$ESP_IMG" ] && [ -f "$HFS_IMG" ] || die "missing ESP or HFS image in $IMG_DIR"
 
-if [ "$PRINT_MCP_ARGS" -eq 1 ]; then
-    print_mcp_json
-    exit 0
-fi
 if [ "$PREPARE_IMG" -eq 1 ]; then
     printf '[eden-desktop] Disk images ready in %s\n' "$IMG_DIR"
     exit 0

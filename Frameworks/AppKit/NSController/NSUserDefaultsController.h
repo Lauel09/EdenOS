@@ -16,9 +16,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     id _valueProxy;
 }
 
-+ sharedUserDefaultsController;
++ (id)sharedUserDefaultsController;
 
-- initWithDefaults:(NSUserDefaults *)defaults initialValues:(NSDictionary *)values;
+- (id)initWithDefaults:(NSUserDefaults *)defaults initialValues:(NSDictionary *)values;
 
 - (NSUserDefaults *)defaults;
 - (NSDictionary *)initialValues;
@@ -27,7 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setInitialValues:(NSDictionary *)values;
 - (void)setAppliesImmediately:(BOOL)flag;
 
-- values;
+- (id)values;
 
 - (BOOL)hasUnappliedChanges;
 

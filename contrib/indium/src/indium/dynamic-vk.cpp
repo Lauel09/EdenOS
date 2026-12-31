@@ -4,10 +4,14 @@
 #ifdef DARLING
 	#include <elfcalls.h>
 	extern "C" struct elf_calls* _elfcalls;
+
+	// Darling's package tooling (elfdep) reads this section to list the library in the package's dependencies.
+	__attribute__((used, section("__TEXT,__elfoptional"))) static const char hostLibrarySoname[] = "libvulkan.so.1";
 #endif
 
 static void* libraryHandle = NULL;
 PFN_vkGetInstanceProcAddr Indium::DynamicVK::vkGetInstanceProcAddr = NULL;
+int (*Indium::DynamicVK::mallocTrim)(size_t) = NULL;
 PFN_vkCreateInstance Indium::DynamicVK::vkCreateInstance = NULL;
 PFN_vkEnumerateInstanceLayerProperties Indium::DynamicVK::vkEnumerateInstanceLayerProperties = NULL;
 PFN_vkEnumerateInstanceExtensionProperties Indium::DynamicVK::vkEnumerateInstanceExtensionProperties = NULL;
@@ -65,13 +69,13 @@ bool Indium::DynamicVK::init() {
 	if (!libraryHandle) {
 		const char* err = DLERROR();
 		bool hasErr = err && err[0] != '\0';
-		fprintf(stderr, "Indium: failed to load Vulkan loader%s%s; Metal devices will be unavailable\n",
+		fprintf(stderr, "Indium: failed to load libvulkan.so.1%s%s; Metal devices will be unavailable\n",
 			hasErr ? ": " : "", hasErr ? err : "");
 		return false;
 	}
 
 	auto failMissing = [](const char* sym) {
-		fprintf(stderr, "Indium: Vulkan loader is missing %s; Metal devices will be unavailable\n", sym);
+		fprintf(stderr, "Indium: libvulkan.so.1 is missing %s; Metal devices will be unavailable\n", sym);
 		finit();
 		return false;
 	};
@@ -81,6 +85,9 @@ bool Indium::DynamicVK::init() {
 	if (!vkGetInstanceProcAddr) {
 		return failMissing("vkGetInstanceProcAddr");
 	}
+
+	// looked up through the loader, which depends on the C library
+	mallocTrim = reinterpret_cast<int (*)(size_t)>(DLSYM(libraryHandle, "malloc_trim"));
 
 	vkCreateInstance = reinterpret_cast<PFN_vkCreateInstance>(vkGetInstanceProcAddr(NULL, "vkCreateInstance"));
 
@@ -108,6 +115,7 @@ void Indium::DynamicVK::finit() {
 	vkEnumerateInstanceLayerProperties = NULL;
 	vkCreateInstance = NULL;
 	vkGetInstanceProcAddr = NULL;
+	mallocTrim = NULL;
 	if (libraryHandle) {
 		DLCLOSE(libraryHandle);
 		libraryHandle = NULL;

@@ -13,7 +13,7 @@ BUNDLE_VERSION = 1.0.0
 
 CXXSTD = gnu++11
 
-SRCS = EdenBacklight.cpp EdenIntelBackend.cpp EdenAcpiBackend.cpp
+SRCS = EdenBacklight.cpp EdenIntelBackend.cpp EdenAcpiBackend.cpp EdenAppleBackend.cpp
 
 CFLAGS = -Wall \
 	-Wno-implicit-int-conversion \

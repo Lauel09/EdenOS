@@ -6,6 +6,9 @@
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSResponder.h>
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSPanel.h>
+#import <AppKit/NSPopover.h>
+#import <AppKit/NSWindow.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSSlider.h>
 #import <AppKit/NSColor.h>
@@ -22,6 +25,11 @@ NSTouchBarItemIdentifier const NSTouchBarItemIdentifierFixedSpaceLarge = @"NSTou
 NSTouchBarItemIdentifier const NSTouchBarItemIdentifierFixedSpaceSmall = @"NSTouchBarItemIdentifierFixedSpaceSmall";
 NSTouchBarItemIdentifier const NSTouchBarItemIdentifierFlexibleSpace   = @"NSTouchBarItemIdentifierFlexibleSpace";
 NSTouchBarItemIdentifier const NSTouchBarItemIdentifierOtherItemsProxy = @"NSTouchBarItemIdentifierOtherItemsProxy";
+
+static char kTouchBarVisibleKey;
+static char kTouchBarItemVisibleKey;
+static char kTouchBarPopoverKey;
+static char kViewCandidateListTouchBarItemKey;
 
 @implementation NSTouchBar
 
@@ -54,17 +62,50 @@ NSTouchBarItemIdentifier const NSTouchBarItemIdentifierOtherItemsProxy = @"NSTou
         id custId = [coder decodeObjectForKey:@"NSCustomizationIdentifier"];
         if ([custId isKindOfClass:[NSString class]])
             [self setCustomizationIdentifier:custId];
+        id allowed = [coder decodeObjectForKey:@"NSCustomizationAllowedItemIdentifiers"];
+        if ([allowed isKindOfClass:[NSArray class]])
+            [self setCustomizationAllowedItemIdentifiers:allowed];
+        id required = [coder decodeObjectForKey:@"NSCustomizationRequiredItemIdentifiers"];
+        if ([required isKindOfClass:[NSArray class]])
+            [self setCustomizationRequiredItemIdentifiers:required];
+        id items = [coder decodeObjectForKey:@"NSItemIdentifiers"];
+        if ([items isKindOfClass:[NSArray class]]) {
+            [_itemIdentifiers release];
+            _itemIdentifiers = [items copy];
+        }
+        id principal = [coder decodeObjectForKey:@"NSPrincipalItemIdentifier"];
+        if ([principal isKindOfClass:[NSString class]])
+            [self setPrincipalItemIdentifier:principal];
+        id escape = [coder decodeObjectForKey:@"NSEscapeKeyReplacementItemIdentifier"];
+        if ([escape isKindOfClass:[NSString class]])
+            [self setEscapeKeyReplacementItemIdentifier:escape];
+        id templates = [coder decodeObjectForKey:@"NSTemplateItems"];
+        if ([templates isKindOfClass:[NSSet class]])
+            [self setTemplateItems:templates];
     }
     return self;
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
-    if ([coder allowsKeyedCoding]) {
-        if (_defaultItemIdentifiers)
-            [coder encodeObject:_defaultItemIdentifiers forKey:@"NSDefaultItemIdentifiers"];
-        if (_customizationIdentifier)
-            [coder encodeObject:_customizationIdentifier forKey:@"NSCustomizationIdentifier"];
-    }
+    // Fixed encodeWithCoder: to archive all touch bar configuration because allowed, required, principal and escape identifiers were lost.
+    if (![coder allowsKeyedCoding])
+        return;
+    if (_defaultItemIdentifiers)
+        [coder encodeObject:_defaultItemIdentifiers forKey:@"NSDefaultItemIdentifiers"];
+    if (_customizationIdentifier)
+        [coder encodeObject:_customizationIdentifier forKey:@"NSCustomizationIdentifier"];
+    if (_customizationAllowedItemIdentifiers)
+        [coder encodeObject:_customizationAllowedItemIdentifiers forKey:@"NSCustomizationAllowedItemIdentifiers"];
+    if (_customizationRequiredItemIdentifiers)
+        [coder encodeObject:_customizationRequiredItemIdentifiers forKey:@"NSCustomizationRequiredItemIdentifiers"];
+    if (_itemIdentifiers)
+        [coder encodeObject:_itemIdentifiers forKey:@"NSItemIdentifiers"];
+    if (_principalItemIdentifier)
+        [coder encodeObject:_principalItemIdentifier forKey:@"NSPrincipalItemIdentifier"];
+    if (_escapeKeyReplacementItemIdentifier)
+        [coder encodeObject:_escapeKeyReplacementItemIdentifier forKey:@"NSEscapeKeyReplacementItemIdentifier"];
+    if (_templateItems)
+        [coder encodeObject:_templateItems forKey:@"NSTemplateItems"];
 }
 
 - (void)dealloc {
@@ -137,7 +178,9 @@ NSTouchBarItemIdentifier const NSTouchBarItemIdentifierOtherItemsProxy = @"NSTou
 - (id<NSTouchBarDelegate>)delegate { return _delegate; }
 - (void)setDelegate:(id<NSTouchBarDelegate>)delegate { _delegate = delegate; }
 
-- (BOOL)isVisible { return NO; }
+- (BOOL)isVisible {
+    return [objc_getAssociatedObject(self, &kTouchBarVisibleKey) boolValue];
+}
 
 - (NSTouchBarItem *)itemForIdentifier:(NSTouchBarItemIdentifier)identifier {
     if (identifier == nil)
@@ -200,7 +243,11 @@ NSTouchBarItemIdentifier const NSTouchBarItemIdentifierOtherItemsProxy = @"NSTou
 - (NSView *)view { return _view ? _view : [_viewController view]; }
 - (NSViewController *)viewController { return _viewController; }
 - (NSString *)customizationLabel { return _customizationLabel; }
-- (BOOL)isVisible { return NO; }
+- (BOOL)isVisible {
+    if (_view != nil && [_view window] != nil)
+        return YES;
+    return [objc_getAssociatedObject(self, &kTouchBarItemVisibleKey) boolValue];
+}
 
 @end
 
@@ -290,8 +337,52 @@ NSTouchBarItemIdentifier const NSTouchBarItemIdentifierOtherItemsProxy = @"NSTou
 - (BOOL)showsCloseButton { return _showsCloseButton; }
 - (void)setShowsCloseButton:(BOOL)flag { _showsCloseButton = flag; }
 
-- (void)showPopover:(id)sender { (void)sender; }
-- (void)dismissPopover:(id)sender { (void)sender; }
+- (void)showPopover:(id)sender {
+    NSTouchBar *bar = _popoverTouchBar;
+    if (bar == nil)
+        return;
+    NSView *anchor = nil;
+    if ([sender isKindOfClass:[NSView class]])
+        anchor = (NSView *)sender;
+    else if ([sender isKindOfClass:[NSGestureRecognizer class]])
+        anchor = [(NSGestureRecognizer *)sender view];
+    if (anchor == nil)
+        return;
+    NSPopover *popover = objc_getAssociatedObject(self, &kTouchBarPopoverKey);
+    if (popover == nil) {
+        NSViewController *controller = [[NSViewController alloc] init];
+        NSView *contentView = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 240.0, 80.0)];
+        NSTextField *label = [[NSTextField alloc] initWithFrame:NSMakeRect(12.0, 28.0, 216.0, 24.0)];
+        [label setStringValue:@""];
+        [label setEditable:NO];
+        [label setBordered:NO];
+        [label setDrawsBackground:NO];
+        [contentView addSubview:label];
+        [label release];
+        [controller setView:contentView];
+        [contentView release];
+        popover = [[NSPopover alloc] init];
+        [popover setContentViewController:controller];
+        [controller release];
+        [popover setBehavior:NSPopoverBehaviorTransient];
+        objc_setAssociatedObject(self, &kTouchBarPopoverKey, popover, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [popover release];
+    } else if ([popover isShown]) {
+        return;
+    }
+    [popover showRelativeToRect:[anchor bounds] ofView:anchor preferredEdge:NSMaxYEdge];
+    if (bar != nil)
+        objc_setAssociatedObject(bar, &kTouchBarVisibleKey, [NSNumber numberWithBool:YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (void)dismissPopover:(id)sender {
+    NSPopover *popover = objc_getAssociatedObject(self, &kTouchBarPopoverKey);
+    if (popover != nil)
+        [popover performClose:sender];
+    objc_setAssociatedObject(self, &kTouchBarPopoverKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (_popoverTouchBar != nil)
+        objc_setAssociatedObject(_popoverTouchBar, &kTouchBarVisibleKey, [NSNumber numberWithBool:NO], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 
 - (NSGestureRecognizer *)makeStandardActivatePopoverGestureRecognizer {
     return [[[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(showPopover:)] autorelease];
@@ -303,6 +394,10 @@ static const void *kNSResponderTouchBarKey = &kNSResponderTouchBarKey;
 static const void *kNSResponderTouchBarSetKey = &kNSResponderTouchBarSetKey;
 
 @implementation NSResponder (NSTouchBarProvider)
+
+- (NSTouchBar *)_existingTouchBar {
+    return objc_getAssociatedObject(self, kNSResponderTouchBarKey);
+}
 
 - (NSTouchBar *)touchBar {
     NSTouchBar *bar = objc_getAssociatedObject(self, kNSResponderTouchBarKey);
@@ -319,10 +414,21 @@ static const void *kNSResponderTouchBarSetKey = &kNSResponderTouchBarSetKey;
 }
 
 - (void)setTouchBar:(NSTouchBar *)touchBar {
+    NSTouchBar *oldBar = objc_getAssociatedObject(self, kNSResponderTouchBarKey);
+    if (oldBar != nil && oldBar != touchBar) {
+        objc_setAssociatedObject(oldBar, &kTouchBarVisibleKey,
+                                 [NSNumber numberWithBool:NO],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     objc_setAssociatedObject(self, kNSResponderTouchBarSetKey, [NSNumber numberWithBool:YES],
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(self, kNSResponderTouchBarKey, touchBar,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (touchBar != nil) {
+        objc_setAssociatedObject(touchBar, &kTouchBarVisibleKey,
+                                 [NSNumber numberWithBool:YES],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 
 - (NSTouchBar *)makeTouchBar {
@@ -332,6 +438,7 @@ static const void *kNSResponderTouchBarSetKey = &kNSResponderTouchBarSetKey;
 @end
 
 static const void *kNSApplicationAutoCustomizeTouchBarKey = &kNSApplicationAutoCustomizeTouchBarKey;
+static char kNSApplicationTouchBarCustomizationPanelKey;
 
 @implementation NSApplication (NSTouchBarCustomization)
 
@@ -347,6 +454,28 @@ static const void *kNSApplicationAutoCustomizeTouchBarKey = &kNSApplicationAutoC
 
 - (void)toggleTouchBarCustomizationPalette:(id)sender {
     (void)sender;
+    NSWindow *keyWindow = [self keyWindow];
+    id responder = [keyWindow firstResponder];
+    NSTouchBar *bar = [responder respondsToSelector:@selector(touchBar)] ? [responder touchBar] : nil;
+    if (bar == nil)
+        return;
+    NSPanel *panel = objc_getAssociatedObject(self, &kNSApplicationTouchBarCustomizationPanelKey);
+    if (panel != nil && [panel isVisible]) {
+        [panel orderOut:nil];
+        return;
+    }
+    if (panel == nil) {
+        panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 320.0, 240.0)
+                                           styleMask:(NSTitledWindowMask | NSClosableWindowMask)
+                                             backing:NSBackingStoreBuffered
+                                               defer:NO];
+        [panel setTitle:@"Customize Touch Bar"];
+        [panel setReleasedWhenClosed:NO];
+        objc_setAssociatedObject(self, &kNSApplicationTouchBarCustomizationPanelKey, panel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [panel release];
+    }
+    [panel center];
+    [panel makeKeyAndOrderFront:nil];
 }
 
 @end
@@ -567,7 +696,9 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
 - (CGFloat)preferredItemWidth { return _preferredItemWidth; }
 - (void)setPreferredItemWidth:(CGFloat)width { _preferredItemWidth = width; }
 
-- (id)effectiveCompressionOptions { return nil; }
+- (id)effectiveCompressionOptions {
+    return [_prioritizedCompressionOptions count] > 0 ? [_prioritizedCompressionOptions objectAtIndex:0] : [NSArray array];
+}
 
 - (NSArray *)prioritizedCompressionOptions {
     return _prioritizedCompressionOptions ? _prioritizedCompressionOptions : [NSArray array];
@@ -876,7 +1007,13 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
 @implementation NSView (NSCandidateListTouchBarItem)
 
 - (NSCandidateListTouchBarItem *)candidateListTouchBarItem {
-    return nil;
+    NSCandidateListTouchBarItem *item = objc_getAssociatedObject(self, &kViewCandidateListTouchBarItemKey);
+    if (item == nil) {
+        item = [[NSCandidateListTouchBarItem alloc] initWithIdentifier:NSTouchBarItemIdentifierCandidateList];
+        objc_setAssociatedObject(self, &kViewCandidateListTouchBarItemKey, item, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [item release];
+    }
+    return item;
 }
 
 @end
@@ -962,12 +1099,24 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
-    (void)coder;
-    return [self init];
+    self = [self init];
+    if (self != nil && [coder allowsKeyedCoding]) {
+        NSString *className = [coder decodeObjectForKey:@"NSScrubberLayoutClass"];
+        if ([className isKindOfClass:[NSString class]] && ![className isEqualToString:NSStringFromClass([self class])]) {
+            Class layoutClass = NSClassFromString(className);
+            if (layoutClass != Nil && [layoutClass isSubclassOfClass:[NSScrubberLayout class]]) {
+                [self release];
+                return [[layoutClass alloc] init];
+            }
+        }
+    }
+    return self;
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
-    (void)coder;
+    // Fixed encodeWithCoder: to record the concrete layout class because subclasses need to be restored with their own layout behavior.
+    if ([coder allowsKeyedCoding])
+        [coder encodeObject:NSStringFromClass([self class]) forKey:@"NSScrubberLayoutClass"];
 }
 
 - (NSScrubber *)scrubber { return _scrubber; }
@@ -977,11 +1126,13 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
     return _scrubber ? [_scrubber bounds] : NSZeroRect;
 }
 
-- (void)invalidateLayout {}
+- (void)invalidateLayout {
+    [_scrubber setNeedsDisplay:YES];
+}
 - (void)prepareLayout {}
 
 - (NSSize)scrubberContentSize {
-    return NSZeroSize;
+    return _scrubber != nil ? [_scrubber bounds].size : NSZeroSize;
 }
 
 - (NSScrubberLayoutAttributes *)layoutAttributesForItemAtIndex:(NSInteger)index {
@@ -990,8 +1141,14 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
 }
 
 - (NSSet *)layoutAttributesForItemsInRect:(NSRect)rect {
-    (void)rect;
-    return [NSSet set];
+    NSMutableSet *result = [NSMutableSet set];
+    NSInteger count = _scrubber != nil ? [_scrubber numberOfItems] : 0;
+    for (NSInteger index = 0; index < count; index++) {
+        NSScrubberLayoutAttributes *attributes = [self layoutAttributesForItemAtIndex:index];
+        if (attributes != nil && NSIntersectsRect([attributes frame], rect))
+            [result addObject:attributes];
+    }
+    return result;
 }
 
 - (BOOL)shouldInvalidateLayoutForSelectionChange { return NO; }
@@ -1017,6 +1174,25 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
         _itemSize = NSMakeSize(50.0, 30.0);
     }
     return self;
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self != nil && [coder allowsKeyedCoding]) {
+        if ([coder containsValueForKey:@"NSScrubberFlowLayoutItemSpacing"])
+            _itemSpacing = [coder decodeDoubleForKey:@"NSScrubberFlowLayoutItemSpacing"];
+        if ([coder containsValueForKey:@"NSScrubberFlowLayoutItemSize"])
+            _itemSize = [coder decodeSizeForKey:@"NSScrubberFlowLayoutItemSize"];
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeDouble:_itemSpacing forKey:@"NSScrubberFlowLayoutItemSpacing"];
+        [coder encodeSize:_itemSize forKey:@"NSScrubberFlowLayoutItemSize"];
+    }
 }
 
 - (CGFloat)itemSpacing { return _itemSpacing; }
@@ -1121,6 +1297,22 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
 
 - (instancetype)init {
     return [self initWithNumberOfVisibleItems:1];
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self != nil && [coder allowsKeyedCoding] &&
+        [coder containsValueForKey:@"NSScrubberProportionalLayoutNumberOfVisibleItems"])
+        _numberOfVisibleItems = [coder decodeIntegerForKey:@"NSScrubberProportionalLayoutNumberOfVisibleItems"];
+    if (_numberOfVisibleItems <= 0)
+        _numberOfVisibleItems = 1;
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if ([coder allowsKeyedCoding])
+        [coder encodeInteger:_numberOfVisibleItems forKey:@"NSScrubberProportionalLayoutNumberOfVisibleItems"];
 }
 
 - (NSInteger)numberOfVisibleItems { return _numberOfVisibleItems; }
@@ -1237,6 +1429,19 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
     return self;
 }
 
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self != nil && [coder allowsKeyedCoding])
+        _outline = [coder decodeBoolForKey:@"NSScrubberSelectionStyleOutline"];
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if ([coder allowsKeyedCoding])
+        [coder encodeBool:_outline forKey:@"NSScrubberSelectionStyleOutline"];
+}
+
 - (NSScrubberSelectionView *)makeSelectionView {
     return [[[NSScrubberSelectionView alloc] initWithFrame:NSZeroRect] autorelease];
 }
@@ -1269,12 +1474,23 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
-    (void)coder;
+    if ([coder allowsKeyedCoding]) {
+        NSString *className = [coder decodeObjectForKey:@"NSScrubberSelectionStyleClass"];
+        if ([className isKindOfClass:[NSString class]] && ![className isEqualToString:NSStringFromClass([self class])]) {
+            Class styleClass = NSClassFromString(className);
+            if (styleClass != Nil && [styleClass isSubclassOfClass:[NSScrubberSelectionStyle class]]) {
+                [self release];
+                return [[styleClass alloc] init];
+            }
+        }
+    }
     return [self init];
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
-    (void)coder;
+    // Fixed encodeWithCoder: to record the concrete selection style class because custom styles otherwise decoded as the base class.
+    if ([coder allowsKeyedCoding])
+        [coder encodeObject:NSStringFromClass([self class]) forKey:@"NSScrubberSelectionStyleClass"];
 }
 
 - (NSScrubberSelectionView *)makeSelectionView {
@@ -1488,8 +1704,24 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
 }
 
 - (void)scrollItemAtIndex:(NSInteger)index toAlignment:(NSScrubberAlignment)alignment {
-    (void)index;
-    (void)alignment;
+    if (index < 0 || index >= _numberOfItems || _scrubberLayout == nil)
+        return;
+    NSScrubberLayoutAttributes *attributes = [_scrubberLayout layoutAttributesForItemAtIndex:index];
+    if (attributes == nil)
+        return;
+    NSRect bounds = [self bounds];
+    NSRect frame = [attributes frame];
+    NSPoint origin = bounds.origin;
+    if (alignment == NSScrubberAlignmentCenter)
+        origin.x = frame.origin.x - (bounds.size.width - frame.size.width) / 2.0;
+    else if (alignment == NSScrubberAlignmentTrailing)
+        origin.x = NSMaxX(frame) - bounds.size.width;
+    else if (alignment == NSScrubberAlignmentLeading)
+        origin.x = frame.origin.x;
+    if (origin.x < 0.0)
+        origin.x = 0.0;
+    [self scrollPoint:origin];
+    [self setNeedsDisplay:YES];
 }
 
 - (NSScrubberItemView *)itemViewForItemAtIndex:(NSInteger)index {

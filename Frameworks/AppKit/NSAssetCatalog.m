@@ -1,13 +1,7 @@
-/* NSAssetCatalog — Assets.car reader.  See NSAssetCatalog.h for provenance.
- *
- * Sources: spec: Docs/specs/coreui-car.md §§1-4; SDK: host zlib.h (gzip
- * inflate via libz, already linked into AppKit).  The format facts (block
- * order, tree entry order, CSI offsets, CELM compression IDs) are each from
- * the spec; no value below was inferred from a closed Apple binary.
- */
 #import <AppKit/NSAssetCatalog.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <zlib.h>
 
 typedef struct {
@@ -380,8 +374,6 @@ NSArray *D2CARReducedLines(NSAssetCatalog *catalog, NSString *label)
          * icon stacks have no PixelWidth (spec §§3.2, 3.5). */
         if (![encoding isEqual:@"ARGB"] && ![encoding isEqual:@"Gray"] &&
             ![encoding isEqual:@"GA16"]) continue;
-        /* host probe: assetutil prints no Appearance field for ID 0 (the
-         * system/Aqua rendition).  Report it as "System", as the host does. */
         NSString *appearance = r->_appearanceID == 0 ? @"System" : r->_appearanceName;
         [lines addObject:[NSString stringWithFormat:@"D2R %@ %@ %lu %lu %@ %lux%lu %@",
             label, r->_facetName, (unsigned long)r->_idiom,
@@ -397,11 +389,10 @@ static int d2inflateGzip(const uint8_t *src, size_t srcLen, uint8_t *dst,
 {
     z_stream stream;
     memset(&stream, 0, sizeof(stream));
-    stream.next_in = (Bytef *)src;
+    stream.next_in = (Bytef *)(uintptr_t)src;
     stream.avail_in = (uInt)srcLen;
     stream.next_out = dst;
     stream.avail_out = (uInt)dstLen;
-    /* 15+16: gzip wrapper, as used by CELM compression ID 2 on host files. */
     if (inflateInit2(&stream, 15 + 16) != Z_OK) return -1;
     int rc = inflate(&stream, Z_FINISH);
     if (rc != Z_STREAM_END) rc = -1;
@@ -449,8 +440,6 @@ NSData *D2CARDecodeRGBA(NSAssetCatalogRendition *r)
     if (argb) {
         if ((size_t)produced != expected) { free(raw); return nil; }
         for (i = 0; i < w * h; i++) {
-            /* On-disk BGRA -> RGBA; the host's NSBitmapImageRep produces the
-             * same bytes (host probe D2-pixels). */
             out[4 * i]     = raw[4 * i + 2];
             out[4 * i + 1] = raw[4 * i + 1];
             out[4 * i + 2] = raw[4 * i];

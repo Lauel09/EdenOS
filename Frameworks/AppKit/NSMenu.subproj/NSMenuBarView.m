@@ -21,7 +21,7 @@ static NSColor *NSMenuBarColor(CGFloat v) {
 
 @implementation NSMenuBarView
 
-- initWithMenu:(NSMenu *)menu {
+- (id)initWithMenu:(NSMenu *)menu {
     self = [super initWithFrame:NSMakeRect(0, 0, 1, NSMenuBarViewHeight)];
     if (self != nil) {
         _menu = menu;

@@ -9,11 +9,14 @@
 #import <CoreUI/HarmonyTheme.h>
 
 #include "SUIAppState.h"
+#include "Popups/SUIHudOSD.h"
 #include "Popups/SUIPopoverHost.h"
 #include "Popups/SUISoundPopover.h"
 #include "Popups/SUIWiFiPopover.h"
 #include "Popups/SUIClockPopover.h"
 #include "Popups/SUIAppearancePopover.h"
+#include "eden_hidd_fnkeys.h"
+#include "IOKit/graphics/IOGraphicsBrightness.h"
 
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IOMessage.h>
@@ -78,6 +81,7 @@ static SUIBrightnessState g_brightness = {
 };
 
 static void sui_brightness_timer_cb(CFRunLoopTimerRef timer, void *info);
+static void sui_brightness_pick_active(void);
 
 static float sui_brightness_clamp(float value) {
     if (value < 0.0f)
@@ -181,6 +185,194 @@ static void sui_brightness_observe(float current) {
     if (fabsf(current - g_brightness.last_seen) > SUI_BRIGHTNESS_EPSILON) {
         g_brightness.last_seen = current;
         sui_brightness_arm_timer();
+        if (g_brightness.applied && g_sui.hud_osd != NULL)
+            SUIHudOSDShow(g_sui.hud_osd, SUI_HUD_DISPLAY_BRIGHTNESS, current, false);
+    }
+}
+
+static uint64_t sui_mono_now_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static void sui_post_notify_state(const char *topic, uint64_t state) {
+    int tok = -1;
+    if (notify_register_check(topic, &tok) == NOTIFY_STATUS_OK && tok >= 0) {
+        (void)notify_set_state(tok, state);
+        (void)notify_cancel(tok);
+    }
+    (void)notify_post(topic);
+}
+
+void sui_brightness_step_and_osd(int direction) {
+    if (direction == 0)
+        return;
+    uint64_t now = sui_mono_now_ns();
+    if (g_brightness.active == IO_OBJECT_NULL)
+        sui_brightness_pick_active();
+    if (g_brightness.active == IO_OBJECT_NULL)
+        return;
+
+    float cur = g_brightness.last_seen;
+    if (!sui_brightness_read(g_brightness.active, &cur))
+        return;
+    /* Dedupe against an immediate kernel IOHIDSystem step within 120ms. */
+    if (g_sui.last_brightness_key_ns != 0 && now >= g_sui.last_brightness_key_ns &&
+        (now - g_sui.last_brightness_key_ns) < 120000000ULL &&
+        fabsf(cur - g_brightness.last_seen) > SUI_BRIGHTNESS_EPSILON) {
+        g_brightness.last_seen = cur;
+        g_sui.last_brightness_key_ns = now;
+        if (g_sui.hud_osd != NULL)
+            SUIHudOSDShow(g_sui.hud_osd, SUI_HUD_DISPLAY_BRIGHTNESS, cur, false);
+        return;
+    }
+
+    int32_t cur_i = (int32_t)llroundf(sui_brightness_clamp(cur) * 100.0f);
+    int32_t next_i = IODisplayBrightnessStepValue(cur_i, 0, 100, direction, 0);
+    float next_f = sui_brightness_clamp((float)next_i / 100.0f);
+    if (IODisplaySetFloatParameter(g_brightness.active, 0, SUI_BRIGHTNESS_KEY, next_f) ==
+        kIOReturnSuccess) {
+        g_brightness.last_seen = next_f;
+        g_sui.last_brightness_key_ns = now;
+        sui_brightness_arm_timer();
+        if (g_sui.hud_osd != NULL)
+            SUIHudOSDShow(g_sui.hud_osd, SUI_HUD_DISPLAY_BRIGHTNESS, next_f, false);
+    }
+}
+
+void sui_volume_step_and_osd(int direction, bool toggle_mute) {
+    float cur_vol = 0.75f;
+    int cur_muted = 0;
+    pthread_mutex_lock(&g_sui.lock);
+    cur_vol = g_sui.audio_vol;
+    cur_muted = g_sui.audio_muted;
+    pthread_mutex_unlock(&g_sui.lock);
+
+    if (g_sui.audio_dev != kAudioObjectUnknown)
+        sui_read_audio_state(g_sui.audio_dev, &cur_vol, &cur_muted);
+
+    if (toggle_mute) {
+        int next_muted = cur_muted ? 0 : 1;
+        if (sui_set_hal_mute(next_muted) != 0) {
+            pthread_mutex_lock(&g_sui.lock);
+            g_sui.audio_muted = next_muted;
+            cur_vol = g_sui.audio_vol;
+            sui_render_locked();
+            pthread_mutex_unlock(&g_sui.lock);
+        }
+        if (g_sui.hud_osd != NULL) {
+            SUIHudOSDShow(g_sui.hud_osd, next_muted ? SUI_HUD_MUTE : SUI_HUD_VOLUME, cur_vol,
+                          next_muted != 0);
+        }
+        return;
+    }
+
+    const float step = 1.0f / 16.0f;
+    float next_vol = cur_vol + (direction > 0 ? step : -step);
+    if (next_vol < 0.0f)
+        next_vol = 0.0f;
+    if (next_vol > 1.0f)
+        next_vol = 1.0f;
+    /* Snap cleanly to 1/16 grid (matches macOS 16-bar HUD). */
+    next_vol = roundf(next_vol * 16.0f) / 16.0f;
+    bool next_muted = (next_vol <= 0.001f);
+    if (direction > 0 && cur_muted)
+        (void)sui_set_hal_mute(0);
+    if (sui_set_hal_volume(next_vol) != 0) {
+        pthread_mutex_lock(&g_sui.lock);
+        g_sui.audio_vol = next_vol;
+        g_sui.audio_muted = next_muted ? 1 : 0;
+        sui_render_locked();
+        pthread_mutex_unlock(&g_sui.lock);
+    } else if (next_muted && !cur_muted) {
+        (void)sui_set_hal_mute(1);
+    }
+    if (g_sui.hud_osd != NULL) {
+        SUIHudOSDShow(g_sui.hud_osd, next_muted ? SUI_HUD_MUTE : SUI_HUD_VOLUME, next_vol,
+                      next_muted);
+    }
+}
+
+static bool sui_has_kbd_backlight_service(void) {
+    static const char *const kClasses[] = {"EdenKeyboardBacklight", "AppleSMC", NULL};
+    for (int i = 0; kClasses[i] != NULL; i++) {
+        CFMutableDictionaryRef match = IOServiceMatching(kClasses[i]);
+        if (!match)
+            continue;
+        io_service_t svc = IOServiceGetMatchingService(kIOMasterPortDefault, match);
+        if (svc != IO_OBJECT_NULL) {
+            IOObjectRelease(svc);
+            return true;
+        }
+    }
+    return false;
+}
+
+void sui_handle_media_key(int media_action, bool down) {
+    if (!down)
+        return;
+    switch ((eden_hidd_media_action_t)media_action) {
+    case EDEN_MEDIA_BRIGHTNESS_UP:
+        sui_brightness_step_and_osd(+1);
+        break;
+    case EDEN_MEDIA_BRIGHTNESS_DOWN:
+        sui_brightness_step_and_osd(-1);
+        break;
+    case EDEN_MEDIA_VOLUME_UP:
+        sui_volume_step_and_osd(+1, false);
+        break;
+    case EDEN_MEDIA_VOLUME_DOWN:
+        sui_volume_step_and_osd(-1, false);
+        break;
+    case EDEN_MEDIA_MUTE:
+        sui_volume_step_and_osd(0, true);
+        break;
+    case EDEN_MEDIA_KBD_BRIGHTNESS_UP:
+    case EDEN_MEDIA_KBD_BRIGHTNESS_DOWN:
+    case EDEN_MEDIA_KBD_BRIGHTNESS_TOGGLE: {
+        if (!sui_has_kbd_backlight_service())
+            break;
+        float lvl = g_sui.kbd_backlight_level;
+        if (media_action == EDEN_MEDIA_KBD_BRIGHTNESS_TOGGLE) {
+            lvl = (lvl > 0.01f) ? 0.0f : 0.75f;
+        } else {
+            float delta = (media_action == EDEN_MEDIA_KBD_BRIGHTNESS_UP) ? (1.0f / 16.0f)
+                                                                       : -(1.0f / 16.0f);
+            lvl = roundf((lvl + delta) * 16.0f) / 16.0f;
+            if (lvl < 0.0f)
+                lvl = 0.0f;
+            if (lvl > 1.0f)
+                lvl = 1.0f;
+        }
+        g_sui.kbd_backlight_level = lvl;
+        sui_post_notify_state("org.edenos.kbdbacklight.step", (uint64_t)llroundf(lvl * 100.0f));
+        if (g_sui.hud_osd != NULL)
+            SUIHudOSDShow(g_sui.hud_osd, SUI_HUD_KEYBOARD_BRIGHTNESS, lvl, lvl <= 0.001f);
+        break;
+    }
+    case EDEN_MEDIA_PLAY_PAUSE:
+    case EDEN_MEDIA_NEXT_TRACK:
+    case EDEN_MEDIA_PREV_TRACK:
+    case EDEN_MEDIA_FAST_FORWARD:
+    case EDEN_MEDIA_REWIND: {
+        int nx = eden_hidd_media_to_nx_keytype((eden_hidd_media_action_t)media_action);
+        if (nx >= 0)
+            sui_post_notify_state("org.edenos.media.key", (uint64_t)(uint32_t)nx);
+        break;
+    }
+    case EDEN_MEDIA_SPOTLIGHT:
+        (void)notify_post("org.edenos.beacon.toggle");
+        break;
+    case EDEN_MEDIA_MISSION_CONTROL:
+        (void)notify_post("org.edenos.compositor.missionControl");
+        break;
+    case EDEN_MEDIA_LAUNCHPAD:
+        (void)notify_post("org.edenos.dock.launchpad");
+        break;
+    default:
+        break;
     }
 }
 
@@ -871,6 +1063,75 @@ int sui_read_cf_dark_mode(void) {
         CFRelease(val);
     }
     return dark;
+}
+
+void sui_apply_harmony_theme_id(const char *theme_id) {
+    char resolved[CUI_HARMONY_THEME_ID_MAX] = "modern";
+    (void)CUIHarmonyThemeResolveId(theme_id ? theme_id : "modern", resolved, sizeof(resolved));
+    uint32_t legacyFam = (uint32_t)CUIHarmonyThemeLegacyFamilyFromId(resolved);
+
+    pthread_mutex_lock(&g_sui.lock);
+    int dark = g_sui.dark_mode;
+    uint32_t acc = g_sui.harmony_accent;
+    uint32_t blur = g_sui.harmony_blur;
+    pthread_mutex_unlock(&g_sui.lock);
+
+    CFStringRef harmonyDomain = CFSTR("org.edenos.Harmony");
+    CFStringRef cfId =
+        CFStringCreateWithCString(kCFAllocatorDefault, resolved, kCFStringEncodingUTF8);
+    if (cfId) {
+        CFPreferencesSetAppValue(CFSTR("ThemeId"), cfId, harmonyDomain);
+        CFRelease(cfId);
+    }
+    CFPreferencesSetAppValue(CFSTR("ThemeFamily"),
+                             (legacyFam == (uint32_t)CUIHarmonyThemeFamilyClassic)
+                                 ? CFSTR("Classic")
+                                 : CFSTR("Modern"),
+                             harmonyDomain);
+    CFPreferencesAppSynchronize(harmonyDomain);
+
+    if (g_sui.cid != 0) {
+        SLHarmonyPreferences hp;
+        memset(&hp, 0, sizeof(hp));
+        hp.mask = SLHarmonyPrefThemeId | SLHarmonyPrefThemeFamily;
+        hp.theme_family = legacyFam;
+        snprintf(hp.theme_id, sizeof(hp.theme_id), "%s", resolved);
+        (void)SLSSetHarmonyPreferences(g_sui.cid, &hp);
+    }
+
+    HSUITheme refreshed;
+    memset(&refreshed, 0, sizeof(refreshed));
+    bool got_theme = HSUIThemeLoadForId(resolved,
+                                        dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
+                                        (CUIHarmonyAccent)acc, blur != 0, false, &refreshed);
+
+    pthread_mutex_lock(&g_sui.lock);
+    g_sui.harmony_family = legacyFam;
+    if (got_theme) {
+        g_sui.hsui_theme = refreshed;
+        g_sui.hsui_theme_valid = true;
+        if (g_sui.status_strip != NULL)
+            (void)SUIStatusStripApplyTheme(g_sui.status_strip, &refreshed);
+    }
+    g_sui.theme_change_count++;
+    sui_invalidate_sym_cache_locked();
+    sui_apply_window_materials_locked();
+    sui_render_locked();
+    sui_render_menu_locked();
+    sui_render_submenu_locked();
+    pthread_mutex_unlock(&g_sui.lock);
+
+    if (g_sui.popover_host != NULL && got_theme)
+        SUIPopoverHostApplyTheme(g_sui.popover_host, &refreshed);
+
+    notify_post("org.edenos.harmony.themeChanged");
+    CFNotificationCenterRef dist = CFNotificationCenterGetDistributedCenter();
+    if (dist != NULL) {
+        CFNotificationCenterPostNotification(dist, CFSTR("AppleInterfaceThemeChangedNotification"),
+                                             NULL, NULL, true);
+    }
+    fprintf(stderr, "SYSTEMUISERVER: harmony theme updated id=%s dark=%d blur=%u\n", resolved, dark,
+            blur);
 }
 
 void sui_apply_harmony_prefs(int new_dark, int new_family, int new_blur) {

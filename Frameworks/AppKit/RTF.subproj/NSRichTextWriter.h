@@ -16,7 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSMutableData *_data;
 }
 
-- initWithAttributedString:(NSAttributedString *)attributedString range:(NSRange)range;
+- (id)initWithAttributedString:(NSAttributedString *)attributedString range:(NSRange)range;
 
 + (NSData *)dataWithAttributedString:(NSAttributedString *)attributedString range:(NSRange)range;
 

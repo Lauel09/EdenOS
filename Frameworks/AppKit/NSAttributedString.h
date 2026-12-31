@@ -77,21 +77,21 @@ enum {
 
 + (NSAttributedString *)attributedStringWithAttachment:(NSTextAttachment *)attachment;
 
-- initWithData:(NSData *)data options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes error:(NSError **)error;
-- initWithDocFormat:(NSData *)werd documentAttributes:(NSDictionary **)attributes;
+- (id)initWithData:(NSData *)data options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes error:(NSError **)error;
+- (id)initWithDocFormat:(NSData *)werd documentAttributes:(NSDictionary **)attributes;
 
-- initWithHTML:(NSData *)html baseURL:(NSURL *)url documentAttributes:(NSDictionary **)attributes;
-- initWithHTML:(NSData *)html documentAttributes:(NSDictionary **)attributes;
-- initWithHTML:(NSData *)html options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes;
-- initWithPath:(NSString *)path documentAttributes:(NSDictionary **)attributes;
+- (id)initWithHTML:(NSData *)html baseURL:(NSURL *)url documentAttributes:(NSDictionary **)attributes;
+- (id)initWithHTML:(NSData *)html documentAttributes:(NSDictionary **)attributes;
+- (id)initWithHTML:(NSData *)html options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes;
+- (id)initWithPath:(NSString *)path documentAttributes:(NSDictionary **)attributes;
 
-- initWithRTF:(NSData *)rtf documentAttributes:(NSDictionary **)attributes;
+- (id)initWithRTF:(NSData *)rtf documentAttributes:(NSDictionary **)attributes;
 
-- initWithRTFD:(NSData *)rtfd documentAttributes:(NSDictionary **)attributes;
-- initWithRTFDFileWrapper:(NSFileWrapper *)wrapper documentAttributes:(NSDictionary **)attributes;
+- (id)initWithRTFD:(NSData *)rtfd documentAttributes:(NSDictionary **)attributes;
+- (id)initWithRTFDFileWrapper:(NSFileWrapper *)wrapper documentAttributes:(NSDictionary **)attributes;
 
-- initWithURL:(NSURL *)url documentAttributes:(NSDictionary **)attributes;
-- initWithURL:(NSURL *)url options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes error:(NSError **)error;
+- (id)initWithURL:(NSURL *)url documentAttributes:(NSDictionary **)attributes;
+- (id)initWithURL:(NSURL *)url options:(NSDictionary *)options documentAttributes:(NSDictionary **)attributes error:(NSError **)error;
 
 #pragma mark -
 #pragma mark Retrieving Font Attribute Information

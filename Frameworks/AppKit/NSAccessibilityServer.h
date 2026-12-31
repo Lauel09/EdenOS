@@ -13,16 +13,3 @@
 
 APPKIT_EXPORT void NSAccessibilityServerStart(void);
 APPKIT_EXPORT void NSAccessibilityServerMarkFocused(void);
-
-@interface NSObject (NSAccessibility)
-- (NSArray *)accessibilityAttributeNames;
-- (id)accessibilityAttributeValue:(NSString *)attribute;
-- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute;
-- (void)accessibilitySetValue:(id)value forAttribute:(NSString *)attribute;
-- (NSArray *)accessibilityActionNames;
-- (NSString *)accessibilityActionDescription:(NSString *)action;
-- (void)accessibilityPerformAction:(NSString *)action;
-- (BOOL)accessibilityIsIgnored;
-- (id)accessibilityHitTest:(NSPoint)point;
-- (id)accessibilityFocusedUIElement;
-@end

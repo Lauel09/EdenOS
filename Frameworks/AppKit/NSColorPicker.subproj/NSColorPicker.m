@@ -12,10 +12,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
+static char kColorPickerAttachedListsKey;
 
 @implementation NSColorPicker
 
-- initWithPickerMask:(NSUInteger)mask colorPanel:(NSColorPanel *)colorPanel
+- (id)initWithPickerMask:(NSUInteger)mask colorPanel:(NSColorPanel *)colorPanel
 {
     if (![NSBundle loadNibNamed:[[self class] description] owner:self])
          NSLog(@"Couldn't load %@.nib", [[self class] description]);
@@ -44,9 +46,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)attachColorList:(NSColorList *)colorList
 {
+    if(colorList==nil)
+        return;
+    NSMutableArray *lists=objc_getAssociatedObject(self,&kColorPickerAttachedListsKey);
+    if(lists==nil){
+        lists=[NSMutableArray array];
+        objc_setAssociatedObject(self,&kColorPickerAttachedListsKey,lists,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if([lists indexOfObjectIdenticalTo:colorList]==NSNotFound)
+        [lists addObject:colorList];
+    [_subview setNeedsDisplay:YES];
 }
 
 -(void)detachColorList:(NSColorList *)colorList {
+    if(colorList==nil)
+        return;
+    NSMutableArray *lists=objc_getAssociatedObject(self,&kColorPickerAttachedListsKey);
+    [lists removeObjectIdenticalTo:colorList];
+    [_subview setNeedsDisplay:YES];
 }
 
 -(NSImage *)provideNewButtonImage {
@@ -58,6 +75,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)alphaControlAddedOrRemoved:sender {
+    (void)sender;
+    [_subview setNeedsDisplay:YES];
 }
 
 - (void)viewSizeChanged:sender {

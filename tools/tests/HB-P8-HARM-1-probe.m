@@ -320,15 +320,17 @@ static int run_functional_checks(void) {
     uint32_t tokCount = CUIHarmonyThemeGetTokenCount();
     uint32_t metCount = CUIHarmonyThemeGetMetricCount();
     uint32_t accCount = CUIHarmonyThemeGetAccentCount();
-    bool defBlur = CUIHarmonyThemeDefaultBackdropBlur();
+    bool modDefBlur = CUIHarmonyThemeDefaultBackdropBlurForId("modern");
+    bool clsDefBlur = CUIHarmonyThemeDefaultBackdropBlurForId("classic");
+    bool modOptBlur = CUIHarmonyThemeSupportsOptionForId("modern", "backdropBlur");
+    bool clsOptBlur = CUIHarmonyThemeSupportsOptionForId("classic", "backdropBlur");
     bool modBevel = CUIHarmonyThemeSupportsClassicBevel(CUIHarmonyThemeFamilyModern);
     bool clsBevel = CUIHarmonyThemeSupportsClassicBevel(CUIHarmonyThemeFamilyClassic);
 
-    double modWinRad = 0, clsWinRad = 0, modBlurMet = 1.0, clsBevelDepth = 0.0;
+    double modWinRad = 0, clsWinRad = 0, clsBevelDepth = 0.0;
     bool metOk = CUIHarmonyThemeGetMetric(CUIHarmonyThemeFamilyModern, "windowCornerRadius", &modWinRad) &&
                  CUIHarmonyThemeGetMetric(CUIHarmonyThemeFamilyClassic, "windowCornerRadius", &clsWinRad) &&
-                 CUIHarmonyThemeGetMetric(CUIHarmonyThemeFamilyModern, "defaultBackdropBlur", &modBlurMet) &&
-                 CUIHarmonyThemeGetMetric(CUIHarmonyThemeFamilyClassic, "classicBevelStrength", &clsBevelDepth);
+                 CUIHarmonyThemeGetMetric(CUIHarmonyThemeFamilyClassic, "bevelStrength", &clsBevelDepth);
 
     int wcagFails = 0;
     for (int f = 0; f < 2; f++) {
@@ -366,14 +368,16 @@ static int run_functional_checks(void) {
     if (cgCol) CGColorRelease(cgCol);
 
     if (tokCount >= 100 && metCount >= 20 && accCount == 6 &&
-        !defBlur && !modBevel && clsBevel && metOk &&
-        modWinRad > clsWinRad && modBlurMet == 0.0 && clsBevelDepth > 0.0 &&
+        modDefBlur && !clsDefBlur && modOptBlur && !clsOptBlur &&
+        !modBevel && clsBevel && metOk &&
+        modWinRad > clsWinRad && clsBevelDepth > 0.0 &&
         wcagFails == 0 && cgOk) {
-        printf("CHECK HARMONY_THEME_WCAG_AND_METRICS: PASS (tokens=%u metrics=%u accents=%u blur=false wcag=AA)\n",
+        printf("CHECK HARMONY_THEME_WCAG_AND_METRICS: PASS (tokens=%u metrics=%u accents=%u blur=modern:true,classic:false wcag=AA)\n",
                tokCount, metCount, accCount);
     } else {
-        printf("CHECK HARMONY_THEME_WCAG_AND_METRICS: FAIL (tok=%u met=%u acc=%u blur=%d bevel=%d/%d wcagFails=%d cg=%d)\n",
-               tokCount, metCount, accCount, (int)defBlur, (int)modBevel, (int)clsBevel, wcagFails, (int)cgOk);
+        printf("CHECK HARMONY_THEME_WCAG_AND_METRICS: FAIL (tok=%u met=%u acc=%u blur=%d/%d opt=%d/%d bevel=%d/%d wcagFails=%d cg=%d)\n",
+               tokCount, metCount, accCount, (int)modDefBlur, (int)clsDefBlur,
+               (int)modOptBlur, (int)clsOptBlur, (int)modBevel, (int)clsBevel, wcagFails, (int)cgOk);
         fails++;
     }
 

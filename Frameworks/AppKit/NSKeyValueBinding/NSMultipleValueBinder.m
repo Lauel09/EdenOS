@@ -16,6 +16,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTableColumn.h>
 #import <AppKit/NSCell.h>
 #import <AppKit/NSObject+BindingSupport.h>
+@interface NSObject (EdenClassForCoder)
+- (Class)classForCoder;
+@end
+
 
 static void* NSMultipleValueBinderChangeContext;
 static void* NSMultipleValueBinderWholeArrayChangeContext;
@@ -94,7 +98,7 @@ static void* NSMultipleValueBinderWholeArrayChangeContext;
 	 In case the last component is actually a parameter to an operator,
 	 we have to take the last two components.	 
 	 */
-	id components=[_keyPath componentsSeparatedByString:@"."];
+	NSArray *components=[_keyPath componentsSeparatedByString:@"."];
 	if([components count]==1)
 	{
 		_valueKeyPath=@"self";
@@ -308,13 +312,13 @@ static void* NSTableViewContentBinderChangeContext;
 
 -(unsigned)numberOfRows {
 //NSLog(@"_desination=%@, keypath=%@",_destination,_keyPath);
-	return [[_destination valueForKeyPath:_keyPath] count];
+	return [(NSArray *)[_destination valueForKeyPath:_keyPath] count];
 }
 @end
 
 @implementation _NSMultipleValueWrapperArray
 
--initWithObject:(id)obj {
+-(id)initWithObject:(id)obj {
    if((self = [super init])){
      object=[obj retain];
    }
@@ -330,7 +334,7 @@ static void* NSTableViewContentBinderChangeContext;
 	return 1;
 }
 
--objectAtIndex:(NSUInteger)idx {
+-(id)objectAtIndex:(NSUInteger)idx {
    return object;
 }
 

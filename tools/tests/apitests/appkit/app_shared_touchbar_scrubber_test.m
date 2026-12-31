@@ -17,6 +17,17 @@ static void check(const char *name, int cond) {
     }
 }
 
+@interface TestLazyTouchBarResponder : NSResponder
+@property (nonatomic, assign) NSInteger makeTouchBarCalls;
+@end
+
+@implementation TestLazyTouchBarResponder
+- (NSTouchBar *)makeTouchBar {
+    self.makeTouchBarCalls++;
+    return [[NSTouchBar alloc] init];
+}
+@end
+
 @interface TestScrubberDataSource : NSObject <NSScrubberDataSource, NSScrubberFlowLayoutDelegate>
 @property (nonatomic, copy) NSArray<NSString *> *titles;
 @property (nonatomic, assign) NSInteger viewCalls;
@@ -375,6 +386,38 @@ int main(void) {
         [scrubber registerClass:nil forItemIdentifier:@"textItem"];
         check("scrubber_unregister_class", [scrubber makeItemWithIdentifier:@"textItem"
                                                                       owner:nil] == nil);
+
+        /* 10. NSResponder setTouchBar:nil, keyed unarchiving without NSTouchBar, and
+         * NSPopoverTouchBarItem dismissPopover: with nil popoverTouchBar (APP-VLC-11). */
+        NSResponder *nilTbResp = [[NSResponder alloc] init];
+        [nilTbResp setTouchBar:nil];
+        check("responder_set_touchbar_nil", nilTbResp.touchBar == nil);
+        NSTouchBar *assignedTb = [[NSTouchBar alloc] init];
+        nilTbResp.touchBar = assignedTb;
+        int hadAssigned = (nilTbResp.touchBar == assignedTb);
+        nilTbResp.touchBar = nil;
+        check("responder_clear_touchbar_nil", hadAssigned && nilTbResp.touchBar == nil);
+
+        TestLazyTouchBarResponder *lazySrc = [[TestLazyTouchBarResponder alloc] init];
+        NSMutableData *archivedResp = [NSMutableData data];
+        NSKeyedArchiver *respArch =
+            [[NSKeyedArchiver alloc] initForWritingWithMutableData:archivedResp];
+        [lazySrc encodeWithCoder:respArch];
+        [respArch finishEncoding];
+        NSKeyedUnarchiver *respUnarch =
+            [[NSKeyedUnarchiver alloc] initForReadingWithData:archivedResp];
+        TestLazyTouchBarResponder *lazyDec =
+            [[TestLazyTouchBarResponder alloc] initWithCoder:respUnarch];
+        [respUnarch finishDecoding];
+        int decodedNoCalls = (lazyDec != nil && lazyDec.makeTouchBarCalls == 0);
+        NSTouchBar *lazyMade = lazyDec.touchBar;
+        check("responder_initwithcoder_nil_touchbar",
+              decodedNoCalls && lazyMade != nil && lazyDec.makeTouchBarCalls == 1);
+
+        NSPopoverTouchBarItem *emptyPop =
+            [[NSPopoverTouchBarItem alloc] initWithIdentifier:@"com.eden.emptyPopover"];
+        [emptyPop dismissPopover:nil];
+        check("popover_dismiss_without_show", emptyPop != nil);
 
         printf("CHECKS=%d\n", g_checks);
         printf("FAILS=%d\n", g_fails);

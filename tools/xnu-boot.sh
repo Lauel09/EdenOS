@@ -108,8 +108,8 @@
 #                    ask the QEMU monitor for `screendump FILE` (a PPM of what
 #                    the guest displays) once the extended regex MARKER shows
 #                    up in serial.log, or when the run ends if there is no
-#                    MARKER (or it never appeared).  Repeatable.  Check the
-#                    result with tools/fbcheck.py.  MARKER must not match the
+#                    MARKER (or it never appeared).  Repeatable, for a
+#                    maintainer's manual look.  MARKER must not match the
 #                    echoed command line.  Needs the monitor socket
 #                    ($OUT/monitor.sock, shared with --gdbstub).
 #   --out DIR        work directory (default out/arena/boot)
@@ -146,7 +146,7 @@
 #                    ceiling, writes lost on restart).
 #   --no-serial      remove the COM1 device, as on a laptop without a serial
 #                    port.  serial.log stays empty; check the run with
-#                    --screendump and tools/fbcheck.py instead.
+#                    --screendump (a manual look at the framebuffer) instead.
 #   --strict         exit 1 when bootlog.py's verdict is BOOT FAILED.  Default
 #                    exit status stays 0 (gates match their own markers);
 #                    --no-verdict-exit restores that if --strict came earlier.
@@ -205,8 +205,8 @@ INPUT_SCRIPT=""
 TEST_JOB=""
 FAST=0
 # W5: XNU_BOOT_FAST=1 forces --fast for every boot in this shell, so gate
-# scripts that hard-code their own flags (drawshot.sh, wsdrawshot.sh) can
-# avoid the flaky ACPICPU::start stall under host load without being edited.
+# scripts that hard-code their own flags can avoid the flaky ACPICPU::start
+# stall under host load without being edited.
 [ "${XNU_BOOT_FAST:-0}" = 1 ] && FAST=1
 # A4 behaviour.  PHASE_TABLE only affects stdout; QUICK_INPUT/PCORES are opt-in
 # (gated but kept off by default so other workers' boots stay unchanged).
@@ -598,8 +598,8 @@ run_symaudit() {
 ROOT_IMG=""
 if [ "$USE_ROOT" = 1 ]; then
     # B4 (A1 cross-lane request, defect 6): the system color catalog is
-    # installed into the sysroot by tools/tests/A1-build-cocoa.sh, which is not
-    # in the merger's post-world helper list.  Install it here, idempotently and
+    # installed into the sysroot by the Cocoa build, which is not in the
+    # merger's post-world helper list.  Install it here, idempotently and
     # before the stamp is computed, so every boot stages the same Apple path
     # from the sysroot exactly as it stages the rest of the userland.
     if [ -d "$ROOT/SystemLibrary/Colors" ] && [ -d "$SYSROOT" ]; then
@@ -722,24 +722,12 @@ if [ "$USE_ROOT" = 1 ]; then
             find "$ROOT_STAGE/usr/share/man" -type d -exec chmod 755 {} +
             find "$ROOT_STAGE/usr/share/man" -type f -exec chmod 644 {} +
         fi
-        # C2/D6: Apple's Citrus conversion data lives at the fixed path
-        # /usr/share/i18n/{esdb,csmapper}.  The build installs it there, but
-        # the generic usr/share loop above only covers zsh, so without this
-        # the guest has no iconv tables.  Host `ls -lde`: dirs 755 root:wheel,
-        # files 644; hfs.py owns everything as root and keeps staged mode bits.
-        # Stage only Apple's two subdirectories (build also leaves a README
-        # that Apple's /usr/share/i18n does not have).
-        if [ -d "$SYSROOT/usr/share/i18n" ]; then
-            for rel in esdb csmapper; do
-                [ -d "$SYSROOT/usr/share/i18n/$rel" ] || continue
-                mkdir -p "$ROOT_STAGE/usr/share/i18n/$rel"
-                cp -RP "$SYSROOT/usr/share/i18n/$rel/." "$ROOT_STAGE/usr/share/i18n/$rel/"
-            done
-            if [ -d "$ROOT_STAGE/usr/share/i18n" ]; then
-                find "$ROOT_STAGE/usr/share/i18n" -type d -exec chmod 755 {} +
-                find "$ROOT_STAGE/usr/share/i18n" -type f -exec chmod 644 {} +
-            fi
-        fi
+        # C2/D6: the Citrus iconv conversion data (esdb + csmapper) ships at a
+        # single path, /usr/lib/i18n, which the generic usr/lib loop above
+        # stages wholesale and which the shipped libiconv reads (its
+        # _PATH_ESDB/_PATH_CSMAPPER are compiled to /usr/lib/i18n).  The
+        # Apple-faithful /usr/share/i18n copy is deliberately not produced, so
+        # there is no second ~42 MB csmapper to ship.
         # D6: Apple man pages for the Apple-open-source tools ravyn ships
         # (file_cmds, text_cmds, shell_cmds, adv_cmds).  These pages are source
         # files under BSD/usr.bin/man/pages, not sysroot installs, so stage
@@ -866,20 +854,28 @@ if [ "$USE_ROOT" = 1 ]; then
         for rel in ${XNU_BOOT_STAGE_EXCLUDE:-}; do
             rm -f "$ROOT_STAGE/$rel"
         done
-        # Laptop RAM-disk profile: prune SDK/build/test artifacts from the
-        # staged root (never mutating $SYSROOT) so root.img stays comfortably
-        # below uefi_stub.c's 960 MiB XNU_BOOT_DATA_MAX_END ceiling.
+        # The laptop image is the full desktop: programs, apps, fonts, wallpapers and the
+        # default user (the same one tools/qemu/eden-desktop.sh sets up).
+        if [ "$LAPTOP" = 1 ]; then
+            for rel in System/Library/CoreServices System/Applications \
+                "System/Library/Desktop Pictures" System/Library/Fonts; do
+                [ -d "$SYSROOT/$rel" ] || continue
+                mkdir -p "$ROOT_STAGE/$rel"
+                cp -RP "$SYSROOT/$rel/." "$ROOT_STAGE/$rel/"
+            done
+            [ -f "$ROOT_STAGE/private/etc/eden-login-user" ] ||
+                printf 'eden\n' > "$ROOT_STAGE/private/etc/eden-login-user"
+            [ -f "$ROOT_STAGE/private/etc/eden-passwd" ] ||
+                printf 'eden:edUX.Y0I3hXPQ:501:20::0:0:Eden User:/var/root:/bin/zsh\n' \
+                    > "$ROOT_STAGE/private/etc/eden-passwd"
+            rm -f "$ROOT_STAGE/private/etc/eden-autologin"
+            : > "$ROOT_STAGE/private/etc/eden-force-login"
+        fi
+        # Laptop RAM-disk profile: the RAM disk must fit below uefi_stub.c's
+        # 960 MiB XNU_BOOT_DATA_MAX_END ceiling, so the ICU data is one shared
+        # copy (a symlink).  All other "ship less" pruning is the shared step
+        # below, applied to every image from the staged copy (never $SYSROOT).
         if [ "$LAPTOP" = 1 ] && [ "$LAPTOP_RAMDISK" = 1 ]; then
-            find "$ROOT_STAGE/usr/lib" -maxdepth 2 -name '*.a' -delete 2>/dev/null || true
-            find "$ROOT_STAGE" -name '*.dSYM' -exec rm -rf {} + 2>/dev/null || true
-            if [ -d "$ROOT_STAGE/usr/lib/swift" ]; then
-                find "$ROOT_STAGE/usr/lib/swift" -name '*.swiftmodule' -exec rm -rf {} + 2>/dev/null || true
-            fi
-            if [ -d "$ROOT_STAGE/System/Library/Frameworks" ]; then
-                find "$ROOT_STAGE/System/Library/Frameworks" -maxdepth 4 -type d \
-                    \( -name Headers -o -name PrivateHeaders -o -name Modules \) \
-                    -exec rm -rf {} + 2>/dev/null || true
-            fi
             if [ -f "$ROOT_STAGE/usr/lib/libicudata.dylib" ] && [ ! -L "$ROOT_STAGE/usr/lib/libicudata.dylib" ]; then
                 for _icu in "$ROOT_STAGE/usr/lib/libicudata."*.*.dylib; do
                     if [ -f "$_icu" ]; then
@@ -888,35 +884,15 @@ if [ "$USE_ROOT" = 1 ]; then
                     fi
                 done
             fi
-            if [ -d "$ROOT_STAGE/usr/local/bin" ]; then
-                rm -f "$ROOT_STAGE/usr/local/bin"/HB-* \
-                      "$ROOT_STAGE/usr/local/bin"/hb-* \
-                      "$ROOT_STAGE/usr/local/bin"/P8-* \
-                      "$ROOT_STAGE/usr/local/bin"/p8-* \
-                      "$ROOT_STAGE/usr/local/bin"/p8_* \
-                      "$ROOT_STAGE/usr/local/bin"/p1_* \
-                      "$ROOT_STAGE/usr/local/bin"/p0-* \
-                      "$ROOT_STAGE/usr/local/bin"/obs_* \
-                      "$ROOT_STAGE/usr/local/bin"/test_* 2>/dev/null || true
-            fi
         fi
-        # The laptop image is the full desktop: programs, apps, fonts, wallpapers and the
-        # default user (the same one tools/qemu/eden-desktop.sh sets up).
-        if [ "$LAPTOP" = 1 ]; then
-            for rel in System/Library/CoreServices System/Applications \
-                "System/Library/Desktop Pictures" System/Library/Fonts Applications/Alacritty.app; do
-                [ -d "$SYSROOT/$rel" ] || continue
-                mkdir -p "$ROOT_STAGE/$rel"
-                cp -RP "$SYSROOT/$rel/." "$ROOT_STAGE/$rel/"
-            done
-            find "$ROOT_STAGE/System" -name '*.dSYM' -exec rm -rf {} + 2>/dev/null || true
-            [ -f "$ROOT_STAGE/private/etc/eden-login-user" ] ||
-                printf 'eden\n' > "$ROOT_STAGE/private/etc/eden-login-user"
-            [ -f "$ROOT_STAGE/private/etc/eden-passwd" ] ||
-                printf 'eden:edUX.Y0I3hXPQ:501:20::0:0:Eden User:/var/root:/bin/zsh\n' \
-                    > "$ROOT_STAGE/private/etc/eden-passwd"
-            rm -f "$ROOT_STAGE/private/etc/eden-autologin"
-            : > "$ROOT_STAGE/private/etc/eden-force-login"
+        # One shared "ship less" step for every shipped image: strip
+        # debug/local symbols from libraries, drop build/dev/test artifacts,
+        # and drop the local-AI stack.  Opt-in via EDEN_SHIP_LESS=1 (set by
+        # tools/build-image.sh for the shipped arm64 and amd64 images), so
+        # gate/test images built directly with xnu-boot.sh keep their probes.
+        # Runs on the staged copy only; the shared sysroot is never mutated.
+        if [ "${EDEN_SHIP_LESS:-0}" = 1 ]; then
+            sh "$ROOT/tools/prune-stage-root.sh" "$ROOT_STAGE"
         fi
         # The staged executables must not reference a library the image
         # lacks: symaudit's MISSING LIBS section must be empty.

@@ -24,6 +24,7 @@
 #include "stdio.h"
 #include "stdlib.h"
 #include "string.h"
+#include <mach/machine-cctools.h>
 #include <mach/mach.h>
 #include "stuff/openstep_mach.h"
 #include "stuff/arch.h"
@@ -44,7 +45,7 @@ struct arch_flag *family_arch_flag,
 struct arch_flag *specific_arch_flag)
 {
     struct host_basic_info host_basic_info;
-    natural_t count; /* cctools-port: unsigned int -> natural_t */
+    unsigned int count;
     kern_return_t r;
     mach_port_t my_mach_host_self;
 

@@ -26,7 +26,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSMutableArray *_objectValues;
 }
 
-- dataSource;
+- (id)dataSource;
 - (BOOL)usesDataSource;
 - (BOOL)isButtonBordered;
 - (CGFloat)itemHeight;
@@ -46,7 +46,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (NSInteger)numberOfItems;
 - (NSArray *)objectValues;
-- itemObjectValueAtIndex:(NSInteger)index;
+- (id)itemObjectValueAtIndex:(NSInteger)index;
 - (NSInteger)indexOfItemWithObjectValue:object;
 - (void)addItemWithObjectValue:object;
 - (void)addItemsWithObjectValues:(NSArray *)objects;
@@ -56,7 +56,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)insertItemWithObjectValue:value atIndex:(NSInteger)index;
 
 - (NSInteger)indexOfSelectedItem;
-- objectValueOfSelectedItem;
+- (id)objectValueOfSelectedItem;
 - (void)selectItemAtIndex:(NSInteger)index;
 - (void)selectItemWithObjectValue:value;
 - (void)deselectItemAtIndex:(NSInteger)index;
@@ -72,5 +72,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @end
 
 @interface NSObject (NSComboBoxCell_dataSource)
+- (NSInteger)numberOfItemsInComboBoxCell:(NSComboBoxCell *)cell;
 - (NSString *)comboBoxCell:(NSComboBoxCell *)cell completedString:(NSString *)string;
 @end

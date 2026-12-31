@@ -83,8 +83,6 @@ static NSBidiUnicodeCharMirrorInfo *sUnicharMirrorData = NULL;
 static NSBidiUnicodeCharInfo *sUnicharData = NULL;
 static BOOL sUnicodeDataAbsent = NO;
 
-static void buildUnicodeData();
-
 // Returns the mirror character for the given glyph [ "(" -> ")" ]
 static unichar mirror_character(unichar c)
 {
@@ -103,7 +101,8 @@ static unichar mirror_character(unichar c)
 }
 
 /// Read and parse the Unicode tables
-void buildUnicharData()
+void buildUnicharData(void);
+void buildUnicharData(void)
 {
     if (sUnicodeDataAbsent || sUnicharData) {
         return;
@@ -502,6 +501,7 @@ static int classify(const unichar * pszText, uint8_t * pcls, unsigned long cch, 
  Output: revised character count
   ------------------------------------------------------------------------*/
 
+unsigned long resolveParagraphs(uint8_t * types, unsigned long cch);
 unsigned long resolveParagraphs(uint8_t * types, unsigned long cch)
 {
 	// skip characters not of type B
@@ -528,6 +528,7 @@ unsigned long resolveParagraphs(uint8_t * types, unsigned long cch)
  
  Note: Ignores explicit embeddings
  ------------------------------------------------------------------------*/
+int baseLevel(const uint8_t * pcls,  unsigned long cch);
 int baseLevel(const uint8_t * pcls,  unsigned long cch)
 {
 	unsigned long ich;
@@ -588,8 +589,10 @@ static int EmbeddingDirection(int level)
  the outermost call. The nesting counter counts the recursion
  depth and not the embedding level.
  ------------------------------------------------------------------------*/
+extern const int MAX_LEVEL;
 const int MAX_LEVEL = 61; // the real value
 
+unsigned long resolveExplicit(int level, int dir, uint8_t * pcls, uint8_t * plevel, unsigned long cch, int nNest);
 unsigned long resolveExplicit(int level, int dir, uint8_t * pcls, uint8_t * plevel, unsigned long cch,
 					int nNest)
 {
@@ -701,31 +704,31 @@ enum bidi_state // possible states
 static int stateWeak[][10] =
 {
 	//	N,  L,  R,  AN, EN, AL,NSM, CS, ES, ET,
-    /*xa*/	ao, xl, xr, cn, cn, xa, xa, ao, ao, ao, /* arabic letter		  */
-    /*xr*/	ro, xl, xr, ra, re, xa, xr, ro, ro, rt, /* right letter 		  */
-    /*xl*/	lo, xl, xr, la, le, xa, xl, lo, lo, lt, /* left letter			  */
+    { /*xa*/	ao, xl, xr, cn, cn, xa, xa, ao, ao, ao, }, /* arabic letter		  */
+    { /*xr*/	ro, xl, xr, ra, re, xa, xr, ro, ro, rt, }, /* right letter 		  */
+    { /*xl*/	lo, xl, xr, la, le, xa, xl, lo, lo, lt, }, /* left letter			  */
     
-    /*ao*/	ao, xl, xr, cn, cn, xa, ao, ao, ao, ao, /* arabic lett. foll by ON*/
-    /*ro*/	ro, xl, xr, ra, re, xa, ro, ro, ro, rt, /* right lett. foll by ON */
-    /*lo*/	lo, xl, xr, la, le, xa, lo, lo, lo, lt, /* left lett. foll by ON  */
+    { /*ao*/	ao, xl, xr, cn, cn, xa, ao, ao, ao, ao, }, /* arabic lett. foll by ON*/
+    { /*ro*/	ro, xl, xr, ra, re, xa, ro, ro, ro, rt, }, /* right lett. foll by ON */
+    { /*lo*/	lo, xl, xr, la, le, xa, lo, lo, lo, lt, }, /* left lett. foll by ON  */
     
-    /*rt*/	ro, xl, xr, ra, re, xa, rt, ro, ro, rt, /* ET following R		  */
-    /*lt*/	lo, xl, xr, la, le, xa, lt, lo, lo, lt, /* ET following L		  */
+    { /*rt*/	ro, xl, xr, ra, re, xa, rt, ro, ro, rt, }, /* ET following R		  */
+    { /*lt*/	lo, xl, xr, la, le, xa, lt, lo, lo, lt, }, /* ET following L		  */
     
-    /*cn*/	ao, xl, xr, cn, cn, xa, cn, ac, ao, ao, /* EN, AN following AL	  */
-    /*ra*/	ro, xl, xr, ra, re, xa, ra, rc, ro, rt, /* arabic number foll R   */
-    /*re*/	ro, xl, xr, ra, re, xa, re, rs, rs,ret, /* european number foll R */
-    /*la*/	lo, xl, xr, la, le, xa, la, lc, lo, lt, /* arabic number foll L   */
-    /*le*/	lo, xl, xr, la, le, xa, le, ls, ls,let, /* european number foll L */
+    { /*cn*/	ao, xl, xr, cn, cn, xa, cn, ac, ao, ao, }, /* EN, AN following AL	  */
+    { /*ra*/	ro, xl, xr, ra, re, xa, ra, rc, ro, rt, }, /* arabic number foll R   */
+    { /*re*/	ro, xl, xr, ra, re, xa, re, rs, rs,ret, }, /* european number foll R */
+    { /*la*/	lo, xl, xr, la, le, xa, la, lc, lo, lt, }, /* arabic number foll L   */
+    { /*le*/	lo, xl, xr, la, le, xa, le, ls, ls,let, }, /* european number foll L */
     
-    /*ac*/	ao, xl, xr, cn, cn, xa, ao, ao, ao, ao, /* CS following cn		  */
-    /*rc*/	ro, xl, xr, ra, re, xa, ro, ro, ro, rt, /* CS following ra		  */
-    /*rs*/	ro, xl, xr, ra, re, xa, ro, ro, ro, rt, /* CS,ES following re	  */
-    /*lc*/	lo, xl, xr, la, le, xa, lo, lo, lo, lt, /* CS following la		  */
-    /*ls*/	lo, xl, xr, la, le, xa, lo, lo, lo, lt, /* CS,ES following le	  */
+    { /*ac*/	ao, xl, xr, cn, cn, xa, ao, ao, ao, ao, }, /* CS following cn		  */
+    { /*rc*/	ro, xl, xr, ra, re, xa, ro, ro, ro, rt, }, /* CS following ra		  */
+    { /*rs*/	ro, xl, xr, ra, re, xa, ro, ro, ro, rt, }, /* CS,ES following re	  */
+    { /*lc*/	lo, xl, xr, la, le, xa, lo, lo, lo, lt, }, /* CS following la		  */
+    { /*ls*/	lo, xl, xr, la, le, xa, lo, lo, lo, lt, }, /* CS,ES following le	  */
     
-    /*ret*/ ro, xl, xr, ra, re, xa,ret, ro, ro,ret, /* ET following re		  */
-    /*let*/ lo, xl, xr, la, le, xa,let, lo, lo,let, /* ET following le		  */
+    { /*ret*/ ro, xl, xr, ra, re, xa,ret, ro, ro,ret, }, /* ET following re		  */
+    { /*let*/ lo, xl, xr, la, le, xa,let, lo, lo,let, }, /* ET following le		  */
     
     
 };
@@ -761,31 +764,31 @@ enum bidi_action // possible actions
 static int actionWeak[][10] =
 {
 	//   N,.. L,   R,  AN,  EN,  AL, NSM,  CS,..ES,  ET,
-    /*xa*/ xxx, xxx, xxx, xxx, xxA, xxR, xxR, xxN, xxN, xxN, /* arabic letter			*/
-    /*xr*/ xxx, xxx, xxx, xxx, xxE, xxR, xxR, xxN, xxN, xIx, /* right leter 			*/
-    /*xl*/ xxx, xxx, xxx, xxx, xxL, xxR, xxL, xxN, xxN, xIx, /* left letter 			*/
+    { /*xa*/ xxx, xxx, xxx, xxx, xxA, xxR, xxR, xxN, xxN, xxN, }, /* arabic letter			*/
+    { /*xr*/ xxx, xxx, xxx, xxx, xxE, xxR, xxR, xxN, xxN, xIx, }, /* right leter 			*/
+    { /*xl*/ xxx, xxx, xxx, xxx, xxL, xxR, xxL, xxN, xxN, xIx, }, /* left letter 			*/
     
-    /*ao*/ xxx, xxx, xxx, xxx, xxA, xxR, xxN, xxN, xxN, xxN, /* arabic lett. foll by ON	*/
-    /*ro*/ xxx, xxx, xxx, xxx, xxE, xxR, xxN, xxN, xxN, xIx, /* right lett. foll by ON	*/
-    /*lo*/ xxx, xxx, xxx, xxx, xxL, xxR, xxN, xxN, xxN, xIx, /* left lett. foll by ON	*/
+    { /*ao*/ xxx, xxx, xxx, xxx, xxA, xxR, xxN, xxN, xxN, xxN, }, /* arabic lett. foll by ON	*/
+    { /*ro*/ xxx, xxx, xxx, xxx, xxE, xxR, xxN, xxN, xxN, xIx, }, /* right lett. foll by ON	*/
+    { /*lo*/ xxx, xxx, xxx, xxx, xxL, xxR, xxN, xxN, xxN, xIx, }, /* left lett. foll by ON	*/
     
-    /*rt*/ Nxx, Nxx, Nxx, Nxx, ExE, NxR, xIx, NxN, NxN, xIx, /* ET following R			*/
-    /*lt*/ Nxx, Nxx, Nxx, Nxx, LxL, NxR, xIx, NxN, NxN, xIx, /* ET following L			*/
+    { /*rt*/ Nxx, Nxx, Nxx, Nxx, ExE, NxR, xIx, NxN, NxN, xIx, }, /* ET following R			*/
+    { /*lt*/ Nxx, Nxx, Nxx, Nxx, LxL, NxR, xIx, NxN, NxN, xIx, }, /* ET following L			*/
     
-    /*cn*/ xxx, xxx, xxx, xxx, xxA, xxR, xxA, xIx, xxN, xxN, /* EN, AN following  AL	*/
-    /*ra*/ xxx, xxx, xxx, xxx, xxE, xxR, xxA, xIx, xxN, xIx, /* arabic number foll R	*/
-    /*re*/ xxx, xxx, xxx, xxx, xxE, xxR, xxE, xIx, xIx, xxE, /* european number foll R	*/
-    /*la*/ xxx, xxx, xxx, xxx, xxL, xxR, xxA, xIx, xxN, xIx, /* arabic number foll L	*/
-    /*le*/ xxx, xxx, xxx, xxx, xxL, xxR, xxL, xIx, xIx, xxL, /* european number foll L	*/
+    { /*cn*/ xxx, xxx, xxx, xxx, xxA, xxR, xxA, xIx, xxN, xxN, }, /* EN, AN following  AL	*/
+    { /*ra*/ xxx, xxx, xxx, xxx, xxE, xxR, xxA, xIx, xxN, xIx, }, /* arabic number foll R	*/
+    { /*re*/ xxx, xxx, xxx, xxx, xxE, xxR, xxE, xIx, xIx, xxE, }, /* european number foll R	*/
+    { /*la*/ xxx, xxx, xxx, xxx, xxL, xxR, xxA, xIx, xxN, xIx, }, /* arabic number foll L	*/
+    { /*le*/ xxx, xxx, xxx, xxx, xxL, xxR, xxL, xIx, xIx, xxL, }, /* european number foll L	*/
     
-    /*ac*/ Nxx, Nxx, Nxx, Axx, AxA, NxR, NxN, NxN, NxN, NxN, /* CS following cn 		*/
-    /*rc*/ Nxx, Nxx, Nxx, Axx, NxE, NxR, NxN, NxN, NxN, NIx, /* CS following ra 		*/
-    /*rs*/ Nxx, Nxx, Nxx, Nxx, ExE, NxR, NxN, NxN, NxN, NIx, /* CS,ES following re		*/
-    /*lc*/ Nxx, Nxx, Nxx, Axx, NxL, NxR, NxN, NxN, NxN, NIx, /* CS following la 		*/
-    /*ls*/ Nxx, Nxx, Nxx, Nxx, LxL, NxR, NxN, NxN, NxN, NIx, /* CS,ES following le		*/
+    { /*ac*/ Nxx, Nxx, Nxx, Axx, AxA, NxR, NxN, NxN, NxN, NxN, }, /* CS following cn 		*/
+    { /*rc*/ Nxx, Nxx, Nxx, Axx, NxE, NxR, NxN, NxN, NxN, NIx, }, /* CS following ra 		*/
+    { /*rs*/ Nxx, Nxx, Nxx, Nxx, ExE, NxR, NxN, NxN, NxN, NIx, }, /* CS,ES following re		*/
+    { /*lc*/ Nxx, Nxx, Nxx, Axx, NxL, NxR, NxN, NxN, NxN, NIx, }, /* CS following la 		*/
+    { /*ls*/ Nxx, Nxx, Nxx, Nxx, LxL, NxR, NxN, NxN, NxN, NIx, }, /* CS,ES following le		*/
     
-    /*ret*/xxx, xxx, xxx, xxx, xxE, xxR, xxE, xxN, xxN, xxE, /* ET following re			*/
-    /*let*/xxx, xxx, xxx, xxx, xxL, xxR, xxL, xxN, xxN, xxL, /* ET following le			*/
+    { /*ret*/xxx, xxx, xxx, xxx, xxE, xxR, xxE, xxN, xxN, xxE, }, /* ET following re			*/
+    { /*let*/xxx, xxx, xxx, xxx, xxL, xxR, xxL, xxN, xxN, xxL, }, /* ET following le			*/
 };
 
 static int GetDeferredType(int action)
@@ -1075,28 +1078,28 @@ static int actionNeutrals[][5] =
 {
     //	N,	L,	R, AN, EN, = cls
     // state =
-	In,  0,  0,  0,  0, 	// r	right
-	In,  0,  0,  0,  L, 	// l	left
+	{ In,  0,  0,  0,  0, },	// r	right
+	{ In,  0,  0,  0,  L, },	// l	left
     
-	In, En, Rn, Rn, Rn, 	// rn	N preceded by right
-	In, Ln, En, En, LnL,	// ln	N preceded by left
+	{ In, En, Rn, Rn, Rn, },	// rn	N preceded by right
+	{ In, Ln, En, En, LnL, },	// ln	N preceded by left
     
-	In,  0,  0,  0,  L, 	// a   AN preceded by left
-	In, En, Rn, Rn, En, 	// na	N  preceded by a
+	{ In,  0,  0,  0,  L, },	// a   AN preceded by left
+	{ In, En, Rn, Rn, En, },	// na	N  preceded by a
 } ;
 
 static int stateNeutrals[][5] =
 {
     //	 N, L,	R,	AN, EN = cls
     // state =
-	rn, l,	r,	r,	r,		// r   right
-	ln, l,	r,	a,	l,		// l   left
+	{ rn, l,	r,	r,	r, },	// r   right
+	{ ln, l,	r,	a,	l, },	// l   left
     
-	rn, l,	r,	r,	r,		// rn  N preceded by right
-	ln, l,	r,	a,	l,		// ln  N preceded by left
+	{ rn, l,	r,	r,	r, },	// rn  N preceded by right
+	{ ln, l,	r,	a,	l, },	// ln  N preceded by left
     
-	na, l,	r,	a,	l,		// a  AN preceded by left
-	na, l,	r,	a,	l,		// na  N preceded by la
+	{ na, l,	r,	a,	l, },	// a  AN preceded by left
+	{ na, l,	r,	a,	l, },	// na  N preceded by la
 } ;
 
 /*------------------------------------------------------------------------
@@ -1196,8 +1199,8 @@ static int addLevel[][4] =
 {
     // L,  R,	AN, EN = cls
     // level =
-    /* even */	0,	1,	2,	2,	// EVEN
-    /* odd	*/	1,	0,	1,	1,	// ODD
+    { /* even */	0,	1,	2,	2, },	// EVEN
+    { /* odd	*/	1,	0,	1,	1, },	// ODD
     
 };
 
@@ -1237,7 +1240,7 @@ static void resolveImplicit(const uint8_t * pcls, uint8_t * plevel, unsigned lon
  character are not allowed.
  ------------------------------------------------------------------------*/
 static const int chLS = 0x15;
-static unsigned long resolveLines(unichar * pszInput, bool * pbrk, unsigned long cch)
+static unsigned long __attribute__((unused)) resolveLines(unichar * pszInput, bool * pbrk, unsigned long cch)
 {
 	// skip characters not of type LS
 	unsigned long ich;
@@ -1515,7 +1518,7 @@ unsigned long NSBidiHelperParagraph(int *baselevel, unichar *text, uint8_t * lev
 }
 
 /*------------------------------------------------------------------------*/
-BOOL NSBidiHelperBidiInfoAvailable()
+BOOL NSBidiHelperBidiInfoAvailable(void)
 {
     buildUnicharData();
     

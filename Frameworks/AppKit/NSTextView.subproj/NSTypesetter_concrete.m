@@ -24,6 +24,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSImage.h>
 #import <AppKit/NSRaise.h>
 #import <stdlib.h>
+#import <objc/runtime.h>
+static char kTypesetterIntAttributesKey;
 
 #import "NSBidiHelper.h"
 
@@ -38,7 +40,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSTypesetter_concrete
 
--init {
+-(id)init {
    [super init];
    _layoutNextFragment=[self methodForSelector:@selector(layoutNextFragment)];
    _glyphCacheRange=NSMakeRange(0,0);
@@ -551,37 +553,36 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
 #endif
             uint8_t levels[count];
             unsigned int indexes[count];
-            for (int i = 0; i < count; ++i) {
-                NSRange range=[_glyphRangesInLine rangeAtIndex:i];
-                levels[i] = _bidiLevels[range.location];
-                indexes[i] = i;
+            for (int bidiIndex = 0; bidiIndex < count; ++bidiIndex) {
+                NSRange range=[_glyphRangesInLine rangeAtIndex:bidiIndex];
+                levels[bidiIndex] = _bidiLevels[range.location];
+                indexes[bidiIndex] = bidiIndex;
             }
             int baseLevel = _currentParagraphBidiLevel;
             NSBidiHelperProcessLine(baseLevel, indexes, NULL, levels, NO, count);
 
             NSRange range=[_glyphRangesInLine rangeAtIndex:0];
             NSPoint currentLocation =[_layoutManager locationForGlyphAtIndex:range.location];
-            for (int i = 0; i < count; ++i) {
-                int idx = indexes[i];
-                NSRange range=[_glyphRangesInLine rangeAtIndex:idx];
+            for (int orderIndex = 0; orderIndex < count; ++orderIndex) {
+                int idx = indexes[orderIndex];
+                NSRange orderedRange=[_glyphRangesInLine rangeAtIndex:idx];
 #if DEBUG_GETLINEFRAGMENTRECT
-                NSLog(@"reordering fragment range: %@", NSStringFromRange(range));
+                NSLog(@"reordering fragment range: %@", NSStringFromRange(orderedRange));
 #endif
-                NSPoint location=[_layoutManager locationForGlyphAtIndex:range.location];
-                NSRect  usedRect=[_layoutManager lineFragmentUsedRectForGlyphAtIndex:range.location effectiveRange:NULL];
-                NSRect  rect=[_layoutManager lineFragmentRectForGlyphAtIndex:range.location effectiveRange:NULL];
+                NSRect  usedRect=[_layoutManager lineFragmentUsedRectForGlyphAtIndex:orderedRange.location effectiveRange:NULL];
+                NSRect  rect=[_layoutManager lineFragmentRectForGlyphAtIndex:orderedRange.location effectiveRange:NULL];
                 usedRect.origin = currentLocation;
                 rect.origin = currentLocation;
-                [_layoutManager setLineFragmentRect:rect forGlyphRange:range usedRect:usedRect];
-                [_layoutManager setLocation:currentLocation forStartOfGlyphRange:range];
+                [_layoutManager setLineFragmentRect:rect forGlyphRange:orderedRange usedRect:usedRect];
+                [_layoutManager setLocation:currentLocation forStartOfGlyphRange:orderedRange];
                 currentLocation.x += usedRect.size.width;
             }
             // Reorder the ranges LtoR
-            for (int i = 0; i < count; ++i) {
-                int idx = indexes[i];
+            for (int addIndex = 0; addIndex < count; ++addIndex) {
+                int idx = indexes[addIndex];
                 [_glyphRangesInLine addRange:[_glyphRangesInLine rangeAtIndex:idx]];
             }
-            for (int i = 0; i < count; ++i) {
+            for (int removeIndex = 0; removeIndex < count; ++removeIndex) {
                 [_glyphRangesInLine removeRangeAtIndex:0];
             }
         }
@@ -727,22 +728,22 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
                                 usedRect.size.width += pad;
                         }
 
-                        NSRect fragmentRect;
+                        NSRect computedFragmentRect;
                         if (count == 1) {
-                                fragmentRect = unpaddedFull;
+                                computedFragmentRect = unpaddedFull;
                         } else if (i == 0) {
-                                fragmentRect = usedRect;
-                                fragmentRect.origin.x = unpaddedFull.origin.x;
-                                fragmentRect.size.width = NSMaxX(usedRect) - unpaddedFull.origin.x;
+                                computedFragmentRect = usedRect;
+                                computedFragmentRect.origin.x = unpaddedFull.origin.x;
+                                computedFragmentRect.size.width = NSMaxX(usedRect) - unpaddedFull.origin.x;
                         } else if (i + 1 == count) {
-                                fragmentRect = usedRect;
+                                computedFragmentRect = usedRect;
                                 CGFloat remW = NSMaxX(unpaddedFull) - usedRect.origin.x;
-                                if (remW > fragmentRect.size.width)
-                                        fragmentRect.size.width = remW;
+                                if (remW > computedFragmentRect.size.width)
+                                        computedFragmentRect.size.width = remW;
                         } else {
-                                fragmentRect = usedRect;
+                                computedFragmentRect = usedRect;
                         }
-                        [_layoutManager setLineFragmentRect:fragmentRect forGlyphRange:range usedRect:usedRect];
+                        [_layoutManager setLineFragmentRect:computedFragmentRect forGlyphRange:range usedRect:usedRect];
                         [_layoutManager setLocation:location forStartOfGlyphRange:range];
                 }
                 // Some cleaning after we're done with the current line
@@ -821,7 +822,7 @@ static void loadGlyphAndCharacterCacheForLocation(NSTypesetter_concrete *self,un
 
         unichar text[range.length];
         uint8_t levels[range.length];
-        for (int i = 0; i < range.length; ++i) {
+        for (NSUInteger i = 0; i < range.length; ++i) {
             levels[i] = _bidiLevels[range.location + i];
         }
         [_string getCharacters:text range:range];
@@ -1571,12 +1572,34 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
 
 -(void)insertGlyphs:(const NSGlyph *)glyphs length:(unsigned)length forStartingGlyphAtIndex:(unsigned)glyphIndex characterIndex:(unsigned int)characterIndex
 {
-    NSUnimplementedMethod();
+    if(glyphs==NULL || length==0)
+        return;
+    if(glyphIndex+length>_numberOfGlyphs)
+        _numberOfGlyphs=glyphIndex+length;
+    if(_glyphCacheRange.length>0 && NSIntersectionRange(_glyphCacheRange,NSMakeRange(glyphIndex,length)).length>0)
+        _glyphCacheRange=NSMakeRange(0,0);
+    if(_layoutManager!=nil){
+        [_layoutManager invalidateLayoutForCharacterRange:NSMakeRange(characterIndex,length) actualCharacterRange:NULL];
+        [_layoutManager invalidateDisplayForGlyphRange:NSMakeRange(glyphIndex,length)];
+    }
 }
 
--(void)setIntAttribute:(int)intAttribute value:(int)value forGlyphAtIndex:(unsigned)glyphIndex;
+-(void)setIntAttribute:(int)intAttribute value:(int)value forGlyphAtIndex:(unsigned)glyphIndex
 {
-    NSUnimplementedMethod();
+    NSMutableDictionary *attributes=objc_getAssociatedObject(self,&kTypesetterIntAttributesKey);
+    if(attributes==nil){
+        attributes=[NSMutableDictionary dictionary];
+        objc_setAssociatedObject(self,&kTypesetterIntAttributesKey,attributes,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSNumber *glyphKey=[NSNumber numberWithUnsignedInteger:glyphIndex];
+    NSMutableDictionary *glyphAttributes=[attributes objectForKey:glyphKey];
+    if(glyphAttributes==nil){
+        glyphAttributes=[NSMutableDictionary dictionary];
+        [attributes setObject:glyphAttributes forKey:glyphKey];
+    }
+    [glyphAttributes setObject:[NSNumber numberWithInt:value] forKey:[NSNumber numberWithInt:intAttribute]];
+    if(_layoutManager!=nil)
+        [_layoutManager invalidateDisplayForGlyphRange:NSMakeRange(glyphIndex,1)];
 }
 
 -(NSUInteger)getGlyphsInRange:(NSRange)glyphRange glyphs:(NSGlyph *)glyphs characterIndexes:(NSUInteger *)characterIndexes glyphInscriptions:(NSGlyphInscription *)glyphInscriptions elasticBits:(BOOL *)elasticBits bidiLevels:(unsigned char *)bidiLevels
@@ -1597,24 +1620,24 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
         result = [_layoutManager getGlyphs:glyphs range:glyphRange];
     }
     if (characterIndexes) {
-        for (int i = 0; i < glyphRange.length; ++i) {
+        for (NSUInteger i = 0; i < glyphRange.length; ++i) {
             characterIndexes[i] = glyphRange.location + i;
         }
     }
     if (glyphInscriptions) {
         // Not supported for now
-        for (int i = 0; i < glyphRange.length; ++i) {
+        for (NSUInteger i = 0; i < glyphRange.length; ++i) {
             glyphInscriptions[i] = 0;
         }
     }
     if (elasticBits) {
         // Not supported for now
-        for (int i = 0; i < glyphRange.length; ++i) {
+        for (NSUInteger i = 0; i < glyphRange.length; ++i) {
             elasticBits[i] = NO;
         }
     }
     if (bidiLevels) {
-        for (int i = 0; i < glyphRange.length; ++i) {
+        for (NSUInteger i = 0; i < glyphRange.length; ++i) {
             if (_bidiLevels) {
                 bidiLevels[i] = _bidiLevels[glyphRange.location + i];
             } else {

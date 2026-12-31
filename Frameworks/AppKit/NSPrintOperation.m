@@ -31,9 +31,13 @@ static NSPrintOperation *_currentOperation=nil;
    return _currentOperation;
 }
 
--initWithView:(NSView *)view printInfo:(NSPrintInfo *)printInfo insideRect:(NSRect)rect toData:(NSMutableData *)data type:(int)type {
+-(id)initWithView:(NSView *)view printInfo:(NSPrintInfo *)printInfo insideRect:(NSRect)rect toData:(NSMutableData *)data type:(int)type {
+   if(view==nil){
+    [self release];
+    return nil;
+   }
    _view=[view retain];
-   _printInfo=[printInfo copy];
+   _printInfo=[(printInfo!=nil?printInfo:[NSPrintInfo sharedPrintInfo]) copy];
    if(type==NSPrintOperationPDFInRect || type==NSPrintOperationEPSInRect || type==NSPrintOperationFile)
     [_printInfo setPaperSize:rect.size];
    _printPanel=[[NSPrintPanel printPanel] retain];
@@ -45,7 +49,7 @@ static NSPrintOperation *_currentOperation=nil;
    return self;
 }
 
--initWithView:(NSView *)view printInfo:(NSPrintInfo *)printInfo {
+-(id)initWithView:(NSView *)view printInfo:(NSPrintInfo *)printInfo {
 	int type = NSPrintOperationPrinter;
 
 	if ([[printInfo jobDisposition] isEqualToString: NSPrintSaveJob]) {
@@ -89,7 +93,7 @@ static NSPrintOperation *_currentOperation=nil;
 }
 
 -(BOOL)isCopyingOperation {
-   return NO;
+   return (_type==NSPrintOperationPDFInRect || _type==NSPrintOperationEPSInRect || _type==NSPrintOperationFile);
 }
 
 -(void)setAccessoryView:(NSView *)view {
@@ -204,7 +208,7 @@ static NSPrintOperation *_currentOperation=nil;
         [printProgressPanelController showPanel];
 
     }
-   for(i=0,_currentPage=pageRange.location;i<pageRange.length;i++,_currentPage++){
+   for(i=0,_currentPage=pageRange.location;i<(int)pageRange.length;i++,_currentPage++){
     NSRect  rect=[_view rectForPage:_currentPage];
     NSPoint location=[_view locationOfPrintRect:rect];
 
@@ -217,59 +221,94 @@ static NSPrintOperation *_currentOperation=nil;
 }
 
 -(NSGraphicsContext *)createContext {
-   CGContextRef context;
-   
+   CGContextRef context=NULL;
+   // We can't assume that there are valid titles on every window
+   NSString *title=[[_view window] title];
+   if(title==nil)
+    title=@"";
+
    if(_type==NSPrintOperationPrinter){
     if(_showsPrintPanel){
      NSPrintPanel *printPanel=[self printPanel];
-     NSInteger     panelResult;
+     NSInteger panelResult;
 
-		// We can't assume that there are valid titles on every window
-		NSString* title = [[_view window] title];
-		if (title == nil) {
-			title = @"Printing View";
-		}
-		
      [[_printInfo dictionary] setObject:_view forKey:@"_NSView"];
-     [[_printInfo dictionary] setObject: title forKey:@"_title"];
+     [[_printInfo dictionary] setObject:title forKey:@"_title"];
      panelResult=[printPanel runModal];
      [[_printInfo dictionary] removeObjectForKey:@"_NSView"];
      [[_printInfo dictionary] removeObjectForKey:@"_title"];
-   
-		if (panelResult != NSOKButton) {
-			return nil;
-		}
+
+     if(panelResult!=NSOKButton)
+      return nil;
     }
-    else {
-     NSLog(@"Printing not implemented without print panel yet");
-     return nil;
+    id storedContext=[[_printInfo dictionary] objectForKey:@"_KGContext"];
+    if(storedContext!=nil){
+     if([storedContext isKindOfClass:[NSValue class]])
+      context=(CGContextRef)[storedContext pointerValue];
+     else
+      context=(CGContextRef)storedContext;
     }
-   
-    if((context=(CGContextRef)[[_printInfo dictionary] objectForKey:@"_KGContext"])==nil)
-     return nil;
-   } else if(_type==NSPrintOperationPDFInRect){
-    NSDictionary *auxiliaryInfo=[NSDictionary dictionaryWithObject:[[_view window] title] forKey:(NSString *)kCGPDFContextTitle];
-    
+    if(context==NULL){
+     if(_mutableData==nil)
+      _mutableData=[[NSMutableData alloc] init];
+     NSDictionary *auxiliaryInfo=[NSDictionary dictionaryWithObject:title
+                                                              forKey:(NSString *)kCGPDFContextTitle];
+     CGRect mediaBox=NSMakeRect(0,0,[_printInfo paperSize].width,[_printInfo paperSize].height);
+     CGDataConsumerRef consumer=CGDataConsumerCreateWithCFData((CFMutableDataRef)_mutableData);
+     if(consumer!=NULL){
+      context=CGPDFContextCreate(consumer,&mediaBox,(CFDictionaryRef)auxiliaryInfo);
+      if(context!=NULL)
+       [(id)context autorelease];
+      CGDataConsumerRelease(consumer);
+     }
+    }
+   } else if(_type==NSPrintOperationPDFInRect ||
+             _type==NSPrintOperationEPSInRect){
+    if(_mutableData==nil)
+     _mutableData=[[NSMutableData alloc] init];
+    NSDictionary *auxiliaryInfo=[NSDictionary dictionaryWithObject:title
+                                                             forKey:(NSString *)kCGPDFContextTitle];
     CGDataConsumerRef consumer=CGDataConsumerCreateWithCFData((CFMutableDataRef)_mutableData);
-    
-    context=CGPDFContextCreate(consumer,&_insideRect,(CFDictionaryRef)auxiliaryInfo);
-    [(id)context autorelease];
-    
-    CGDataConsumerRelease(consumer);
-   } else if (_type == NSPrintOperationFile) {
-	   NSDictionary *auxiliaryInfo=[NSDictionary dictionaryWithObject:[[_view window] title] forKey:(NSString *)kCGPDFContextTitle];
-	   
-	   NSString *filePath = [_printInfo.dictionary objectForKey:NSPrintSavePath];
-	   CGDataConsumerRef consumer=CGDataConsumerCreateWithURL((CFURLRef)[NSURL fileURLWithPath:filePath]);
-	   
-	   context=CGPDFContextCreate(consumer,&_insideRect,(CFDictionaryRef)auxiliaryInfo);
-	   [(id)context autorelease];
-	   
-	   CGDataConsumerRelease(consumer);
-	   
-   } else {
-    return nil;
+    if(consumer!=NULL){
+     context=CGPDFContextCreate(consumer,&_insideRect,(CFDictionaryRef)auxiliaryInfo);
+     if(context!=NULL)
+      [(id)context autorelease];
+     CGDataConsumerRelease(consumer);
+    }
+   } else if(_type==NSPrintOperationFile){
+    NSDictionary *auxiliaryInfo=[NSDictionary dictionaryWithObject:title
+                                                             forKey:(NSString *)kCGPDFContextTitle];
+    NSURL *url=[_printInfo.dictionary objectForKey:NSPrintJobSavingURL];
+    if(![url isKindOfClass:[NSURL class]])
+     url=nil;
+    if(url==nil){
+     id path=[_printInfo.dictionary objectForKey:NSPrintSavePath];
+     if([path isKindOfClass:[NSString class]] && [(NSString *)path length]>0)
+      url=[NSURL fileURLWithPath:path];
+    }
+    if(url!=nil){
+     CGDataConsumerRef consumer=CGDataConsumerCreateWithURL((CFURLRef)url);
+     if(consumer!=NULL){
+      context=CGPDFContextCreate(consumer,&_insideRect,(CFDictionaryRef)auxiliaryInfo);
+      if(context!=NULL)
+       [(id)context autorelease];
+      CGDataConsumerRelease(consumer);
+     }
+    }
+    if(context==NULL){
+     if(_mutableData==nil)
+      _mutableData=[[NSMutableData alloc] init];
+     CGDataConsumerRef consumer=CGDataConsumerCreateWithCFData((CFMutableDataRef)_mutableData);
+     if(consumer!=NULL){
+      context=CGPDFContextCreate(consumer,&_insideRect,(CFDictionaryRef)auxiliaryInfo);
+      if(context!=NULL)
+       [(id)context autorelease];
+      CGDataConsumerRelease(consumer);
+     }
+    }
    }
+   if(context==NULL)
+    return nil;
    return [NSGraphicsContext graphicsContextWithGraphicsPort:context flipped:NO];
 }
 
@@ -285,6 +324,7 @@ static NSPrintOperation *_currentOperation=nil;
    NSRange            pageRange=NSMakeRange(NSNotFound,NSNotFound);
    BOOL               knowsPageRange;
    NSGraphicsContext *graphicsContext;
+   NSGraphicsContext *previousContext = nil;
    CGContextRef      context;
     NSMutableDictionary *dict = [_printInfo dictionary];
     
@@ -312,6 +352,7 @@ static NSPrintOperation *_currentOperation=nil;
    graphicsContext=[self createContext];
 	if (graphicsContext == nil) {
 		// It'll be nil if the user cancelled the print panel for example.
+		_currentOperation=nil;
 		return NO;
 	}
 	
@@ -319,13 +360,13 @@ static NSPrintOperation *_currentOperation=nil;
 		int firstPage = [[dict objectForKey:NSPrintFirstPage] intValue];
 		int lastPage = [[dict objectForKey:NSPrintLastPage] intValue];
 		pageRange.location = firstPage;
-		pageRange.length = lastPage - firstPage + 1;
+		pageRange.length = lastPage >= firstPage ? lastPage - firstPage + 1 : 0;
 	}
    context=[graphicsContext graphicsPort];
    
    [_printInfo setUpPrintOperationDefaultValues];
 
-   [NSGraphicsContext saveGraphicsState];
+   previousContext=[NSGraphicsContext currentContext];
    [NSGraphicsContext setCurrentContext:graphicsContext];
    [_view beginDocument];
 
@@ -343,7 +384,7 @@ static NSPrintOperation *_currentOperation=nil;
     
    [_view endDocument];
    CGPDFContextClose(context);
-   [NSGraphicsContext restoreGraphicsState];
+   [NSGraphicsContext setCurrentContext:previousContext];
    
    [self destroyContext];
    

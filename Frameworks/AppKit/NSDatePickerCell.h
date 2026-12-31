@@ -53,7 +53,7 @@ typedef NSUInteger NSDatePickerStyle;
     BOOL _isDownHighlighted;
 }
 
-- delegate;
+- (id)delegate;
 
 - (NSDatePickerElementFlags)datePickerElements;
 - (NSDatePickerMode)datePickerMode;

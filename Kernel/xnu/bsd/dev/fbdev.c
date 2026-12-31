@@ -221,14 +221,22 @@ fbdev_mmap(dev_t dev, vm_map_t map, vm_map_offset_t addr,
 	base_ppn = (ppnum_t)(trunc_page(video.v_baseAddr) >> PAGE_SHIFT);
 
 	/*
-	 * Populate a device pager with the framebuffer's physical pages before
-	 * mapping it, so faults find resident pages and the (IOKit-backed)
-	 * device_data_action path is never taken.  Do NOT pass
-	 * DEVICE_PAGER_CONTIGUOUS: that makes the object phys_contiguous, whose
-	 * populate stores no pages, so every fault falls through to
-	 * device_data_action with our NULL device_handle and panics.
+	 * Create a physically contiguous write-combining device pager
+	 * (DEVICE_PAGER_CONTIGUOUS | VM_WIMG_WCOMB).  Using
+	 * DEVICE_PAGER_CONTIGUOUS routes faults through vm_fault's
+	 * pmap_map_block(..., object->wimg_bits, 0) path, which passes
+	 * VM_WIMG_WCOMB directly to pmap_enter even for unmanaged GOP MMIO
+	 * pages (whereas the non-contiguous per-page fault path passes
+	 * flags=0 and leaves unmanaged MMIO pages Uncached).
+	 *
+	 * On x86_64, VM_WIMG_WCOMB sets INTEL_PTE_PAT | INTEL_PTE_NCACHE
+	 * (PAT index 6, programmed to WC by pat_init() in mtrr.c).
+	 * On arm64, it maps via CACHE_ATTRINDX_WRITECOMB (Normal Non-Cacheable,
+	 * matching video_console.c).
 	 */
-	pager = device_pager_setup(MEMORY_OBJECT_NULL, 0, map_size, 0);
+	const int pager_flags = DEVICE_PAGER_CONTIGUOUS |
+	    DEVICE_PAGER_CACHE_INHIB | DEVICE_PAGER_COHERENT;
+	pager = device_pager_setup(MEMORY_OBJECT_NULL, 0, map_size, pager_flags);
 	if (pager == MEMORY_OBJECT_NULL) {
 		error = ENOMEM;
 		goto out;
@@ -260,7 +268,7 @@ out:
 			initialize_screen(NULL, kPEDisableScreen);
 		}
 #endif
-		ravyn_klog(KLOG_INFO, "fbdev: mapped fb base=0x%llx size=%lu at 0x%llx",
+		ravyn_klog(KLOG_INFO, "fbdev: mapped fb base=0x%llx size=%lu at 0x%llx wc=1",
 		    (unsigned long long)video.v_baseAddr,
 		    (unsigned long)map_size,
 		    (unsigned long long)map_addr);

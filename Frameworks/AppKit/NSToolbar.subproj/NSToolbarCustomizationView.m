@@ -73,7 +73,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    CGFloat   nexty=bounds.origin.y;
    CGFloat   currentHeight=0;
 
-   for(i=0;i<count;i++){
+   for(i=0;i<(NSInteger)count;i++){
     NSToolbarItem *item=[items objectAtIndex:i];
     NSSize         size=[item sizeForSizeMode:NSToolbarSizeModeDefault displayMode:NSToolbarDisplayModeDefault];
 
@@ -168,7 +168,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
-- (unsigned)draggingSourceOperationMaskForLocal:(BOOL)isLocal
+- (NSDragOperation)draggingSourceOperationMaskForLocal:(BOOL)isLocal
 {
     return NSDragOperationCopy;
 }

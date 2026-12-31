@@ -18,6 +18,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSMenuView.h"
 #import "NSMenuBarView.h"
 #import <objc/runtime.h>
+#import <AppKit/NSUserInterfaceValidation.h>
+#import <AppKit/NSObject+BindingSupport.h>
 #include <eden/HarmonyMetrics.h>
 
 NSString *const NSMenuDidEndTrackingNotification = @"NSMenuDidEndTrackingNotification";
@@ -47,7 +49,7 @@ static const char kEdenNSMenuIdentifierKey = 0;
       [coder encodeObject:identifier forKey:@"NSMenuIdentifier"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
     
@@ -70,18 +72,18 @@ static const char kEdenNSMenuIdentifierKey = 0;
    return self;
 }
 
--initWithTitle:(NSString *)title {
+-(id)initWithTitle:(NSString *)title {
    _title=[title copy];
    _itemArray=[NSMutableArray new];
    _autoenablesItems=YES;
    return self;
 }
 
--init {
+-(id)init {
    return [self initWithTitle:@""];
 }
 
--initApplicationMenu:(NSString*)appName {
+-(id)initApplicationMenu:(NSString*)appName {
    [self init];
    NSMenuItem *hideItem = [[[NSMenuItem alloc] initWithTitle:[@"Hide " stringByAppendingString:appName] action:@selector(hide:) keyEquivalent:@"h"] autorelease];
    [self addItem: hideItem];
@@ -100,16 +102,16 @@ static const char kEdenNSMenuIdentifierKey = 0;
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
 	NSMenu *copy=NSCopyObject(self, 0, zone);
 	
-	copy->_title=[_title copyWithZone:zone];
+	copy->_title=[_title copy];
 	copy->_name=nil;
 	{
 		NSString *identifier=[self identifier];
 		if (identifier != nil)
 			objc_setAssociatedObject(copy, &kEdenNSMenuIdentifierKey,
-				[identifier copyWithZone:zone], OBJC_ASSOCIATION_COPY_NONATOMIC);
+				[identifier copy], OBJC_ASSOCIATION_COPY_NONATOMIC);
 	}
 	copy->_itemArray = [[NSMutableArray alloc] init];
 	for (NSMenuItem *item in _itemArray) {
@@ -337,9 +339,15 @@ static const char kEdenNSMenuIdentifierKey = 0;
 }
 
 -(void)submenuAction:(id)sender {
-   (void)sender;
+   if(sender==nil || ![sender isKindOfClass:[NSMenuItem class]])
+    return;
+   NSMenuItem *item=(NSMenuItem *)sender;
+   if([item submenu]!=self)
+    return;
+   [self popUpMenuPositioningItem:nil atLocation:[NSEvent mouseLocation] inView:nil];
 }
 
+BOOL itemIsEnabled(NSMenuItem *item);
 BOOL itemIsEnabled(NSMenuItem *item) {
     if ([item isSeparatorItem])
         return NO;
@@ -358,7 +366,7 @@ BOOL itemIsEnabled(NSMenuItem *item) {
         } else if ([target respondsToSelector:@selector(validateMenuItem:)]) {
             enabled = [target validateMenuItem:item];
         } else if ([target respondsToSelector:@selector(validateUserInterfaceItem:)]) { // New validation scheme
-            enabled = (BOOL)[target validateUserInterfaceItem:item];
+            enabled = (BOOL)[(id<NSUserInterfaceValidations>)target validateUserInterfaceItem:item];
         } else {
             enabled = YES;
         }
@@ -582,7 +590,7 @@ static BOOL _menuBarVisible=YES;
 }
 
 -(void)performActionForItemAtIndex:(NSInteger)index {
-   if(index<0 || index>=[_itemArray count])
+   if(index<0 || index>=(NSInteger)[_itemArray count])
     return;
    NSMenuItem *item=[_itemArray objectAtIndex:index];
    if([item isSeparatorItem] || ![item isEnabled])
@@ -695,7 +703,7 @@ static BOOL _menuBarVisible=YES;
 }
 
 -(BOOL)_trackMenuBarItemAtIndex:(NSInteger)index withEvent:(NSEvent *)event {
-   if(index<0 || index>=[_itemArray count])
+   if(index<0 || index>=(NSInteger)[_itemArray count])
     return NO;
    NSMenuItem *barItem=[_itemArray objectAtIndex:index];
    NSMenu *submenu=[barItem submenu];

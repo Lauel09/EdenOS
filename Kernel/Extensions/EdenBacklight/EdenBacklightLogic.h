@@ -139,12 +139,19 @@ typedef enum {
     EB_REASON_ACPI_NO_ADAPTER,
     EB_REASON_ACPI_NO_OUTPUT,
     EB_REASON_ACPI_NOT_VALIDATED,
+    EB_REASON_APPLE_DT_OK,
+    EB_REASON_APPLE_NO_NODE,
+    EB_REASON_APPLE_NO_BRIGHTNESS_PROP,
+    EB_REASON_APPLE_BAD_RANGE,
+    EB_REASON_APPLE_SMC_MISSING,
+    EB_REASON_GMUX_DISCRETE_ACTIVE,
 } eb_reason_t;
 
 typedef enum {
     EB_METHOD_NONE = 0,
     EB_METHOD_INTEL = 1,
     EB_METHOD_ACPI = 2,
+    EB_METHOD_APPLE_DT = 3,
 } eb_method_t;
 
 typedef enum {
@@ -1620,6 +1627,221 @@ static inline eb_method_t eb_choose_method(bool intel_valid, bool acpi_valid,
     return EB_METHOD_NONE;
 }
 
+/* -------------------------------------------------------------------------
+ * Clean-room Apple MacBook backlight & gmux discovery helpers (MPL-2.0).
+ * References: OpenBSD aplsmc / DT conventions, FreeBSD / coreboot APP000B
+ * gmux documentation, and public Aurora/Asahi Apple Silicon protocol notes.
+ * Zero GPL code copied.
+ * ------------------------------------------------------------------------- */
+
+#define EB_APPLE_SMC_KEY_BKLT 0x424B4C54U /* 'BKLT' display backlight */
+#define EB_APPLE_SMC_KEY_BLVL 0x626C766CU /* 'blvl' display backlight level */
+#define EB_APPLE_SMC_KEY_LKSB 0x4C4B5342U /* 'LKSB' keyboard backlight */
+#define EB_APPLE_LKSB_MAX 0x0FFFU
+#define EB_APPLE_MAX_BRIGHTNESS 0x00FFFFFFU
+#define EB_APPLE_GMUX_HID "APP000B"
+
+typedef enum {
+    EB_APPLE_COMPAT_NONE = 0,
+    EB_APPLE_COMPAT_BACKLIGHT = 1,
+    EB_APPLE_COMPAT_DISP0 = 2,
+    EB_APPLE_COMPAT_DCP = 3,
+    EB_APPLE_COMPAT_SMC = 4,
+    EB_APPLE_COMPAT_CROSSBAR = 5,
+} eb_apple_compat_kind_t;
+
+typedef struct {
+    bool present;
+    uint32_t version_major;
+    uint32_t version_minor;
+    uint32_t max_brightness;
+    uint32_t switch_display; /* 0 = discrete GPU active, 1 = integrated GPU active */
+    bool owns_backlight;
+} eb_gmux_info_t;
+
+typedef struct {
+    bool valid;
+    eb_apple_compat_kind_t kind;
+    bool has_smc;
+    bool has_brightness_prop;
+    uint32_t min_raw;
+    uint32_t max_raw;
+    uint32_t floor_raw;
+    uint32_t current_raw;
+} eb_apple_dt_info_t;
+
+/* Match DeviceTree "compatible" strings used by Apple Silicon MacBooks. */
+static inline eb_apple_compat_kind_t eb_apple_match_compatible(const char *compat)
+{
+    if (!compat || !compat[0])
+        return EB_APPLE_COMPAT_NONE;
+    if (strcmp(compat, "apple,backlight") == 0)
+        return EB_APPLE_COMPAT_BACKLIGHT;
+    if (strcmp(compat, "apple,disp0") == 0 ||
+        strcmp(compat, "apple,m1-disp0") == 0)
+        return EB_APPLE_COMPAT_DISP0;
+    if (strcmp(compat, "apple,dcp") == 0 ||
+        strcmp(compat, "apple,t8103-dcp") == 0 ||
+        strcmp(compat, "apple,t8112-dcp") == 0 ||
+        strcmp(compat, "apple,t8122-dcp") == 0 ||
+        strcmp(compat, "apple,t6000-dcp") == 0 ||
+        strcmp(compat, "apple,t6020-dcp") == 0)
+        return EB_APPLE_COMPAT_DCP;
+    if (strcmp(compat, "apple,smc") == 0)
+        return EB_APPLE_COMPAT_SMC;
+    if (strcmp(compat, "apple,display-crossbar") == 0)
+        return EB_APPLE_COMPAT_CROSSBAR;
+    return EB_APPLE_COMPAT_NONE;
+}
+
+/* Determine whether an Intel MacBook APP000B gmux blocks direct Intel iGPU PWM writes. */
+static inline bool eb_gmux_blocks_intel_pwm(const eb_gmux_info_t *gmux,
+                                            eb_reason_t *reason)
+{
+    if (!gmux || !gmux->present)
+        return false;
+    /* Discrete GPU muxed to the internal panel or gmux directly owning backlight. */
+    if (gmux->owns_backlight || gmux->switch_display == 0U) {
+        if (reason)
+            *reason = EB_REASON_GMUX_DISCRETE_ACTIVE;
+        return true;
+    }
+    return false;
+}
+
+static inline bool eb_apple_dt_validate(const eb_apple_dt_info_t *raw,
+                                        eb_apple_dt_info_t *out,
+                                        eb_reason_t *reason)
+{
+    if (!raw || !out)
+        return false;
+    memset(out, 0, sizeof(*out));
+    if (raw->kind == EB_APPLE_COMPAT_NONE) {
+        if (reason)
+            *reason = EB_REASON_APPLE_NO_NODE;
+        return false;
+    }
+    if (!raw->has_brightness_prop) {
+        if (reason)
+            *reason = EB_REASON_APPLE_NO_BRIGHTNESS_PROP;
+        return false;
+    }
+    if (raw->max_raw == 0U || raw->max_raw > EB_APPLE_MAX_BRIGHTNESS ||
+        raw->min_raw >= raw->max_raw) {
+        if (reason)
+            *reason = EB_REASON_APPLE_BAD_RANGE;
+        return false;
+    }
+    if (raw->kind == EB_APPLE_COMPAT_DCP && !raw->has_smc) {
+        /* DCP panel brightness still requires SMC/DCP endpoint on Apple Silicon. */
+        if (reason)
+            *reason = EB_REASON_APPLE_SMC_MISSING;
+        return false;
+    }
+    *out = *raw;
+    if (out->min_raw == 0U) {
+        uint64_t f = ((uint64_t)out->max_raw + (EB_PWM_FLOOR_DIVISOR - 1U)) /
+                     EB_PWM_FLOOR_DIVISOR;
+        out->floor_raw = (f > 0U) ? (uint32_t)f : 1U;
+    } else {
+        out->floor_raw = out->min_raw;
+    }
+    if (out->floor_raw > out->max_raw)
+        out->floor_raw = out->max_raw;
+    if (out->current_raw < out->floor_raw)
+        out->current_raw = out->floor_raw;
+    if (out->current_raw > out->max_raw)
+        out->current_raw = out->max_raw;
+    out->valid = true;
+    if (reason)
+        *reason = EB_REASON_APPLE_DT_OK;
+    return true;
+}
+
+static inline uint32_t eb_apple_level_to_raw(const eb_apple_dt_info_t *info,
+                                             uint32_t level)
+{
+    uint32_t clamped = eb_clamp_level(level);
+    if (!info || !info->valid || info->max_raw <= info->floor_raw)
+        return 0U;
+    uint64_t span = (uint64_t)(info->max_raw - info->floor_raw);
+    uint64_t scaled = (span * (uint64_t)clamped + (EB_LEVEL_MAX / 2U)) /
+                      EB_LEVEL_MAX;
+    uint32_t raw = info->floor_raw + (uint32_t)scaled;
+    return raw > info->max_raw ? info->max_raw : raw;
+}
+
+static inline uint32_t eb_apple_raw_to_level(const eb_apple_dt_info_t *info,
+                                             uint32_t raw)
+{
+    if (!info || !info->valid || info->max_raw <= info->floor_raw)
+        return 0U;
+    if (raw <= info->floor_raw)
+        return EB_LEVEL_MIN;
+    if (raw >= info->max_raw)
+        return EB_LEVEL_MAX;
+    uint64_t span = (uint64_t)(info->max_raw - info->floor_raw);
+    uint64_t off = (uint64_t)(raw - info->floor_raw);
+    uint32_t level = (uint32_t)((off * EB_LEVEL_MAX + (span / 2U)) / span);
+    return eb_clamp_level(level);
+}
+
+/* Encode/decode SMC 'LKSB' keyboard backlight (big-endian u16 in 0..0x0FFF). */
+static inline void eb_apple_smc_encode_lksb(uint32_t level, uint8_t out_bytes[2])
+{
+    if (!out_bytes)
+        return;
+    uint32_t clamped = eb_clamp_level(level);
+    uint16_t raw = (uint16_t)(((uint64_t)EB_APPLE_LKSB_MAX * clamped +
+                               (EB_LEVEL_MAX / 2U)) /
+                              EB_LEVEL_MAX);
+    out_bytes[0] = (uint8_t)((raw >> 8) & 0xFFU);
+    out_bytes[1] = (uint8_t)(raw & 0xFFU);
+}
+
+static inline uint32_t eb_apple_smc_decode_lksb(const uint8_t in_bytes[2])
+{
+    if (!in_bytes)
+        return 0U;
+    uint16_t raw = (uint16_t)(((uint16_t)in_bytes[0] << 8) | in_bytes[1]);
+    if (raw > EB_APPLE_LKSB_MAX)
+        raw = EB_APPLE_LKSB_MAX;
+    return eb_clamp_level((uint32_t)(((uint64_t)raw * EB_LEVEL_MAX +
+                                      (EB_APPLE_LKSB_MAX / 2U)) /
+                                     EB_APPLE_LKSB_MAX));
+}
+
+/* Extended method selector supporting gmux safety deferral and Apple Silicon DT. */
+static inline eb_method_t eb_choose_method_ext(bool intel_valid, bool acpi_valid,
+                                               bool apple_dt_valid,
+                                               bool gmux_blocks_intel,
+                                               eb_reason_t *reason)
+{
+    if (apple_dt_valid) {
+        if (reason)
+            *reason = EB_REASON_APPLE_DT_OK;
+        return EB_METHOD_APPLE_DT;
+    }
+    if (intel_valid && !gmux_blocks_intel) {
+        if (reason)
+            *reason = EB_REASON_PWM_OK;
+        return EB_METHOD_INTEL;
+    }
+    if (acpi_valid) {
+        if (reason)
+            *reason = EB_REASON_ACPI_OK;
+        return EB_METHOD_ACPI;
+    }
+    if (intel_valid && gmux_blocks_intel) {
+        if (reason)
+            *reason = EB_REASON_GMUX_DISCRETE_ACTIVE;
+        return EB_METHOD_NONE;
+    }
+    if (reason)
+        *reason = EB_REASON_NONE;
+    return EB_METHOD_NONE;
+}
+
 static inline const char *eb_reason_string(eb_reason_t reason)
 {
     switch (reason) {
@@ -1677,6 +1899,18 @@ static inline const char *eb_reason_string(eb_reason_t reason)
         return "acpi-no-internal-output";
     case EB_REASON_ACPI_NOT_VALIDATED:
         return "acpi-not-validated";
+    case EB_REASON_APPLE_DT_OK:
+        return "apple-dt-valid";
+    case EB_REASON_APPLE_NO_NODE:
+        return "apple-dt-node-missing";
+    case EB_REASON_APPLE_NO_BRIGHTNESS_PROP:
+        return "apple-dt-brightness-prop-missing";
+    case EB_REASON_APPLE_BAD_RANGE:
+        return "apple-dt-brightness-range-invalid";
+    case EB_REASON_APPLE_SMC_MISSING:
+        return "apple-smc-missing";
+    case EB_REASON_GMUX_DISCRETE_ACTIVE:
+        return "intel-gmux-discrete-or-owner";
     case EB_REASON_NONE:
     default:
         return "none";

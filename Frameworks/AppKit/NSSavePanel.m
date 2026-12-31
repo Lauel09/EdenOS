@@ -40,7 +40,7 @@ static char kSavePanelShowsHiddenFilesKey;
    return [[self new] autorelease];
 }
 
--init {
+-(id)init {
    [super initWithContentRect:NSMakeRect(0,0,1,1) styleMask:NSTitledWindowMask|NSResizableWindowMask backing:NSBackingStoreBuffered defer:YES];
 
    _dialogTitle=@"Save";
@@ -175,7 +175,7 @@ static char kSavePanelShowsHiddenFilesKey;
    return ret;
 }
 
--(void)setMessage:(NSString*)message;
+-(void)setMessage:(NSString*)message
 {
 	@synchronized(self)
 	{
@@ -187,7 +187,7 @@ static char kSavePanelShowsHiddenFilesKey;
 	}
 }
 
--(NSString*)message;
+-(NSString*)message
 {
    id ret=nil;
 	@synchronized(self)
@@ -197,7 +197,7 @@ static char kSavePanelShowsHiddenFilesKey;
    return ret;
 }
 
--(void)setPrompt:(NSString*)prompt;
+-(void)setPrompt:(NSString*)prompt
 {
 	@synchronized(self)
 	{
@@ -209,7 +209,7 @@ static char kSavePanelShowsHiddenFilesKey;
 	}
 }
 
--(NSString*)prompt;
+-(NSString*)prompt
 {
 	id ret=nil;
 	@synchronized(self)

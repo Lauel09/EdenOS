@@ -63,6 +63,7 @@ typedef struct SS_SLHarmonyPreferences {
     uint32_t enable_backdrop_blur;
     uint32_t reduce_motion;
     uint32_t increase_contrast;
+    char theme_id[64];
 } SS_SLHarmonyPreferences;
 
 typedef int (*SS_SLSMainConnectionIDFn)(void);
@@ -423,6 +424,7 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
 /* ========================================================================= */
 
 - (void)_pushHarmonyPrefsToCompositorWithMask:(uint32_t)mask
+                                      themeId:(NSString *)themeId
                                   themeFamily:(uint32_t)family
                                   accentColor:(uint32_t)accent
                            enableBackdropBlur:(uint32_t)blur {
@@ -439,6 +441,13 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
             prefs.theme_family = family;
             prefs.accent_color = accent;
             prefs.enable_backdrop_blur = blur;
+            if (themeId && themeId.length > 0) {
+                const char *utf8 = [themeId UTF8String];
+                if (utf8) {
+                    snprintf(prefs.theme_id, sizeof(prefs.theme_id), "%s", utf8);
+                    prefs.mask |= (1u << 6); /* SLHarmonyPrefThemeId */
+                }
+            }
             (void)slsSetHarm(cid, &prefs);
         }
     }
@@ -492,18 +501,34 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     return [SSTheme harmonyThemeFamily];
 }
 
-- (BOOL)setHarmonyThemeFamily:(NSInteger)family {
-    uint32_t clamped = (family == 1) ? 1u : 0u;
-    CFStringRef val = (clamped == 1u) ? CFSTR("Classic") : CFSTR("Modern");
+- (NSString *)harmonyThemeId {
+    return [SSTheme harmonyThemeId];
+}
+
+- (BOOL)setHarmonyThemeId:(NSString *)themeId {
+    NSString *tid = (themeId && themeId.length > 0) ? themeId : @"modern";
+    uint32_t legacyFam = [[tid lowercaseString] isEqualToString:@"classic"] ? 1u : 0u;
+    CFStringRef cfId = SSCFStringCreateFromNS(tid);
+    if (cfId) {
+        CFPreferencesSetValue(CFSTR("ThemeId"), cfId, CFSTR("org.edenos.Harmony"),
+                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFRelease(cfId);
+    }
+    CFStringRef val = (legacyFam == 1u) ? CFSTR("Classic") : CFSTR("Modern");
     CFPreferencesSetValue(CFSTR("ThemeFamily"), val, CFSTR("org.edenos.Harmony"),
                           kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
-    [self _pushHarmonyPrefsToCompositorWithMask:(1u << 0)
-                                    themeFamily:clamped
+    [self _pushHarmonyPrefsToCompositorWithMask:((1u << 0) | (1u << 6))
+                                        themeId:tid
+                                    themeFamily:legacyFam
                                     accentColor:(uint32_t)[self harmonyAccentColor]
                              enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u];
     return YES;
+}
+
+- (BOOL)setHarmonyThemeFamily:(NSInteger)family {
+    return [self setHarmonyThemeId:(family == 1 ? @"classic" : @"modern")];
 }
 
 - (NSInteger)harmonyAccentColor {
@@ -520,6 +545,7 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
     [self _pushHarmonyPrefsToCompositorWithMask:(1u << 1)
+                                        themeId:[self harmonyThemeId]
                                     themeFamily:(uint32_t)[self harmonyThemeFamily]
                                     accentColor:clamped
                              enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u];
@@ -543,6 +569,7 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     CFPreferencesSynchronize(CFSTR("com.apple.universalaccess"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
     [self _pushHarmonyPrefsToCompositorWithMask:(1u << 2)
+                                        themeId:[self harmonyThemeId]
                                     themeFamily:(uint32_t)[self harmonyThemeFamily]
                                     accentColor:(uint32_t)[self harmonyAccentColor]
                              enableBackdropBlur:enabled ? 1u : 0u];
@@ -621,7 +648,10 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     }
     if (!result) {
         NSArray<NSString *> *avail = [self availableWallpaperPaths];
-        if (avail.count > 0)
+        NSString *defPath = [kSSDesktopPicturesDir stringByAppendingPathComponent:@"Eden Meadow.jpg"];
+        if ([avail containsObject:defPath])
+            result = defPath;
+        else if (avail.count > 0)
             result = avail[0];
     }
     return result;

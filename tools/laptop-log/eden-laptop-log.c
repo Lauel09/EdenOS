@@ -1225,7 +1225,8 @@ take_snapshot(bool wait_for_usb, unsigned int snapshot_num, bool verbose_log)
     /* Double-check USB stick marker files before writing anything. */
     struct stat st1, st2;
     if (stat(EDEN_USB_MOUNT_POINT "/EFI/BOOT/BOOTX64.EFI", &st1) != 0 ||
-        stat(EDEN_USB_MOUNT_POINT "/ravyn/root.img", &st2) != 0) {
+        (stat(EDEN_USB_MOUNT_POINT "/ravyn/root.img", &st2) != 0 &&
+         stat(EDEN_USB_MOUNT_POINT "/System/Library/Kernels/kernel", &st2) != 0)) {
         fprintf(stderr, "eden-laptop-log: %s missing EdenOS USB markers; aborting without write\n",
                 blk_dev);
         unmount(EDEN_USB_MOUNT_POINT, 0);

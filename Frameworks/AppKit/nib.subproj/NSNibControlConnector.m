@@ -9,6 +9,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // Original - Christopher Lloyd <cjwl@objc.net>
 #import <AppKit/NSNibControlConnector.h>
 
+@protocol _NSNibControlActionTarget <NSObject>
+- (void)setAction:(SEL)action;
+- (void)setTarget:(id)target;
+@end
+
 @implementation NSNibControlConnector
 
 -(void)establishConnection {
@@ -26,14 +31,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
          format:@"-[%@ %s] selector %@ does not exist:",[self class],sel_getName(_cmd),selectorName];
 
    if([_source respondsToSelector:@selector(setAction:)])
-    [_source performSelector:@selector(setAction:) withObject:(id)selector];
+    [(id<_NSNibControlActionTarget>)_source setAction:selector];
    else {
     [NSException raise:NSInvalidArgumentException
          format:@"-[%@ %s] _source does not respond to setAction:",[self class],sel_getName(_cmd)];
    }
 
    if([_source respondsToSelector:@selector(setTarget:)])
-    [_source performSelector:@selector(setTarget:) withObject:_destination];
+    [(id<_NSNibControlActionTarget>)_source setTarget:_destination];
    else {
     [NSException raise:NSInvalidArgumentException
          format:@"-[%@ %s] _source does not respond to setTarget:",[self class],sel_getName(_cmd)];

@@ -1,6 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import <AppKit/NSTitlebarAccessoryViewController.h>
+#import <AppKit/NSView.h>
 #import <objc/runtime.h>
+
+@interface NSObject (EdenTitlebarAccessoryLayout)
+- (id)_backgroundView;
+- (void)_edenLayoutTitlebarAccessories;
+@end
 
 @implementation NSTitlebarAccessoryViewController
 
@@ -80,13 +86,26 @@ static const void *kEdenTitlebarAccessoryControllersKey = &kEdenTitlebarAccessor
     return arr ? [NSArray arrayWithArray:arr] : [NSArray array];
 }
 
+- (void)_edenSyncTitlebarAccessories {
+    id bg = [self respondsToSelector:@selector(_backgroundView)] ? [(id)self _backgroundView] : nil;
+    if (bg != nil && [bg respondsToSelector:@selector(_edenLayoutTitlebarAccessories)]) {
+        [bg _edenLayoutTitlebarAccessories];
+        [bg setNeedsDisplay:YES];
+    }
+}
+
 - (void)setTitlebarAccessoryViewControllers:(NSArray *)controllers {
+    NSMutableArray *old = objc_getAssociatedObject(self, kEdenTitlebarAccessoryControllersKey);
+    for (NSTitlebarAccessoryViewController *vc in old) {
+        [[vc view] removeFromSuperview];
+    }
     NSMutableArray *arr = [NSMutableArray array];
     if (controllers != nil) {
         [arr addObjectsFromArray:controllers];
     }
     objc_setAssociatedObject(self, kEdenTitlebarAccessoryControllersKey, arr,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _edenSyncTitlebarAccessories];
 }
 
 - (void)addTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)childViewController {
@@ -94,6 +113,7 @@ static const void *kEdenTitlebarAccessoryControllersKey = &kEdenTitlebarAccessor
         return;
     }
     [[self _edenTitlebarAccessoryViewControllersMutable] addObject:childViewController];
+    [self _edenSyncTitlebarAccessories];
 }
 
 - (void)insertTitlebarAccessoryViewController:(NSTitlebarAccessoryViewController *)childViewController
@@ -106,6 +126,7 @@ static const void *kEdenTitlebarAccessoryControllersKey = &kEdenTitlebarAccessor
         return;
     }
     [arr insertObject:childViewController atIndex:(NSUInteger)index];
+    [self _edenSyncTitlebarAccessories];
 }
 
 - (void)removeTitlebarAccessoryViewControllerAtIndex:(NSInteger)index {
@@ -113,7 +134,10 @@ static const void *kEdenTitlebarAccessoryControllersKey = &kEdenTitlebarAccessor
     if (arr == nil || index < 0 || (NSUInteger)index >= [arr count]) {
         return;
     }
+    NSTitlebarAccessoryViewController *vc = [arr objectAtIndex:(NSUInteger)index];
+    [[vc view] removeFromSuperview];
     [arr removeObjectAtIndex:(NSUInteger)index];
+    [self _edenSyncTitlebarAccessories];
 }
 
 @end

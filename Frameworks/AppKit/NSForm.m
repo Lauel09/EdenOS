@@ -7,6 +7,10 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSForm.h>
+@interface NSMatrix (EdenFormPrivate)
+- (void)_selectTextCell:(NSCell *)cell;
+@end
+
 #import <AppKit/NSFormCell.h>
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSWindow.h>
@@ -44,7 +48,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
--cellAtIndex:(NSInteger)index {
+-(id)cellAtIndex:(NSInteger)index {
    return [[self cells] objectAtIndex:index];
 }
 
@@ -174,7 +178,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)selectTextAtIndex:(NSInteger)index {
-   NSUnimplementedMethod();
+   if(index<0 || index>=_numberOfRows)
+    return;
+   [self selectCellAtRow:index column:0];
+   [self setKeyCell:[self cellAtRow:index column:0]];
+   [[self window] makeFirstResponder:self];
+   [self _selectTextCell:[self cellAtRow:index column:0]];
 }
 
 -(void)drawCellAtIndex:(NSInteger)index {

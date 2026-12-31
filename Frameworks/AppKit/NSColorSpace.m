@@ -11,17 +11,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <string.h>
 #include <stdio.h>
 
-/* SDK AppKit NSColorSpace.h declares these as strong class properties, i.e.
- * stable singletons.  Values of the properties come from Apple's system ICC
- * profiles (host probe: D2-host-values.txt, 2026-11-26):
- *   sRGB      -> RGB, 3,  "sRGB IEC61966-2.1"
- *   gamma22   -> Gray, 1, "Generic Gamma 2.2 Gray Profile"
- *   P3        -> RGB, 3,  "Display P3"
- *   deviceRGB -> RGB, 3,  "Device RGB"
- *   genericRGB-> RGB, 3,  "Generic RGB"
- * Ravyn's CoreGraphics only implements device spaces, so a named space is
- * backed by the device CG space of the same model for drawing; the reported
- * model/component count/localized name are the SDK/Apple values. */
 @implementation NSColorSpace
 
 static NSColorSpace *sRGBSpace = nil;
@@ -37,14 +26,6 @@ static NSColorSpace *genericRGBSpace = nil;
 static NSColorSpace *genericGraySpace = nil;
 static NSColorSpace *genericCMYKSpace = nil;
 
-/* ---- D6: ICC profile facts (host probe: tools/tests/D6-colorprobe.m) ----
- * The numbers below are parsed observable facts (length, tag sizes,
- * description strings, colorants, tone curves) from the host SDK's public
- * -ICCProfileData.  No Apple profile bytes are stored here: a profile is
- * built from these numbers at runtime with the ICC tag layout (ICC.1:2010,
- * tag table + 4-byte-aligned tag data), which reproduces the host's observed
- * length, description, colorants and TRCs exactly.
- */
 typedef struct {
     uint32_t total;
     const char *spaceSig;       /* ICC data colour space: "RGB " or "GRAY" */
@@ -99,7 +80,6 @@ static void D6PutTag(NSMutableData *d, NSUInteger off, const char *sig, uint32_t
         }
     } else if (strcmp(sig, "wtpt") == 0 || strcmp(sig, "bkpt") == 0) {
         memcpy(p, "XYZ ", 4);
-        /* host bkpt is all-zero; wtpt is the profile's white point. */
         if (strcmp(sig, "wtpt") == 0)
             for (int i = 0; i < 3; i++)
                 D6Put32(d, off + 8 + 4 * i, (uint32_t)info->wtpt[i]);
@@ -148,8 +128,6 @@ static NSData *D6BuildICC(const D6ICCDesc *info)
     for (int i = 0; i < info->nTags; i++) {
         NSUInteger e = 132 + 12 * i;
         BOOL shared = NO;
-        /* Apple's profiles share one data block between identical tags:
-         * rTRC/gTRC/bTRC carry the same curve and point at one offset. */
         for (int j = 0; j < i; j++) {
             BOOL same = (strcmp(info->tags[i], info->tags[j]) == 0) ||
                         (strstr(info->tags[i], "TRC") != NULL &&
@@ -172,7 +150,6 @@ static NSData *D6BuildICC(const D6ICCDesc *info)
     return d;
 }
 
-/* sRGB / extended sRGB: host lengths and tag sizes. */
 static const char *D6SRGBTags[17] = {
     "cprt", "desc", "wtpt", "bkpt", "rXYZ", "gXYZ", "bXYZ", "dmnd", "dmdd",
     "vued", "view", "lumi", "meas", "tech", "rTRC", "gTRC", "bTRC"
@@ -225,8 +202,6 @@ static const D6ICCDesc D6AdobeInfo = {
     3, 563, { 0, 0, 0, 0, 0 }, D6AdobeTags, D6AdobeSizes, 10
 };
 
-/* Named RGB spaces listed by the host color panel but not exposed as class
- * factories; the model/component/name facts come from D6-colorprobe. */
 static NSColorSpace *d6ExtraSpaces[16] = { nil };
 static const char *d6RGBExtraNames[] = {
     "ACES CG Linear (Academy Color Encoding System AP1)", "Adobe RGB (1998)",
@@ -348,7 +323,6 @@ static uint32_t D6Get32(const uint8_t *p) {
                       cache:&d6ExtraSpaces[index]];
 }
 
-/* SDK NSColorSpace.h:71.  Names and order from host probe D6-colorprobe. */
 + (NSArray<NSColorSpace *> *)availableColorSpacesWithModel:(NSColorSpaceModel)model
 {
     NSMutableArray *result = [NSMutableArray array];
@@ -374,9 +348,6 @@ static uint32_t D6Get32(const uint8_t *p) {
     return result;
 }
 
-/* SDK NSColorSpace.h:34.  Apple falls back to Generic Gray when the bytes
- * are not a usable ICC profile (host probe: D6-colorprobe, empty/garbage/
- * truncated cases). */
 - (instancetype)initWithICCProfileData:(NSData *)iccData
 {
     self = [super init];
@@ -431,10 +402,6 @@ static uint32_t D6Get32(const uint8_t *p) {
     }
     _kind = D2SpaceOther;
 
-    /* Apple maps a profile that matches a named system space back to that
-     * space: -localizedName is the space's name, not the ICC description
-     * (host probe: Generic Gray -> "Generic Gray", not "Generic Gray
-     * Profile"). */
     NSColorSpace *known[7] = {
         [NSColorSpace sRGBColorSpace], [NSColorSpace extendedSRGBColorSpace],
         [NSColorSpace displayP3ColorSpace], [NSColorSpace genericGamma22GrayColorSpace],
@@ -481,7 +448,7 @@ static uint32_t D6Get32(const uint8_t *p) {
     return self;
 }
 
--initWithCGColorSpace:(CGColorSpaceRef)cgColorSpace {
+-(id)initWithCGColorSpace:(CGColorSpaceRef)cgColorSpace {
     if (cgColorSpace == NULL)
         return nil;
     self = [super init];

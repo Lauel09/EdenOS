@@ -53,8 +53,6 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
     CGFloat _editingCellPadding;
 }
 
-@property (assign) id<NSOutlineViewDataSource> dataSource;
-@property (assign) id<NSOutlineViewDelegate> delegate;
 @property (assign) NSTableColumn *outlineTableColumn;
 @property CGFloat indentationPerLevel;
 @property BOOL indentationMarkerFollowsCell;
@@ -112,6 +110,8 @@ APPKIT_EXPORT NSString *const NSOutlineViewDisclosureButtonKey;
 - (BOOL)outlineView:(NSOutlineView *)outlineView isItemExpandable:(id)item;
 - (id)outlineView:(NSOutlineView *)outlineView objectValueForTableColumn:(NSTableColumn *)tableColumn byItem:(id)item;
 - (void)outlineView:(NSOutlineView *)outlineView setObjectValue:(id)object forTableColumn:(NSTableColumn *)tableColumn byItem:(id)item;
+- (NSDragOperation)outlineView:(NSOutlineView *)outlineView validateDrop:(id<NSDraggingInfo>)info proposedItem:(id)item proposedChildIndex:(NSInteger)index;
+- (BOOL)outlineView:(NSOutlineView *)outlineView acceptDrop:(id<NSDraggingInfo>)info item:(id)item childIndex:(NSInteger)index;
 @end
 
 @protocol NSOutlineViewDelegate <NSObject>

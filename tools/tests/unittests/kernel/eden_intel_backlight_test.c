@@ -748,6 +748,98 @@ static void test_action_queue_order(void) {
     check(queue.count == 0, "queue_empty_after_wrap");
 }
 
+static void test_apple_macbook_and_gmux(void) {
+    eb_reason_t reason = EB_REASON_NONE;
+    eb_gmux_info_t gmux;
+    eb_apple_dt_info_t raw, valid;
+    uint8_t lksb[2] = {0, 0};
+
+    /* Apple Silicon DT compatible strings */
+    check(eb_apple_match_compatible("apple,backlight") == EB_APPLE_COMPAT_BACKLIGHT,
+          "apple_compat_backlight");
+    check(eb_apple_match_compatible("apple,disp0") == EB_APPLE_COMPAT_DISP0, "apple_compat_disp0");
+    check(eb_apple_match_compatible("apple,m1-disp0") == EB_APPLE_COMPAT_DISP0,
+          "apple_compat_m1_disp0");
+    check(eb_apple_match_compatible("apple,t8103-dcp") == EB_APPLE_COMPAT_DCP,
+          "apple_compat_t8103_dcp");
+    check(eb_apple_match_compatible("apple,t8112-dcp") == EB_APPLE_COMPAT_DCP,
+          "apple_compat_t8112_dcp");
+    check(eb_apple_match_compatible("apple,t6000-dcp") == EB_APPLE_COMPAT_DCP,
+          "apple_compat_t6000_dcp");
+    check(eb_apple_match_compatible("apple,smc") == EB_APPLE_COMPAT_SMC, "apple_compat_smc");
+    check(eb_apple_match_compatible("virtio,mmio") == EB_APPLE_COMPAT_NONE,
+          "apple_compat_rejects_virtio");
+
+    /* Intel MacBook APP000B gmux safety deferral */
+    memset(&gmux, 0, sizeof(gmux));
+    check(!eb_gmux_blocks_intel_pwm(&gmux, &reason), "gmux_absent_allows_intel");
+    gmux.present = true;
+    gmux.switch_display = 1;
+    gmux.owns_backlight = false;
+    check(!eb_gmux_blocks_intel_pwm(&gmux, &reason), "gmux_igpu_owner_allows_intel");
+    gmux.switch_display = 0;
+    reason = EB_REASON_NONE;
+    check(eb_gmux_blocks_intel_pwm(&gmux, &reason) && reason == EB_REASON_GMUX_DISCRETE_ACTIVE,
+          "gmux_dgpu_active_blocks_intel");
+    gmux.switch_display = 1;
+    gmux.owns_backlight = true;
+    reason = EB_REASON_NONE;
+    check(eb_gmux_blocks_intel_pwm(&gmux, &reason) && reason == EB_REASON_GMUX_DISCRETE_ACTIVE,
+          "gmux_backlight_owner_blocks_intel");
+
+    /* Extended method selection */
+    check(eb_choose_method_ext(true, false, false, true, &reason) == EB_METHOD_NONE &&
+              reason == EB_REASON_GMUX_DISCRETE_ACTIVE,
+          "choose_ext_gmux_blocks_intel_no_acpi");
+    check(eb_choose_method_ext(true, true, false, true, &reason) == EB_METHOD_ACPI &&
+              reason == EB_REASON_ACPI_OK,
+          "choose_ext_gmux_falls_back_to_acpi");
+    check(eb_choose_method_ext(false, false, true, false, &reason) == EB_METHOD_APPLE_DT &&
+              reason == EB_REASON_APPLE_DT_OK,
+          "choose_ext_prefers_apple_dt");
+
+    /* Apple DT validation & error paths */
+    memset(&raw, 0, sizeof(raw));
+    check(!eb_apple_dt_validate(&raw, &valid, &reason) && reason == EB_REASON_APPLE_NO_NODE,
+          "apple_dt_rejects_empty_node");
+    raw.kind = EB_APPLE_COMPAT_BACKLIGHT;
+    check(!eb_apple_dt_validate(&raw, &valid, &reason) &&
+              reason == EB_REASON_APPLE_NO_BRIGHTNESS_PROP,
+          "apple_dt_rejects_missing_brightness_prop");
+    raw.has_brightness_prop = true;
+    raw.min_raw = 500;
+    raw.max_raw = 100;
+    check(!eb_apple_dt_validate(&raw, &valid, &reason) && reason == EB_REASON_APPLE_BAD_RANGE,
+          "apple_dt_rejects_inverted_range");
+    raw.kind = EB_APPLE_COMPAT_DCP;
+    raw.min_raw = 0;
+    raw.max_raw = 4095;
+    raw.has_smc = false;
+    check(!eb_apple_dt_validate(&raw, &valid, &reason) && reason == EB_REASON_APPLE_SMC_MISSING,
+          "apple_dt_dcp_requires_smc");
+    raw.has_smc = true;
+    raw.current_raw = 0;
+    check(eb_apple_dt_validate(&raw, &valid, &reason) && reason == EB_REASON_APPLE_DT_OK,
+          "apple_dt_valid_dcp_with_smc");
+    check(valid.floor_raw == 205, "apple_dt_five_percent_floor");
+    check(eb_apple_level_to_raw(&valid, 0) == valid.floor_raw, "apple_dt_level_zero_uses_floor");
+    check(eb_apple_level_to_raw(&valid, 100) == 4095, "apple_dt_level_max_uses_max");
+    check(eb_apple_raw_to_level(&valid, valid.floor_raw) == 0, "apple_dt_floor_reads_zero");
+    check(eb_apple_raw_to_level(&valid, 4095) == 100, "apple_dt_max_reads_100");
+    check(eb_apple_raw_to_level(&valid, eb_apple_level_to_raw(&valid, 50)) == 50,
+          "apple_dt_midpoint_roundtrip");
+
+    /* SMC 'LKSB' keyboard backlight big-endian encoding */
+    eb_apple_smc_encode_lksb(0, lksb);
+    check(lksb[0] == 0 && lksb[1] == 0 && eb_apple_smc_decode_lksb(lksb) == 0,
+          "apple_smc_lksb_zero");
+    eb_apple_smc_encode_lksb(100, lksb);
+    check(lksb[0] == 0x0F && lksb[1] == 0xFF && eb_apple_smc_decode_lksb(lksb) == 100,
+          "apple_smc_lksb_full");
+    eb_apple_smc_encode_lksb(50, lksb);
+    check(eb_apple_smc_decode_lksb(lksb) == 50, "apple_smc_lksb_mid_roundtrip");
+}
+
 int main(void) {
     test_pwm_math();
     test_key_steps();
@@ -757,6 +849,7 @@ int main(void) {
     test_acpi_bqc_and_proof();
     test_choice_and_events();
     test_action_queue_order();
+    test_apple_macbook_and_gmux();
     printf("SUMMARY checks=%d fails=%d\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

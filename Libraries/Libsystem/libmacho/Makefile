@@ -3,7 +3,7 @@
 SUBDIR =
 MK_WERROR = no
 LIB = macho
-SRCS = arch.c getsecbyname.c getsegbyname.c get_end.c swap.c c96_macho.c d7_slot.c
+SRCS = arch.c getsecbyname.c getsegbyname.c get_end.c slot_name.c swap.c
 CFLAGS += --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${DEVEL}/Default.xctoolchain/dtrace_ctf/include \
 	-I${.OBJDIR} -Wno-nullability-completeness \
@@ -16,8 +16,10 @@ LDFLAGS += --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 all: lib${LIB}.dylib
 
 prep:
-	cp -Rf ${DEVEL}/Default.xctoolchain/include/stuff ${.OBJDIR}
-	cp -Rf ${DEVEL}/Default.xctoolchain/include/mach-o ${.OBJDIR}
+	cp -Rf ${DEVEL}/Default.xctoolchain/cctools/include/stuff ${.OBJDIR}
+	cp -Rf ${DEVEL}/Default.xctoolchain/cctools/include/mach-o ${.OBJDIR}
+	mkdir -p ${.OBJDIR}/mach
+	cp -f ${DEVEL}/Default.xctoolchain/cctools/include/mach/machine-cctools.h ${.OBJDIR}/mach/
 
 lib${LIB}.dylib: prep lib${LIB}.a
 	${CC} -o ${.TARGET} --sysroot=${EDEN_SDKROOT} -umbrella System \

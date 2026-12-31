@@ -16,7 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return NO;
 }
 
--initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer {
+-(id)initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer {
    [super initWithContentRect:contentRect styleMask:styleMask backing:backing defer:defer];
 	if ((styleMask & NSUtilityWindowMask) ||
 		(styleMask & NSDocModalWindowMask)) {
@@ -91,8 +91,9 @@ int NSRunInformationalAlertPanel(NSString *title, NSString *msgFormat, NSString 
 	va_start(arguments,otherButton);
 	
 	message=[[[NSString alloc] initWithFormat:msgFormat arguments:arguments] autorelease];
+    va_end(arguments);
     
-    return NSRunAlertPanel(title, msgFormat, defaultButton, alternateButton, otherButton);
+    return NSRunAlertPanel(title, @"%@", defaultButton, alternateButton, otherButton, message);
 }
 
 int NSRunCriticalAlertPanel(NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton, NSString *otherButton, ...) {
@@ -104,8 +105,9 @@ int NSRunCriticalAlertPanel(NSString *title, NSString *msgFormat, NSString *defa
     va_start(arguments,otherButton);
 
     message=[[[NSString alloc] initWithFormat:msgFormat arguments:arguments] autorelease];
+    va_end(arguments);
 
-    return NSRunAlertPanel(title, msgFormat, defaultButton, alternateButton, otherButton);
+    return NSRunAlertPanel(title, @"%@", defaultButton, alternateButton, otherButton, message);
 }
 
 id NSGetAlertPanel(NSString *title, NSString *msgFormat, NSString *defaultButton, NSString *alternateButton, NSString *otherButton, ...) {
@@ -135,6 +137,7 @@ void NSReleaseAlertPanel(id alertPanel) {
 }
 
 void NSBeginAlertSheet(NSString *title,NSString *defaultButton,NSString *alternateButton,NSString *otherButton,NSWindow *window, id modalDelegate,SEL didEndSelector,SEL didDismissSelector,void *contextInfo,NSString *format,...) {
+   (void)didDismissSelector;
    va_list          arguments;
    NSString        *message;
    NSPanel         *panel;

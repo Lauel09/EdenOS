@@ -25,12 +25,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSString *_edenName;
    NSColor *(^_edenProvider)(NSAppearance *);
 }
-- initWithName:(NSString *)name provider:(NSColor *(^)(NSAppearance *))provider;
+- (id)initWithName:(NSString *)name provider:(NSColor *(^)(NSAppearance *))provider;
 @end
 
 @implementation NSColor_EdenDynamicColor
 
--initWithName:(NSString *)name provider:(NSColor *(^)(NSAppearance *))provider {
+-(id)initWithName:(NSString *)name provider:(NSColor *(^)(NSAppearance *))provider {
    self = [super init];
    if (self != nil) {
       _edenName = [(name != nil ? name : [[NSUUID UUID] UUIDString]) copy];
@@ -83,6 +83,46 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(CGFloat)alphaComponent {
    return [[self _edenResolvedColor] alphaComponent];
+}
+
+-(void)getRed:(CGFloat *)red green:(CGFloat *)green blue:(CGFloat *)blue alpha:(CGFloat *)alpha {
+   [[self _edenResolvedColor] getRed:red green:green blue:blue alpha:alpha];
+}
+
+-(void)getWhite:(CGFloat *)white alpha:(CGFloat *)alpha {
+   [[self _edenResolvedColor] getWhite:white alpha:alpha];
+}
+
+-(void)getHue:(CGFloat *)hue saturation:(CGFloat *)saturation brightness:(CGFloat *)brightness alpha:(CGFloat *)alpha {
+   [[self _edenResolvedColor] getHue:hue saturation:saturation brightness:brightness alpha:alpha];
+}
+
+-(void)getCyan:(CGFloat *)cyan magenta:(CGFloat *)magenta yellow:(CGFloat *)yellow black:(CGFloat *)black alpha:(CGFloat *)alpha {
+   [[self _edenResolvedColor] getCyan:cyan magenta:magenta yellow:yellow black:black alpha:alpha];
+}
+
+-(NSColor *)colorWithAlphaComponent:(CGFloat)alpha {
+   return [[self _edenResolvedColor] colorWithAlphaComponent:alpha];
+}
+
+-(CGColorRef)CGColorRef {
+   return [[self _edenResolvedColor] CGColorRef];
+}
+
+-(CGColorRef)CGColor {
+   return [[self _edenResolvedColor] CGColor];
+}
+
+-(void)setFill {
+   [[self _edenResolvedColor] setFill];
+}
+
+-(void)setStroke {
+   [[self _edenResolvedColor] setStroke];
+}
+
+-(void)set {
+   [[self _edenResolvedColor] set];
 }
 
 -(NSColor *)colorUsingColorSpaceName:(NSString *)space device:(NSDictionary *)device {
@@ -167,7 +207,7 @@ static BOOL _edenColorAppearanceIsDark(NSAppearance *appearance) {
 
 @implementation NSColor_CGColor
 
--initWithColorRef:(CGColorRef)colorRef spaceName:(NSString *)spaceName {
+-(id)initWithColorRef:(CGColorRef)colorRef spaceName:(NSString *)spaceName {
    _colorRef=CGColorRetain(colorRef);
    _colorSpaceName=[spaceName copy];
    return self;
@@ -184,13 +224,6 @@ static BOOL _edenColorAppearanceIsDark(NSAppearance *appearance) {
 }
 
 +(NSColor *)colorWithGray:(CGFloat)gray alpha:(CGFloat)alpha spaceName:(NSString *)spaceName {
-   /* ravyn: use the scalar generic constructor.  Apple's CG API is
-      CGFloat-based (double on LP64), but Onyx2D's rasterizer is O2Float
-      (float); CoreGraphics' CGColorCreate(const CGFloat *) forwards the
-      pointer straight to O2ColorCreate(const O2Float *), so a CGFloat[]
-      is reinterpreted as float[] and every component is garbled (green
-      (0,1,0,1) becomes ~0).  The scalar constructors convert at the call
-      site and are ABI-correct.  Real fix belongs in CoreGraphics (Z2). */
    CGColorRef cgColor=CGColorCreateGenericGray(gray,alpha);
    NSColor *result=[self colorWithColorRef:cgColor spaceName:spaceName];
    CGColorRelease(cgColor);
@@ -218,9 +251,9 @@ static BOOL _edenColorAppearanceIsDark(NSAppearance *appearance) {
 }
 
 +(NSColor *)colorWithHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha spaceName:(NSString *)spaceName {
-   CGFloat red,green,blue;
+   float red,green,blue;
 
-   NSColorHSBToRGB(hue,saturation,brightness,&red,&green,&blue);
+   NSColorHSBToRGB((float)hue,(float)saturation,(float)brightness,&red,&green,&blue);
 
    return [self colorWithRed:red green:green blue:blue alpha:alpha spaceName:spaceName];
 }
@@ -440,7 +473,7 @@ static inline CGFloat calibratedWhiteFromRGB(CGFloat r, CGFloat g, CGFloat b) {
     return;
    }
 
-   NSLog(@"-[%@ %s] failed, space=%@",[self class],_cmd,_colorSpaceName);
+   NSLog(@"-[%@ %s] failed, space=%@",[self class],sel_getName(_cmd),_colorSpaceName);
 }
 
 -(void)getRed:(CGFloat *)red green:(CGFloat *)green blue:(CGFloat *)blue alpha:(CGFloat *)alpha {
@@ -472,7 +505,7 @@ static inline CGFloat calibratedWhiteFromRGB(CGFloat r, CGFloat g, CGFloat b) {
     return;
    }
 
-   NSLog(@"-[%@ %s] failed, space=%@",[self class],_cmd,_colorSpaceName);
+   NSLog(@"-[%@ %s] failed, space=%@",[self class],sel_getName(_cmd),_colorSpaceName);
 }
 
 -(void)getHue:(CGFloat *)huep saturation:(CGFloat *)saturationp brightness:(CGFloat *)brightnessp alpha:(CGFloat *)alphap {
@@ -486,7 +519,11 @@ static inline CGFloat calibratedWhiteFromRGB(CGFloat r, CGFloat g, CGFloat b) {
     CGFloat blue=components[2];
     CGFloat alpha=components[3];
 
-    NSColorRGBToHSB(red,green,blue,huep,saturationp,brightnessp);
+    float fhue=0.0f, fsaturation=0.0f, fbrightness=0.0f;
+    NSColorRGBToHSB((float)red,(float)green,(float)blue,&fhue,&fsaturation,&fbrightness);
+    if(huep!=NULL) *huep=fhue;
+    if(saturationp!=NULL) *saturationp=fsaturation;
+    if(brightnessp!=NULL) *brightnessp=fbrightness;
 
     if(alphap!=NULL)
      *alphap=alpha;
@@ -494,7 +531,7 @@ static inline CGFloat calibratedWhiteFromRGB(CGFloat r, CGFloat g, CGFloat b) {
     return;
    }
 
-   NSLog(@"-[%@ %s] failed, space=%@",[self class],_cmd,_colorSpaceName);
+   NSLog(@"-[%@ %s] failed, space=%@",[self class],sel_getName(_cmd),_colorSpaceName);
 }
 
 -(void)getCyan:(CGFloat *)cyan magenta:(CGFloat *)magenta yellow:(CGFloat *)yellow black:(CGFloat *)black alpha:(CGFloat *)alpha {
@@ -516,11 +553,15 @@ static inline CGFloat calibratedWhiteFromRGB(CGFloat r, CGFloat g, CGFloat b) {
     return;
    }
 
-   NSLog(@"-[%@ %s] failed",[self class],_cmd);
+   NSLog(@"-[%@ %s] failed",[self class],sel_getName(_cmd));
 }
 
 -(CGColorRef)CGColorRef {
    return CGColorRetain(_colorRef);
+}
+
+-(CGColorRef)CGColor {
+   return _colorRef;
 }
 
 -(void)setStroke {

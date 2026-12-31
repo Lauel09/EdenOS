@@ -131,14 +131,14 @@ enum {
 
 #pragma mark -
 
-- initTextCell:(NSString *)string;
-- initImageCell:(NSImage *)image;
+- (id)initTextCell:(NSString *)string;
+- (id)initImageCell:(NSImage *)image;
 
 - (NSView *)controlView;
 - (NSCellType)type;
 - (NSControlStateValue)state;
 
-- target;
+- (id)target;
 - (SEL)action;
 - (NSInteger)tag;
 - (NSInteger)entryType;
@@ -164,7 +164,7 @@ enum {
 - (BOOL)isHighlighted;
 
 - (BOOL)hasValidObjectValue;
-- objectValue;
+- (id)objectValue;
 - (NSString *)stringValue;
 - (int)intValue;
 - (float)floatValue;

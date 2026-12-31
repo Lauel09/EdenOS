@@ -16,6 +16,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [NSArray arrayWithObjects:@"pdf",nil];
 }
 
++(BOOL)canInitWithData:(NSData *)data {
+   if (data == nil || [data length] < 5)
+      return NO;
+   const unsigned char *bytes = (const unsigned char *)[data bytes];
+   return bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D' && bytes[3] == 'F' && bytes[4] == '-';
+}
+
 +(NSArray *)imageRepsWithContentsOfFile:(NSString *)path {
    NSMutableArray *result=[NSMutableArray array];
    NSData         *data=[NSData dataWithContentsOfFile:path];
@@ -31,12 +38,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
--initWithData:(NSData *)data {
+-(id)initWithData:(NSData *)data {
+   if (data == nil || [data length] < 5) {
+      [self release];
+      return nil;
+   }
+   const unsigned char *bytes = (const unsigned char *)[data bytes];
+   if (bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F' || bytes[4] != '-') {
+      [self release];
+      return nil;
+   }
    _pdf=[data retain];
    _currentPage=0;
    CGDataProviderRef provider=CGDataProviderCreateWithCFData((CFDataRef)_pdf);
    _document=CGPDFDocumentCreateWithProvider(provider);
    CGDataProviderRelease(provider);
+   if (_document == NULL || CGPDFDocumentGetNumberOfPages(_document) < 1) {
+      [self release];
+      return nil;
+   }
    return self;
 }
 
@@ -46,7 +66,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSPDFImageRep *result=[super copyWithZone:zone];
    
    result->_pdf=[_pdf copy];
@@ -64,7 +84,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [NSArray arrayWithObject:result];
 }
 
-+imageRepWithData:(NSData *)data {
++(id)imageRepWithData:(NSData *)data {
    return [[[self alloc] initWithData:data] autorelease];
 }
 

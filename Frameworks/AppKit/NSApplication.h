@@ -151,11 +151,11 @@ typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
 
 + (void)detachDrawingThread:(SEL)selector toTarget:target withObject:object;
 
-- init;
+- (id)init;
 
 - (NSGraphicsContext *)context;
 
-- delegate;
+- (id)delegate;
 - (NSArray *)windows;
 - (NSWindow *)windowWithWindowNumber:(NSInteger)number;
 
@@ -205,14 +205,15 @@ typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
 - (void)discardEventsMatchingMask:(NSUInteger)mask beforeEvent:(NSEvent *)event;
 - (void)postEvent:(NSEvent *)event atStart:(BOOL)atStart;
 
-- targetForAction:(SEL)action;
-- targetForAction:(SEL)action to:target from:sender;
+- (id)targetForAction:(SEL)action;
+- (id)targetForAction:(SEL)action to:target from:sender;
 - (BOOL)sendAction:(SEL)action to:target from:sender;
 - (BOOL)tryToPerform:(SEL)selector with:object;
 
 - (void)setWindowsNeedUpdate:(BOOL)value;
 - (void)updateWindows;
 
+- (void)activate;
 - (void)activateIgnoringOtherApps:(BOOL)flag;
 - (void)deactivate;
 
@@ -256,10 +257,10 @@ typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
 
 - (NSMenu *)servicesMenu;
 - (void)setServicesMenu:(NSMenu *)menu;
-- servicesProvider;
+- (id)servicesProvider;
 - (void)setServicesProvider:provider;
 - (void)registerServicesMenuSendTypes:(NSArray *)sendTypes returnTypes:(NSArray *)returnTypes;
-- validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType;
+- (id)validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType;
 
 - (void)orderFrontStandardAboutPanel:sender;
 - (void)orderFrontStandardAboutPanelWithOptions:(NSDictionary *)options;
@@ -364,6 +365,8 @@ typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
 - (void)applicationWillTerminate:(NSNotification *)aNotification;
 - (void)applicationWillUnhide:(NSNotification *)aNotification;
 - (void)applicationWillUpdate:(NSNotification *)aNotification;
+- (void)application:(NSApplication *)application openURLs:(NSArray *)urls;
+- (void)application:(NSApplication *)application didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken;
 
 @end
 

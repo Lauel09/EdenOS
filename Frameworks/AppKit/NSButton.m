@@ -15,6 +15,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSTrackingArea.h>
+#import <AppKit/NSColor.h>
+#import <objc/runtime.h>
+
+static char kButtonContentTintColorKey;
+static char kButtonImageHugsTitleKey;
+static char kButtonPeriodicDelayKey;
+static char kButtonPeriodicIntervalKey;
 
 @implementation NSButton
 
@@ -84,7 +91,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [NSButtonCell class];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
    
    if ([[self cell] controlSize] == NSMiniControlSize) {
@@ -175,7 +182,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)getPeriodicDelay:(float *)delay interval:(float *)interval {
-   NSUnimplementedMethod();
+   NSNumber *delayValue=objc_getAssociatedObject(self,&kButtonPeriodicDelayKey);
+   NSNumber *intervalValue=objc_getAssociatedObject(self,&kButtonPeriodicIntervalKey);
+   if(delay!=NULL)
+      *delay=delayValue!=nil ? [delayValue floatValue] : 0.5f;
+   if(interval!=NULL)
+      *interval=intervalValue!=nil ? [intervalValue floatValue] : 0.1f;
 }
 
 -(void)setTransparent:(BOOL)value {
@@ -260,12 +272,40 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [self setNeedsDisplay:YES];
 }
 
+-(NSColor *)contentTintColor {
+   return objc_getAssociatedObject(self, &kButtonContentTintColorKey);
+}
+
+-(void)setContentTintColor:(NSColor *)color {
+   objc_setAssociatedObject(self, &kButtonContentTintColorKey, color, OBJC_ASSOCIATION_COPY_NONATOMIC);
+   [self setNeedsDisplay:YES];
+}
+
+-(BOOL)imageHugsTitle {
+   return [objc_getAssociatedObject(self, &kButtonImageHugsTitleKey) boolValue];
+}
+
+-(void)setImageHugsTitle:(BOOL)flag {
+   objc_setAssociatedObject(self, &kButtonImageHugsTitleKey, [NSNumber numberWithBool:flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [self setNeedsDisplay:YES];
+}
+
+-(NSImageScaling)imageScaling {
+   return [_cell imageScaling];
+}
+
+-(void)setImageScaling:(NSImageScaling)scaling {
+   [_cell setImageScaling:scaling];
+   [self setNeedsDisplay:YES];
+}
+
 -(void)setTitleWithMnemonic:(NSString *)value {
-   NSUnimplementedMethod();
+   [self setTitle:[value stringByReplacingOccurrencesOfString:@"&" withString:@""]];
 }
 
 -(void)setPeriodicDelay:(float)delay interval:(float)interval {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kButtonPeriodicDelayKey,[NSNumber numberWithFloat:delay],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   objc_setAssociatedObject(self,&kButtonPeriodicIntervalKey,[NSNumber numberWithFloat:interval],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(void)highlight:(BOOL)value {

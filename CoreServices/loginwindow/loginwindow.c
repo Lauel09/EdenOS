@@ -2261,8 +2261,8 @@ static void lw_ensure_session_agent(pid_t *pid, pid_t *shared_pid, const char *p
 }
 
 static pid_t launch_default_terminal(const lw_user_info_t *uinfo) {
-    const char *alacritty = "/Applications/Alacritty.app/Contents/MacOS/alacritty";
-    if (access(alacritty, X_OK) != 0)
+    const char *terminal = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+    if (access(terminal, X_OK) != 0)
         return -1;
     int is_gate = (access("/usr/local/share/gate-cmds.sh", F_OK) == 0 ||
                    access("/tmp/eden-no-auto-terminal", F_OK) == 0);
@@ -2271,7 +2271,7 @@ static pid_t launch_default_terminal(const lw_user_info_t *uinfo) {
          access("/tmp/eden-auto-terminal", F_OK) == 0 || getenv("EDEN_AUTO_TERMINAL") != NULL);
     if (is_gate && !force_auto)
         return -1;
-    return spawn_session_agent(alacritty, "/tmp/alacritty-session.log", uinfo);
+    return spawn_session_agent(terminal, "/tmp/terminal-session.log", uinfo);
 }
 
 static int lw_run_helper(const char *path, char *const argv[]) {
@@ -2767,7 +2767,7 @@ int main(int argc, char **argv) {
                     pending_target_count = lw_collect_user_apps(
                         uinfo.uid, dock_pid, sui_pid, pending_targets,
                         (int)(sizeof(pending_targets) / sizeof(pending_targets[0])));
-                    pending_deadline_ms = lw_now_ms() + 60000;
+                    pending_deadline_ms = lw_now_ms() + 10000;
                     lw_set_pending_action(want);
                     fprintf(stderr,
                             "LOGINWINDOW: %s requested; asking %d running app(s) to quit\n",
@@ -2933,6 +2933,21 @@ int main(int argc, char **argv) {
                     break;
                 }
                 if (now_ms >= pending_deadline_ms) {
+                    if (pending_exit_action == LW_ACTION_SHUTDOWN ||
+                        pending_exit_action == LW_ACTION_RESTART) {
+                        fprintf(stderr,
+                                "LOGINWINDOW: %d app(s) still open after 10s; proceeding with %s\n",
+                                alive,
+                                pending_exit_action == LW_ACTION_RESTART ? "restart" : "shutdown");
+                        LW_LOG_INFO("proceeding with %s after 10s quit grace",
+                                    pending_exit_action == LW_ACTION_RESTART ? "restart"
+                                                                             : "shutdown");
+                        lw_set_pending_action(LW_ACTION_NONE);
+                        session_exit_action = pending_exit_action;
+                        pending_exit_action = LW_ACTION_NONE;
+                        pending_target_count = 0;
+                        break;
+                    }
                     fprintf(stderr,
                             "LOGINWINDOW: quit request timed out with %d app(s) still "
                             "open; keeping session\n",
@@ -2948,7 +2963,8 @@ int main(int argc, char **argv) {
                 send_desktop_control(carender, CA_DESKTOP_ACT_TICK, NULL, NULL);
             }
 
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode,
+                               (pending_exit_action != LW_ACTION_NONE) ? 0.1 : 1.0, true);
         }
 
         g_active_runloop = NULL;

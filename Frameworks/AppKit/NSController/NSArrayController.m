@@ -74,8 +74,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		_flags.selectsInsertedObjects = [coder decodeBoolForKey:@"NSSelectsInsertedObjects"];
 		_flags.alwaysUsesMultipleValuesMarker = [coder decodeBoolForKey:@"NSAlwaysUsesMultipleValuesMarker"];
 
-		id declaredKeys=[coder decodeObjectForKey:@"NSDeclaredKeys"];
-		
 		if([self automaticallyPreparesContent]) {
 			[self prepareContent];
 		} else {
@@ -213,7 +211,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)_setContentArrayForMultipleSelection:(id)value 
 {
-	NSUnimplementedMethod();
+	[self setContent:value];
 }
 
 - (void)_setContentArray:(id)value 
@@ -381,8 +379,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 {
 	id set=[NSMutableIndexSet indexSet];
 	int i, count=[objects count];
-	for(i=0; i<[objects count]; i++) {
-		unsigned idx=[[self arrangedObjects] indexOfObject:[objects objectAtIndex:i]];
+	for(i=0; i<count; i++) {
+		NSUInteger idx=[[self arrangedObjects] indexOfObject:[objects objectAtIndex:i]];
 		if(idx!=NSNotFound) {
 			[set addIndex:idx];
 		}
@@ -682,13 +680,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (NSArray*)automaticRearrangementKeyPaths
 {
-	NSUnimplementedMethod();
-	return nil;
+	NSMutableArray *keys=[NSMutableArray array];
+	for(NSString *key in _sortDescriptors){
+		if([key isKindOfClass:[NSString class]])
+			[keys addObject:key];
+		else if([key respondsToSelector:@selector(key)]){
+			id descriptorKey=[(NSSortDescriptor *)key key];
+			if(descriptorKey!=nil)
+				[keys addObject:descriptorKey];
+		}
+	}
+	return keys;
 }
 
 - (void)didChangeArrangementCriteria
 {
-	NSUnimplementedMethod();
+	[self rearrangeObjects];
 }
 
 #pragma mark -

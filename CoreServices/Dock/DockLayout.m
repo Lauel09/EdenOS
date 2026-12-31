@@ -6,6 +6,7 @@
  */
 
 #include "DockInternal.h"
+#include "DockStyle.h"
 
 static int dock_tile_group_for_tile(const dock_tile_t *t) {
     if (!t)
@@ -23,14 +24,16 @@ void dock_update_metrics_locked(dock_state_t *dock) {
     for (int i = 0; i < count; i++)
         groups[i] = dock_tile_group_for_tile(&dock->tiles[i]);
     int sep_count = dock_layout_count_separators(groups, count);
-    int is_classic = (dock->harmony_family == CUIHarmonyThemeFamilyClassic) ? 1 : 0;
+    dock_style_layout_metrics_t style_metrics;
+    dock_style_for_theme(&dock->theme)
+        ->layout_metrics(&dock->theme, dock->prefs.orientation, &style_metrics);
 
     dock_layout_metrics_t old_m = dock->metrics;
     dock_layout_metrics_t m;
     dock->orientation = dock->prefs.orientation;
     float mag_boost = dock_prefs_mag_boost(&dock->prefs);
     dock_layout_compute_metrics_orient(dock->prefs.orientation, dock->disp_w, dock->disp_h,
-                                       dock->backing_scale, is_classic, count, sep_count,
+                                       dock->backing_scale, &style_metrics, count, sep_count,
                                        dock->prefs.tile_size_pt, mag_boost, &m);
 
     /* Apply auto-hide slide offset along the cross axis (no second timer). */
@@ -140,7 +143,26 @@ void dock_compute_layout_locked(dock_state_t *dock) {
 int dock_in_band_locked(const dock_state_t *dock, int sx, int sy) {
     if (!dock)
         return 0;
-    return dock_layout_in_band(&dock->metrics, &dock->pill_local, dock->hover_active, sx, sy);
+    if (!dock_layout_in_band(&dock->metrics, &dock->pill_local, dock->hover_active, sx, sy))
+        return 0;
+    if (dock->hover_active)
+        return 1;
+
+    /* Check rendered Dock shape (pill corners, trapezoid shelf, or side strip),
+     * while still allowing hits on icons that protrude above the shelf back edge. */
+    double sc = hm_clamp_scale(dock->metrics.backing_scale);
+    HSUIRectPt pill_pt = HSUIRectMake(
+        hm_px_to_pt((double)(dock->metrics.dock_x + dock->pill_local.x), sc),
+        hm_px_to_pt((double)(dock->metrics.dock_y + dock->pill_local.y), sc),
+        hm_px_to_pt((double)dock->pill_local.w, sc),
+        hm_px_to_pt((double)dock->pill_local.h, sc));
+    double sx_pt = hm_px_to_pt((double)sx, sc);
+    double sy_pt = hm_px_to_pt((double)sy, sc);
+    if (dock_style_for_theme(&dock->theme)
+            ->hit_shape(&dock->theme, dock->metrics.orientation, pill_pt, sx_pt, sy_pt)) {
+        return 1;
+    }
+    return (dock_hit_tile_locked(dock, sx, sy) >= 0) ? 1 : 0;
 }
 
 int dock_hit_tile_locked(const dock_state_t *dock, int sx, int sy) {

@@ -362,10 +362,34 @@ static double _acceleratorValueForEvent(NSEvent *event) {
 }
 
 -(void)makeNextSegmentKey {
-   NSUnimplementedMethod();
+   NSInteger count=(NSInteger)[_segments count];
+   if(count<=0)
+      return;
+   NSInteger start=[self selectedSegment];
+   if(start<0)
+      start=-1;
+   for(NSInteger offset=1;offset<=count;offset++){
+      NSInteger candidate=(start+offset)%count;
+      if([self isEnabledForSegment:candidate]){
+         [self setSelectedSegment:candidate];
+         break;
+      }
+   }
 }
 -(void)makePreviousSegmentKey {
-   NSUnimplementedMethod();
+   NSInteger count=(NSInteger)[_segments count];
+   if(count<=0)
+      return;
+   NSInteger start=[self selectedSegment];
+   if(start<0)
+      start=0;
+   for(NSInteger offset=1;offset<=count;offset++){
+      NSInteger candidate=((start-offset)%count+count)%count;
+      if([self isEnabledForSegment:candidate]){
+         [self setSelectedSegment:candidate];
+         break;
+      }
+   }
 }
 
 -(void)setFont:(NSFont *)font {
@@ -484,7 +508,7 @@ static BOOL _edenSegmentedCellIsDark(void) {
    NSInteger count = [self segmentCount];
    if (count <= 0)
     return 0.0;
-   if ([_segmentComputedWidths count] != count)
+   if ([_segmentComputedWidths count] != (NSUInteger)count)
     [self _recomputeSegmentWidths];
    CGFloat explicitSum = 0.0;
    NSInteger autoCount = 0;
@@ -576,7 +600,7 @@ static BOOL _edenSegmentedCellIsDark(void) {
     return;
    }
 
-   if ([_segmentComputedWidths count] != count)
+   if ([_segmentComputedWidths count] != (NSUInteger)count)
     [self _recomputeSegmentWidths];
 
    BOOL dark = _edenSegmentedCellIsDark();
@@ -658,7 +682,7 @@ static BOOL _edenSegmentedCellIsDark(void) {
    if (segmentFrame.size.height <= 0.0)
     segmentFrame.size.height = 100;
 
-   if ([_segmentComputedWidths count] != count)
+   if ([_segmentComputedWidths count] != (NSUInteger)count)
     [self _recomputeSegmentWidths];
 
    for (i = 0; i < count; i++) {

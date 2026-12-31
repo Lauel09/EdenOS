@@ -1,9 +1,19 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/*
- * NSSpeechSynthesizer.m -- Clean-room AppKit speech synthesizer implementation.
- */
 
 #import <AppKit/NSSpeechSynthesizer.h>
+#import <AppKit/NSApplication.h>
+#import <Foundation/NSTimer.h>
+#import <Foundation/NSRunLoop.h>
+#import <Foundation/NSDate.h>
+#import <objc/runtime.h>
+
+static char kSpeechTimerKey;
+static char kSpeechStartDateKey;
+static char kSpeechOffsetKey;
+static char kSpeechPausedKey;
+static char kSpeechStringKey;
+static char kSpeechDurationKey;
+static NSUInteger sSpeakingCount=0;
 
 NSString *const NSVoiceName = @"VoiceName";
 NSString *const NSVoiceIdentifier = @"VoiceIdentifier";
@@ -34,7 +44,7 @@ static NSString *const kEdenDefaultVoiceIdentifier = @"com.edenos.voice.default"
 }
 
 + (BOOL)isAnyApplicationSpeaking {
-    return NO;
+    return sSpeakingCount>0;
 }
 
 - (id)init {
@@ -56,20 +66,101 @@ static NSString *const kEdenDefaultVoiceIdentifier = @"com.edenos.voice.default"
     return self;
 }
 
+- (NSTimeInterval)_edenDurationForString:(NSString *)string {
+    NSUInteger length = [string length];
+    if (length == 0)
+        return 0.0;
+    NSUInteger words = 1;
+    BOOL inWhitespace = NO;
+    for (NSUInteger i = 0; i < length; i++) {
+        unichar c = [string characterAtIndex:i];
+        BOOL whitespace = (c == ' ' || c == '\t' || c == '\n' || c == '\r');
+        if (!whitespace && inWhitespace)
+            words++;
+        inWhitespace = whitespace;
+    }
+    float rate = _rate > 1.0f ? _rate : 1.0f;
+    NSTimeInterval duration = ((NSTimeInterval)words / (NSTimeInterval)rate) * 60.0;
+    return duration < 0.1 ? 0.1 : duration;
+}
+
+- (void)_edenInvalidateSpeechTimer {
+    NSTimer *timer = objc_getAssociatedObject(self, &kSpeechTimerKey);
+    [timer invalidate];
+    objc_setAssociatedObject(self, &kSpeechTimerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (NSTimeInterval)_edenElapsed {
+    NSTimeInterval elapsed = [objc_getAssociatedObject(self, &kSpeechOffsetKey) doubleValue];
+    if (![objc_getAssociatedObject(self, &kSpeechPausedKey) boolValue]) {
+        NSDate *start = objc_getAssociatedObject(self, &kSpeechStartDateKey);
+        if (start != nil)
+            elapsed += -[start timeIntervalSinceNow];
+    }
+    return elapsed;
+}
+
+- (void)_edenStartSpeechTimer {
+    NSTimer *timer = [[NSTimer timerWithTimeInterval:0.05
+                                               target:self
+                                             selector:@selector(_edenSpeechTick:)
+                                             userInfo:nil
+                                              repeats:YES] retain];
+    [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSDefaultRunLoopMode];
+    [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
+    objc_setAssociatedObject(self, &kSpeechTimerKey, timer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [timer release];
+}
+
+- (void)_edenSpeechTick:(NSTimer *)timer {
+    (void)timer;
+    if (!_speaking || [objc_getAssociatedObject(self, &kSpeechPausedKey) boolValue])
+        return;
+    NSTimeInterval duration = [objc_getAssociatedObject(self, &kSpeechDurationKey) doubleValue];
+    if ([self _edenElapsed] >= duration)
+        [self _edenFinishSpeaking:YES];
+}
+
+- (void)_edenFinishSpeaking:(BOOL)finished {
+    BOOL wasSpeaking = _speaking;
+    [self _edenInvalidateSpeechTimer];
+    objc_setAssociatedObject(self, &kSpeechStartDateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kSpeechOffsetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kSpeechPausedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kSpeechStringKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kSpeechDurationKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _speaking = NO;
+    if (wasSpeaking && sSpeakingCount > 0)
+        sSpeakingCount--;
+    if (_delegate != nil &&
+        [_delegate respondsToSelector:@selector(speechSynthesizer:didFinishSpeaking:)])
+        [_delegate speechSynthesizer:self didFinishSpeaking:finished];
+}
+
 - (void)dealloc {
+    [self _edenInvalidateSpeechTimer];
+    if (_speaking && sSpeakingCount > 0)
+        sSpeakingCount--;
     [_voice release];
     [super dealloc];
 }
 
 - (BOOL)startSpeakingString:(NSString *)string {
-    if (string == nil) {
+    if (string == nil || [string length] == 0 || _speaking)
         return NO;
-    }
-    _speaking = NO;
+    [self _edenInvalidateSpeechTimer];
+    objc_setAssociatedObject(self, &kSpeechStringKey, [[string copy] autorelease], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSTimeInterval duration = [self _edenDurationForString:string];
+    objc_setAssociatedObject(self, &kSpeechDurationKey, [NSNumber numberWithDouble:duration], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kSpeechOffsetKey, [NSNumber numberWithDouble:0.0], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kSpeechPausedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kSpeechStartDateKey, [NSDate date], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _speaking = YES;
+    sSpeakingCount++;
     if (_delegate != nil &&
-        [_delegate respondsToSelector:@selector(speechSynthesizer:didFinishSpeaking:)]) {
-        [_delegate speechSynthesizer:self didFinishSpeaking:YES];
-    }
+        [_delegate respondsToSelector:@selector(speechSynthesizer:willSpeakWord:ofString:)])
+        [_delegate speechSynthesizer:self willSpeakWord:NSMakeRange(0, [string length]) ofString:string];
+    [self _edenStartSpeechTimer];
     return YES;
 }
 
@@ -79,19 +170,33 @@ static NSString *const kEdenDefaultVoiceIdentifier = @"com.edenos.voice.default"
 }
 
 - (void)stopSpeaking {
-    _speaking = NO;
+    if (!_speaking)
+        return;
+    [self _edenFinishSpeaking:NO];
 }
 
 - (void)stopSpeakingAtBoundary:(NSSpeechBoundary)boundary {
     (void)boundary;
-    _speaking = NO;
+    [self stopSpeaking];
 }
 
 - (void)pauseSpeakingAtBoundary:(NSSpeechBoundary)boundary {
     (void)boundary;
+    if (!_speaking || [objc_getAssociatedObject(self, &kSpeechPausedKey) boolValue])
+        return;
+    NSTimeInterval elapsed = [self _edenElapsed];
+    [self _edenInvalidateSpeechTimer];
+    objc_setAssociatedObject(self, &kSpeechOffsetKey, [NSNumber numberWithDouble:elapsed], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kSpeechStartDateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kSpeechPausedKey, [NSNumber numberWithBool:YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (void)continueSpeaking {
+    if (!_speaking || ![objc_getAssociatedObject(self, &kSpeechPausedKey) boolValue])
+        return;
+    objc_setAssociatedObject(self, &kSpeechPausedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kSpeechStartDateKey, [NSDate date], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _edenStartSpeechTimer];
 }
 
 - (BOOL)isSpeaking {

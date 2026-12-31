@@ -342,6 +342,54 @@ add_custom_command(
 )
 add_custom_target(eden-app-system-information DEPENDS "${_sysinfo_bin}")
 
+file(GLOB _console_swift_srcs CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/Applications/Console/Sources/Console/*.swift"
+)
+set(_console_bin "${EDEN_SYSROOT}/System/Applications/Utilities/Console.app/Contents/MacOS/Console")
+add_custom_command(
+    OUTPUT "${_console_bin}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Applications/Console"
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        stage-arch
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Applications/Console/Makefile"
+        "${CMAKE_SOURCE_DIR}/Applications/Console/Resources/Info.plist"
+        ${_console_swift_srcs}
+        Cocoa
+        framework-class-reexports
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Console.app"
+)
+add_custom_target(eden-app-console DEPENDS "${_console_bin}")
+
+set(_terminal_bin "${EDEN_SYSROOT}/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal")
+add_custom_command(
+    OUTPUT "${_terminal_bin}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Applications/Terminal"
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        stage-arch
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Makefile"
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Resources/Info.plist"
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Sources/main.m"
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Sources/VesperConduit.h"
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Sources/VesperConduit.m"
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Sources/VesperLedger.h"
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Sources/VesperLedger.m"
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Sources/VesperLoom.h"
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Sources/VesperLoom.m"
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Sources/VesperOracle.h"
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Sources/VesperOracle.m"
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Sources/VesperStagehand.h"
+        "${CMAKE_SOURCE_DIR}/Applications/Terminal/Sources/VesperStagehand.m"
+        Cocoa
+        CoreGraphics
+        framework-class-reexports
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Terminal.app"
+)
+add_custom_target(eden-app-terminal DEPENDS "${_terminal_bin}")
+
 set(_sys_settings_bin "${EDEN_SYSROOT}/System/Applications/System Settings.app/Contents/MacOS/System Settings")
 add_custom_command(
     OUTPUT "${_sys_settings_bin}"
@@ -1280,7 +1328,7 @@ add_custom_target(eden-world-extras DEPENDS
     ${_eden_swift_extras}
     eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-sysmond eden-usernoted eden-speexdsp eden-coreaudiod eden-loginwindow
     eden-dock eden-systemuiserver ${_eden_reportcrash_extras}
-    eden-app-pulse eden-app-beacon eden-app-system-information eden-app-system-settings eden-app-atlas
+    eden-app-pulse eden-app-beacon eden-app-system-information eden-app-terminal eden-app-system-settings eden-app-atlas
     cftest rngtest xpctest mathtest fdntest
     d14fbtest d14drawtest d16fbprobe evdevtest d16appkit
     ${_eden_b2_probes}

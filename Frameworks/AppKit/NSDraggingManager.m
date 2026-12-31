@@ -14,10 +14,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindow-Drag.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSImage.h>
+#import <AppKit/NSImageRep.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSApplication.h>
 #import <Foundation/Foundation.h>
 #import <Foundation/NSOperationQueue.h>
+#import <objc/runtime.h>
 #import <SkyLight/SkyLight.h>
 
 #include <mach/mach.h>
@@ -42,7 +45,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)_setSlsSessionID:(uint32_t)sid;
 - (id<NSDraggingSource>)_source;
 - (void)_setDraggingLocation:(NSPoint)pt;
+- (NSImage *)_edenDraggedImage;
 @end
+
+@interface NSDraggingManager (EdenInternal)
+- (NSImage *)_edenDraggedImageForSequence:(int)seq;
+- (void)_ensureDragPortAndThread;
+- (mach_port_t)_dragRecvPort;
+- (void)_handleDragEvent:(const SLSDragEventMessage *)ev;
+- (void)_handleDragEventData:(NSData *)data;
+- (void)_handleDragEventBytes:(const SLSDragEventMessage *)ev;
+- (void)_dispatchDragEventToMainThread:(NSData *)data;
+@end
+
+static char kEdenDraggingSessionImageKey;
 
 @interface NSFilePromiseReceiver (EdenInternal)
 - (void)_attachToPasteboard:(NSPasteboard *)pasteboard itemID:(uint64_t)itemID;
@@ -250,6 +266,25 @@ static NSOperationQueue *_edenDefaultFilePromiseQueue(void) {
 }
 - (id<NSDraggingSource>)_source { return _source; }
 - (void)_setDraggingLocation:(NSPoint)pt { _draggingLocation = pt; }
+
+- (NSImage *)_edenDraggedImage {
+    NSImage *image = objc_getAssociatedObject(self, &kEdenDraggingSessionImageKey);
+    if (image != nil)
+        return image;
+    for (NSDraggingItem *item in _draggingItems) {
+        for (NSDraggingImageComponent *component in [item imageComponents]) {
+            id contents = [component contents];
+            if ([contents isKindOfClass:[NSImage class]])
+                return (NSImage *)contents;
+            if ([contents isKindOfClass:[NSImageRep class]]) {
+                NSImage *repImage = [[[NSImage alloc] init] autorelease];
+                [repImage addRepresentation:(NSImageRep *)contents];
+                return repImage;
+            }
+        }
+    }
+    return nil;
+}
 
 - (void)enumerateDraggingItemsWithOptions:(NSDraggingItemEnumerationOptions)enumOpts
                                   forView:(NSView *)view
@@ -582,11 +617,13 @@ static NSOperationQueue *_edenDefaultFilePromiseQueue(void) {
 - (NSPasteboard *)draggingPasteboard { return _pasteboard; }
 - (NSDragOperation)draggingSourceOperationMask { return _sourceMask; }
 - (NSPoint)draggingLocation { return _location; }
-- (NSImage *)draggedImage { return nil; }
+- (NSImage *)draggedImage {
+    return [[NSDraggingManager draggingManager] _edenDraggedImageForSequence:_sequenceNumber];
+}
 - (NSPoint)draggedImageLocation { return _location; }
 - (NSWindow *)draggingDestinationWindow { return _destWindow; }
 - (id)draggingSource { return _source; }
-- (void)slideDraggedImageTo:(NSPoint)point { (void)point; }
+- (void)slideDraggedImageTo:(NSPoint)point { _location = point; }
 - (int)draggingSequenceNumber { return _sequenceNumber; }
 - (NSArray *)namesOfPromisedFilesDroppedAtDestination:(NSURL *)destination {
     (void)destination;
@@ -608,15 +645,6 @@ typedef struct {
     SLSDragEventMessage msg;
     mach_msg_trailer_t  trailer;
 } _eden_drag_evt_rcv_t;
-
-@interface NSDraggingManager (EdenInternal)
-- (void)_ensureDragPortAndThread;
-- (mach_port_t)_dragRecvPort;
-- (void)_handleDragEvent:(const SLSDragEventMessage *)ev;
-- (void)_handleDragEventData:(NSData *)data;
-- (void)_handleDragEventBytes:(const SLSDragEventMessage *)ev;
-- (void)_dispatchDragEventToMainThread:(NSData *)data;
-@end
 
 static void *_edenDragEventThreadMain(void *arg) {
     NSDraggingManager *mgr = (NSDraggingManager *)arg;
@@ -940,6 +968,20 @@ static void *_edenDragEventThreadMain(void *arg) {
     id src = [[_activeSession _source] retain];
     pthread_mutex_unlock(&_lock);
     return [src autorelease];
+}
+
+- (NSImage *)_edenDraggedImageForSequence:(int)seq {
+    pthread_mutex_lock(&_lock);
+    NSDraggingSession *session = [_activeSession retain];
+    pthread_mutex_unlock(&_lock);
+    NSImage *image = nil;
+    if (session != nil &&
+        (seq == 0 || (int)[session draggingSequenceNumber] == seq ||
+         (int)[session _slsSessionID] == seq)) {
+        image = [[session _edenDraggedImage] retain];
+    }
+    [session release];
+    return [image autorelease];
 }
 
 - (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray *)items

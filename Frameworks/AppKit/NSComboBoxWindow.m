@@ -12,7 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSComboBoxWindow
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    NSRect rect=NSZeroRect;
 
    [self initWithContentRect:frame styleMask:NSBorderlessWindowMask backing:NSBackingStoreBuffered defer:NO];

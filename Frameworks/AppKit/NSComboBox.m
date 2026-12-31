@@ -19,7 +19,7 @@ NSString * const NSComboBoxWillPopUpNotification=@"NSComboBoxWillPopUpNotificati
 
 @implementation NSComboBox
 
--dataSource {
+-(id)dataSource {
    return [[self cell] dataSource];
 }
 
@@ -98,7 +98,7 @@ NSString * const NSComboBoxWillPopUpNotification=@"NSComboBoxWillPopUpNotificati
    return [[self cell] objectValues];
 }
 
--itemObjectValueAtIndex:(NSInteger)index {
+-(id)itemObjectValueAtIndex:(NSInteger)index {
    return [[self cell] itemObjectValueAtIndex:index];
 }
 
@@ -134,7 +134,7 @@ NSString * const NSComboBoxWillPopUpNotification=@"NSComboBoxWillPopUpNotificati
    return [[self cell] indexOfSelectedItem];
 }
 
--objectValueOfSelectedItem {
+-(id)objectValueOfSelectedItem {
    return [[self cell] objectValueOfSelectedItem];
 }
 

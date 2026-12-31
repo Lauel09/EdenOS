@@ -8,6 +8,11 @@
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSAccessibility.h>
 
+@interface NSObject (EdenAccessibilitySubrole)
+- (id)accessibilitySubrole;
+@end
+
+
 extern void _NSAccessibilityServerPostNotification(id element, NSString *notification);
 
 NSString * const NSAccessibilityChildrenAttribute = @"AXChildren";
@@ -360,7 +365,7 @@ NSString *NSAccessibilityActionDescription(NSString *action) {
     return action;
 }
 
-NSString *const NSAccessibilityRoleDescription(NSString *role, NSString *subrole) {
+NSString *NSAccessibilityRoleDescription(NSString *role, NSString *subrole) {
     if (!role) return @"unknown";
     if ([role isEqualToString:NSAccessibilityApplicationRole]) return @"application";
     if ([role isEqualToString:NSAccessibilityWindowRole]) {

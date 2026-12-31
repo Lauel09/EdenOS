@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontFamily.h>
 #import <AppKit/NSFontTypeface.h>
+#import <AppKit/NSAttributedString.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSMenuItem.h>
@@ -19,6 +20,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSRaise.h>
 
 NSString *const NSFontSetChangedNotification = @"NSFontSetChangedNotification";
+
+static NSMutableDictionary *sFontManagerCollections = nil;
+static NSArray *_EdenAllAvailableFontDescriptors(void);
+static BOOL _EdenFontDescriptorMatches(NSFontDescriptor *candidate, NSFontDescriptor *query);
 
 @implementation NSFontManager
 
@@ -42,7 +47,7 @@ static Class _fontPanelFactory;
    _fontPanelFactory=value;
 }
 
--init {
+-(id)init {
    _panel=nil;
    _action=@selector(changeFont:);
    _selectedFont=[[NSFont userFontOfSize:0] retain];
@@ -50,7 +55,7 @@ static Class _fontPanelFactory;
    return self;
 }
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 
@@ -72,27 +77,51 @@ static Class _fontPanelFactory;
 }
 
 -(NSArray *)collectionNames {
-   NSUnimplementedMethod();
-   return nil;
+   if(sFontManagerCollections==nil)
+      return [NSArray array];
+   return [sFontManagerCollections allKeys];
 }
 
 -(BOOL)addCollection:(NSString *)name options:(NSUInteger)options {
-   NSUnimplementedMethod();
-   return 0;
+   (void)options;
+   if([name length]==0)
+      return NO;
+   if(sFontManagerCollections==nil)
+      sFontManagerCollections=[[NSMutableDictionary alloc] init];
+   if([sFontManagerCollections objectForKey:name]!=nil)
+      return NO;
+   [sFontManagerCollections setObject:[NSMutableArray array] forKey:name];
+   return YES;
 }
 
 -(void)addFontDescriptors:(NSArray *)descriptors toCollection:(NSString *)name {
-   NSUnimplementedMethod();
+   if([name length]==0 || descriptors==nil)
+      return;
+   if(sFontManagerCollections==nil)
+      sFontManagerCollections=[[NSMutableDictionary alloc] init];
+   NSMutableArray *collection=[sFontManagerCollections objectForKey:name];
+   if(collection==nil){
+      collection=[NSMutableArray array];
+      [sFontManagerCollections setObject:collection forKey:name];
+   }
+   for(id descriptor in descriptors)
+      if([collection indexOfObjectIdenticalTo:descriptor]==NSNotFound)
+         [collection addObject:descriptor];
 }
 
 -(BOOL)removeCollection:(NSString *)name {
-   NSUnimplementedMethod();
-   return 0;
+   if([name length]==0 || sFontManagerCollections==nil)
+      return NO;
+   BOOL existed=[sFontManagerCollections objectForKey:name]!=nil;
+   [sFontManagerCollections removeObjectForKey:name];
+   return existed;
 }
 
 -(NSArray *)fontDescriptorsInCollection:(NSString *)name {
-   NSUnimplementedMethod();
-   return nil;
+   if([name length]==0 || sFontManagerCollections==nil)
+      return [NSArray array];
+   NSArray *collection=[sFontManagerCollections objectForKey:name];
+   return collection!=nil ? [NSArray arrayWithArray:collection] : [NSArray array];
 }
 
 -(NSArray *)availableFonts {
@@ -166,8 +195,19 @@ static Class _fontPanelFactory;
 }
 
 -(NSArray *)availableFontNamesMatchingFontDescriptor:(NSFontDescriptor *)descriptor {
-   NSUnimplementedMethod();
-   return nil;
+   if(descriptor==nil)
+      return [self availableFonts];
+   NSMutableArray *result=[NSMutableArray array];
+   for(NSFontDescriptor *candidate in _EdenAllAvailableFontDescriptors()){
+      if(!_EdenFontDescriptorMatches(candidate,descriptor))
+         continue;
+      NSString *name=[candidate objectForKey:NSFontNameAttribute];
+      if(name==nil)
+         name=[descriptor objectForKey:NSFontNameAttribute];
+      if(name!=nil && ![result containsObject:name])
+         [result addObject:name];
+   }
+   return result;
 }
 
 -(NSArray *)availableFontNamesWithTraits:(NSFontTraitMask)traits {
@@ -289,8 +329,7 @@ static Class _fontPanelFactory;
 }
 
 -(BOOL)isEnabled {
-   NSUnimplementedMethod();
-   return 0;
+   return [[self availableFonts] count]>0;
 }
 
 -(BOOL)isMultiple {
@@ -462,7 +501,7 @@ static Class _fontPanelFactory;
 	if(newface!=nil) {
 		return [NSFont fontWithName:[newface name] size:[font pointSize]];
 	}
-   NSLog(@"%s failed, %@ %d",sel_getName(_cmd),[font fontName],addTraits);
+   NSLog(@"%s failed, %@ %lu",sel_getName(_cmd),[font fontName],(unsigned long)addTraits);
    return font;
 }
 
@@ -482,7 +521,7 @@ static Class _fontPanelFactory;
 	if(newface!=nil) {
 		return [NSFont fontWithName:[newface name] size:[font pointSize]];
 	}
-	NSLog(@"%s failed, %@ %d",sel_getName(_cmd),[font fontName],trait);
+	NSLog(@"%s failed, %@ %lu",sel_getName(_cmd),[font fontName],(unsigned long)trait);
 	return font;
 }
 
@@ -496,7 +535,6 @@ static Class _fontPanelFactory;
         return convertedFont;
     }
     
-    // Return the original font if the conversion fails - same as Apple
     return font;
 }
 
@@ -522,8 +560,23 @@ static Class _fontPanelFactory;
 }
 
 -(NSDictionary *)convertAttributes:(NSDictionary *)attributes {
-   NSUnimplementedMethod();
-   return nil;
+   if(attributes==nil)
+      return nil;
+   NSMutableDictionary *result=[NSMutableDictionary dictionaryWithDictionary:attributes];
+   NSFont *font=[attributes objectForKey:NSFontAttributeName];
+   if(font!=nil){
+      NSFont *converted=[self convertFont:font];
+      if(converted==nil)
+         converted=font;
+      [result setObject:converted forKey:NSFontAttributeName];
+   }
+   NSFont *font2=[attributes objectForKey:@"NSFont"];
+   if(font2!=nil && font2!=font){
+      NSFont *converted=[self convertFont:font2];
+      if(converted!=nil)
+         [result setObject:converted forKey:@"NSFont"];
+   }
+   return result;
 }
 
 -(void)addFontTrait:sender {
@@ -565,7 +618,7 @@ static Class _fontPanelFactory;
 }
 
 -(void)orderFrontStylesPanel:sender {
-   NSUnimplementedMethod();
+   [[self fontPanel:YES] orderFront:sender];
 }
 
 #pragma mark -

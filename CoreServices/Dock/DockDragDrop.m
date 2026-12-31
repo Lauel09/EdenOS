@@ -135,7 +135,7 @@ void dock_drag_update_ghost(dock_state_t *dock) {
         return;
     }
     if (!theme_snap.valid)
-        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+        (void)HSUIThemeLoadFallback(&theme_snap, false, false);
 
     int gw = hm_pt_to_px((double)DRAG_GHOST_W_PT, sc);
     int gh = hm_pt_to_px((double)DRAG_GHOST_H_PT, sc);
@@ -275,7 +275,7 @@ void dock_render_confirm(dock_state_t *dock) {
     pthread_mutex_unlock(&dock->lock);
 
     if (!theme_snap.valid)
-        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+        (void)HSUIThemeLoadFallback(&theme_snap, false, false);
     (void)HSUISurfaceWindowSetFrame(win, hm_px_to_pt((double)X, sc), hm_px_to_pt((double)Y, sc),
                                     hm_px_to_pt((double)W, sc), hm_px_to_pt((double)H, sc), sc);
     (void)HSUISurfaceWindowApplyTheme(win, &theme_snap);
@@ -328,7 +328,7 @@ void dock_open_empty_trash_confirm(dock_state_t *dock) {
     pthread_mutex_unlock(&dock->lock);
 
     if (!theme_snap.valid)
-        dock_surface_fallback_theme(&theme_snap, 0, CUIHarmonyThemeFamilyModern, 0);
+        (void)HSUIThemeLoadFallback(&theme_snap, false, false);
     if (!dock->confirm_win) {
         dock->confirm_win =
             dock_create_surface_window(dock, HM_SHELL_SURFACE_STACK, HM_WIN_LEVEL_POPUP_MENU + 2,

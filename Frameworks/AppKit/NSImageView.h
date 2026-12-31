@@ -30,4 +30,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setImageFrameStyle:(NSImageFrameStyle)frameStyle;
 - (void)setImageScaling:(NSImageScaling)scaling;
 
+- (NSColor *)contentTintColor;
+- (void)setContentTintColor:(NSColor *)color;
+
 @end

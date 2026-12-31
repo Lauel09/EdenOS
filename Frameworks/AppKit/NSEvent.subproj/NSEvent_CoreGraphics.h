@@ -14,8 +14,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     CGEvent *_coreGraphicsEvent;
 }
 
-- initWithCoreGraphicsEvent:(CGEvent *)event window:(NSWindow *)window;
-- initWithDisplayEvent:(CGEvent *)event;
+- (id)initWithCoreGraphicsEvent:(CGEvent *)event window:(NSWindow *)window;
+- (id)initWithDisplayEvent:(CGEvent *)event;
 
 - (CGEvent *)coreGraphicsEvent;
 

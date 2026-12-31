@@ -33,7 +33,7 @@ typedef NS_ENUM(NSUInteger, NSRulerOrientation) {
 
 + (void)registerUnitWithName:(NSString *)name abbreviation:(NSString *)abbreviation unitToPointsConversionFactor:(CGFloat)conversionFactor stepUpCycle:(NSArray *)stepUpCycle stepDownCycle:(NSArray *)stepDownCycle;
 
-- initWithScrollView:(NSScrollView *)scrollView orientation:(NSRulerOrientation)orientation;
+- (id)initWithScrollView:(NSScrollView *)scrollView orientation:(NSRulerOrientation)orientation;
 
 - (NSScrollView *)scrollView;
 - (NSView *)clientView;

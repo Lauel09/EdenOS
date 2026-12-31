@@ -8,6 +8,7 @@
 #import <Foundation/Foundation.h>
 
 #include "HSUIControls.h"
+#include "HSUIStyle.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -359,11 +360,6 @@ static double hsui_slider_value_from_x(const HSUIPopoverItem *item, HSUIRectPt t
  * Single-Pass Layout Engine (Shared by Drawing & Hit Testing)
  * ========================================================================== */
 
-static uint32_t hsui_hm_family_from_theme(const HSUITheme *theme) {
-    return (theme && theme->family == CUIHarmonyThemeFamilyClassic) ? HM_THEME_FAMILY_CLASSIC
-                                                                    : HM_THEME_FAMILY_MODERN;
-}
-
 bool HSUIPopoverLayoutCompute(const HSUITheme *theme, uint32_t surfaceKind, double widthPt,
                               const HSUIPopoverItem *items, size_t itemCount,
                               HSUILayoutResult *outLayout) {
@@ -388,8 +384,7 @@ bool HSUIPopoverLayoutCompute(const HSUITheme *theme, uint32_t surfaceKind, doub
     outLayout->valid = true;
     outLayout->surfaceKind = surfaceKind;
     outLayout->widthPt = widthPt;
-    outLayout->cornerRadiusPt =
-        hm_shell_surface_corner_radius_pt(surfaceKind, hsui_hm_family_from_theme(theme));
+    outLayout->cornerRadiusPt = HSUIThemeCornerRadiusForSurface(theme, surfaceKind);
     outLayout->paddingXPt = padX;
     outLayout->paddingYPt = padY;
     outLayout->itemCount = itemCount;
@@ -1130,20 +1125,11 @@ static HSUIColor hsui_disabled_color(HSUIColor c, bool enabled) {
 
 static void hsui_draw_popover_chrome(HSUICanvas *canvas, const HSUITheme *theme,
                                      const HSUILayoutResult *layout) {
-    HSUIRectPt bounds = HSUIRectMake(0.0, 0.0, layout->widthPt, layout->totalHeightPt);
-    HSUIColor bg = (layout->surfaceKind == HM_SHELL_SURFACE_MENU) ? theme->palette.menuBackground
-                                                                  : theme->palette.windowBackground;
-    HSUICanvasFillRoundedRectPt(canvas, bounds, layout->cornerRadiusPt, bg);
-
-    double bw = (theme->metrics.borderWidth > 0.0) ? theme->metrics.borderWidth : 1.0;
-    HSUICanvasStrokeRoundedRectPt(canvas, bounds, layout->cornerRadiusPt, bw,
-                                  theme->palette.separator);
-
-    if (theme->classicBevel) {
-        HSUIColor topHi, botSh;
-        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
-        HSUICanvasDrawClassicBevelPt(canvas, bounds, layout->cornerRadiusPt, topHi, botSh);
-    }
+    const char *styleName = (layout->surfaceKind == HM_SHELL_SURFACE_MENU)
+                                ? theme->styles.menuStyle
+                                : theme->styles.popoverStyle;
+    const HSUIStyleOps *style = HSUIStyleResolve(styleName);
+    style->drawSurfaceChrome(canvas, theme, layout);
 }
 
 static void hsui_draw_switch(HSUICanvas *canvas, const HSUITheme *theme,
@@ -1166,17 +1152,32 @@ static void hsui_draw_switch(HSUICanvas *canvas, const HSUITheme *theme,
 
     HSUIRectPt pill = li->secondaryRectPt;
     double pillR = pill.height * 0.5;
-    HSUIColor trackCol =
-        item->checked ? theme->palette.accent
-                      : HSUIColorScaleAlpha(theme->palette.separator, theme->dark ? 0.90 : 0.75);
+    bool classicBtn = (strcmp(theme->styles.buttonStyle, "classic") == 0);
+    HSUIColor trackCol;
+    if (classicBtn) {
+        trackCol = item->checked ? theme->palette.controlButtonAccentTop
+                                 : theme->palette.controlSwitchOffTrackTop;
+    } else {
+        trackCol = item->checked
+                       ? theme->palette.accent
+                       : HSUIColorScaleAlpha(theme->palette.separator, theme->dark ? 0.90 : 0.75);
+    }
     trackCol = hsui_disabled_color(trackCol, item->enabled);
     HSUICanvasFillRoundedRectPt(canvas, pill, pillR, trackCol);
+    if (classicBtn) {
+        HSUIColor borderCol =
+            hsui_disabled_color(item->checked ? theme->palette.controlButtonAccentBorder
+                                              : theme->palette.controlButtonBorder,
+                                item->enabled);
+        HSUICanvasStrokeRoundedRectPt(canvas, pill, pillR, 1.0, borderCol);
+    }
 
     if (focused && item->enabled) {
         HSUIRectPt ring =
             HSUIRectMake(pill.x - 2.0, pill.y - 2.0, pill.width + 4.0, pill.height + 4.0);
         HSUICanvasStrokeRoundedRectPt(canvas, ring, pillR + 2.0, 2.0,
-                                      theme->palette.keyboardFocusIndicator);
+                                      classicBtn ? theme->palette.controlFocusGlowInner
+                                                 : theme->palette.keyboardFocusIndicator);
     }
 
     double inset = 2.0;
@@ -1185,7 +1186,9 @@ static void hsui_draw_switch(HSUICanvas *canvas, const HSUITheme *theme,
         item->checked ? (pill.x + pill.width - inset - knobR) : (pill.x + inset + knobR);
     double knobCy = pill.y + pill.height * 0.5;
     HSUIColor knobCol = hsui_disabled_color(
-        theme->dark ? theme->palette.label : theme->palette.controlBackground, item->enabled);
+        classicBtn ? theme->palette.controlSwitchThumbTop
+                   : (theme->dark ? theme->palette.label : theme->palette.controlBackground),
+        item->enabled);
     HSUICanvasFillCirclePt(canvas, knobCx, knobCy, knobR, knobCol);
 }
 
@@ -1254,15 +1257,23 @@ static void hsui_draw_menu_row(HSUICanvas *canvas, const HSUITheme *theme,
                                                               : HM_CORNER_RADIUS_CONTROL_PT;
 
     bool activeHighlight = highlighted && item->enabled;
+    bool classicMenu = (strcmp(theme->styles.menuStyle, "classic") == 0);
     if (activeHighlight) {
-        HSUICanvasFillRoundedRectPt(canvas, li->hitRectPt, ctrlR,
-                                    theme->palette.selectedContentBackground);
+        if (classicMenu) {
+            HSUICanvasFillRoundedRectPt(canvas, li->hitRectPt, 0.0,
+                                        theme->palette.menuSelectionTop);
+        } else {
+            HSUICanvasFillRoundedRectPt(canvas, li->hitRectPt, ctrlR,
+                                        theme->palette.selectedContentBackground);
+        }
     }
 
     HSUIColor fg = item->destructive ? theme->palette.systemRed : theme->palette.label;
     HSUIColor secFg = theme->palette.secondaryLabel;
     if (activeHighlight) {
-        fg = HSUIThemeContrastingInk(theme, theme->palette.selectedContentBackground);
+        HSUIColor selBg = classicMenu ? theme->palette.menuSelectionTop
+                                      : theme->palette.selectedContentBackground;
+        fg = HSUIThemeContrastingInk(theme, selBg);
         secFg = HSUIColorScaleAlpha(fg, 0.80);
     } else {
         fg = hsui_disabled_color(fg, item->enabled);
@@ -1315,27 +1326,35 @@ static void hsui_draw_text_field(HSUICanvas *canvas, const HSUITheme *theme,
     }
 
     HSUIRectPt box = li->primaryRectPt;
+    bool classicBtn = (strcmp(theme->styles.buttonStyle, "classic") == 0);
     HSUICanvasFillRoundedRectPt(
         canvas, box, ctrlR, hsui_disabled_color(theme->palette.controlBackground, item->enabled));
 
     if (focused && item->enabled) {
-        HSUIRectPt ring = HSUIRectMake(box.x - 1.5, box.y - 1.5, box.width + 3.0, box.height + 3.0);
-        HSUICanvasStrokeRoundedRectPt(canvas, ring, ctrlR + 1.5, 2.0,
-                                      theme->palette.keyboardFocusIndicator);
+        if (classicBtn) {
+            HSUIRectPt halo =
+                HSUIRectMake(box.x - 2.5, box.y - 2.5, box.width + 5.0, box.height + 5.0);
+            HSUICanvasStrokeRoundedRectPt(canvas, halo, ctrlR + 2.5, 3.0,
+                                          theme->palette.controlFocusGlowOuter);
+            HSUIRectPt inner =
+                HSUIRectMake(box.x - 0.5, box.y - 0.5, box.width + 1.0, box.height + 1.0);
+            HSUICanvasStrokeRoundedRectPt(canvas, inner, ctrlR + 0.5, 1.25,
+                                          theme->palette.controlFocusGlowInner);
+        } else {
+            HSUIRectPt ring =
+                HSUIRectMake(box.x - 1.5, box.y - 1.5, box.width + 3.0, box.height + 3.0);
+            HSUICanvasStrokeRoundedRectPt(canvas, ring, ctrlR + 1.5, 2.0,
+                                          theme->palette.keyboardFocusIndicator);
+        }
     } else {
         double bw = (theme->metrics.borderWidth > 0.0) ? theme->metrics.borderWidth : 1.0;
-        HSUICanvasStrokeRoundedRectPt(canvas, box, ctrlR, bw, theme->palette.separator);
+        HSUICanvasStrokeRoundedRectPt(canvas, box, ctrlR, bw,
+                                      classicBtn ? theme->palette.controlButtonBorder
+                                                 : theme->palette.separator);
     }
 
-    if (theme->classicBevel) {
-        HSUIColor topSh = theme->dark
-                              ? HSUIColorScaleAlpha(theme->palette.underPageBackground, 0.75)
-                              : HSUIColorScaleAlpha(theme->palette.separator, 0.70);
-        HSUIColor botHi = theme->dark
-                              ? HSUIColorScaleAlpha(theme->palette.label, 0.12)
-                              : HSUIColorScaleAlpha(theme->palette.underPageBackground, 0.50);
-        HSUICanvasDrawClassicBevelPt(canvas, box, ctrlR, topSh, botHi);
-    }
+    const HSUIStyleOps *btnStyle = HSUIStyleResolve(theme->styles.buttonStyle);
+    btnStyle->drawTextFieldAccent(canvas, theme, box, ctrlR);
 
     double textPadX = HM_SPACING_SM_PT;
     double textLeft = box.x + textPadX;

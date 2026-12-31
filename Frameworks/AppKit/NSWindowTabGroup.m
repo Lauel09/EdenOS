@@ -11,10 +11,12 @@
 
 static char kEdenWindowTabGroupAssociationKey;
 
+NSWindowTabGroup *_edenWindowGetTabGroup(NSWindow *window);
 NSWindowTabGroup *_edenWindowGetTabGroup(NSWindow *window) {
     return objc_getAssociatedObject(window, &kEdenWindowTabGroupAssociationKey);
 }
 
+void _edenWindowSetTabGroup(NSWindow *window, NSWindowTabGroup *group);
 void _edenWindowSetTabGroup(NSWindow *window, NSWindowTabGroup *group) {
     objc_setAssociatedObject(window, &kEdenWindowTabGroupAssociationKey, group,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);

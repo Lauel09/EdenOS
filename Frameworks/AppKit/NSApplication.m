@@ -15,6 +15,7 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <Foundation/NSSelectInputSource.h>
 #import <Foundation/NSAppleEventManager.h>
 #import <Foundation/NSAppleEventDescriptor.h>
+#include <string.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSCell.h>
 #import <AppKit/NSView+AutoLayout.h>
@@ -33,6 +34,8 @@ extern void _objc_autoreleasePoolPrint(void);
 #import <AppKit/NSPopover.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSColorPanel.h>
+#import <AppKit/NSHelpManager.h>
+#import <AppKit/NSTextView.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSPageLayout.h>
 #import <AppKit/NSDocumentController.h>
@@ -74,6 +77,7 @@ extern void _objc_autoreleasePoolPrint(void);
 - (void)_refreshScreens;
 @end
 
+extern const double NSAppKitVersionNumber;
 const double NSAppKitVersionNumber = 2575.60;
 NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
 NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
@@ -151,6 +155,8 @@ static BOOL sSystemAppearanceInitialized = NO;
 static BOOL sSystemAppearanceIsDark = NO;
 static BOOL sSystemIncreaseContrast = NO;
 static NSInteger sHarmonyThemeFamily = CUIHarmonyThemeFamilyModern;
+static char sHarmonyThemeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
+static uint32_t sHarmonyThemeGeneration = 0;
 static NSInteger sHarmonyAccent = CUIHarmonyAccentTeal;
 static BOOL sHarmonyBackdropBlur = NO;
 static NSAppearance *sCachedAqua = nil;
@@ -172,16 +178,35 @@ static NSAppearance *sCachedHCDarkAqua = nil;
         CFRelease(style);
     }
 
-    NSInteger family = CUIHarmonyThemeFamilyModern;
-    CFPropertyListRef famVal = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), CFSTR("org.edenos.Harmony"));
-    if (famVal != NULL) {
-        if (CFGetTypeID(famVal) == CFStringGetTypeID()) {
-            if (CFStringCompare((CFStringRef)famVal, CFSTR("Classic"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
-                family = CUIHarmonyThemeFamilyClassic;
+    char reqThemeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
+    CFPropertyListRef idVal = CFPreferencesCopyAppValue(CFSTR("ThemeId"), CFSTR("org.edenos.Harmony"));
+    if (idVal != NULL) {
+        if (CFGetTypeID(idVal) == CFStringGetTypeID()) {
+            char buf[CUI_HARMONY_THEME_ID_MAX] = {0};
+            if (CFStringGetCString((CFStringRef)idVal, buf, (CFIndex)sizeof(buf),
+                                   kCFStringEncodingUTF8) &&
+                buf[0] != '\0') {
+                snprintf(reqThemeId, sizeof(reqThemeId), "%s", buf);
             }
         }
-        CFRelease(famVal);
+        CFRelease(idVal);
+    } else {
+        CFPropertyListRef famVal = CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), CFSTR("org.edenos.Harmony"));
+        if (famVal != NULL) {
+            if (CFGetTypeID(famVal) == CFStringGetTypeID()) {
+                char buf[CUI_HARMONY_THEME_ID_MAX] = {0};
+                if (CFStringGetCString((CFStringRef)famVal, buf, (CFIndex)sizeof(buf),
+                                       kCFStringEncodingUTF8) &&
+                    buf[0] != '\0') {
+                    snprintf(reqThemeId, sizeof(reqThemeId), "%s", buf);
+                }
+            }
+            CFRelease(famVal);
+        }
     }
+    char resolvedThemeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
+    (void)CUIHarmonyThemeResolveId(reqThemeId, resolvedThemeId, sizeof(resolvedThemeId));
+    NSInteger family = (NSInteger)CUIHarmonyThemeLegacyFamilyFromId(resolvedThemeId);
 
     NSInteger accent = CUIHarmonyAccentTeal;
     CFPropertyListRef accVal = CFPreferencesCopyAppValue(CFSTR("AccentColor"), CFSTR("org.edenos.Harmony"));
@@ -205,10 +230,14 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     }
 
     BOOL foundBlur = NO;
-    BOOL defaultBlur = CUIHarmonyThemeDefaultBackdropBlur() ? YES : NO;
+    BOOL supportsBlur = CUIHarmonyThemeSupportsOptionForId(resolvedThemeId, "backdropBlur") ? YES : NO;
+    BOOL defaultBlur = CUIHarmonyThemeDefaultBackdropBlurForId(resolvedThemeId) ? YES : NO;
     BOOL blurEnabled = _edenReadBoolPref(CFSTR("EnableBackdropBlur"), CFSTR("org.edenos.Harmony"), defaultBlur, &foundBlur);
     if (!foundBlur) {
         blurEnabled = defaultBlur;
+    }
+    if (!supportsBlur) {
+        blurEnabled = NO;
     }
 
     BOOL foundHC = NO;
@@ -221,6 +250,8 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     sSystemAppearanceIsDark = isDark;
     sSystemIncreaseContrast = increaseContrast;
     sHarmonyThemeFamily = family;
+    snprintf(sHarmonyThemeId, sizeof(sHarmonyThemeId), "%s", resolvedThemeId);
+    sHarmonyThemeGeneration++;
     sHarmonyAccent = accent;
     sHarmonyBackdropBlur = blurEnabled;
     sSystemAppearanceInitialized = YES;
@@ -242,6 +273,160 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     NSInteger v = sHarmonyThemeFamily;
     os_unfair_lock_unlock(&sSystemAppearanceLock);
     return v;
+}
+
++ (NSString *)_harmonyThemeId {
+    [self _ensureSystemAppearanceInitialized];
+    char buf[CUI_HARMONY_THEME_ID_MAX];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    snprintf(buf, sizeof(buf), "%s", sHarmonyThemeId);
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return [NSString stringWithUTF8String:buf];
+}
+
++ (uint32_t)_harmonyThemeGeneration {
+    [self _ensureSystemAppearanceInitialized];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    uint32_t g = sHarmonyThemeGeneration;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return g;
+}
+
+static void _nsAppLoadRGBA(const char *tid, CUIHarmonyAppearance appCode,
+                           CUIHarmonyAccent accent, const char *tok,
+                           CGFloat out[4], CGFloat dr, CGFloat dg, CGFloat db, CGFloat da) {
+    double r = dr, g = dg, b = db, a = da;
+    (void)CUIHarmonyThemeCopyColorForId(tid, appCode, accent, tok, &r, &g, &b, &a);
+    out[0] = (CGFloat)r;
+    out[1] = (CGFloat)g;
+    out[2] = (CGFloat)b;
+    out[3] = (CGFloat)a;
+}
+
+#define NSAPP_CONTROL_THEME_CACHE_CAP 4
+
+typedef struct {
+    BOOL valid;
+    uint32_t themeGen;
+    uint64_t lruTick;
+    char themeId[CUI_HARMONY_THEME_ID_MAX];
+    CUIHarmonyAppearance appCode;
+    CUIHarmonyAccent accent;
+    NSHarmonyControlTheme data;
+} _NSControlThemeCacheEntry;
+
+static os_unfair_lock sControlThemeCacheLock = OS_UNFAIR_LOCK_INIT;
+static _NSControlThemeCacheEntry sControlThemeCache[NSAPP_CONTROL_THEME_CACHE_CAP];
+static uint64_t sControlThemeCacheClock = 0;
+
++ (void)_getHarmonyControlTheme:(NSHarmonyControlTheme *)outTheme
+                  forAppearance:(NSAppearance *)appearance {
+    if (!outTheme)
+        return;
+    [self _ensureSystemAppearanceInitialized];
+    NSAppearance *eff = appearance ?: [NSAppearance currentDrawingAppearance];
+    CUIHarmonyAppearance appCode = eff
+        ? (CUIHarmonyAppearance)[eff _harmonyAppearanceCode]
+        : CUIHarmonyAppearanceLight;
+
+    char tid[CUI_HARMONY_THEME_ID_MAX];
+    uint32_t themeGen = 0;
+    CUIHarmonyAccent accent = CUIHarmonyAccentTeal;
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    snprintf(tid, sizeof(tid), "%s", sHarmonyThemeId);
+    themeGen = sHarmonyThemeGeneration;
+    accent = (CUIHarmonyAccent)sHarmonyAccent;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+
+    os_unfair_lock_lock(&sControlThemeCacheLock);
+    int victim = 0;
+    uint64_t oldest = UINT64_MAX;
+    for (int i = 0; i < NSAPP_CONTROL_THEME_CACHE_CAP; ++i) {
+        if (sControlThemeCache[i].valid &&
+            sControlThemeCache[i].themeGen == themeGen &&
+            sControlThemeCache[i].appCode == appCode &&
+            sControlThemeCache[i].accent == accent &&
+            strcmp(sControlThemeCache[i].themeId, tid) == 0) {
+            sControlThemeCache[i].lruTick = ++sControlThemeCacheClock;
+            *outTheme = sControlThemeCache[i].data;
+            os_unfair_lock_unlock(&sControlThemeCacheLock);
+            return;
+        }
+        if (!sControlThemeCache[i].valid) {
+            victim = i;
+            oldest = 0;
+        } else if (sControlThemeCache[i].lruTick < oldest) {
+            oldest = sControlThemeCache[i].lruTick;
+            victim = i;
+        }
+    }
+    os_unfair_lock_unlock(&sControlThemeCacheLock);
+
+    NSHarmonyControlTheme ct;
+    memset(&ct, 0, sizeof(ct));
+    char sval[CUI_HARMONY_STYLE_NAME_MAX] = {0};
+    if (CUIHarmonyThemeGetStyleForId(tid, "button.style", sval, sizeof(sval)))
+        ct.buttonClassic = (strcmp(sval, "classic") == 0);
+    sval[0] = '\0';
+    if (CUIHarmonyThemeGetStyleForId(tid, "menu.style", sval, sizeof(sval)))
+        ct.menuClassic = (strcmp(sval, "classic") == 0);
+    sval[0] = '\0';
+    if (CUIHarmonyThemeGetStyleForId(tid, "popover.style", sval, sizeof(sval)))
+        ct.popoverClassic = (strcmp(sval, "classic") == 0);
+    sval[0] = '\0';
+    if (CUIHarmonyThemeGetStyleForId(tid, "window.style", sval, sizeof(sval)))
+        ct.windowClassic = (strcmp(sval, "classic") == 0);
+
+    double mv = 6.0;
+    ct.controlCornerRadius = CUIHarmonyThemeGetMetricForId(tid, "controlCornerRadius", &mv) ? (CGFloat)mv : 6.0;
+    mv = 9.0;
+    ct.menuCornerRadius = CUIHarmonyThemeGetMetricForId(tid, "menuCornerRadius", &mv) ? (CGFloat)mv : 9.0;
+    mv = 12.0;
+    ct.popoverCornerRadius = CUIHarmonyThemeGetMetricForId(tid, "popoverCornerRadius", &mv) ? (CGFloat)mv : 12.0;
+    mv = 1.0;
+    ct.borderWidth = CUIHarmonyThemeGetMetricForId(tid, "borderWidth", &mv) ? (CGFloat)mv : 1.0;
+
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonTopColor", ct.buttonTop, 1.0, 1.0, 1.0, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonBottomColor", ct.buttonBottom, 0.92, 0.92, 0.92, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonPressedTopColor", ct.buttonPressedTop, 0.84, 0.84, 0.84, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonPressedBottomColor", ct.buttonPressedBottom, 0.78, 0.78, 0.78, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonBorderColor", ct.buttonBorder, 0.60, 0.60, 0.60, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonAccentTopColor", ct.buttonAccentTop, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonAccentBottomColor", ct.buttonAccentBottom, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlButtonAccentBorderColor", ct.buttonAccentBorder, 0.0, 0.0, 0.0, 0.20);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlCheckTopColor", ct.checkTop, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlCheckBottomColor", ct.checkBottom, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlCheckGlyphColor", ct.checkGlyph, 1.0, 1.0, 1.0, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlFocusGlowInnerColor", ct.focusGlowInner, 0.06, 0.46, 0.43, 0.85);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlFocusGlowOuterColor", ct.focusGlowOuter, 0.06, 0.46, 0.43, 0.32);
+    _nsAppLoadRGBA(tid, appCode, accent, "menuBackgroundColor", ct.menuBg, 0.98, 0.97, 0.95, 0.96);
+    _nsAppLoadRGBA(tid, appCode, accent, "menuSelectionTopColor", ct.menuSelTop, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "menuSelectionBottomColor", ct.menuSelBottom, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "popoverBackgroundColor", ct.popoverBg, 0.96, 0.95, 0.93, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlSwitchOffTrackTopColor", ct.switchOffTop, 0.80, 0.80, 0.80, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlSwitchOffTrackBottomColor", ct.switchOffBottom, 0.88, 0.88, 0.88, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlSwitchThumbTopColor", ct.switchThumbTop, 1.0, 1.0, 1.0, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "controlSwitchThumbBottomColor", ct.switchThumbBottom, 0.92, 0.92, 0.92, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "titlebarBackgroundColor", ct.titlebarTop, 0.93, 0.93, 0.93, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "titlebarBottomColor", ct.titlebarBottom, 0.80, 0.80, 0.80, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "windowTitlebarSeparatorColor", ct.titlebarSep, 0.43, 0.43, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "sidebarBackgroundColor", ct.sidebarBg, 0.87, 0.89, 0.92, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "separatorColor", ct.separator, 0.78, 0.78, 0.78, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "windowBackgroundColor", ct.windowBg, 0.93, 0.93, 0.93, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "selectedContentBackgroundColor", ct.selContentBg, 0.06, 0.46, 0.43, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "unemphasizedSelectedContentBackgroundColor", ct.unemphSelContentBg, 0.80, 0.78, 0.73, 1.0);
+
+    os_unfair_lock_lock(&sControlThemeCacheLock);
+    sControlThemeCache[victim].valid = YES;
+    sControlThemeCache[victim].themeGen = themeGen;
+    sControlThemeCache[victim].lruTick = ++sControlThemeCacheClock;
+    snprintf(sControlThemeCache[victim].themeId, sizeof(sControlThemeCache[victim].themeId), "%s", tid);
+    sControlThemeCache[victim].appCode = appCode;
+    sControlThemeCache[victim].accent = accent;
+    sControlThemeCache[victim].data = ct;
+    os_unfair_lock_unlock(&sControlThemeCacheLock);
+
+    *outTheme = ct;
 }
 
 + (NSInteger)_harmonyAccent {
@@ -424,6 +609,7 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     pid_t _pid;
     BOOL _active;
     BOOL _hidden;
+    BOOL _terminated;
 }
 + (NSRunningApplication *)currentApplication;
 + (NSRunningApplication *)runningApplicationWithProcessIdentifier:(pid_t)pid;
@@ -453,6 +639,7 @@ static NSRunningApplication *sCurrentRunningApp = nil;
         _pid = pid;
         _active = YES;
         _hidden = NO;
+        _terminated = NO;
     }
     return self;
 }
@@ -483,27 +670,39 @@ static NSRunningApplication *sCurrentRunningApp = nil;
 - (BOOL)isActive { return _active; }
 - (BOOL)isHidden { return _hidden; }
 - (BOOL)isFinishedLaunching { return YES; }
-- (BOOL)isTerminated { return NO; }
+- (BOOL)isTerminated { return _terminated; }
 - (pid_t)processIdentifier { return _pid; }
-- (NSInteger)activationPolicy { return 0; }
+- (NSInteger)activationPolicy {
+    if (_pid == getpid() && NSApp != nil)
+        return (NSInteger)[NSApp activationPolicy];
+    return 0;
+}
 - (NSString *)localizedName { return [[NSProcessInfo processInfo] processName]; }
 - (NSString *)bundleIdentifier { return [[NSBundle mainBundle] bundleIdentifier]; }
-- (NSURL *)bundleURL { return [[NSBundle mainBundle] bundleURL]; }
+- (NSURL *)bundleURL { return [NSURL fileURLWithPath:[[NSBundle mainBundle] bundlePath]]; }
 - (NSURL *)executableURL {
     NSString *p = [[NSBundle mainBundle] executablePath];
     return p ? [NSURL fileURLWithPath:p] : nil;
 }
 - (BOOL)unhide { _hidden = NO; return YES; }
 - (BOOL)hide { _hidden = YES; return YES; }
-- (BOOL)terminate { return YES; }
-- (BOOL)forceTerminate { return YES; }
+- (BOOL)terminate { _terminated = YES; return YES; }
+- (BOOL)forceTerminate { _terminated = YES; return YES; }
 @end
 
 static char kEdenAppAppearanceKey;
 static char kEdenAppDockMenuKey;
 static char kEdenAppServicesMenuKey;
-static char kEdenWindowAppearanceKey;
-static char kEdenViewAppearanceKey;
+static char kEdenAppServicesProviderKey;
+static char kEdenAppServicesSendTypesKey;
+static char kEdenAppServicesReturnTypesKey;
+static char kEdenAppPreventOrderingKey;
+static char kEdenAppCharacterPaletteKey;
+static char kEdenAppAttentionRequestKey;
+static char kEdenAppRemoteNotificationsRegisteredKey;
+static char kEdenAppStatusItemsKey;
+static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActivationPolicyRegular;
+static NSUInteger sEdenPresentationOptions = 0;
 
 @interface NSView (EdenAppearancePropagation)
 - (void)viewDidChangeEffectiveAppearance;
@@ -521,6 +720,7 @@ static char kEdenViewAppearanceKey;
 @interface NSApplication (EdenAppearancePropagation)
 - (void)_notifyEffectiveAppearanceChanged;
 - (void)_notifyEffectiveAppearanceChangedForce:(BOOL)force;
+- (int)_wakeUp;
 @end
 
 static os_unfair_lock sWindowsLock = OS_UNFAIR_LOCK_INIT;
@@ -547,6 +747,7 @@ static uint64_t _edenAppearanceSignature(void) {
 
 /* Exposed to NSWindow.m so freshness compares both the system settings and
  * this window's own effective appearance (an app may override it). */
+uint64_t _edenWindowAppearanceSignature(NSWindow *window);
 uint64_t _edenWindowAppearanceSignature(NSWindow *window) {
     uint64_t h = _edenAppearanceSignature();
     NSAppearance *eff = (window != nil) ? [window effectiveAppearance] : nil;
@@ -640,171 +841,6 @@ static void _edenDispatchMenuActionToken(NSApplication *app, int token, SEL acti
 + (NSWindow *)_edenActivePopoverWindow;
 @end
 
-@implementation NSApplication (EdenWinitCompat)
-static NSApplicationActivationPolicy sEdenActivationPolicy = NSApplicationActivationPolicyRegular;
-- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy {
-    if (policy < NSApplicationActivationPolicyRegular ||
-        policy > NSApplicationActivationPolicyProhibited) {
-        return NO;
-    }
-    sEdenActivationPolicy = policy;
-    CGSConnectionID cid = SLSMainConnectionID();
-    if (cid != 0)
-        (void)SLSSetApplicationActivationPolicy(cid, (int)policy);
-    return YES;
-}
-- (NSApplicationActivationPolicy)activationPolicy { return sEdenActivationPolicy; }
-- (NSAppearance *)appearance {
-    return objc_getAssociatedObject(self, &kEdenAppAppearanceKey);
-}
-- (void)setAppearance:(NSAppearance *)appearance {
-    objc_setAssociatedObject(self, &kEdenAppAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [NSAppearance setCurrentAppearance:appearance];
-    /* An explicit setAppearance: is never a duplicate notification. */
-    [self _notifyEffectiveAppearanceChangedForce:YES];
-}
-- (NSAppearance *)effectiveAppearance {
-    NSAppearance *app = [self appearance];
-    return app ? app : [NSAppearance _systemAppearance];
-}
-- (void)_notifyEffectiveAppearanceChanged {
-    [self _notifyEffectiveAppearanceChangedForce:NO];
-}
-- (void)_notifyEffectiveAppearanceChangedForce:(BOOL)force {
-    if (![NSThread isMainThread]) {
-        [self retain];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self _notifyEffectiveAppearanceChangedForce:force];
-            [self release];
-        });
-        [self _wakeUp];
-        return;
-    }
-    sLastAppliedAppearanceSig = _edenAppearanceSignature();
-    os_unfair_lock_lock(&sWindowsLock);
-    NSArray *wins = [NSArray arrayWithArray:_windows];
-    os_unfair_lock_unlock(&sWindowsLock);
-    for (NSWindow *w in wins) {
-        [w _updateVisualEffectBackdrop];
-        /* If the app's own theme handler already rendered and presented a
-         * frame for this appearance state, still deliver
-         * viewDidChangeEffectiveAppearance, but skip the duplicate dirtiness
-         * and repaint (#149). */
-        if (!force && [w _edenHasFreshAppearanceFlush]) {
-            [[w _backgroundView] _notifyEffectiveAppearanceChange];
-            continue;
-        }
-        [w _edenInvalidateAppearanceFlush];
-        [[w _backgroundView] _propagateEffectiveAppearanceChange];
-        [w _invalidateTitlebar];
-        /* Defer the repaint to the run loop's coalesced display pass so a
-         * multi-window or multi-notification theme switch produces one
-         * frame per window instead of one frame per notification (#149). */
-        [w setViewsNeedDisplay:YES];
-    }
-    if (_menuBarWindow != nil) {
-        [_menuBarWindow _updateVisualEffectBackdrop];
-        if (!force && [_menuBarWindow _edenHasFreshAppearanceFlush]) {
-            [[_menuBarWindow _backgroundView] _notifyEffectiveAppearanceChange];
-        } else {
-            [_menuBarWindow _edenInvalidateAppearanceFlush];
-            [[_menuBarWindow _backgroundView] _propagateEffectiveAppearanceChange];
-            [_menuBarWindow _invalidateTitlebar];
-            [_menuBarWindow setViewsNeedDisplay:YES];
-        }
-    }
-}
-static NSUInteger sEdenPresentationOptions = 0;
-- (void)setPresentationOptions:(NSUInteger)options { sEdenPresentationOptions = options; }
-- (NSUInteger)presentationOptions { return sEdenPresentationOptions; }
-- (NSUInteger)currentSystemPresentationOptions { return sEdenPresentationOptions; }
-@end
-
-@implementation NSWindow (EdenWinitCompat)
-- (NSPoint)convertPointToScreen:(NSPoint)point {
-    NSRect f = [self frame];
-    return NSMakePoint(f.origin.x + point.x, f.origin.y + point.y);
-}
-- (NSPoint)convertPointFromScreen:(NSPoint)point {
-    NSRect f = [self frame];
-    return NSMakePoint(point.x - f.origin.x, point.y - f.origin.y);
-}
-- (NSRect)convertRectToScreen:(NSRect)rect {
-    NSRect f = [self frame];
-    return NSMakeRect(f.origin.x + rect.origin.x, f.origin.y + rect.origin.y, rect.size.width, rect.size.height);
-}
-- (NSRect)convertRectFromScreen:(NSRect)rect {
-    NSRect f = [self frame];
-    return NSMakeRect(rect.origin.x - f.origin.x, rect.origin.y - f.origin.y, rect.size.width, rect.size.height);
-}
-- (NSAppearance *)appearance {
-    return objc_getAssociatedObject(self, &kEdenWindowAppearanceKey);
-}
-- (void)setAppearance:(NSAppearance *)appearance {
-    objc_setAssociatedObject(self, &kEdenWindowAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [self _edenInvalidateAppearanceFlush];
-    [[self _backgroundView] _propagateEffectiveAppearanceChange];
-    [self _updateVisualEffectBackdrop];
-    [self _invalidateTitlebar];
-    /* Defer presentation to the run loop so a synchronous theme handler that
-     * flushes right after this does not produce a duplicate frame (#149). */
-    [self setViewsNeedDisplay:YES];
-}
-- (NSAppearance *)effectiveAppearance {
-    NSAppearance *own = [self appearance];
-    if (own != nil) return own;
-    return NSApp ? [NSApp effectiveAppearance] : [NSAppearance _systemAppearance];
-}
-- (void)toggleFullScreen:(id)sender { (void)sender; }
-- (NSUInteger)occlusionState { return 2; /* NSWindowOcclusionStateVisible */ }
-@end
-
-@implementation NSView (EdenWinitCompat)
-- (void)setWantsBestResolutionOpenGLSurface:(BOOL)flag { (void)flag; }
-- (BOOL)wantsBestResolutionOpenGLSurface { return NO; }
-- (NSAppearance *)appearance {
-    return objc_getAssociatedObject(self, &kEdenViewAppearanceKey);
-}
-- (void)setAppearance:(NSAppearance *)appearance {
-    objc_setAssociatedObject(self, &kEdenViewAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [self _propagateEffectiveAppearanceChange];
-}
-- (NSAppearance *)effectiveAppearance {
-    NSAppearance *own = [self appearance];
-    if (own != nil) return own;
-    if ([self superview] != nil) return [[self superview] effectiveAppearance];
-    if ([self window] != nil) return [[self window] effectiveAppearance];
-    return NSApp ? [NSApp effectiveAppearance] : [NSAppearance _systemAppearance];
-}
-- (void)viewDidChangeEffectiveAppearance {
-    /* Subclasses override to react to Light/Dark appearance changes. */
-}
-- (void)_notifyEffectiveAppearanceChange {
-    NSAppearance *eff = [self effectiveAppearance];
-    [eff performAsCurrentDrawingAppearance:^{
-        [self viewDidChangeEffectiveAppearance];
-    }];
-    NSArray *subs = [[self subviews] copy];
-    for (NSView *sub in subs) {
-        [sub _notifyEffectiveAppearanceChange];
-    }
-    [subs release];
-}
-- (void)_markNeedsDisplayForEffectiveAppearanceChange {
-    [self setNeedsDisplay:YES];
-    NSArray *subs = [[self subviews] copy];
-    for (NSView *sub in subs) {
-        [sub _markNeedsDisplayForEffectiveAppearanceChange];
-    }
-    [subs release];
-}
-- (void)_propagateEffectiveAppearanceChange {
-    [self _notifyEffectiveAppearanceChange];
-    [self _markNeedsDisplayForEffectiveAppearanceChange];
-}
-@end
-
-
 #include <signal.h>
 #include <time.h>
 
@@ -825,6 +861,7 @@ extern void _appkit_skylight_origin_to_logical_origin(double slX, double slY,
 -(BOOL)_syncFrameFromSkyLight;
 @end
 
+void _appkit_reconcile_external_focus(uint32_t focusedWid, BOOL (^ownsWid)(uint32_t wid), uint32_t currentKeyWid, uint32_t currentMainWid, BOOL *outShouldResign, uint32_t *outShouldFocusWid);
 __attribute__((visibility("default"))) void
 _appkit_reconcile_external_focus(uint32_t focusedWid,
                                  BOOL (^ownsWid)(uint32_t wid),
@@ -847,6 +884,7 @@ _appkit_reconcile_external_focus(uint32_t focusedWid,
 }
 #include "../../CoreServices/SkyLightServer/CARenderProto.h"
 #import "NSMenu.subproj/NSMenuBarView.h"
+#import <AppKit/NSGraphicsContext.h>
 #include <IOKit/hid/IOHIDEventTypes.h>
 #include <IOKit/hid/IOHIDEventFieldDefs.h>
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
@@ -868,7 +906,7 @@ NSString * const NSApplicationWillBecomeActiveNotification=@"NSApplicationWillBe
 NSString * const NSApplicationDidBecomeActiveNotification=@"NSApplicationDidBecomeActiveNotification";
 NSString * const NSApplicationWillResignActiveNotification=@"NSApplicationWillResignActiveNotification";
 NSString * const NSApplicationDidResignActiveNotification=@"NSApplicationDidResignActiveNotification";
-APPKIT_EXPORT NSString * const NSWorkspaceDidDeactivateApplicationNotification=@"NSWorkspaceDidDeactivateApplicationNotification";
+NSString * const NSWorkspaceDidDeactivateApplicationNotification=@"NSWorkspaceDidDeactivateApplicationNotification";
 
 NSString * const NSApplicationWillUpdateNotification=@"NSApplicationWillUpdateNotification";
 NSString * const NSApplicationDidUpdateNotification=@"NSApplicationDidUpdateNotification";
@@ -891,15 +929,15 @@ NSString * const NSApplicationLaunchUserNotificationKey=@"NSApplicationLaunchUse
 @interface NSMenu(private)
 -(NSMenu *)_menuWithName:(NSString *)name;
 -(void)_setMenuName:(NSString *)name;
+-(NSString *)_name;
 @end
 
 @interface NSDockTile(private)
--initWithOwner:owner;
+-(id)initWithOwner:owner;
 @end
 
 @interface NSApplication (EdenOpenDocumentsPrivate)
 - (BOOL)_edenHandleOpenDocumentsPaths:(NSArray *)paths;
-- (int)_wakeUp;
 @end
 
 static NSArray *_edenOpenDocumentItemsFromAppleEvent(const AppleEvent *event) {
@@ -950,8 +988,6 @@ static OSErr _edenOpenDocumentsAppleEventHandler(const AppleEvent *event, AppleE
     NSApplication *app = NSApp;
     NSArray *items = _edenOpenDocumentItemsFromAppleEvent(event);
     if (app != nil && [items count] > 0) {
-        /* CoreServices invokes Apple event handlers on the main thread from
-         * the main run loop; no per-handler thread bounce is needed. */
         [app _edenHandleOpenDocumentsPaths:items];
         [app _wakeUp];
     }
@@ -972,8 +1008,8 @@ id NSApp=nil;
    return NSApp;
 }
 
-+(void)detachDrawingThread:(SEL)selector toTarget:target withObject:object {
-   NSUnimplementedMethod();
++ (void)detachDrawingThread:(SEL)selector toTarget:target withObject:object {
+   [NSThread detachNewThreadSelector:selector toTarget:target withObject:object];
 }
 
 -(void)_showSplashImage {
@@ -999,7 +1035,7 @@ id NSApp=nil;
 -(void)_closeSplashImage {
    int i;
 
-   for(i=0;i<[_windows count];i++){
+   for(i=0;i<(int)[_windows count];i++){
     NSWindow *check=[_windows objectAtIndex:i];
     NSView   *contentView=[check contentView];
 
@@ -1009,22 +1045,6 @@ id NSApp=nil;
       return;
      }
    }
-}
-
-static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
-    NSArray *items = [root itemArray];
-    NSMenuItem *item = nil;
-    for(int i = 0; i < [items count]; ++i) {
-        item = [items objectAtIndex:i];
-        if([item tag] == tag)
-            return item;
-        if([item hasSubmenu]) {
-            item = itemWithTag([item submenu], tag);
-            if(item)
-                return item;
-        }
-    }
-    return nil;
 }
 
 /* ---- Phase 4 Live IOHIDEventSystemClient -> NSEvent bridge ---- */
@@ -1077,6 +1097,7 @@ typedef struct {
 
 
 __attribute__((visibility("default")))
+uint32_t _appkit_topmost_wid_at_point(double x, double y, double backingScale, const AppKitSkyLightWinInfo *wins, uint32_t count);
 uint32_t _appkit_topmost_wid_at_point(double x, double y, double backingScale,
                                       const AppKitSkyLightWinInfo *wins, uint32_t count) {
     if (wins == NULL || count == 0)
@@ -1109,6 +1130,7 @@ uint32_t _appkit_topmost_wid_at_point(double x, double y, double backingScale,
 }
 
 __attribute__((visibility("default")))
+BOOL _appkit_win_list_has_grab_blocker(const AppKitSkyLightWinInfo *wins, uint32_t count);
 BOOL _appkit_win_list_has_grab_blocker(const AppKitSkyLightWinInfo *wins, uint32_t count) {
     if (wins == NULL || count == 0)
         return NO;
@@ -1120,6 +1142,7 @@ BOOL _appkit_win_list_has_grab_blocker(const AppKitSkyLightWinInfo *wins, uint32
 }
 
 __attribute__((visibility("default")))
+BOOL _appkit_should_deliver_pointer(double x, double y, double backingScale, BOOL shieldActive, BOOL processOwnsShield, uint32_t capturedWid, const AppKitSkyLightWinInfo *wins, uint32_t count, BOOL (^ownsWid)(uint32_t wid), uint32_t *outTargetWid);
 BOOL _appkit_should_deliver_pointer(double x, double y, double backingScale,
                                     BOOL shieldActive, BOOL processOwnsShield,
                                     uint32_t capturedWid,
@@ -1154,6 +1177,7 @@ BOOL _appkit_should_deliver_pointer(double x, double y, double backingScale,
     return NO;
 }
 
+void _appkit_hid_physical_to_logical_screen_point(double physX, double physY, double physDispH, double backingScale, NSPoint *outScreenPt);
 __attribute__((visibility("default"))) void
 _appkit_hid_physical_to_logical_screen_point(double physX, double physY,
                                              double physDispH, double backingScale,
@@ -1164,6 +1188,7 @@ _appkit_hid_physical_to_logical_screen_point(double physX, double physY,
     }
 }
 
+void _appkit_hid_physical_to_logical_window_point(double physX, double physY, double physWinX, double physWinY, double physWinH, double backingScale, NSPoint *outWinPt);
 __attribute__((visibility("default"))) void
 _appkit_hid_physical_to_logical_window_point(double physX, double physY,
                                              double physWinX, double physWinY,
@@ -1176,6 +1201,7 @@ _appkit_hid_physical_to_logical_window_point(double physX, double physY,
 }
 
 __attribute__((visibility("default")))
+BOOL _appkit_should_deliver_keyboard(BOOL shieldActive, BOOL processOwnsShield, BOOL switcherActive, uint32_t focusedWid, BOOL (^ownsWid)(uint32_t wid));
 BOOL _appkit_should_deliver_keyboard(BOOL shieldActive, BOOL processOwnsShield,
                                      BOOL switcherActive, uint32_t focusedWid,
                                      BOOL (^ownsWid)(uint32_t wid)) {
@@ -1389,7 +1415,7 @@ static void appkit_hid_refresh_senders(AppKitHIDState *st) {
         return;
     CFIndex n = CFArrayGetCount(services);
     for(CFIndex i = 0; i < n; i++) {
-        IOHIDServiceClientRef s = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
+        IOHIDServiceClientRef s = (IOHIDServiceClientRef)(uintptr_t)CFArrayGetValueAtIndex(services, i);
         if(s == NULL)
             continue;
         CFTypeRef pPage = IOHIDServiceClientCopyProperty(s, CFSTR("DeviceUsagePage"));
@@ -1567,6 +1593,7 @@ static void appkit_hid_map_usage_u16(uint32_t usage, BOOL shift, unsigned short 
 }
 
 __attribute__((visibility("default")))
+BOOL _appkit_hid_update_modifiers(uint8_t *modKeysDown, uint32_t usage, BOOL down, NSUInteger *outModFlags, unsigned short *outKeyCode);
 BOOL _appkit_hid_update_modifiers(uint8_t *modKeysDown, uint32_t usage, BOOL down,
                                   NSUInteger *outModFlags, unsigned short *outKeyCode) {
     if (usage < 0xE0 || usage > 0xE7)
@@ -1607,6 +1634,7 @@ BOOL _appkit_hid_update_modifiers(uint8_t *modKeysDown, uint32_t usage, BOOL dow
 }
 
 __attribute__((visibility("default")))
+void _appkit_hid_translate_key_u16(uint32_t usage, NSUInteger modFlags, unsigned short *outKeyCode, unichar *outChar, unichar *outCharIg, BOOL *outHasChar, BOOL *outHasCharIg, NSUInteger *outEventModFlags);
 void _appkit_hid_translate_key_u16(uint32_t usage, NSUInteger modFlags,
                                    unsigned short *outKeyCode,
                                    unichar *outChar, unichar *outCharIg,
@@ -1657,6 +1685,7 @@ void _appkit_hid_translate_key_u16(uint32_t usage, NSUInteger modFlags,
 }
 
 __attribute__((visibility("default")))
+void _appkit_hid_translate_key(uint32_t usage, NSUInteger modFlags, unsigned short *outKeyCode, uint8_t *outChar, uint8_t *outCharIg, BOOL *outHasChar, BOOL *outHasCharIg);
 void _appkit_hid_translate_key(uint32_t usage, NSUInteger modFlags,
                                unsigned short *outKeyCode,
                                uint8_t *outChar, uint8_t *outCharIg,
@@ -1678,6 +1707,7 @@ void _appkit_hid_translate_key(uint32_t usage, NSUInteger modFlags,
 }
 
 __attribute__((visibility("default")))
+BOOL _appkit_should_create_menubar_window(BOOL skyLightAvailable, BOOL hasMainMenu);
 BOOL _appkit_should_create_menubar_window(BOOL skyLightAvailable, BOOL hasMainMenu) {
     return (!skyLightAvailable && hasMainMenu);
 }
@@ -1843,17 +1873,17 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSApplication *app = st->app;
     NSDisplay *disp = (st->display != nil) ? st->display : [NSDisplay currentDisplay];
-    CGDirectDisplayID did = SLMainDisplayID();
-    double dispW = (did != 0) ? (double)SLDisplayPixelsWide(did) : 800.0;
-    double dispH = (did != 0) ? (double)SLDisplayPixelsHigh(did) : 600.0;
-    if(dispW <= 0.0) dispW = 800.0;
-    if(dispH <= 0.0) dispH = 600.0;
 
     IOHIDEventType type = IOHIDEventGetType(event);
     uint64_t sid = IOHIDEventGetSenderID(event);
     BOOL posted = NO;
 
     if(type == kIOHIDEventTypePointer) {
+        CGDirectDisplayID did = SLMainDisplayID();
+        double dispW = (did != 0) ? (double)SLDisplayPixelsWide(did) : 800.0;
+        double dispH = (did != 0) ? (double)SLDisplayPixelsHigh(did) : 600.0;
+        if(dispW <= 0.0) dispW = 800.0;
+        if(dispH <= 0.0) dispH = 600.0;
         double rx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerX);
         double ry = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldPointerY);
         uint32_t rawBtn = (uint32_t)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldPointerButtonMask);
@@ -2166,7 +2196,9 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                     NSEvent *e = [NSEvent keyEventWithType:NSFlagsChanged
                                                   location:NSZeroPoint
                                              modifierFlags:st->modFlags
-                                                    window:win
+                                                    timestamp:0.0
+                                                 windowNumber:[win windowNumber]
+                                                      context:nil
                                                 characters:@""
                                charactersIgnoringModifiers:@""
                                                  isARepeat:NO
@@ -2190,7 +2222,9 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
                     NSEvent *e = [NSEvent keyEventWithType:(down ? NSKeyDown : NSKeyUp)
                                                   location:NSZeroPoint
                                              modifierFlags:eventMods
-                                                    window:win
+                                                    timestamp:0.0
+                                                 windowNumber:[win windowNumber]
+                                                      context:nil
                                                 characters:chars
                                charactersIgnoringModifiers:charsIg
                                                  isARepeat:NO
@@ -2201,6 +2235,11 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
             }
         }
     } else if(type == kIOHIDEventTypeScroll) {
+        CGDirectDisplayID did = SLMainDisplayID();
+        double dispW = (did != 0) ? (double)SLDisplayPixelsWide(did) : 800.0;
+        double dispH = (did != 0) ? (double)SLDisplayPixelsHigh(did) : 600.0;
+        if(dispW <= 0.0) dispW = 800.0;
+        if(dispH <= 0.0) dispH = 600.0;
         double sx = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollX);
         double sy = IOHIDEventGetDoubleValue(event, kIOHIDEventFieldScrollY);
         int isPixels = (int)IOHIDEventGetIntegerValue(event, kIOHIDEventFieldScrollIsPixels);
@@ -2416,7 +2455,10 @@ static void _edenEnsureTerminateSignalSource(NSApplication *app) {
     return r;
 }
 
--init {
+-(id)init {
+    self = [super init];
+    if (self == nil)
+        return nil;
     if(NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
     NSApp=[self retain];
@@ -2617,11 +2659,10 @@ static void _edenEnsureTerminateSignalSource(NSApplication *app) {
 }
 
 -(NSGraphicsContext *)context {
-   NSUnimplementedMethod();
-   return nil;
+   return [NSGraphicsContext currentContext];
 }
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 
@@ -2754,17 +2795,34 @@ static void _edenEnsureTerminateSignalSource(NSApplication *app) {
 }
 
 -(BOOL)isRegisteredForRemoteNotifications {
-   return NO;
+   return [objc_getAssociatedObject(self,&kEdenAppRemoteNotificationsRegisteredKey) boolValue];
 }
 
 -(void)registerForRemoteNotifications {
+   objc_setAssociatedObject(self,&kEdenAppRemoteNotificationsRegisteredKey,
+                            [NSNumber numberWithBool:YES],
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if([_delegate respondsToSelector:@selector(application:didRegisterForRemoteNotificationsWithDeviceToken:)])
+      [_delegate application:self didRegisterForRemoteNotificationsWithDeviceToken:[NSData data]];
 }
 
 -(void)unregisterForRemoteNotifications {
+   objc_setAssociatedObject(self,&kEdenAppRemoteNotificationsRegisteredKey,nil,
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(NSWindow *)makeWindowsPerform:(SEL)selector inOrder:(BOOL)inOrder {
-   NSUnimplementedMethod();
+   if(selector==NULL)
+    return nil;
+   NSArray *candidates=inOrder ? [self orderedWindows] : [NSArray arrayWithArray:_windows];
+   for(NSWindow *window in candidates){
+    if(![window respondsToSelector:selector])
+     continue;
+    id (*perform)(id,SEL) = (id (*)(id,SEL))[window methodForSelector:selector];
+    id result=perform(window,selector);
+    if(result!=nil)
+     return window;
+   }
    return nil;
 }
 
@@ -2790,7 +2848,7 @@ static void _edenEnsureTerminateSignalSource(NSApplication *app) {
 }
 
 -(NSArray *)orderedWindows {
-  extern NSArray *CGSOrderedWindowNumbers();
+  extern NSArray *CGSOrderedWindowNumbers(void);
 
   NSMutableArray *result=[NSMutableArray array];
   NSArray *numbers=CGSOrderedWindowNumbers();
@@ -2806,7 +2864,12 @@ static void _edenEnsureTerminateSignalSource(NSApplication *app) {
 }
 
 -(void)preventWindowOrdering {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kEdenAppPreventOrderingKey,[NSNumber numberWithBool:YES],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [self performSelector:@selector(_edenClearPreventWindowOrdering) withObject:nil afterDelay:0.0];
+}
+
+-(void)_edenClearPreventWindowOrdering {
+   objc_setAssociatedObject(self,&kEdenAppPreventOrderingKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static void _edenRegisterDelegateNotification(id delegate, NSApplication *app,
@@ -2872,18 +2935,6 @@ static void _edenUnregisterDelegateNotification(id delegate, NSApplication *app,
     }
 }
 
-static int _tagAllMenus(NSMenu *menu, int tag) {
-    NSArray *items = [menu itemArray];
-    for(int i = 0; i < [items count]; ++i) {
-        NSMenuItem *item = [items objectAtIndex:i];
-        [item setTag:tag++];
-        if([item hasSubmenu])
-            tag = _tagAllMenus([item submenu], tag);
-    }
-
-    return tag;
-}
-
 -(void)setMainMenu:(NSMenu *)menu {
    int i,count=[_windows count];
 
@@ -2909,7 +2960,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 -(void)_menuEnumerateAndChange:(NSMenu *)menu {
     NSArray *items = [menu itemArray];
     [menu setDelegate:nil];
-    for(int i = 0; i < [items count]; ++i) {
+    for(int i = 0; i < (int)[items count]; ++i) {
         NSMenuItem *item = [[items objectAtIndex:i] copy];
         [item setTarget:nil];
         [menu removeItemAtIndex:i];
@@ -3447,11 +3498,20 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 }
 
 - (void)addRecentItem:(NSURL *)url {
-    (void)url;
+    if(url!=nil)
+        [[NSDocumentController sharedDocumentController] noteNewRecentDocumentURL:url];
 }
 
 - (void)_addStatusItem:(NSStatusItem *)item {
-    (void)item;
+    if(item==nil)
+        return;
+    NSMutableArray *items=objc_getAssociatedObject(self,&kEdenAppStatusItemsKey);
+    if(items==nil){
+        items=[NSMutableArray array];
+        objc_setAssociatedObject(self,&kEdenAppStatusItemsKey,items,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if(![items containsObject:item])
+        [items addObject:item];
 }
 
 -(void)setMenu:(NSMenu *)menu {
@@ -3531,7 +3591,8 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 
    if(itemIndex!=-1){
     NSMenuItem *item=[menu itemAtIndex:itemIndex];
-
+    [item setTitle:[window title]];
+    [[self windowsMenu] itemChanged:item];
    }
     [self sendMenusToWindowServer];
 }
@@ -4116,10 +4177,6 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 
      nextEvent=[_display nextEventMatchingMask:mask untilDate:untilDate inMode:mode dequeue:dequeue];
 
-     /* Y1 cross-lane fix (keys never reached keyDown:): the event comes back
-      * autoreleased into this local pool.  Retain it BEFORE the pool drains,
-      * otherwise [pool release] deallocates it and the later retain below is
-      * a retain of freed memory ("NSEvent overreleased", no type=10 dequeued). */
      if(nextEvent != nil)
       [nextEvent retain];
 
@@ -4168,7 +4225,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    [self _wakeUp];
 }
 
--_searchForAction:(SEL)action responder:target {
+-(id)_searchForAction:(SEL)action responder:target {
   // Search a responder chain
 
    while (target != nil) {
@@ -4185,7 +4242,7 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    return nil;
 }
 
--_searchForAction:(SEL)action window:(NSWindow *)window {
+-(id)_searchForAction:(SEL)action window:(NSWindow *)window {
  // Search a windows responder chain and window
  // The window check is done seperately from the responder chain
  // in case the responder chain is broken
@@ -4210,11 +4267,11 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    return nil;
 }
 
--targetForAction:(SEL)action {
+-(id)targetForAction:(SEL)action {
   return [self targetForAction:action to:nil from:nil];
 }
 
--targetForAction:(SEL)action to:target from:sender {
+-(id)targetForAction:(SEL)action to:target from:sender {
   if (target == nil)
     {
       NSWindow *popoverKey = [NSPopover _edenActivePopoverWindow];
@@ -4292,7 +4349,8 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 
 -(void)setWindowsNeedUpdate:(BOOL)value {
    _windowsNeedUpdate=value;
-   NSUnimplementedMethod();
+   if(value)
+    [self performSelector:@selector(updateWindows) withObject:nil afterDelay:0.0];
 }
 
 -(void)updateWindows {
@@ -4316,6 +4374,10 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
           postNotificationName:NSApplicationDidChangeOcclusionStateNotification
                         object:self];
    }
+}
+
+-(void)activate {
+   [self activateIgnoringOtherApps:YES];
 }
 
 -(void)activateIgnoringOtherApps:(BOOL)flag {
@@ -4602,14 +4664,21 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 }
 
 -(NSInteger)requestUserAttention:(NSRequestUserAttentionType)attentionType {
+   (void)attentionType;
    [_attentionTimer invalidate];
    _attentionTimer=[NSTimer scheduledTimerWithTimeInterval:3 target:self selector:@selector(_attentionTimer:) userInfo:nil repeats:YES];
-
-   return 0;
+   NSInteger number=[objc_getAssociatedObject(self,&kEdenAppAttentionRequestKey) integerValue]+1;
+   objc_setAssociatedObject(self,&kEdenAppAttentionRequestKey,[NSNumber numberWithInteger:number],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   return number;
 }
 
 -(void)cancelUserAttentionRequest:(NSInteger)requestNumber {
-   NSUnimplementedMethod();
+   NSInteger current=[objc_getAssociatedObject(self,&kEdenAppAttentionRequestKey) integerValue];
+   if(requestNumber!=0 && requestNumber!=current)
+    return;
+   [_attentionTimer invalidate];
+   _attentionTimer=nil;
+   objc_setAssociatedObject(self,&kEdenAppAttentionRequestKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(void)runPageLayout:sender {
@@ -4621,7 +4690,31 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 }
 
 -(void)orderFrontCharacterPalette:sender {
-   NSUnimplementedMethod();
+   NSPanel *panel=objc_getAssociatedObject(self,&kEdenAppCharacterPaletteKey);
+   if(panel==nil){
+    panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(160,160,420,320)
+                                     styleMask:(NSTitledWindowMask|NSClosableWindowMask|NSResizableWindowMask)
+                                       backing:NSBackingStoreBuffered
+                                         defer:NO];
+    [panel setTitle:@"Characters"];
+    [panel setReleasedWhenClosed:NO];
+    NSTextView *view=[[NSTextView alloc] initWithFrame:NSMakeRect(0,0,420,320)];
+    NSMutableString *characters=[NSMutableString string];
+    for(unichar c=0x20;c<0x250;c++){
+     if(c==0x7F)
+      continue;
+     [characters appendFormat:@"%C ",c];
+     if((c-0x20)%16==15)
+      [characters appendString:@"\n"];
+    }
+    [view setString:characters];
+    [view setEditable:NO];
+    [panel setContentView:view];
+    [view release];
+    objc_setAssociatedObject(self,&kEdenAppCharacterPaletteKey,panel,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [panel release];
+   }
+   [panel makeKeyAndOrderFront:sender];
 }
 
 -(void)hide:sender {//deactivates the application and hides all windows
@@ -4636,7 +4729,8 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 }
 
 -(void)hideOtherApplications:sender {
-   NSUnimplementedMethod();
+   (void)sender;
+   [[NSWorkspace sharedWorkspace] hideOtherApplications];
 }
 
 -(void)unhide:sender
@@ -4655,7 +4749,9 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 }
 
 -(void)unhideAllApplications:sender {
-   NSUnimplementedMethod();
+   (void)sender;
+   [self unhide:sender];
+   [self activateIgnoringOtherApps:YES];
 }
 
 -(void)unhideWithoutActivation {
@@ -4734,7 +4830,11 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
 }
 
 -(void)replyToOpenOrPrint:(NSApplicationDelegateReply)reply {
-   NSUnimplementedMethod();
+   if(_delegate==nil || ![_delegate respondsToSelector:@selector(application:replyToOpenOrPrint:)])
+    return;
+   void (*function)(id,SEL,NSApplication *,NSApplicationDelegateReply) =
+      (void (*)(id,SEL,NSApplication *,NSApplicationDelegateReply))[_delegate methodForSelector:@selector(application:replyToOpenOrPrint:)];
+   function(_delegate,@selector(application:replyToOpenOrPrint:),self,reply);
 }
 
 -(void)arrangeInFront:sender {
@@ -4841,19 +4941,40 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
       [self _scheduleMenuBarSync];
 }
 
--servicesProvider {
-   return nil;
+-(id)servicesProvider {
+   return objc_getAssociatedObject(self,&kEdenAppServicesProviderKey);
 }
 
 -(void)setServicesProvider:provider {
+   objc_setAssociatedObject(self,&kEdenAppServicesProviderKey,provider,OBJC_ASSOCIATION_ASSIGN);
 }
 
 -(void)registerServicesMenuSendTypes:(NSArray *)sendTypes returnTypes:(NSArray *)returnTypes {
-   //tiredofthesewarnings NSUnsupportedMethod();
+   NSArray *sendCopy=sendTypes!=nil ? [NSArray arrayWithArray:sendTypes] : nil;
+   NSArray *returnCopy=returnTypes!=nil ? [NSArray arrayWithArray:returnTypes] : nil;
+   objc_setAssociatedObject(self,&kEdenAppServicesSendTypesKey,sendCopy,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   objc_setAssociatedObject(self,&kEdenAppServicesReturnTypesKey,returnCopy,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
--validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType {
-   NSUnimplementedMethod();
+-(id)validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType {
+   if(sendType!=nil){
+    NSArray *sendTypes=objc_getAssociatedObject(self,&kEdenAppServicesSendTypesKey);
+    if([sendTypes containsObject:sendType]){
+     id provider=[self servicesProvider];
+     if(provider!=nil)
+      return provider;
+     return self;
+    }
+   }
+   if(returnType!=nil){
+    NSArray *returnTypes=objc_getAssociatedObject(self,&kEdenAppServicesReturnTypesKey);
+    if([returnTypes containsObject:returnType]){
+     id provider=[self servicesProvider];
+     if(provider!=nil)
+      return provider;
+     return self;
+    }
+   }
    return nil;
 }
 
@@ -4870,7 +4991,8 @@ standardAboutPanel] retain];
 }
 
 -(void)activateContextHelpMode:sender {
-   NSUnimplementedMethod();
+   (void)sender;
+   [NSHelpManager setContextHelpModeActive:YES];
 }
 
 -(void)showGuessPanel:sender {
@@ -4936,6 +5058,10 @@ standardAboutPanel] retain];
 -(void)_removeWindow:(NSWindow *)window {
    if(window == nil)
     return;
+   if(_keyWindow == window)
+    _keyWindow = nil;
+   if(_mainWindow == window)
+    _mainWindow = nil;
    os_unfair_lock_lock(&sWindowsLock);
    /* Avoid removeObject:'s retain/release of the argument: NSWindow -dealloc
     * reaches here for an object already deallocating. */
@@ -5132,6 +5258,82 @@ inUserInterfaceItemString:(NSString *)stringToSearch
     return (r.location != NSNotFound);
 }
 
+
+- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy {
+    if (policy < NSApplicationActivationPolicyRegular ||
+        policy > NSApplicationActivationPolicyProhibited) {
+        return NO;
+    }
+    sEdenActivationPolicy = policy;
+    CGSConnectionID cid = SLSMainConnectionID();
+    if (cid != 0)
+        (void)SLSSetApplicationActivationPolicy(cid, (int)policy);
+    return YES;
+}
+- (NSApplicationActivationPolicy)activationPolicy { return sEdenActivationPolicy; }
+- (NSAppearance *)appearance {
+    return objc_getAssociatedObject(self, &kEdenAppAppearanceKey);
+}
+- (void)setAppearance:(NSAppearance *)appearance {
+    objc_setAssociatedObject(self, &kEdenAppAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [NSAppearance setCurrentAppearance:appearance];
+    /* An explicit setAppearance: is never a duplicate notification. */
+    [self _notifyEffectiveAppearanceChangedForce:YES];
+}
+- (NSAppearance *)effectiveAppearance {
+    NSAppearance *app = [self appearance];
+    return app ? app : [NSAppearance _systemAppearance];
+}
+- (void)_notifyEffectiveAppearanceChanged {
+    [self _notifyEffectiveAppearanceChangedForce:NO];
+}
+- (void)_notifyEffectiveAppearanceChangedForce:(BOOL)force {
+    if (![NSThread isMainThread]) {
+        [self retain];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self _notifyEffectiveAppearanceChangedForce:force];
+            [self release];
+        });
+        [self _wakeUp];
+        return;
+    }
+    sLastAppliedAppearanceSig = _edenAppearanceSignature();
+    os_unfair_lock_lock(&sWindowsLock);
+    NSArray *wins = [NSArray arrayWithArray:_windows];
+    os_unfair_lock_unlock(&sWindowsLock);
+    for (NSWindow *w in wins) {
+        [w _updateVisualEffectBackdrop];
+        /* If the app's own theme handler already rendered and presented a
+         * frame for this appearance state, still deliver
+         * viewDidChangeEffectiveAppearance, but skip the duplicate dirtiness
+         * and repaint (#149). */
+        if (!force && [w _edenHasFreshAppearanceFlush]) {
+            [[w _backgroundView] _notifyEffectiveAppearanceChange];
+            continue;
+        }
+        [w _edenInvalidateAppearanceFlush];
+        [[w _backgroundView] _propagateEffectiveAppearanceChange];
+        [w _invalidateTitlebar];
+        /* Defer the repaint to the run loop's coalesced display pass so a
+         * multi-window or multi-notification theme switch produces one
+         * frame per window instead of one frame per notification (#149). */
+        [w setViewsNeedDisplay:YES];
+    }
+    if (_menuBarWindow != nil) {
+        [_menuBarWindow _updateVisualEffectBackdrop];
+        if (!force && [_menuBarWindow _edenHasFreshAppearanceFlush]) {
+            [[_menuBarWindow _backgroundView] _notifyEffectiveAppearanceChange];
+        } else {
+            [_menuBarWindow _edenInvalidateAppearanceFlush];
+            [[_menuBarWindow _backgroundView] _propagateEffectiveAppearanceChange];
+            [_menuBarWindow _invalidateTitlebar];
+            [_menuBarWindow setViewsNeedDisplay:YES];
+        }
+    }
+}
+- (void)setPresentationOptions:(NSUInteger)options { sEdenPresentationOptions = options; }
+- (NSUInteger)presentationOptions { return sEdenPresentationOptions; }
+- (NSUInteger)currentSystemPresentationOptions { return sEdenPresentationOptions; }
 @end
 
 
@@ -5168,10 +5370,10 @@ int NSApplicationMain(int argc, const char *argv[]) {
             else if (argv[i][1] == '-' && argv[i][2] == '\0')
                 break;
             else // (argv[i][0] == '-' && argv[i] != "--")
-                if (*(int64_t *)argv[i] != *(int64_t *)"-NSOpen")
+                if (strcmp(argv[i], "-NSOpen") != 0)
                     i++;
 
-        if (argc = [arguments count])
+        if ((argc = [arguments count]))
             [[NSUserDefaults standardUserDefaults] setObject:((argc == 1) ? [arguments lastObject] : arguments) forKey:@"NSOpen"];
     }
 
@@ -5219,11 +5421,11 @@ int NSApplicationMain(int argc, const char *argv[]) {
 }
 
 void NSUpdateDynamicServices(void) {
-    NSUnimplementedFunction();
 }
 
 BOOL NSPerformService(NSString *itemName, NSPasteboard *pasteboard) {
-    NSUnimplementedFunction();
+    (void)itemName;
+    (void)pasteboard;
     return NO;
 }
 

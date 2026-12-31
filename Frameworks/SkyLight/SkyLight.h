@@ -578,16 +578,18 @@ enum {
     SLHarmonyPrefBackdropBlur     = (1u << 2),
     SLHarmonyPrefReduceMotion     = (1u << 3),
     SLHarmonyPrefIncreaseContrast = (1u << 4),
+    SLHarmonyPrefThemeId          = (1u << 6),
     SLHarmonyPrefAll              = 0x1Fu
 };
 
 typedef struct SLHarmonyPreferences {
     uint32_t mask;                 /* bitmask of SLHarmonyPref* (0 == All) */
-    uint32_t theme_family;         /* SLHarmonyThemeModern / Classic */
+    uint32_t theme_family;         /* legacy SLHarmonyThemeModern / Classic */
     uint32_t accent_color;         /* SLHarmonyAccent* */
     uint32_t enable_backdrop_blur; /* 0 = OFF (default, 0 blur cache bytes), 1 = ON */
     uint32_t reduce_motion;        /* 0 / 1 */
     uint32_t increase_contrast;    /* 0 / 1 */
+    char theme_id[64];             /* canonical theme id when mask & SLHarmonyPrefThemeId */
 } SLHarmonyPreferences;
 
 typedef struct SLHarmonyCompositorState {
@@ -599,6 +601,7 @@ typedef struct SLHarmonyCompositorState {
     uint64_t blur_cache_bytes;
     uint64_t blur_cache_cap_bytes;
     uint32_t prefs_seq;
+    char theme_id[64];
 } SLHarmonyCompositorState;
 
 int SLSSetHarmonyPreferences(CGSConnectionID cid, const SLHarmonyPreferences *prefs);

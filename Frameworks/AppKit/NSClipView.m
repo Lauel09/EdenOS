@@ -14,14 +14,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSCursor.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSWindow.h>
 
 @implementation NSClipView
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+    return;
+   unsigned flags=0;
+   if(_drawsBackground)
+    flags|=0x04;
+   [coder encodeInt:(int)flags forKey:@"NScvFlags"];
+   [coder encodeObject:_backgroundColor forKey:@"NSBGColor"];
+   [coder encodeObject:_docView forKey:@"NSDocView"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -46,7 +55,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
    _backgroundColor=[[NSColor controlBackgroundColor] retain];
    _drawsBackground=YES;
@@ -118,7 +127,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    value=[value retain];
    [_documentCursor release];
    _documentCursor=value;
-   NSUnimplementedMethod();
+   [[self window] invalidateCursorRectsForView:self];
+   [self resetCursorRects];
 }
 
 -(void)setDocumentView:(NSView *)view {
@@ -148,8 +158,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSRect)documentRect {
-   NSUnimplementedMethod();
-   return NSMakeRect(0,0,0,0);
+   if(_docView==nil)
+    return NSZeroRect;
+   return [self convertRect:[_docView bounds] fromView:_docView];
+}
+
+-(void)resetCursorRects {
+   [super resetCursorRects];
+   if(_documentCursor!=nil){
+    [self discardCursorRects];
+    [self addCursorRect:[self bounds] cursor:_documentCursor];
+   }
 }
 
 -(NSRect)documentVisibleRect {

@@ -203,3 +203,8 @@ APPKIT_EXPORT NSString *const NSSystemColorsDidChangeNotification;
 - (void)writeToPasteboard:(NSPasteboard *)pasteboard;
 
 @end
+
+@interface NSColor (EdenCGColor)
+- (CGColorRef)CGColor;
+- (CGColorRef)CGColorRef;
+@end

@@ -38,9 +38,9 @@ typedef NS_OPTIONS(NSUInteger, NSTypesetterControlCharacterAction) {
 
 + (NSSize)printingAdjustmentInLayoutManager:(NSLayoutManager *)layoutManager forNominallySpacedGlyphRange:(NSRange)glyphRange packedGlyphs:(const unsigned char *)packedGlyphs count:(NSUInteger)count;
 
-+ sharedSystemTypesetterForBehavior:(NSTypesetterBehavior)behavior;
++ (id)sharedSystemTypesetterForBehavior:(NSTypesetterBehavior)behavior;
 
-+ sharedSystemTypesetter;
++ (id)sharedSystemTypesetter;
 
 - (NSTypesetterBehavior)typesetterBehavior;
 - (float)hyphenationFactor;

@@ -16,6 +16,7 @@
 #include <IOKit/graphics/IODisplay.h>
 
 #include "EdenAcpiBackend.h"
+#include "EdenAppleBackend.h"
 #include "EdenBacklightLogic.h"
 #include "EdenIntelBackend.h"
 
@@ -34,6 +35,7 @@ private:
     IOPCIDevice *fProvider = nullptr;
     EdenIntelBackend fIntel;
     EdenAcpiBackend fAcpi;
+    EdenAppleBackend fApple;
 
     eb_method_t fMethod = EB_METHOD_NONE;
     UInt32 fCurrentLevel = 0;

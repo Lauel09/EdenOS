@@ -12,7 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSColorPickerSliders
 
--initWithPickerMask:(NSUInteger)mask colorPanel:(NSColorPanel *)colorPanel {
+-(id)initWithPickerMask:(NSUInteger)mask colorPanel:(NSColorPanel *)colorPanel {
     [super initWithPickerMask:mask colorPanel:colorPanel];
 
     NSSize size=[_grayscaleConstantsMatrix cellSize];
@@ -44,7 +44,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	
     switch ([[typeButton selectedItem] tag]) {
         case NSGrayModeColorPanel: {
-            float gray, alpha;
+            CGFloat gray, alpha;
 			
             color = [color colorUsingColorSpaceName:NSCalibratedWhiteColorSpace];
             [color getWhite:&gray alpha:&alpha];
@@ -55,7 +55,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         }
             
         case NSRGBModeColorPanel: {
-            float red, green, blue, alpha;
+            CGFloat red, green, blue, alpha;
 			
             color = [color colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
             [color getRed:&red green:&green blue:&blue alpha:&alpha];
@@ -71,7 +71,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         }
 			
         case NSCMYKModeColorPanel: {
-            float cyan, magenta, yellow, black, alpha;
+            CGFloat cyan, magenta, yellow, black, alpha;
 			
             color = [color colorUsingColorSpaceName:NSDeviceCMYKColorSpace];
             [color getCyan:&cyan magenta:&magenta yellow:&yellow black:&black alpha:&alpha];
@@ -89,7 +89,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         }
 			
         case NSHSBModeColorPanel: {
-            float hue, saturation, brightness, alpha;
+            CGFloat hue, saturation, brightness, alpha;
 			
             color = [color colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
             [color getHue:&hue saturation:&saturation brightness:&brightness alpha:&alpha];
@@ -159,6 +159,41 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setColor:(NSColor *)color
 {
 	[self _syncSlidersToNewColor];
+}
+
+- (void)setMode:(NSColorPanelMode)mode
+{
+	if (![self supportsMode:mode])
+		return;
+	if (typeButton != nil) {
+		[typeButton selectItemWithTag:mode];
+		[self typeChanged:typeButton];
+	}
+}
+
+- (BOOL)supportsMode:(NSColorPanelMode)mode
+{
+	return mode == NSGrayModeColorPanel || mode == NSRGBModeColorPanel ||
+	       mode == NSCMYKModeColorPanel || mode == NSHSBModeColorPanel;
+}
+
+- (void)viewSizeChanged:sender
+{
+	// MACOS-NOOP: macOS leaves picker view frame, bounds, and subview frames unchanged.
+	(void)sender;
+}
+
+- (NSSize)minContentSize
+{
+	NSSize size = [sliderSubview bounds].size;
+	if (size.width <= 0.0 || size.height <= 0.0)
+		size = NSMakeSize(300.0, 240.0);
+	return size;
+}
+
+- (NSString *)buttonToolTip
+{
+	return @"Sliders";
 }
 
 // doesn't matter who sends these actions, the sliders or the textfields.

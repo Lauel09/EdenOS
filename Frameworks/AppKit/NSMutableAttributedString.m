@@ -10,6 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSMutableAttributedString.h>
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSFont.h>
+#import <AppKit/NSParagraphStyle.h>
 
 @implementation NSMutableAttributedString(NSMutableAttributedString_AppKit)
 
@@ -89,7 +90,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
             unichar *chars = malloc(sizeof(unichar)*testRange.length);
             if (chars) {
                 [string getCharacters:chars range:testRange];
-                for (int i = 0; i < testRange.length; ++i) {
+                for (NSUInteger i = 0; i < testRange.length; ++i) {
                     unichar charToTest = chars[i];
                     // No need to process blanks
                     if ([blankChars characterIsMember:charToTest] == NO && [controlChars characterIsMember:charToTest] == NO) {
@@ -121,6 +122,44 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      U+2028 (Unicode line separator)
      U+2029 (Unicode paragraph separator) \r\n, in that order (also known as CRLF)
      */
+    NSUInteger length = [self length];
+    if (length == 0 || range.length == 0 || range.location >= length)
+        return;
+    NSUInteger start = range.location;
+    NSUInteger end = NSMaxRange(range);
+    if (end > length)
+        end = length;
+    if (end <= start)
+        return;
+    NSString *string = [self string];
+    while (start > 0) {
+        unichar c = [string characterAtIndex:start - 1];
+        if (c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029)
+            break;
+        start--;
+    }
+    [self beginEditing];
+    NSUInteger scan = start;
+    while (scan < end && scan < length) {
+        NSUInteger paragraphStart = scan;
+        NSUInteger pos = scan;
+        while (pos < length) {
+            unichar c = [string characterAtIndex:pos++];
+            if (c == '\r' && pos < length && [string characterAtIndex:pos] == '\n')
+                pos++;
+            if (c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029)
+                break;
+        }
+        NSParagraphStyle *style = [self attribute:NSParagraphStyleAttributeName
+                                          atIndex:paragraphStart
+                                   effectiveRange:NULL];
+        if (style != nil)
+            [self addAttribute:NSParagraphStyleAttributeName
+                         value:style
+                         range:NSMakeRange(paragraphStart, pos - paragraphStart)];
+        scan = pos;
+    }
+    [self endEditing];
 }
 
 -(void)fixAttributesInRange:(NSRange)range {

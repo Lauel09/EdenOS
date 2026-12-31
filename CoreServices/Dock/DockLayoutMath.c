@@ -29,8 +29,9 @@ int dock_layout_count_separators(const int *groups, int count) {
 }
 
 void dock_layout_compute_metrics_orient(dock_orientation_t orient, int disp_w, int disp_h,
-                                        double backing_scale, int is_classic, int tile_count,
-                                        int sep_count, double tile_size_override_pt,
+                                        double backing_scale,
+                                        const dock_style_layout_metrics_t *style_metrics,
+                                        int tile_count, int sep_count, double tile_size_override_pt,
                                         float mag_boost, dock_layout_metrics_t *out) {
     if (!out)
         return;
@@ -94,9 +95,15 @@ void dock_layout_compute_metrics_orient(dock_orientation_t orient, int disp_w, i
     if (dock_axis_pt > max_axis_pt)
         dock_axis_pt = max_axis_pt;
 
-    double pill_thick_pt =
-        is_classic ? (icon_pt + HM_SPACING_MD_PT) : (icon_pt + HM_SPACING_MD_PT + 6.0);
-    double edge_margin_pt = is_classic ? 0.0 : HM_DOCK_BOTTOM_MARGIN_PT;
+    double extra_cross_pt = style_metrics ? style_metrics->pill_extra_cross_pt : 6.0;
+    double edge_margin_pt =
+        style_metrics ? style_metrics->edge_margin_pt : HM_DOCK_BOTTOM_MARGIN_PT;
+    double outer_pad_pt = style_metrics ? style_metrics->outer_pad_pt : HM_SPACING_XS_PT;
+    double baseline_inset_pt = (style_metrics && style_metrics->baseline_inset_pt > 0.0)
+                                   ? style_metrics->baseline_inset_pt
+                                   : 12.0;
+
+    double pill_thick_pt = icon_pt + HM_SPACING_MD_PT + extra_cross_pt;
     double mag_cross_pt = ceil(icon_pt * (double)mag_boost) + 42.0;
     double dock_cross_pt = ceil(pill_thick_pt + edge_margin_pt + mag_cross_pt);
     if (dock_cross_pt < DOCK_LAYOUT_MIN_HEIGHT_PT)
@@ -104,7 +111,10 @@ void dock_layout_compute_metrics_orient(dock_orientation_t orient, int disp_w, i
 
     out->orientation = orient;
     out->backing_scale = sc;
-    out->is_classic = is_classic ? 1 : 0;
+    out->edge_margin_pt = edge_margin_pt;
+    out->outer_pad_pt = outer_pad_pt;
+    out->pill_extra_cross_pt = extra_cross_pt;
+    out->baseline_inset_pt = baseline_inset_pt;
     out->disp_w = disp_w;
     out->disp_h = disp_h;
     out->tile_base_px = hm_pt_to_px(icon_pt, sc);
@@ -138,8 +148,8 @@ void dock_layout_compute_metrics_orient(dock_orientation_t orient, int disp_w, i
     out->axis_len_px = axis_len;
     out->cross_len_px = cross_len;
 
-    int edge_gap_px = is_classic ? 0 : hm_pt_to_px(HM_DOCK_BOTTOM_MARGIN_PT, sc);
-    int outer_pad_px = is_classic ? 0 : hm_pt_to_px(HM_SPACING_XS_PT, sc);
+    int edge_gap_px = (edge_margin_pt > 0.0) ? hm_pt_to_px(edge_margin_pt, sc) : 0;
+    int outer_pad_px = (outer_pad_pt > 0.0) ? hm_pt_to_px(outer_pad_pt, sc) : 0;
 
     if (orient == DOCK_ORIENT_BOTTOM) {
         int new_x = (disp_w - axis_len) / 2;
@@ -216,10 +226,11 @@ void dock_layout_compute_metrics_orient(dock_orientation_t orient, int disp_w, i
     out->pill_y_local = out->pill_cross_local;
 }
 
-void dock_layout_compute_metrics(int disp_w, int disp_h, double backing_scale, int is_classic,
-                                 int tile_count, int sep_count, dock_layout_metrics_t *out) {
+void dock_layout_compute_metrics(int disp_w, int disp_h, double backing_scale,
+                                 const dock_style_layout_metrics_t *style_metrics, int tile_count,
+                                 int sep_count, dock_layout_metrics_t *out) {
     dock_layout_compute_metrics_orient(DOCK_ORIENT_BOTTOM, disp_w, disp_h, backing_scale,
-                                       is_classic, tile_count, sep_count, 0.0,
+                                       style_metrics, tile_count, sep_count, 0.0,
                                        DOCK_LAYOUT_MAG_BOOST, out);
 }
 
@@ -474,7 +485,10 @@ int dock_layout_in_band(const dock_layout_metrics_t *m, const dock_layout_rect_t
     int py1 = py0 + pill_local->h;
 
     if (m->orientation == DOCK_ORIENT_BOTTOM) {
-        int band_top = py0 - extra;
+        int baseline_px = hm_pt_to_px(m->baseline_inset_pt, m->backing_scale);
+        int icon_top = m->dock_y + m->dock_h - baseline_px - m->tile_base_px;
+        int top_edge = (icon_top < py0) ? icon_top : py0;
+        int band_top = top_edge - extra;
         if (band_top < m->dock_y)
             band_top = m->dock_y;
         return (sx >= px0 && sx < px1 && sy >= band_top && sy < m->dock_y + m->dock_h);
@@ -527,7 +541,8 @@ int dock_layout_tile_top_local_px(const dock_layout_metrics_t *m, int draw_size_
     double sc = hm_clamp_scale(m->backing_scale);
     double pill_y_pt = (double)m->pill_cross_local / sc;
     double pill_h_pt = (double)m->pill_thick_px / sc;
-    double baseline_y_pt = pill_y_pt + pill_h_pt - (m->is_classic ? 8.0 : 12.0);
+    double baseline_y_pt =
+        pill_y_pt + pill_h_pt - (m->baseline_inset_pt > 0.0 ? m->baseline_inset_pt : 12.0);
     double min_ty_pt = DOCK_LAYOUT_MIN_TILE_TOP_PT;
     double sz_pt = (double)draw_size_px / sc;
     double hover_lift_pt = hovered ? -2.0 : 0.0;
@@ -537,10 +552,9 @@ int dock_layout_tile_top_local_px(const dock_layout_metrics_t *m, int draw_size_
     return hm_pt_to_px(ty_pt, sc);
 }
 
-dock_layout_rect_t dock_layout_tile_visual_rect(const dock_layout_metrics_t *m,
-                                                const dock_layout_tile_t *tile, int hovered,
-                                                int pressed, double bounce_offset_pt,
-                                                int has_badge) {
+dock_layout_rect_t dock_layout_tile_visual_rect_with_reflection(
+    const dock_layout_metrics_t *m, const dock_layout_tile_t *tile, int hovered, int pressed,
+    double bounce_offset_pt, int has_badge, double reflection_h_pt) {
     dock_layout_rect_t empty = {0, 0, 0, 0};
     if (!m || !tile || tile->draw_size <= 0)
         return empty;
@@ -550,7 +564,8 @@ dock_layout_rect_t dock_layout_tile_visual_rect(const dock_layout_metrics_t *m,
     double cx_pt = (double)tile->local_x / sc;
     double pill_y_pt = (double)m->pill_cross_local / sc;
     double pill_h_pt = (double)m->pill_thick_px / sc;
-    double baseline_y_pt = pill_y_pt + pill_h_pt - (m->is_classic ? 8.0 : 12.0);
+    double baseline_y_pt =
+        pill_y_pt + pill_h_pt - (m->baseline_inset_pt > 0.0 ? m->baseline_inset_pt : 12.0);
     double min_ty_pt = DOCK_LAYOUT_MIN_TILE_TOP_PT;
     double ty_pt =
         baseline_y_pt - sz_pt + (pressed ? 2.0 : 0.0) + bounce_offset_pt + (hovered ? -2.0 : 0.0);
@@ -561,6 +576,11 @@ dock_layout_rect_t dock_layout_tile_visual_rect(const dock_layout_metrics_t *m,
     double y0_pt = ty_pt - (has_badge ? 10.0 : 3.0);
     double x1_pt = cx_pt + sz_pt * 0.5 + (has_badge ? 18.0 : 3.0);
     double y1_pt = pill_y_pt + pill_h_pt;
+    if (m->orientation == DOCK_ORIENT_BOTTOM && reflection_h_pt > 0.0) {
+        double refl_bottom_pt = ty_pt + sz_pt + reflection_h_pt;
+        if (refl_bottom_pt > y1_pt)
+            y1_pt = refl_bottom_pt;
+    }
 
     dock_layout_rect_t r;
     r.x = (int)floor(x0_pt * sc);
@@ -570,6 +590,14 @@ dock_layout_rect_t dock_layout_tile_visual_rect(const dock_layout_metrics_t *m,
     r.w = rx1 - r.x;
     r.h = ry1 - r.y;
     return dock_layout_rect_expand_clamp(r, 2, m->dock_w, m->dock_h);
+}
+
+dock_layout_rect_t dock_layout_tile_visual_rect(const dock_layout_metrics_t *m,
+                                                const dock_layout_tile_t *tile, int hovered,
+                                                int pressed, double bounce_offset_pt,
+                                                int has_badge) {
+    return dock_layout_tile_visual_rect_with_reflection(m, tile, hovered, pressed, bounce_offset_pt,
+                                                        has_badge, 0.0);
 }
 
 dock_layout_rect_t dock_layout_rect_union(dock_layout_rect_t a, dock_layout_rect_t b) {

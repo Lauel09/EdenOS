@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSPopUpButtonCell.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSBezierPath.h>
@@ -28,7 +29,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSPopUpButtonCell
 
--init {
+-(id)init {
    self = [super init];
    _pullsDown = NO;
    _autoenablesItems = YES;
@@ -41,10 +42,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+    return;
+   [coder encodeBool:_pullsDown forKey:@"NSPullDown"];
+   [coder encodeObject:_menu forKey:@"NSMenu"];
+   [coder encodeInt:(int)_selectedIndex forKey:@"NSSelectedIndex"];
+   [coder encodeInt:(int)_arrowPosition forKey:@"NSArrowPosition"];
+   [coder encodeInt:(int)_preferredEdge forKey:@"NSPreferredEdge"];
+   [coder encodeBool:_usesItemFromMenu forKey:@"NSUsesItemFromMenu"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
    if([coder allowsKeyedCoding]){
     _pullsDown=[coder decodeBoolForKey:@"NSPullDown"];
@@ -69,7 +78,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSPopUpButtonCell *copy = [super copyWithZone:zone];
 
    copy->_menu = [_menu copy];
@@ -77,7 +86,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return copy;
 }
 
--initTextCell:(NSString *)string pullsDown:(BOOL)pullDown {
+-(id)initTextCell:(NSString *)string pullsDown:(BOOL)pullDown {
    [super initTextCell:string];
    _menu = [[NSMenu alloc] initWithTitle:string ?: @""];
    [_menu addItemWithTitle:string ?: @"" action:[self action] keyEquivalent:@""];
@@ -425,6 +434,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       case NSRegularControlSize: sizeFactor = 0.0; break;
       case NSSmallControlSize:   sizeFactor = 1.0; break;
       case NSMiniControlSize:    sizeFactor = 2.0; break;
+      default: break;
    }
 
    if (arrowImage != nil) {
@@ -506,6 +516,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       NSRect arrowFrame = [self _arrowRectForRect:frame];
       if (NSIsEmptyRect(arrowFrame))
          return;
+      NSHarmonyControlTheme ct;
+      [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
+      if (ct.buttonClassic && [self isBordered]) {
+         CGFloat divX = floor(NSMinX(arrowFrame) - 2.0) + 0.5;
+         NSBezierPath *div = [NSBezierPath bezierPath];
+         [div moveToPoint:NSMakePoint(divX, NSMinY(frame) + 2.5)];
+         [div lineToPoint:NSMakePoint(divX, NSMaxY(frame) - 2.5)];
+         [div setLineWidth:1.0];
+         [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                               blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3] * 0.55] setStroke];
+         [div stroke];
+      }
       NSImage *arrowImage = [self arrowImage];
       if (arrowImage != nil) {
          [[controlView graphicsStyle] drawButtonImage:arrowImage inRect:arrowFrame enabled:[self isEnabled] mixed:NO];
@@ -649,10 +671,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    if([self font]!=nil)
     [window setFont:[self font]];
 
-   if(_pullsDown)
+   if(_pullsDown) {
     [window selectItemAtIndex:-1]; // No initial selection for pullsDown
-   else
+   } else {
     [window selectItemAtIndex:_selectedIndex];
+   }
 
     [window orderFront:nil];
     NSInteger itemIndex=[window runTrackingWithEvent:event];
@@ -664,7 +687,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         // We can be embedded in controls other than a PopUpButton - so don't
         // assume selectItemAtIndex: is available
         if ([controlView respondsToSelector: @selector(selectItemAtIndex:)]) {
-            [(id)controlView selectItemAtIndex:itemIndex];
+            [(NSPopUpButton *)controlView selectItemAtIndex:itemIndex];
         }
     }
     _selectedIndex = (itemIndex == NSNotFound) ? -1 : itemIndex;

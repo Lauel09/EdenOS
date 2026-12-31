@@ -9,10 +9,12 @@
 #import <IOSurface/IOSurface.h>
 #import <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <objc/message.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <string.h>
+#include <time.h>
 
 /* MTLPixelFormat constants (matching Metal/MTLPixelFormat.h) */
 enum {
@@ -83,7 +85,8 @@ typedef struct {
 } EdenSwapchainSlot;
 
 @interface CAMetalLayer ()
-- (void)_retireSlotIndex:(NSUInteger)slotIndex;
+- (void)_presentSlotIndex:(NSUInteger)slotIndex generation:(uint64_t)generation;
+- (void)_retireSlotIndex:(NSUInteger)slotIndex generation:(uint64_t)generation;
 @end
 
 @interface EdenCAMetalDrawable : NSObject <CAMetalDrawable> {
@@ -92,6 +95,7 @@ typedef struct {
     id _texture;
     IOSurfaceRef _iosurface;
     NSUInteger _slotIndex;
+    uint64_t _ringGeneration;
     BOOL _presented;
 }
 @end
@@ -109,12 +113,12 @@ typedef struct {
     if (_iosurface) {
         _layer.contents = (id)_iosurface;
     }
-    [_layer _retireSlotIndex:_slotIndex];
+    [_layer _presentSlotIndex:_slotIndex generation:_ringGeneration];
 }
 
 - (void)dealloc {
     if (!_presented && _layer) {
-        [_layer _retireSlotIndex:_slotIndex];
+        [_layer _retireSlotIndex:_slotIndex generation:_ringGeneration];
     }
     if (_iosurface) {
         CFRelease(_iosurface);
@@ -141,6 +145,8 @@ typedef struct {
     pthread_cond_t _ringCond;
     EdenSwapchainSlot _slots[EDEN_SWAPCHAIN_MAX_SLOTS];
     NSUInteger _nextCursor;
+    NSUInteger _displayedSlot;
+    uint64_t _ringGeneration;
     uint32_t _ringWidth;
     uint32_t _ringHeight;
     NSUInteger _ringFormat;
@@ -166,6 +172,8 @@ typedef struct {
         pthread_mutex_init(&_ringLock, NULL);
         pthread_cond_init(&_ringCond, NULL);
         memset(_slots, 0, sizeof(_slots));
+        _displayedSlot = NSNotFound;
+        _ringGeneration = 1;
     }
     return self;
 }
@@ -192,10 +200,14 @@ typedef struct {
 - (void)setMaximumDrawableCount:(NSUInteger)count {
     if (count < 2) count = 2;
     if (count > EDEN_SWAPCHAIN_MAX_SLOTS) count = EDEN_SWAPCHAIN_MAX_SLOTS;
+    pthread_mutex_lock(&_ringLock);
     _maximumDrawableCount = count;
+    pthread_cond_broadcast(&_ringCond);
+    pthread_mutex_unlock(&_ringLock);
 }
 
 - (void)_resetRingLocked {
+    _ringGeneration++;
     for (NSUInteger i = 0; i < EDEN_SWAPCHAIN_MAX_SLOTS; i++) {
         [_slots[i].texture release];
         _slots[i].texture = nil;
@@ -206,11 +218,28 @@ typedef struct {
         _slots[i].inUse = NO;
     }
     _nextCursor = 0;
+    _displayedSlot = NSNotFound;
+    pthread_cond_broadcast(&_ringCond);
 }
 
-- (void)_retireSlotIndex:(NSUInteger)slotIndex {
+- (void)_presentSlotIndex:(NSUInteger)slotIndex generation:(uint64_t)generation {
     pthread_mutex_lock(&_ringLock);
-    if (slotIndex < EDEN_SWAPCHAIN_MAX_SLOTS) {
+    if (generation == _ringGeneration && slotIndex < EDEN_SWAPCHAIN_MAX_SLOTS) {
+        if (_displayedSlot != NSNotFound && _displayedSlot != slotIndex &&
+            _displayedSlot < EDEN_SWAPCHAIN_MAX_SLOTS) {
+            _slots[_displayedSlot].inUse = NO;
+        }
+        _displayedSlot = slotIndex;
+        _slots[slotIndex].inUse = YES;
+        pthread_cond_signal(&_ringCond);
+    }
+    pthread_mutex_unlock(&_ringLock);
+}
+
+- (void)_retireSlotIndex:(NSUInteger)slotIndex generation:(uint64_t)generation {
+    pthread_mutex_lock(&_ringLock);
+    if (generation == _ringGeneration && slotIndex < EDEN_SWAPCHAIN_MAX_SLOTS &&
+        slotIndex != _displayedSlot) {
         _slots[slotIndex].inUse = NO;
         pthread_cond_signal(&_ringCond);
     }
@@ -269,17 +298,41 @@ static IOSurfaceRef eden_qc_create_swapchain_iosurface(uint32_t w, uint32_t h, N
         _ringFormat = fmt;
     }
 
+    struct timespec deadline;
+    BOOL hasDeadline = NO;
     NSUInteger chosen = NSNotFound;
     while (chosen == NSNotFound) {
+        if (_ringWidth != w || _ringHeight != h || _ringFormat != fmt) {
+            [self _resetRingLocked];
+            _ringWidth = w;
+            _ringHeight = h;
+            _ringFormat = fmt;
+        }
+        ringCount = _maximumDrawableCount ? _maximumDrawableCount : 3;
+        if (ringCount > EDEN_SWAPCHAIN_MAX_SLOTS) ringCount = EDEN_SWAPCHAIN_MAX_SLOTS;
+
         for (NSUInteger i = 0; i < ringCount; i++) {
             NSUInteger idx = (_nextCursor + i) % ringCount;
-            if (!_slots[idx].inUse) {
+            if (!_slots[idx].inUse && idx != _displayedSlot) {
                 chosen = idx;
                 break;
             }
         }
         if (chosen == NSNotFound) {
-            pthread_cond_wait(&_ringCond, &_ringLock);
+            if (_allowsNextDrawableTimeout) {
+                if (!hasDeadline) {
+                    clock_gettime(CLOCK_REALTIME, &deadline);
+                    deadline.tv_sec += 1;
+                    hasDeadline = YES;
+                }
+                int rc = pthread_cond_timedwait(&_ringCond, &_ringLock, &deadline);
+                if (rc == ETIMEDOUT) {
+                    pthread_mutex_unlock(&_ringLock);
+                    return nil;
+                }
+            } else {
+                pthread_cond_wait(&_ringCond, &_ringLock);
+            }
         }
     }
 
@@ -321,6 +374,7 @@ static IOSurfaceRef eden_qc_create_swapchain_iosurface(uint32_t w, uint32_t h, N
 
     _slots[chosen].inUse = YES;
     _nextCursor = (chosen + 1) % ringCount;
+    uint64_t slotGen = _ringGeneration;
     id slotTex = [_slots[chosen].texture retain];
     IOSurfaceRef slotSurf = _slots[chosen].surface;
     if (slotSurf) CFRetain(slotSurf);
@@ -332,6 +386,7 @@ static IOSurfaceRef eden_qc_create_swapchain_iosurface(uint32_t w, uint32_t h, N
     drawable->_texture = slotTex;
     drawable->_iosurface = slotSurf;
     drawable->_slotIndex = chosen;
+    drawable->_ringGeneration = slotGen;
     drawable->_presented = NO;
     return drawable;
 }

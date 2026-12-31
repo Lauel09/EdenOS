@@ -86,6 +86,26 @@
 }
 
 - (NSViewController *)selectedViewController {
+    if (_selectedIndex < 0 || (NSUInteger)_selectedIndex >= [_arrangedObjects count])
+        return nil;
+    id object = [_arrangedObjects objectAtIndex:(NSUInteger)_selectedIndex];
+    if ([object isKindOfClass:[NSViewController class]])
+        return (NSViewController *)object;
+    NSString *identifier = nil;
+    if ([_delegate respondsToSelector:@selector(pageController:identifierForObject:)])
+        identifier = [_delegate pageController:self identifierForObject:object];
+    if (identifier == nil && [object isKindOfClass:[NSString class]])
+        identifier = (NSString *)object;
+    if (identifier == nil)
+        identifier = _currentIdentifier;
+    if (identifier != nil && [_delegate respondsToSelector:@selector(pageController:viewControllerForIdentifier:)])
+        return [_delegate pageController:self viewControllerForIdentifier:identifier];
+    if (identifier != nil) {
+        for (NSViewController *controller in [self childViewControllers]) {
+            if ([[controller identifier] isEqualToString:identifier])
+                return controller;
+        }
+    }
     return nil;
 }
 
@@ -139,6 +159,23 @@
 }
 
 - (void)completeTransition {
+    if (_selectedIndex >= 0 && (NSUInteger)_selectedIndex < [_arrangedObjects count]) {
+        id object = [_arrangedObjects objectAtIndex:(NSUInteger)_selectedIndex];
+        NSString *identifier = nil;
+        if ([_delegate respondsToSelector:@selector(pageController:identifierForObject:)])
+            identifier = [_delegate pageController:self identifierForObject:object];
+        if (identifier == nil && [object isKindOfClass:[NSString class]])
+            identifier = (NSString *)object;
+        if (identifier != nil) {
+            NSString *copy = [identifier copy];
+            [_currentIdentifier release];
+            _currentIdentifier = copy;
+        }
+        if ([_delegate respondsToSelector:@selector(pageController:didTransitionToObject:)])
+            [_delegate pageController:self didTransitionToObject:object];
+    }
+    if ([_delegate respondsToSelector:@selector(pageControllerDidEndLiveTransition:)])
+        [_delegate pageControllerDidEndLiveTransition:self];
 }
 
 @end

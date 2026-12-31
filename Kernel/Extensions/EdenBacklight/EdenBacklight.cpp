@@ -114,6 +114,8 @@ void EdenBacklight::releaseClaim()
 
 bool EdenBacklight::writeLevel(UInt32 level)
 {
+    if (fMethod == EB_METHOD_APPLE_DT)
+        return fApple.setLevel(level);
     if (fMethod == EB_METHOD_INTEL)
         return fIntel.setLevel(level);
     if (fMethod == EB_METHOD_ACPI)
@@ -213,8 +215,12 @@ void EdenBacklight::publishProperties()
         }
     }
 
-    setProperty("backlight-method",
-                (fMethod == EB_METHOD_INTEL) ? "pwm" : "acpi");
+    const char *methodStr = "acpi";
+    if (fMethod == EB_METHOD_INTEL)
+        methodStr = "pwm";
+    else if (fMethod == EB_METHOD_APPLE_DT)
+        methodStr = "apple-dt";
+    setProperty("backlight-method", methodStr);
     setProperty("backlight-level-range", "0..100");
     setProperty("backlight-level", (unsigned long long)level, 32);
     setProperty("backlight-pwm0-ctl", (unsigned long long)ctl0, 32);
@@ -232,6 +238,12 @@ void EdenBacklight::publishProperties()
         setProperty("backlight-pwm-min-duty",
                     (unsigned long long)ii->min_duty, 32);
         setProperty("backlight-pwm-duty", (unsigned long long)ii->duty, 32);
+    } else if (fMethod == EB_METHOD_APPLE_DT) {
+        const eb_apple_dt_info_t *ai = fApple.info();
+        setProperty("backlight-apple-kind", (unsigned long long)ai->kind, 32);
+        setProperty("backlight-apple-max", (unsigned long long)ai->max_raw, 32);
+        setProperty("backlight-apple-floor", (unsigned long long)ai->floor_raw, 32);
+        setProperty("backlight-apple-smc", ai->has_smc);
     } else if (fMethod == EB_METHOD_ACPI) {
         const eb_acpi_info_t *ai = fAcpi.info();
         setProperty("backlight-acpi-bcl-count",
@@ -534,6 +546,7 @@ void EdenBacklight::cleanupStartState()
         IOLockLock(fIOLock);
     fIntel.stop();
     fAcpi.stop();
+    fApple.stop();
     if (fIOLock)
         IOLockUnlock(fIOLock);
     releaseClaim();
@@ -544,9 +557,9 @@ void EdenBacklight::cleanupStartState()
 bool EdenBacklight::start(IOService *provider)
 {
     IOPCIDevice *pci = OSDynamicCast(IOPCIDevice, provider);
-    eb_reason_t intelReason, acpiReason, chooseReason = EB_REASON_NONE;
+    eb_reason_t intelReason, acpiReason, appleReason, chooseReason = EB_REASON_NONE;
     eb_method_t method;
-    bool intelValid, acpiValid, activated = false;
+    bool intelValid, acpiValid, appleValid, gmuxBlocks, activated = false;
     UInt32 level = 0;
 
     if (!pci || !ebPciIsDisplay(pci))
@@ -582,20 +595,26 @@ bool EdenBacklight::start(IOService *provider)
     memset(&fEvents, 0, sizeof(fEvents));
     memset(fNotifyQueue, 0, sizeof(fNotifyQueue));
 
-    intelValid = fIntel.probe(pci);
-    intelReason = fIntel.reason();
+    appleValid = fApple.probe();
+    appleReason = fApple.reason();
+    gmuxBlocks = fApple.gmuxBlocksIntel();
+    intelValid = gmuxBlocks ? false : fIntel.probe(pci);
+    intelReason = gmuxBlocks ? EB_REASON_GMUX_DISCRETE_ACTIVE : fIntel.reason();
     acpiValid = fAcpi.probe();
     acpiReason = fAcpi.reason();
-    method = eb_choose_method(intelValid, acpiValid, &chooseReason);
+    method = eb_choose_method_ext(intelValid, acpiValid, appleValid, gmuxBlocks,
+                                  &chooseReason);
     if (method == EB_METHOD_NONE) {
         eb_reason_t reason = acpiReason;
         if (reason == EB_REASON_NONE || reason == EB_REASON_ACPI_OK)
             reason = intelReason;
         if (reason == EB_REASON_NONE)
+            reason = appleReason;
+        if (reason == EB_REASON_NONE)
             reason = chooseReason;
-        IOLog("EdenBacklight: not attaching: method=none reason=%s pwm=%s acpi=%s\n",
+        IOLog("EdenBacklight: not attaching: method=none reason=%s pwm=%s acpi=%s apple=%s\n",
               eb_reason_string(reason), eb_reason_string(intelReason),
-              eb_reason_string(acpiReason));
+              eb_reason_string(acpiReason), eb_reason_string(appleReason));
         cleanupStartState();
         return false;
     }
@@ -604,12 +623,17 @@ bool EdenBacklight::start(IOService *provider)
         IOLog("EdenBacklight: not attaching: another backlight already attached\n");
         fIntel.stop();
         fAcpi.stop();
+        fApple.stop();
         fProvider = nullptr;
         return false;
     }
     fClaimed = true;
 
-    if (method == EB_METHOD_INTEL) {
+    if (method == EB_METHOD_APPLE_DT) {
+        activated = fApple.getLevel(&level);
+        if (activated)
+            fMethod = EB_METHOD_APPLE_DT;
+    } else if (method == EB_METHOD_INTEL) {
         activated = activateIntel(&level);
         if (!activated && acpiValid) {
             IOLog("EdenBacklight: PWM activation failed reason=%s; trying ACPI\n",
@@ -633,7 +657,15 @@ bool EdenBacklight::start(IOService *provider)
     }
     fCurrentLevel = level;
 
-    if (fMethod == EB_METHOD_INTEL) {
+    if (fMethod == EB_METHOD_APPLE_DT) {
+        const eb_apple_dt_info_t *ai = fApple.info();
+        IOLog("EdenBacklight: method=apple-dt reason=%s kind=%u range=%u..%u "
+              "level=%u raw=%u floor=%u max=%u smc=%d\n",
+              eb_reason_string(EB_REASON_APPLE_DT_OK), (unsigned)ai->kind,
+              EB_LEVEL_MIN, EB_LEVEL_MAX, (unsigned)fCurrentLevel,
+              (unsigned)ai->current_raw, (unsigned)ai->floor_raw,
+              (unsigned)ai->max_raw, ai->has_smc ? 1 : 0);
+    } else if (fMethod == EB_METHOD_INTEL) {
         const eb_intel_info_t *ii = fIntel.info();
         const eb_intel_regs_t *ir = fIntel.regs();
         UInt32 ctl, duty, pwm1ctl = 0, pwm1freq = 0, pwm1duty = 0;
@@ -714,7 +746,8 @@ bool EdenBacklight::start(IOService *provider)
     attachExistingDisplay();
     publishProperties();
     IOLog("EdenBacklight: attached method=%s range=%u..%u acpi_notify=%d\n",
-          (fMethod == EB_METHOD_INTEL) ? "pwm" : "acpi",
+          (fMethod == EB_METHOD_INTEL) ? "pwm"
+              : (fMethod == EB_METHOD_APPLE_DT) ? "apple-dt" : "acpi",
           EB_LEVEL_MIN, EB_LEVEL_MAX, fNotifyRegistered ? 1 : 0);
     return true;
 }
@@ -734,6 +767,7 @@ void EdenBacklight::stop(IOService *provider)
     cleanupDisplay();
     fIntel.stop();
     fAcpi.stop();
+    fApple.stop();
     if (fIOLock)
         IOLockUnlock(fIOLock);
     releaseClaim();
@@ -757,6 +791,7 @@ void EdenBacklight::free(void)
     cleanupDisplay();
     fIntel.stop();
     fAcpi.stop();
+    fApple.stop();
     if (fIOLock)
         IOLockUnlock(fIOLock);
     releaseClaim();

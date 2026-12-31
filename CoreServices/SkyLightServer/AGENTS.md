@@ -9,9 +9,9 @@ These rules add to the root `AGENTS.md` for `CoreServices/SkyLightServer/`.
 
 ## Rendering, Dual-Arch & Opt-In Performance
 - **Dual-arch parity (`arm64` + `amd64`):** Every compositor/shader/IPC change must build and pass on both `arm64` (HVF) and `amd64` (TCG `-cpu Penryn`, **zero AVX/AVX2/FMA**). Keep common compositor logic free of `#ifdef __aarch64__`/`__x86_64__` forks.
-- **Heavy visual effects strictly OFF by default:** Expensive multi-pass Gaussian backdrop blur (`SLBackdropBlur`) and heavy shadows stay **opt-in** via Settings; the default Harmony render path must stay crisp and responsive on CPU/SwiftShader/VirGL alike.
+- **Backdrop blur is ON by default in Harmony Modern, so it must be cheap; Harmony Classic never blurs.** Cache the blurred result, redraw only what changed, and never blur again when nothing behind the window changed. Settings can turn it off; the solid look and Classic must then cost nothing extra. Other expensive effects stay **opt-in**. Measure with `tools/tests/HB-P1-LIVE-67-cpu-perf-gate.sh` before and after any change here.
 - **Protocol & memory safety:** Validate every `CARenderProto.h` IPC payload length, surface ID, stride, and `width * height * 4` overflow before touching shared memory. Log structured diagnostics via `include/eden/EdenDiag.h` (`EDEN_LOG_WARN`/`EDEN_LOG_ERROR`) and assert internal state invariants with `EDEN_ASSERT`.
 
 ## Verification
 - Run `sh tools/fleet/verify-code.sh` and `sh tools/fleet/check-format.sh` on modified files, plus `sh tools/fleet/verify-bin.sh <arm64|amd64>` on the staged binary.
-- Visually and interactively verify via **`earzu-qemu-mcp`** across **multiple resolutions & scales** (`1280x800@1x`, `1920x1080@1x`, `2560x1600@2x`) in Light + Dark appearances with real `qemu_click`/`qemu_drag`/`qemu_scroll` and `0` panics/`SIGSEGV`.
+- Verify with `sh tools/tests/HB-GUI-interact-gate.sh --arch arm64`: build + one terminal-driven boot that checks login, no panic/crash, desktop programs running, SkyLightServer restarts after `kill -9`, test apps stay alive 20 s, and idle CPU within limit. The maintainer checks look and feel by hand.
