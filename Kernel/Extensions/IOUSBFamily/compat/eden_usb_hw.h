@@ -53,7 +53,21 @@ struct eden_usb_hw {
 	uint32_t doorbells;
 	void	(*handler)(void *);
 	void   *handler_arg;
+	/* Whether an interrupt ever arrived, and checks that found one due. */
+	int	delivered;
+	int	missed;
 };
+
+/*
+ * For a platform whose irq_set() registered an interrupt, called now and then
+ * on the handler's thread until "delivered" is set: non-zero when the
+ * controller twice had an interrupt pending and none ever arrived (broken MSI
+ * or INTx routing). The platform then polls instead.
+ */
+int eden_usb_irq_lost(struct eden_usb_hw *hw);
+
+/* Puts the function in D0; firmware or a previous owner may leave it in D3. */
+void eden_usb_pci_power_up(struct eden_usb_hw *hw);
 
 #ifdef __cplusplus
 }

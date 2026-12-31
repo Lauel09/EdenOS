@@ -254,6 +254,43 @@ pci_msix_pba_bar(device_t dev)
 	return (-1);
 }
 
+/* PCI Bus Power Management 1.2: PMCSR is at offset 4 of capability 1. */
+void
+eden_usb_pci_power_up(struct eden_usb_hw *hw)
+{
+	uint32_t bar[6], pmcsr;
+	uint16_t cmd;
+	uint8_t cap;
+	int i, n;
+
+	if ((hw->config_read(hw->ctx, PCIR_STATUS, 2) & PCIM_STATUS_CAPPRESENT) == 0)
+		return;
+	cap = hw->config_read(hw->ctx, PCIR_CAP_PTR, 1) & 0xfc;
+	for (n = 0; cap >= 0x40 && n < 48; n++) {
+		if (hw->config_read(hw->ctx, cap, 1) == PCIY_PMG)
+			break;
+		cap = hw->config_read(hw->ctx, cap + 1, 1) & 0xfc;
+	}
+	if (cap < 0x40 || n == 48)
+		return;
+	pmcsr = hw->config_read(hw->ctx, cap + 4, 2);
+	if ((pmcsr & PCIM_PSTAT_DMASK) == PCIM_PSTAT_D0)
+		return;
+	/* D3 to D0 may reset the function, unless it says No_Soft_Reset. */
+	cmd = hw->config_read(hw->ctx, PCIR_COMMAND, 2);
+	for (i = 0; i < 6; i++)
+		bar[i] = hw->config_read(hw->ctx, PCIR_BAR(i), 4);
+	/* Leave the write-one-to-clear PME status alone. */
+	hw->config_write(hw->ctx, cap + 4,
+	    pmcsr & ~(PCIM_PSTAT_DMASK | PCIM_PSTAT_PME), 2);
+	eden_os_sleep_ms(10);
+	for (i = 0; i < 6; i++)
+		hw->config_write(hw->ctx, PCIR_BAR(i), bar[i], 4);
+	hw->config_write(hw->ctx, PCIR_COMMAND, cmd, 2);
+	printf("IOUSBFamily: powered the controller up from D%u\n",
+	    pmcsr & PCIM_PSTAT_DMASK);
+}
+
 static void
 eden_config_command(struct eden_usb_hw *hw, uint16_t cmd)
 {
@@ -396,6 +433,27 @@ rman_get_rid(struct resource *r)
 	return (r->rid);
 }
 
+/* An operational register; 0 before the registers are mapped. */
+static uint32_t
+eden_oper_read(struct eden_usb_hw *hw, unsigned int reg)
+{
+	uint32_t oper;
+
+	if (hw->regs == NULL)
+		return (0);
+	oper = *(volatile uint32_t *)hw->regs & 0xff;	/* CAPLENGTH */
+	return (*(volatile uint32_t *)(hw->regs + oper + reg));
+}
+
+int
+eden_usb_irq_lost(struct eden_usb_hw *hw)
+{
+	/* USBSTS.EINT stays set until the handler clears it. */
+	if (hw->delivered || hw->polled || (eden_oper_read(hw, 4) & 0x8) == 0)
+		return (0);
+	return (++hw->missed >= 2);
+}
+
 /*
  * A poller calls the handler without an interrupt, so only let it through
  * while Run/Stop is set: before that the event ring is not set up.
@@ -406,13 +464,10 @@ eden_usb_intr(void *arg)
 	struct eden_usb_hw *hw = arg;
 
 	if (hw->polled) {
-		uint32_t oper;
-
-		if (hw->regs == NULL)
+		if ((eden_oper_read(hw, 0) & 1) == 0)
 			return;
-		oper = *(volatile uint32_t *)hw->regs & 0xff;	/* CAPLENGTH */
-		if ((*(volatile uint32_t *)(hw->regs + oper) & 1) == 0)
-			return;
+	} else if (!hw->delivered && (eden_oper_read(hw, 4) & 0x8) != 0) {
+		hw->delivered = 1;
 	}
 	hw->handler(hw->handler_arg);
 }

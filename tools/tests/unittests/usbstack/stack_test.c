@@ -39,11 +39,20 @@ static uint32_t config_read(void *ctx, int reg, int width) {
     return (v);
 }
 
+/* The power management capability's control and status register. */
+#define PMCSR 0x54
+
 /*
  * BAR0 and BAR1 keep only their address bits, as a 64-bit memory BAR does.
+ * Leaving D3 resets the function's configuration (no No_Soft_Reset).
  */
 static void config_write(void *ctx, int reg, uint32_t val, int width) {
     (void)ctx;
+    if (reg == PMCSR && (config[PMCSR] & 3) == 3 && (val & 3) == 0) {
+        memset(config + 0x04, 0, 2);
+        memset(config + 0x10, 0, 0x18);
+        config[0x10] = 4;
+    }
     if (reg == 0x10)
         val = (val & ~(uint32_t)(BAR_SIZE - 1)) | 4;
     memcpy(config + reg, &val, width);
@@ -95,17 +104,31 @@ static void poll_main(void *arg) {
     kthread_exit();
 }
 
+static int silent_interrupts, interrupt_lost;
+
+/* An interrupt that is set up but never arrives: watch for that, then poll. */
+static void watch_main(void *arg) {
+    while (__atomic_load_n(&poll_run, __ATOMIC_ACQUIRE) && !eden_usb_irq_lost(&hw))
+        pause("watch", 10);
+    if (__atomic_load_n(&poll_run, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&interrupt_lost, 1, __ATOMIC_RELEASE);
+        hw.polled = 1;
+    }
+    poll_main(arg);
+}
+
 static int irq_set(void *ctx, void (*handler)(void *), void *arg) {
     (void)ctx;
     interrupts = handler != NULL;
-    if (!polled_mode)
+    if (!polled_mode && !silent_interrupts)
         return (0);
     if (handler != NULL) {
-        hw.polled = 1;
+        hw.polled = !silent_interrupts;
         poll_handler = handler;
         poll_arg = arg;
         poll_run = 1;
-        return (kthread_add(poll_main, NULL, NULL, &poll_thread, 0, 0, "poll"));
+        return (kthread_add(silent_interrupts ? watch_main : poll_main, NULL, NULL, &poll_thread, 0,
+                            0, "poll"));
     }
     __atomic_store_n(&poll_run, 0, __ATOMIC_RELEASE);
     while (__atomic_load_n(&poll_run, __ATOMIC_ACQUIRE) != -1)
@@ -563,6 +586,99 @@ static int hub_storage(void) {
     return (failures);
 }
 
+/* What a PC may hand over: a BIOS that owns the controller, 64 byte contexts,
+ * a port without power and a dead SuperSpeed link. */
+static int pc_controller(void) {
+    void *controller;
+    int failures = 0, i;
+
+    set_bar(BAR_ADDR);
+    hid_added = hid_removed = 0;
+    sim_xhci_platform(1, 1, 0);
+    sim_xhci_plug(SIM_KEYBOARD);
+    controller = eden_usb_controller_attach(&hw);
+    EXPECT("pc_power_ctx64", controller != NULL && wait_count(&hid_added, 1) && key_press());
+    EXPECT("pc_bios_handoff", sim_xhci_bios_released());
+    if (hid_added == 1)
+        eden_usb_hid_release(hid_handle);
+    sim_xhci_unplug();
+    EXPECT("pc_unplug", wait_count(&hid_removed, 1));
+    sim_xhci_wedge();
+    for (i = 0; i < 500 && sim_xhci_warm_resets() == 0; i++)
+        pause("t", 10);
+    EXPECT("pc_warm_reset", sim_xhci_warm_resets() >= 1);
+    drop_nub();
+    sim_xhci_plug(SIM_DISK);
+    failures += disk_on_stack(sim_xhci_unplug);
+    EXPECT("pc_detach", eden_usb_controller_detach(controller) == 0);
+    drop_nub();
+    sim_xhci_platform(0, 0, 1);
+    return (failures);
+}
+
+/* A function left in D3, and Intel ports that start on the EHCI controller. */
+static int pci_state(void) {
+    void *controller;
+    int failures = 0;
+
+    set_bar(BAR_ADDR);
+    config[0x06] |= 0x10; /* capability list */
+    config[0x34] = 0x50;
+    config[0x50] = 1; /* power management, no next */
+    config[0x51] = 0;
+    config[PMCSR] = 3;
+    platform_resources = 0;
+    hw.polled = 0;
+    mapped = 0;
+    controller = eden_usb_controller_attach(&hw);
+    for (int i = 0; i < 500 && !root_hub_attached(); i++)
+        pause("t", 10);
+    EXPECT("pci_d3_to_d0", controller != NULL && (config[PMCSR] & 3) == 0 && mapped == BAR_ADDR);
+    if (controller != NULL)
+        eden_usb_controller_detach(controller);
+    config[0x06] &= ~0x10;
+
+    set_bar(BAR_ADDR);
+    memcpy(config + 0x02, "\x31\x8c", 2); /* 8086:8c31, Lynx Point */
+    memcpy(config, "\x86\x80", 2);
+    config_write(NULL, 0xd4, 0xf, 4); /* XUSB2PRM */
+    config_write(NULL, 0xdc, 0x3, 4); /* USB3PRM */
+    controller = eden_usb_controller_attach(&hw);
+    EXPECT("pci_port_route", controller != NULL && config_read(NULL, 0xd0, 4) == 0xf &&
+                                 config_read(NULL, 0xd8, 4) == 0x3);
+    for (int i = 0; i < 500 && !root_hub_attached(); i++)
+        pause("t", 10);
+    if (controller != NULL)
+        eden_usb_controller_detach(controller);
+    memcpy(config, "\x36\x1b\x0d\x00", 4);
+    platform_resources = 1;
+    drop_nub();
+    return (failures);
+}
+
+/* MSI or INTx that the platform accepts and never delivers. */
+static int lost_interrupt(void) {
+    void *controller;
+    int failures = 0;
+
+    set_bar(BAR_ADDR);
+    silent_interrupts = 1;
+    interrupt_lost = 0;
+    hid_added = 0;
+    sim_xhci_plug(SIM_KEYBOARD);
+    controller = eden_usb_controller_attach(&hw);
+    EXPECT("lost_interrupt_keyboard",
+           controller != NULL && wait_count(&hid_added, 1) && key_press() && interrupt_lost == 1);
+    if (hid_added == 1)
+        eden_usb_hid_release(hid_handle);
+    sim_xhci_unplug();
+    if (controller != NULL)
+        EXPECT("lost_interrupt_detach", eden_usb_controller_detach(controller) == 0);
+    silent_interrupts = 0;
+    drop_nub();
+    return (failures);
+}
+
 int main(void) {
     int failures = 0;
 
@@ -585,10 +701,17 @@ int main(void) {
     failures += nubs();
     failures += keyboard();
     failures += storage();
+    polled_mode = 0;
+    platform_resources = 0;
+    failures += lost_interrupt();
+    polled_mode = 1;
+    failures += cycle("q35_bar", 0x800000000ULL, 0x800000000ULL);
     platform_resources = 1;
     failures += hub_keyboard();
     failures += unplug_pending();
     failures += hub_storage();
+    failures += pc_controller();
+    failures += pci_state();
     platform_resources = 0;
     set_bar(0);
     if (eden_usb_controller_attach(&hw) != NULL) {

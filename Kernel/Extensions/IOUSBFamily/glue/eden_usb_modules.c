@@ -50,6 +50,7 @@ eden_usb_controller_attach(struct eden_usb_hw *hw)
 	if (dev == NULL)
 		return (NULL);
 	dev->dev_aux = hw;
+	eden_usb_pci_power_up(hw);
 	if (device_probe_and_attach(dev) != 0) {
 		device_delete_child(eden_usb_root, dev);
 		return (NULL);

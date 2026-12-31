@@ -218,7 +218,9 @@ EdenUSBController::interruptOccurred(OSObject *owner, IOInterruptEventSource *so
 /*
  * Polling, where the platform has no interrupt controller for the device
  * (arm64 delivers no shared peripheral interrupts to drivers yet): every
- * 1 ms for 20 ms after the last doorbell write, every 8 ms when idle.
+ * 1 ms for 20 ms after the last doorbell write, every 8 ms when idle. With an
+ * interrupt, the same timer checks every 500 ms until the first one arrived
+ * and takes over when it never does.
  */
 void
 EdenUSBController::pollTimer(OSObject *owner, IOTimerEventSource *source)
@@ -227,6 +229,17 @@ EdenUSBController::pollTimer(OSObject *owner, IOTimerEventSource *source)
     uint32_t doorbells;
     uint64_t now;
 
+    if (!self->fHardware.polled) {
+        if (self->fHandler == NULL || self->fHardware.delivered)
+            return;
+        if (!eden_usb_irq_lost(&self->fHardware)) {
+            source->setTimeoutMS(500);
+            return;
+        }
+        IOLog("IOUSBFamily: the xHCI interrupt never arrives, polling\n");
+        self->fInterruptSource->disable();
+        self->fHardware.polled = 1;
+    }
     if (self->fHandler != NULL)
         self->fHandler(self->fHandlerArg);
     clock_get_uptime(&now);
@@ -241,7 +254,8 @@ EdenUSBController::pollTimer(OSObject *owner, IOTimerEventSource *source)
 /*
  * The handler runs on this controller's own work loop. MSI or MSI-X is used
  * when the device offers it, otherwise the (possibly shared) INTx line, which
- * IOKit keeps masked until the handler has returned; with neither, a timer.
+ * IOKit keeps masked until the handler has returned; with neither, or with
+ * one that never fires, a timer.
  */
 int
 EdenUSBController::irqSet(void *ctx, void (*handler)(void *), void *arg)
@@ -275,6 +289,11 @@ EdenUSBController::irqSet(void *ctx, void (*handler)(void *), void *arg)
     self->fHandler = handler;
     self->fHandlerArg = arg;
 
+    self->fPollSource = IOTimerEventSource::timerEventSource(self, &EdenUSBController::pollTimer);
+    if (self->fPollSource != NULL &&
+        self->fWorkLoop->addEventSource(self->fPollSource) != kIOReturnSuccess)
+        OSSafeReleaseNULL(self->fPollSource);
+
     int chosen = -1;
     bool message = false;
     for (int index = 0; index < 8; index++) {
@@ -298,15 +317,14 @@ EdenUSBController::irqSet(void *ctx, void (*handler)(void *), void *arg)
             self->fInterruptSource->enable();
             IOLog("IOUSBFamily: xHCI interrupt index %d (%s)\n", chosen,
                 message ? "MSI/MSI-X" : "INTx");
+            if (self->fPollSource != NULL)
+                self->fPollSource->setTimeoutMS(500);
             return 0;
         }
         OSSafeReleaseNULL(self->fInterruptSource);
     }
 
-    self->fPollSource = IOTimerEventSource::timerEventSource(self, &EdenUSBController::pollTimer);
-    if (self->fPollSource == NULL ||
-        self->fWorkLoop->addEventSource(self->fPollSource) != kIOReturnSuccess) {
-        OSSafeReleaseNULL(self->fPollSource);
+    if (self->fPollSource == NULL) {
         OSSafeReleaseNULL(self->fWorkLoop);
         self->fHandler = NULL;
         return 1;
