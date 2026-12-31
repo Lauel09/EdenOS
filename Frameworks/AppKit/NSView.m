@@ -65,7 +65,34 @@ static char kEdenViewBestResolutionOpenGLKey;
 @interface CALayer (EdenAppKitRender)
 - (void)_renderSelfInContext:(CGContextRef)ctx;
 - (void)_renderSublayer:(CALayer *)sublayer inContext:(CGContextRef)ctx;
+- (BOOL)contentsAreFlipped;
 @end
+
+static inline void edenSyncLayerGeometryFlipped(NSView *self, CALayer *layer) {
+   if (layer == nil || ![layer respondsToSelector:@selector(setGeometryFlipped:)])
+      return;
+   CALayer *parentLayer = [[self superview] layer];
+   BOOL parentFlipped = (parentLayer != nil && [parentLayer respondsToSelector:@selector(contentsAreFlipped)])
+       ? [parentLayer contentsAreFlipped]
+       : NO;
+   [layer setGeometryFlipped:([self isFlipped] != parentFlipped)];
+}
+
+static inline void edenRenderLayerSelf(NSView *self, CGContextRef ctx) {
+   CALayer *layer = [self layer];
+   if (layer == nil || ctx == NULL)
+      return;
+   BOOL flipDiff = ([layer contentsAreFlipped] != [self isFlipped]);
+   if (flipDiff) {
+      NSRect b = [self bounds];
+      CGContextSaveGState(ctx);
+      CGContextTranslateCTM(ctx, 0.0, b.origin.y * 2.0 + b.size.height);
+      CGContextScaleCTM(ctx, 1.0, -1.0);
+   }
+   [layer _renderSelfInContext:ctx];
+   if (flipDiff)
+      CGContextRestoreGState(ctx);
+}
 
 @interface NSView(NSView_forward)
 -(CGAffineTransform)transformFromWindow;
@@ -1180,8 +1207,12 @@ static BOOL _nsviewIsSuppressingFrameNotif(NSView *view) {
 
    [view viewDidMoveToSuperview];
 
-   if(_wantsLayer)
-    [view setWantsLayer:YES];
+   if(_wantsLayer){
+    if(![view wantsLayer])
+     [view setWantsLayer:YES];
+    else
+     [view _addLayerToSuperlayer];
+   }
 }
 
 -(void)addSubview:(NSView *)view {
@@ -1850,6 +1881,7 @@ static const char kNSViewClipsToBoundsKey = 0;
 -(void)_addLayerToSuperlayer {
    NSViewAttachLayerHost(self,_layer);
    [[_superview layer] addSublayer:_layer];
+   edenSyncLayerGeometryFlipped(self,_layer);
    [self _createLayerContextIfNeeded];
 }
 
@@ -1881,6 +1913,7 @@ static const char kNSViewClipsToBoundsKey = 0;
     _layer=[[self makeBackingLayer] retain];
     if([_layer respondsToSelector:@selector(setMasksToBounds:)])
      [_layer setMasksToBounds:[self clipsToBounds]];
+    edenSyncLayerGeometryFlipped(self,_layer);
     configureLayerGeometry(self);
    }
 
@@ -1900,6 +1933,7 @@ static const char kNSViewClipsToBoundsKey = 0;
     if(!_wantsLayer){
      _wantsLayer=YES;
      [self _createLayersInTreeIfNeeded];
+     edenSyncLayerGeometryFlipped(self,_layer);
     }
    }
 }
@@ -1912,6 +1946,7 @@ static const char kNSViewClipsToBoundsKey = 0;
     [_subviews makeObjectsPerformSelector:@selector(_removeLayerFromSuperlayer)];
 
     value=[value retain];
+    edenSyncLayerGeometryFlipped(self,value);
 
     if(_layer==nil){
      if(value!=nil){
@@ -2580,7 +2615,7 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
        if ([NSGraphicsContext inQuartzDebugMode]) {
            if (_layer != nil) {
                configureLayerGeometry(self);
-               [_layer _renderSelfInContext:graphicsPort];
+               edenRenderLayerSelf(self, graphicsPort);
            }
            [[NSColor yellowColor] set];
            NSRectFill(rect);
@@ -2595,12 +2630,12 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
                [self updateLayer];
            }
            configureLayerGeometry(self);
-           [_layer _renderSelfInContext:graphicsPort];
+           edenRenderLayerSelf(self, graphicsPort);
        }
        else {
            if (_layer != nil) {
                configureLayerGeometry(self);
-               [_layer _renderSelfInContext:graphicsPort];
+               edenRenderLayerSelf(self, graphicsPort);
            }
            NSAppearance *eff = [self effectiveAppearance];
            if (eff != nil) {
@@ -2638,6 +2673,12 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
                CGContextRef layerPort = [[NSGraphicsContext currentContext] graphicsPort];
                if (!NSEqualRects(rect, visibleRect))
                    CGContextClipToRect(layerPort, rect);
+               BOOL flipDiff = ([_layer contentsAreFlipped] != [self isFlipped]);
+               if (flipDiff) {
+                   CGContextSaveGState(layerPort);
+                   CGContextTranslateCTM(layerPort, 0.0, _bounds.origin.y * 2.0 + _bounds.size.height);
+                   CGContextScaleCTM(layerPort, 1.0, -1.0);
+               }
                for (CALayer *sublayer in sublayers) {
                    BOOL isSubviewLayer = NO;
                    for (NSView *sv in _subviews) {
@@ -2650,6 +2691,8 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
                        [_layer _renderSublayer:sublayer inContext:layerPort];
                    }
                }
+               if (flipDiff)
+                   CGContextRestoreGState(layerPort);
                [self _unlockFocusWithDrawnRect:rect];
                [layerPool drain];
            }
@@ -2710,7 +2753,7 @@ NSRect _appkit_align_rect_with_options(NSRect rect, NSAlignmentOptions options) 
          [self updateLayer];
       }
       configureLayerGeometry(self);
-      [_layer _renderSelfInContext:graphicsPort];
+      edenRenderLayerSelf(self, graphicsPort);
    } else {
       if (eff != nil) {
          [eff performAsCurrentDrawingAppearance:^{

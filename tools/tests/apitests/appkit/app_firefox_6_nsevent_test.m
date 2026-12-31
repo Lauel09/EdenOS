@@ -12,7 +12,20 @@
  */
 
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #include <stdio.h>
+
+@interface EdenTestFlippedView : NSView
+@end
+@implementation EdenTestFlippedView
+- (BOOL)isFlipped {
+    return YES;
+}
+@end
+
+@interface NSApplication (EdenFirefox10PrivateCheck)
+- (BOOL)_isRunningModal;
+@end
 
 static int g_checks = 0;
 static int g_fails = 0;
@@ -149,6 +162,65 @@ int main(void) {
         check_eq_int("t5_mouse_momentumPhase", (long)[mouseEv momentumPhase],
                      (long)NSEventPhaseNone);
         check_eq_int("t5_mouse_rotation_zero", [mouseEv rotation] == 0.0f ? 1 : 0, 1);
+        check_eq_int("t5_mouse_subtype_zero", (long)[mouseEv subtype], 0);
+
+        NSEvent *enterEv = [NSEvent enterExitEventWithType:NSEventTypeMouseEntered
+                                                  location:NSMakePoint(10, 20)
+                                             modifierFlags:0
+                                                 timestamp:1.0
+                                              windowNumber:0
+                                                   context:nil
+                                               eventNumber:1
+                                            trackingNumber:7
+                                                  userData:NULL];
+        int enterSubtypeRaised = 0;
+        @try {
+            (void)[enterEv subtype];
+        } @catch (NSException *ex) {
+            enterSubtypeRaised = [[ex name] isEqualToString:NSInternalInconsistencyException] ? 1 : 0;
+        }
+        check_eq_int("t5_enter_subtype_raises", enterSubtypeRaised, 1);
+
+        NSApplication *app = [NSApplication sharedApplication];
+        check_eq_int("t6_app_responds_isRunningModal",
+                     [app respondsToSelector:@selector(_isRunningModal)] ? 1 : 0, 1);
+        check_eq_int("t6_app_isRunningModal_no", [app _isRunningModal] ? 1 : 0, 0);
+
+        /* NSView flipped layer geometryFlipped / contentsAreFlipped parity */
+        NSView *normV = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        [normV setWantsLayer:YES];
+        check_eq_int("t7_normal_view_layer_gf", [[normV layer] isGeometryFlipped] ? 1 : 0, 0);
+
+        EdenTestFlippedView *flipV = [[EdenTestFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        [flipV setWantsLayer:YES];
+        check_eq_int("t7_flipped_view_layer_gf", [[flipV layer] isGeometryFlipped] ? 1 : 0, 1);
+        check_eq_int("t7_flipped_view_layer_caf", [[flipV layer] contentsAreFlipped] ? 1 : 0, 1);
+
+        EdenTestFlippedView *hostV = [[EdenTestFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        CALayer *customLayer = [CALayer layer];
+        [hostV setLayer:customLayer];
+        check_eq_int("t7_flipped_setLayer_gf", [[hostV layer] isGeometryFlipped] ? 1 : 0, 1);
+
+        NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 200)
+                                                    styleMask:NSWindowStyleMaskTitled
+                                                      backing:NSBackingStoreBuffered
+                                                        defer:NO];
+        NSView *cv = [win contentView];
+        [cv setWantsLayer:YES];
+        EdenTestFlippedView *v1 = [[EdenTestFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+        [v1 setWantsLayer:YES];
+        [cv addSubview:v1];
+        EdenTestFlippedView *v2 = [[EdenTestFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+        [v2 setWantsLayer:YES];
+        [v1 addSubview:v2];
+        CALayer *tile = [CALayer layer];
+        [[v2 layer] addSublayer:tile];
+        [win layoutIfNeeded];
+        [win displayIfNeeded];
+        check_eq_int("t7_nested_v1_gf", [[v1 layer] isGeometryFlipped] ? 1 : 0, 1);
+        check_eq_int("t7_nested_v2_gf", [[v2 layer] isGeometryFlipped] ? 1 : 0, 0);
+        check_eq_int("t7_nested_v2_caf", [[v2 layer] contentsAreFlipped] ? 1 : 0, 1);
+        check_eq_int("t7_nested_tile_caf", [tile contentsAreFlipped] ? 1 : 0, 1);
 
         printf("CHECKS=%d\n", g_checks);
         printf("FAILS=%d\n", g_fails);

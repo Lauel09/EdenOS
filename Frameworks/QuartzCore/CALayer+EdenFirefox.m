@@ -15,8 +15,8 @@
  *   preferredDynamicRange = @"standard"
  *
  * Rendering gaps: CALayer.m does not yet consume maskedCorners,
- * edgeAntialiasingMask, contentsOpaque, preferredDynamicRange, or
- * geometryFlipped during rendering/compositing. */
+ * edgeAntialiasingMask, contentsOpaque, or preferredDynamicRange during
+ * rendering/compositing. */
 
 #import <QuartzCore/CALayer.h>
 #import <objc/runtime.h>

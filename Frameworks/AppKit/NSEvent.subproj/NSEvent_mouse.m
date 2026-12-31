@@ -132,6 +132,12 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
    return _trackingNumber;
 }
 
+-(short)subtype {
+   if(_type==NSMouseEntered || _type==NSMouseExited)
+    return [super subtype];
+   return 0; /* NSEventSubtypeMouseEvent */
+}
+
 -(void *)userData {
    if(_type!=NSMouseEntered && _type!=NSMouseExited){
     [NSException raise:NSInternalInconsistencyException format:@"-[%@ userData] not valid for type %d",[self class],_type];
