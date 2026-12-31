@@ -54,6 +54,46 @@ class CheckPrText(unittest.TestCase):
         text = mod.TEMPLATE.read_text(encoding="utf-8")
         self.assertEqual(mod.check(text, text), [])
         self.assertEqual(len(mod.headings(text)), 6)
+        self.assertTrue(mod.has_parity_table(text))
+
+    def test_parity_table_enforced_when_in_template(self):
+        tpl = (
+            "## What changes\n\n## Tests\n\n"
+            "| Check | Before (EdenOS) | After (EdenOS) | Host (macOS) |\n"
+            "| --- | --- | --- | --- |\n"
+            "| x | FAIL | PASS | PASS |\n"
+        )
+        ok_body = (
+            "## What changes\n\nFix.\n\n## Tests\n\n"
+            "| Check | Before (EdenOS) | After (EdenOS) | Host (macOS) |\n"
+            "| --- | --- | --- | --- |\n"
+            "| probe | FAIL | PASS | PASS |\n"
+        )
+        compare_body = (
+            "## What changes\n\nFix.\n\n## Tests\n\n"
+            "| Check | macOS (arm64) | EdenOS before (arm64) | EdenOS after (arm64) | Match |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| probe | PASS | FAIL | PASS | YES |\n"
+        )
+        self.assertEqual(mod.check(ok_body, tpl), [])
+        self.assertEqual(mod.check(compare_body, tpl), [])
+        missing = mod.check("## What changes\n\nFix.\n\n## Tests\n\nPASS.\n", tpl)
+        self.assertEqual(len(missing), 1)
+        self.assertIn("Before/After/Host", missing[0])
+        empty_row = (
+            "## What changes\n\nFix.\n\n## Tests\n\n"
+            "| Check | Before (EdenOS) | After (EdenOS) | Host (macOS) |\n"
+            "| --- | --- | --- | --- |\n"
+            "| | | | |\n"
+        )
+        self.assertEqual(len(mod.check(empty_row, tpl)), 1)
+        hidden = (
+            "## What changes\n\nFix.\n\n## Tests\n\n```\n"
+            "| Check | Before (EdenOS) | After (EdenOS) | Host (macOS) |\n"
+            "| --- | --- | --- | --- |\n"
+            "| probe | FAIL | PASS | PASS |\n```\n"
+        )
+        self.assertEqual(len(mod.check(hidden, tpl)), 1)
 
     def test_event_file(self):
         full = mod.TEMPLATE.read_text(encoding="utf-8")

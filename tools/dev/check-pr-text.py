@@ -5,8 +5,9 @@
 # Year: 2026
 """Check that a pull request text follows .github/PULL_REQUEST_TEMPLATE.md.
 
-The text may have at most 250 words, not counting HTML comments, and must keep
-every "## " heading of the template.
+The text may have at most 250 words, not counting HTML comments, must keep
+every "## " heading of the template, and must include a Markdown table with
+Before, After, and Host/macOS columns (when required by the template).
 
 Usage:
   check-pr-text.py FILE            a Markdown file, or - for standard input
@@ -32,9 +33,8 @@ def count_words(text):
     return sum(1 for part in strip_comments(text).split() if any(c.isalnum() for c in part))
 
 
-def headings(text):
-    """Return the level-two headings, ignoring comments and fenced code."""
-    found = []
+def _uncommented_non_code_lines(text):
+    """Yield lines outside HTML comments and fenced code blocks."""
     fence = None
     for line in strip_comments(text).splitlines():
         mark = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
@@ -45,10 +45,56 @@ def headings(text):
             elif run[0] == fence[0] and len(run) >= len(fence) and not rest.strip():
                 fence = None
             continue
+        if fence is None:
+            yield line
+
+
+def headings(text):
+    """Return the level-two headings, ignoring comments and fenced code."""
+    found = []
+    for line in _uncommented_non_code_lines(text):
         match = re.match(r"##[ \t]+(.+?)[ \t]*#*[ \t]*$", line)
-        if fence is None and match:
+        if match:
             found.append(match.group(1))
     return found
+
+
+def _split_table_row(line):
+    stripped = line.strip()
+    if "|" not in stripped:
+        return None
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    cells = [c.strip() for c in stripped.split("|")]
+    return cells if len(cells) >= 3 else None
+
+
+def _is_separator_row(cells):
+    return all(re.fullmatch(r":?-{3,}:?", c) for c in cells)
+
+
+def has_parity_table(text):
+    """Return True if text has a Markdown table with Before, After, and Host/macOS columns and >=1 data row."""
+    lines = list(_uncommented_non_code_lines(text))
+    for i in range(len(lines) - 2):
+        hdr = _split_table_row(lines[i])
+        if not hdr:
+            continue
+        sep = _split_table_row(lines[i + 1])
+        if not sep or len(sep) != len(hdr) or not _is_separator_row(sep):
+            continue
+        joined = [c.casefold() for c in hdr]
+        has_before = any("before" in c for c in joined)
+        has_after = any("after" in c for c in joined)
+        has_host = any("host" in c or "macos" in c for c in joined)
+        if not (has_before and has_after and has_host):
+            continue
+        row = _split_table_row(lines[i + 2])
+        if row and any(any(ch.isalnum() for ch in c) for c in row):
+            return True
+    return False
 
 
 def check(body, template):
@@ -67,6 +113,11 @@ def check(body, template):
     missing = [h for h in required if h.casefold() not in present]
     if missing:
         problems.append("Missing headings: " + ", ".join(f"## {h}" for h in missing))
+    if has_parity_table(template) and not has_parity_table(body):
+        problems.append(
+            "Missing Before/After/Host Markdown table with at least one data row "
+            "(e.g. | Check | Before (EdenOS) | After (EdenOS) | Host (macOS) |)."
+        )
     return problems
 
 
