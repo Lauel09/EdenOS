@@ -21,12 +21,13 @@
 
 ## Tests
 
-<!-- One line per result, for each architecture. A behavior claim passes
-     only when macOS and EdenOS match on the same architecture. -->
+<!-- Required: keep this table compact (<= 250 words total for the PR body).
+     Compare the same architecture on EdenOS and macOS; put long logs in one
+     linked PR comment. -->
 
-- macOS (version, arch):
-- EdenOS (arch):
-- Not tested:
+| Check | Before (EdenOS) | After (EdenOS) | Host (macOS) |
+| --- | --- | --- | --- |
+| `<check>` | `<before>` | `<after>` | `<host>` |
 
 ## Known gaps
 
