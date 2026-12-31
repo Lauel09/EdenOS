@@ -193,39 +193,33 @@ if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftUniformTypeIdentifiers.dyli
     add_dependencies(eden-coretransferable eden-swift-overlays)
 endif()
 
-# WPE WebKit (arm64-only until arm64 gate passes, per workspace policy).
+# WPE WebKit (dual-arch arm64 + amd64).
 eden_add_script_target(eden-wpewebkit-deps
-    ARM64_ONLY
     SCRIPT build-wpewebkit-deps.sh
     STAMP_NAME wpewebkit-deps
     COMMENT "Staging WPE WebKit dependencies"
     DEPENDS sysroot
 )
 eden_add_script_target(eden-wpewebkit-media
-    ARM64_ONLY
     SCRIPT build-wpewebkit-media.sh
     STAMP_NAME wpewebkit-media
     COMMENT "Staging WPE WebKit media stack"
     DEPENDS eden-wpewebkit-deps
 )
 eden_add_script_target(eden-wpewebkit
-    ARM64_ONLY
     SCRIPT build-wpewebkit.sh
     STAMP_NAME wpewebkit
     COMMENT "Staging WPE WebKit engine"
     DEPENDS eden-wpewebkit-media
 )
-# WPE WebKit is arm64-only. On a clean arm64 sysroot WebKit.framework is left
-# out of eden-frameworks until the engine exists; build it after eden-wpewebkit.
-set(_eden_desktop_webkit_deps "")
-if(EDEN_TARGET_ARCH STREQUAL "arm64")
-    set(_eden_desktop_webkit_deps WebKit)
-    if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEWebKit-2.0.dylib")
-        add_dependencies(WebKit eden-wpewebkit)
-    endif()
-    # The Swift WebKit overlay links WebKit.framework.
-    add_dependencies(eden-swift-overlays WebKit)
+# On a clean sysroot WebKit.framework is left out of eden-frameworks until the
+# WPE WebKit engine exists; build it after eden-wpewebkit on both arm64 and amd64.
+set(_eden_desktop_webkit_deps WebKit)
+if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEWebKit-2.0.dylib")
+    add_dependencies(WebKit eden-wpewebkit)
 endif()
+# The Swift WebKit overlay links WebKit.framework.
+add_dependencies(eden-swift-overlays WebKit)
 
 # Everything the desktop image runs. No program in the image uses SwiftUI yet.
 add_custom_target(desktop-base
