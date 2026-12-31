@@ -281,22 +281,34 @@ static IOSurfaceRef ca_upload_cgimage_to_iosurface(CGImageRef img,
         return NULL;
     }
 
-    if (IOSurfaceLock(surf, 0, NULL) == KERN_SUCCESS) {
-        void *base = IOSurfaceGetBaseAddress(surf);
-        size_t actual_bpr = IOSurfaceGetBytesPerRow(surf);
-        if (base != NULL) {
-            memset(base, 0, actual_bpr * h);
-            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    if (IOSurfaceLock(surf, 0, NULL) != KERN_SUCCESS) {
+        CFRelease(surf);
+        return NULL;
+    }
+
+    int uploaded = 0;
+    void *base = IOSurfaceGetBaseAddress(surf);
+    size_t actual_bpr = IOSurfaceGetBytesPerRow(surf);
+    if (base != NULL) {
+        memset(base, 0, actual_bpr * h);
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        if (cs != NULL) {
             CGContextRef ctx = CGBitmapContextCreate(
                 base, w, h, 8, actual_bpr, cs,
                 kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
             if (ctx != NULL) {
                 CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), img);
                 CGContextRelease(ctx);
+                uploaded = 1;
             }
             CGColorSpaceRelease(cs);
         }
-        IOSurfaceUnlock(surf, 0, NULL);
+    }
+    IOSurfaceUnlock(surf, 0, NULL);
+
+    if (!uploaded) {
+        CFRelease(surf);
+        return NULL;
     }
 
     if (out_sid != NULL)
