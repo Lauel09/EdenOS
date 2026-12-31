@@ -25,16 +25,19 @@ namespace Indium {
 		void endTimedDispatch(VkCommandBuffer commandBuffer);
 		DescriptorPoolChain _descriptorPools;
 
-		// XXX: not sure if we actually need to store pipelines until the command buffer finishes executing,
-		//      but let's do it just in case.
-		std::vector<VkPipeline> _savedPipelines;
+		// the pipelines the dispatches were recorded with, kept until the commands have run
+		std::vector<std::shared_ptr<ComputePipelineVariant>> _savedPipelines;
+		VkPipeline bindPipeline(VkCommandBuffer commandBuffer, Size threadsPerThreadgroup, const std::optional<Size>& gridSize);
 		SavedFunctionResources _savedFunctionResources;
 		std::vector<std::shared_ptr<Buffer>> _keepAliveBuffers;
 		ScratchArena _scratch;
 		// the length asked for each threadgroup memory argument index (see setThreadgroupMemoryLength())
 		std::unordered_map<size_t, size_t> _threadgroupMemoryLengths;
+		Size _imageblockSize { 1, 1, 1 };
 		// the region setStageInRegion() set; without one, an empty region at the origin
 		Region _stageInRegion {};
+		std::shared_ptr<PrivateBuffer> _stageInRegionBuffer;
+		size_t _stageInRegionOffset = 0;
 		// whether the commands of the encoder are ordered by what they access (see HazardTracker)
 		bool _tracked = true;
 		// resources declared with useResource() and useHeap(), which every later dispatch may access
@@ -88,11 +91,15 @@ namespace Indium {
 		virtual void memoryBarrier(const std::vector<std::shared_ptr<Resource>>& resources) override;
 
 		virtual void setStageInRegion(Region region) override;
+		virtual void setStageInRegion(const std::shared_ptr<Buffer>& buffer, size_t offset) override;
 
 		virtual DispatchType dispatchType() override;
 
 		virtual void updateFence(const std::shared_ptr<Fence>& fence) override;
 		virtual void waitForFence(const std::shared_ptr<Fence>& fence) override;
+		virtual void insertDebugSignpost(const std::string& string) override;
+		virtual void pushDebugGroup(const std::string& string) override;
+		virtual void popDebugGroup() override;
 
 		virtual void endEncoding() override;
 

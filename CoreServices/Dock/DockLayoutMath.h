@@ -61,10 +61,25 @@ typedef struct dock_layout_rect {
     int h;
 } dock_layout_rect_t;
 
+typedef struct dock_style_layout_metrics {
+    double pill_extra_cross_pt;
+    double edge_margin_pt;
+    double outer_pad_pt;
+    double baseline_inset_pt;
+    double render_baseline_inset_pt;
+    double sep_cross_inset_pt;
+    double indicator_edge_inset_pt;
+    double corner_radius_pt;
+    double pressed_icon_radius_ratio;
+} dock_style_layout_metrics_t;
+
 typedef struct dock_layout_metrics {
     dock_orientation_t orientation;
     double backing_scale;
-    int is_classic;
+    double edge_margin_pt;
+    double outer_pad_pt;
+    double pill_extra_cross_pt;
+    double baseline_inset_pt;
     int disp_w;
     int disp_h;
     int tile_base_px;
@@ -104,15 +119,19 @@ typedef struct dock_layout_tile {
 /* Count separator transitions between adjacent tile sections. */
 int dock_layout_count_separators(const int *groups, int count);
 
-/* Compute resolution-independent, axis-generic Dock metrics and window bounds. */
+/* Compute resolution-independent, axis-generic Dock metrics and window bounds.
+ * `style_metrics` supplies theme/style-owned spacing and insets (NULL = default pill). */
 void dock_layout_compute_metrics_orient(dock_orientation_t orient, int disp_w, int disp_h,
-                                        double backing_scale, int is_classic, int tile_count,
-                                        int sep_count, double tile_size_override_pt,
-                                        float mag_boost, dock_layout_metrics_t *out);
+                                        double backing_scale,
+                                        const dock_style_layout_metrics_t *style_metrics,
+                                        int tile_count, int sep_count,
+                                        double tile_size_override_pt, float mag_boost,
+                                        dock_layout_metrics_t *out);
 
 /* Convenience bottom-orientation metrics wrapper. */
-void dock_layout_compute_metrics(int disp_w, int disp_h, double backing_scale, int is_classic,
-                                 int tile_count, int sep_count, dock_layout_metrics_t *out);
+void dock_layout_compute_metrics(int disp_w, int disp_h, double backing_scale,
+                                 const dock_style_layout_metrics_t *style_metrics, int tile_count,
+                                 int sep_count, dock_layout_metrics_t *out);
 
 /* Compute resting and smoothly magnified tile positions along the primary axis
  * using a raised-cosine bell curve scaled by mag_factor in [0.0 .. 1.0]. */
@@ -148,8 +167,15 @@ int dock_layout_tile_shows_running_dot(dock_tile_type_t type, int is_running);
 int dock_layout_tile_top_local_px(const dock_layout_metrics_t *m, int draw_size_px, int hovered);
 
 /* Compute the full visual bounding box of a single tile (including icon, hover
- * lift, bounce offset, badge overhang, and running indicator dot) in overlay-local
- * backing pixels, clamped to [0, dock_w) x [0, dock_h). */
+ * lift, bounce offset, badge overhang, running indicator dot, and optional bottom
+ * shelf reflection strip) in overlay-local backing pixels, clamped to [0, dock_w) x [0, dock_h). */
+dock_layout_rect_t dock_layout_tile_visual_rect_with_reflection(const dock_layout_metrics_t *m,
+                                                                const dock_layout_tile_t *tile,
+                                                                int hovered, int pressed,
+                                                                double bounce_offset_pt,
+                                                                int has_badge,
+                                                                double reflection_h_pt);
+
 dock_layout_rect_t dock_layout_tile_visual_rect(const dock_layout_metrics_t *m,
                                                 const dock_layout_tile_t *tile, int hovered,
                                                 int pressed, double bounce_offset_pt,

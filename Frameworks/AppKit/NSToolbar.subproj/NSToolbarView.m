@@ -31,6 +31,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTrackingSeparatorToolbarItem.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSGraphicsContext.h>
 #include <eden/HarmonyMetrics.h>
 
 @interface NSToolbar (Private)
@@ -57,7 +58,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSToolbarView
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
    [self setAutoresizesSubviews:YES];
    [self setAutoresizingMask:NSViewWidthSizable|NSViewMinYMargin];
@@ -342,33 +343,41 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSWindow *win = [_toolbar _window];
    BOOL transparent = win ? [win titlebarAppearsTransparent] : NO;
    NSTitlebarSeparatorStyle sepStyle = win ? [win titlebarSeparatorStyle] : NSTitlebarSeparatorStyleAutomatic;
-   NSAppearance *effApp = [self effectiveAppearance];
-   CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
-   CUIHarmonyAppearance appCode = effApp
-       ? (CUIHarmonyAppearance)[effApp _harmonyAppearanceCode]
-       : CUIHarmonyAppearanceLight;
-   CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+   NSHarmonyControlTheme ct;
+   [NSAppearance _getHarmonyControlTheme:&ct forAppearance:[self effectiveAppearance]];
 
    if (!transparent) {
-       double r = 0.0, g = 0.0, b = 0.0, a = 0.0;
-       if (CUIHarmonyThemeCopyColor(family, appCode, accent, "titlebarBackgroundColor", &r, &g, &b, &a)) {
-           [[NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a] setFill];
-           NSRectFill(rect);
+       if (ct.windowClassic) {
+           CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+           if (ctx) {
+               CGContextSaveGState(ctx);
+               CGContextClipToRect(ctx, NSRectToCGRect(rect));
+               CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+               CGFloat comps[8] = {
+                   ct.titlebarTop[0], ct.titlebarTop[1], ct.titlebarTop[2], ct.titlebarTop[3],
+                   ct.titlebarBottom[0], ct.titlebarBottom[1], ct.titlebarBottom[2], ct.titlebarBottom[3]
+               };
+               CGFloat locs[2] = { 0.0, 1.0 };
+               CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+               /* NSToolbarView is unflipped (y=0 at bottom) */
+               CGContextDrawLinearGradient(ctx, grad,
+                                           CGPointMake(NSMidX(bounds), NSMaxY(bounds)),
+                                           CGPointMake(NSMidX(bounds), NSMinY(bounds)), 0);
+               CGGradientRelease(grad);
+               CGColorSpaceRelease(cs);
+               CGContextRestoreGState(ctx);
+           }
        } else {
-           [[NSColor windowBackgroundColor] setFill];
+           [[NSColor colorWithSRGBRed:ct.titlebarTop[0] green:ct.titlebarTop[1]
+                                 blue:ct.titlebarTop[2] alpha:ct.titlebarTop[3]] setFill];
            NSRectFill(rect);
        }
    }
    if (sepStyle != NSTitlebarSeparatorStyleNone) {
-       double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.0;
-       double bw = 1.0;
-       if (CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa)) {
-           [[NSColor colorWithSRGBRed:(CGFloat)sr green:(CGFloat)sg blue:(CGFloat)sb alpha:(CGFloat)sa] setFill];
-       } else {
-           [[NSColor separatorColor] setFill];
-       }
-       CUIHarmonyThemeGetMetric(family, "borderWidth", &bw);
-       NSRectFill(NSMakeRect(bounds.origin.x, bounds.origin.y, bounds.size.width, (CGFloat)(bw >= 1.0 ? bw : 1.0)));
+       const CGFloat *sc = ct.windowClassic ? ct.titlebarSep : ct.separator;
+       [[NSColor colorWithSRGBRed:sc[0] green:sc[1] blue:sc[2] alpha:sc[3]] setFill];
+       NSRectFill(NSMakeRect(bounds.origin.x, bounds.origin.y, bounds.size.width,
+                             (ct.borderWidth >= 1.0 ? ct.borderWidth : 1.0)));
    }
 
    if(_overflow){
@@ -404,6 +413,31 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)popUpOverflowMenu:sender {
+   if(!_overflow)
+    return;
+   NSArray      *items=[_toolbar items];
+   NSInteger     i,count=[items count];
+   NSMenu       *menu=[[NSMenu alloc] initWithTitle: NSLocalizedStringFromTableInBundle(@"Overflow", nil, [NSBundle bundleForClass: [NSToolbarView class]], @"Describes the overflow area of the toolbar")];
+   // FIXME: need some kind of window here
+   //NSMenuWindow *window;
+   //window=[[NSMenuWindow alloc] initWithMenu:menu];
+   for(i=0;i<count;i++){
+    NSToolbarItem *item=[items objectAtIndex:i];
+    NSString      *identifier=[item itemIdentifier];
+
+    if([identifier isEqualToString:NSToolbarFlexibleSpaceItemIdentifier] ||
+       [identifier isEqualToString:NSToolbarSeparatorItemIdentifier] ||
+       [identifier isEqualToString:NSToolbarSpaceItemIdentifier])
+     continue;
+
+    if([[item _enclosingView] superview]==nil)
+     [menu addItem:[item menuFormRepresentation]];
+   }
+   NSPoint location=NSMakePoint(NSMidX([self overflowRect]),NSMidY([self overflowRect]));
+   if([sender isKindOfClass:[NSEvent class]])
+    location=[self convertPoint:[(NSEvent *)sender locationInWindow] fromView:nil];
+   [menu popUpMenuPositioningItem:nil atLocation:location inView:self];
+   [menu release];
 }
 
 // NSView dragging destination settings.
@@ -521,59 +555,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    if(!NSPointInRect([self convertPoint:[event locationInWindow] fromView:nil],[self overflowRect]))
    return;
 
-   NSArray      *items=[_toolbar items];
-   NSInteger     i,count=[items count];
-   NSMenu       *menu=[[NSMenu alloc] initWithTitle: NSLocalizedStringFromTableInBundle(@"Overflow", nil, [NSBundle bundleForClass: [NSToolbarView class]], @"Describes the overflow area of the toolbar")];
-   // FIXME: need some kind of window here
-   //NSMenuWindow *window;
-   NSWindow *window;
-   NSMenuItem   *item;
-   NSRect       menuFrame = [self frame];
-
-   for(i=0;i<count;i++){
-    NSToolbarItem *item=[items objectAtIndex:i];
-    NSString      *identifier=[item itemIdentifier];
-
-    if([identifier isEqualToString:NSToolbarFlexibleSpaceItemIdentifier] ||
-       [identifier isEqualToString:NSToolbarSeparatorItemIdentifier] ||
-       [identifier isEqualToString:NSToolbarSpaceItemIdentifier])
-     continue;
-
-    if([[item _enclosingView] superview]==nil)
-     [menu addItem:[item menuFormRepresentation]];
-   }
-
-   for (i = 0; i < [menu numberOfItems]; ++i) {
-    NSToolbarItem *item = [[menu itemAtIndex:i] representedObject];
-
-    if ([[item label] sizeWithAttributes:nil].width > menuFrame.size.width)
-     menuFrame.size.width = [[item label] sizeWithAttributes:nil].width + 20.0;  // argh
-   }
-
-   //window=[[NSMenuWindow alloc] initWithMenu:menu];
-
-   menuFrame.origin.x = NSMaxX([self frame]);
-   menuFrame.origin.y = [self frame].origin.y + [self frame].size.height/2;
-   menuFrame.origin = [[self window] convertBaseToScreen:menuFrame.origin];
-
-   menuFrame.origin.y -= [[window menuView] frame].size.height;
-
-   [window setFrameOrigin:menuFrame.origin];
-   [window orderFront:nil];
-
-   BOOL        didAccept=[window acceptsMouseMovedEvents];
-   NSMenuItem *menuItem;
-
-   [window setAcceptsMouseMovedEvents:YES];
-   menuItem=[[window menuView] trackForEvent:event];
-   [window setAcceptsMouseMovedEvents:didAccept];
-
-   [window close];
-
-   if(menuItem != nil)
-    [NSApp sendAction:[menuItem action] to:[menuItem target] from:[menuItem representedObject]];
-
-   [menu release];
+   [self popUpOverflowMenu:event];
 }
 
 @end

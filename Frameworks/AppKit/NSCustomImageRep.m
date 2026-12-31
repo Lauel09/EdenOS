@@ -29,7 +29,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _drawingHandler;
 }
 
-- initWithDrawSelector:(SEL)selector delegate:delegate {
+- (id)initWithDrawSelector:(SEL)selector delegate:delegate {
     self = [super init];
     if (self != nil) {
         _drawSelector = selector;
@@ -55,7 +55,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _drawSelector;
 }
 
-- delegate {
+- (id)delegate {
     return _delegate;
 }
 

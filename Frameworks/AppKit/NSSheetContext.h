@@ -21,7 +21,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 + (NSSheetContext *)sheetContextWithSheet:(NSWindow *)sheet modalDelegate:modalDelegate didEndSelector:(SEL)didEndSelector contextInfo:(void *)contextInfo frame:(NSRect)frame;
 
 - (NSWindow *)sheet;
-- modalDelegate;
+- (id)modalDelegate;
 - (SEL)didEndSelector;
 - (void *)contextInfo;
 

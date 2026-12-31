@@ -25,10 +25,10 @@ enum {
     CGFloat *_locations;
 }
 
-- initWithColors:(NSArray *)colors atLocations:(const CGFloat *)locations colorSpace:(NSColorSpace *)colorSpace;
-- initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor;
-- initWithColors:(NSArray *)colors;
-- initWithColorsAndLocations:(NSColor *)firstColor, ...;
+- (id)initWithColors:(NSArray *)colors atLocations:(const CGFloat *)locations colorSpace:(NSColorSpace *)colorSpace;
+- (id)initWithStartingColor:(NSColor *)startingColor endingColor:(NSColor *)endingColor;
+- (id)initWithColors:(NSArray *)colors;
+- (id)initWithColorsAndLocations:(NSColor *)firstColor, ...;
 
 - (void)drawFromPoint:(NSPoint)startingPoint toPoint:(NSPoint)endingPoint options:(NSGradientDrawingOptions)options;
 - (void)drawFromCenter:(NSPoint)startCenter radius:(CGFloat)startRadius toCenter:(NSPoint)endCenter radius:(CGFloat)endRadius options:(NSGradientDrawingOptions)options;

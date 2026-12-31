@@ -46,11 +46,32 @@ function(eden_add_framework_node NAME VERSION)
         set(_out_bin "${EDEN_SYSROOT}/System/Library/Frameworks/${NAME}.framework/Versions/${VERSION}/${NAME}")
     endif()
 
+    set(_fw_src_dir "${CMAKE_SOURCE_DIR}/Frameworks/${NAME}")
+    if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/PrivateFrameworks/${NAME}")
+        set(_fw_src_dir "${CMAKE_SOURCE_DIR}/PrivateFrameworks/${NAME}")
+    endif()
+    file(GLOB_RECURSE _fw_srcs CONFIGURE_DEPENDS
+        "${_fw_src_dir}/*.c"
+        "${_fw_src_dir}/*.m"
+        "${_fw_src_dir}/*.mm"
+        "${_fw_src_dir}/*.cpp"
+        "${_fw_src_dir}/*.h"
+        "${_fw_src_dir}/*.defs"
+        "${_fw_src_dir}/*.s"
+        "${_fw_src_dir}/*.S"
+        "${_fw_src_dir}/Makefile"
+        "${_fw_src_dir}/*/Makefile"
+    )
+    if(NAME STREQUAL "SkyLight" OR NAME STREQUAL "CoreGraphics" OR NAME STREQUAL "AppKit")
+        list(APPEND _fw_srcs "${CMAKE_SOURCE_DIR}/CoreServices/SkyLightServer/CARenderProto.h")
+    endif()
+
     set(_fw_deps "")
     foreach(_dep IN LISTS ARGN)
         if(NOT EDEN_FORCE_REBUILD_STAGES AND NOT _dep MATCHES "^eden-")
             _eden_framework_bin_path("${_dep}" _dep_bin)
             if(EXISTS "${_dep_bin}")
+                list(APPEND _fw_deps "${_dep_bin}")
                 continue()
             endif()
         endif()
@@ -84,7 +105,7 @@ function(eden_add_framework_node NAME VERSION)
             "FMWK_SUBDIR=${_subdir}"
             Frameworks
         COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"
-        DEPENDS ${_fw_deps}
+        DEPENDS ${_fw_deps} ${_fw_srcs}
         COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] framework ${NAME}"
     )
 
@@ -193,7 +214,7 @@ add_custom_target(foundation-reexports DEPENDS "${_fdn_reexp_stamp}")
 
 eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
 eden_add_framework_node(CoreUI              A CoreFoundation Foundation CoreGraphics)
-eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation foundation-reexports CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D CoreUI UIFoundation CoreAutoLayout ApplicationServices)
+eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation foundation-reexports SkyLight CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D CoreUI UIFoundation CoreAutoLayout ApplicationServices)
 eden_add_framework_node(ApplicationServices A CoreGraphics CoreText ImageIO CoreServices ColorSync)
 eden_add_framework_node(Carbon              A CoreFoundation CoreServices)
 eden_add_framework_node(QuickLook           A CoreFoundation)
@@ -228,14 +249,23 @@ foreach(_gfw IN ITEMS ServiceManagement UserNotifications)
 endforeach()
 
 eden_add_framework_node(Metal               A CoreFoundation Foundation IOSurface QuartzCore)
+eden_add_framework_node(MetalKit            A CoreFoundation Foundation CoreGraphics ImageIO Metal)
+eden_add_framework_node(Accelerate          A)
 
 # Include optional frameworks whose out-of-tree prerequisites are staged in
-# later layers (Swift runtime / SwiftUI / VulkanMetal / WPE WebKit) only when
-# those prerequisites exist so clean-clone cold builds (`--target sysroot`)
-# never fail on unbuilt layers.
+# later layers (Swift runtime / SwiftUI / VulkanMetal / Accelerate deps / WPE
+# WebKit) only when those prerequisites exist so clean-clone cold builds
+# (`--target sysroot`) never fail on unbuilt layers.
 set(_eden_optional_frameworks "")
 if(EXISTS "${EDEN_SYSROOT}/usr/lib/libeden_vkmetal.dylib")
-    list(APPEND _eden_optional_frameworks Metal)
+    list(APPEND _eden_optional_frameworks Metal MetalKit)
+endif()
+if(EXISTS "${EDEN_BUILD_DIR}/third_party/math-media-${_eden_gmake_fw_arch}/lib/libopenblas_lp64.a"
+   AND EXISTS "${EDEN_BUILD_DIR}/third_party/accelerate-deps-${_eden_gmake_fw_arch}/lib/libsleef.a"
+   AND EXISTS "${EDEN_BUILD_DIR}/third_party/vimage-deps-${_eden_gmake_fw_arch}/lib/libyuv.a")
+    list(APPEND _eden_optional_frameworks Accelerate)
+else()
+    message(STATUS "[EdenOS/${EDEN_TARGET_ARCH}] Skipping Accelerate in eden-frameworks (third_party math/vImage/Accelerate deps not yet staged)")
 endif()
 if(EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEWebKit-2.0.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEPlatformEden.dylib")

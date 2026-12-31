@@ -10,7 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSPopUpWindow
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [self initWithContentRect:frame styleMask:NSBorderlessWindowMask backing:NSBackingStoreBuffered defer:NO];
    [self setLevel:NSPopUpMenuWindowLevel];
    _releaseWhenClosed=YES;
@@ -27,6 +27,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setParent:(id)window {
+   if(window==nil || [window isKindOfClass:[NSWindow class]])
+      [self setParentWindow:(NSWindow *)window];
 }
 
 -(void)setMenu:(NSMenu *)menu {

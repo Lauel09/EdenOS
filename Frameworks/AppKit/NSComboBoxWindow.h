@@ -15,7 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSComboBoxView *_view;
 }
 
-- initWithFrame:(NSRect)frame;
+- (id)initWithFrame:(NSRect)frame;
 
 - (void)setObjectArray:(NSArray *)objects;
 - (void)setFont:(NSFont *)font;

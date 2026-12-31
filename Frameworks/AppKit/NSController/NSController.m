@@ -32,7 +32,7 @@ BOOL NSIsControllerMarker(id object)
    }
 }
 
--init {
+-(id)init {
   self = [super init];
   if (self)
     {
@@ -46,13 +46,16 @@ BOOL NSIsControllerMarker(id object)
   [super dealloc];
 }
 
--initWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+-(id)initWithCoder:(NSCoder *)coder {
+   self=[super init];
+   if(self!=nil)
+      _editors=[[NSMutableArray alloc] init];
    return self;
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   // MACOS-NOOP: macOS keyed archive of an empty controller contains only class metadata.
+   (void)coder;
 }
 
 -(BOOL)commitEditing {

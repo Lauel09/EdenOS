@@ -16,6 +16,7 @@
 #import <IOSurface/IOSurface.h>
 #import <Foundation/Foundation.h>
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -114,20 +115,127 @@ static kern_return_t ca_rpc(mach_port_t server_port,
     return kr;
 }
 
+/* --- Cached O2Image class lookup --- */
+
+static Class s_o2_image_class = Nil;
+static pthread_once_t s_o2_image_class_once = PTHREAD_ONCE_INIT;
+
+static void ca_init_o2_image_class(void)
+{
+    s_o2_image_class = NSClassFromString(@"O2Image");
+}
+
+static Class ca_get_o2_image_class(void)
+{
+    pthread_once(&s_o2_image_class_once, ca_init_o2_image_class);
+    return s_o2_image_class;
+}
+
+/* --- Per-client CGImageRef -> IOSurfaceRef cache --- */
+
+struct ca_cgimage_cache_entry {
+    CGImageRef image;      /* retained so pointer reuse cannot alias a freed image */
+    IOSurfaceRef surface;  /* retained global BGRA IOSurface holding uploaded pixels */
+    uint32_t surface_id;
+    uint32_t content_w;
+    uint32_t content_h;
+    uint64_t last_used_gen;
+};
+
+struct ca_cgimage_cache {
+    struct ca_cgimage_cache_entry *entries;
+    uint32_t count;
+    uint32_t capacity;
+};
+
+static int ca_cgimage_cache_push_entry(struct ca_cgimage_cache *cache,
+                                       const struct ca_cgimage_cache_entry *entry)
+{
+    if (cache->count == cache->capacity) {
+        uint32_t new_cap = (cache->capacity == 0) ? 8u : cache->capacity * 2u;
+        if (new_cap < cache->capacity)
+            return 0;
+        struct ca_cgimage_cache_entry *grown =
+            realloc(cache->entries, (size_t)new_cap * sizeof(*grown));
+        if (grown == NULL)
+            return 0;
+        cache->entries = grown;
+        cache->capacity = new_cap;
+    }
+    cache->entries[cache->count++] = *entry;
+    return 1;
+}
+
+static struct ca_cgimage_cache_entry *ca_cgimage_cache_lookup(
+    struct ca_cgimage_cache *cache, CGImageRef img, uint64_t gen)
+{
+    for (uint32_t i = 0; i < cache->count; i++) {
+        if (cache->entries[i].image == img) {
+            cache->entries[i].last_used_gen = gen;
+            return &cache->entries[i];
+        }
+    }
+    return NULL;
+}
+
+static void ca_cgimage_cache_collect_stale(struct ca_cgimage_cache *cache,
+                                           uint64_t min_keep_gen,
+                                           struct ca_cgimage_cache *out_evicted)
+{
+    uint32_t i = 0;
+    while (i < cache->count) {
+        if (cache->entries[i].last_used_gen < min_keep_gen) {
+            struct ca_cgimage_cache_entry e = cache->entries[i];
+            cache->entries[i] = cache->entries[--cache->count];
+            if (out_evicted == NULL || !ca_cgimage_cache_push_entry(out_evicted, &e)) {
+                if (e.surface != NULL)
+                    CFRelease(e.surface);
+                if (e.image != NULL)
+                    CGImageRelease(e.image);
+            }
+        } else {
+            i++;
+        }
+    }
+}
+
+static void ca_cgimage_cache_release_all(struct ca_cgimage_cache *cache)
+{
+    for (uint32_t i = 0; i < cache->count; i++) {
+        if (cache->entries[i].surface != NULL)
+            CFRelease(cache->entries[i].surface);
+        if (cache->entries[i].image != NULL)
+            CGImageRelease(cache->entries[i].image);
+    }
+    free(cache->entries);
+    cache->entries = NULL;
+    cache->count = 0;
+    cache->capacity = 0;
+}
+
 /* --- Layer tree serialization --- */
 
 struct ca_serial_buf {
     ca_layer_node_t nodes[CA_MAX_TREE_NODES];
     uint32_t count;
-    NSMutableArray *tempSurfaces; /* retains CGImage-uploaded IOSurfaces */
+    IOSurfaceRef retained_surfaces[CA_MAX_TREE_NODES]; /* keeps referenced surfaces alive across RPC */
+    IOSurfaceRef node_surfaces[CA_MAX_TREE_NODES];     /* parallel to nodes[]; NULL if no IOSurface */
+    uint32_t retained_count;
+    struct ca_cgimage_cache *cache;
+    uint64_t commit_gen;
 };
 
-static uint32_t ca_upload_cgimage_to_iosurface(CGImageRef img, NSMutableArray *retainPool)
+static IOSurfaceRef ca_upload_cgimage_to_iosurface(CGImageRef img,
+                                                   uint32_t *out_sid,
+                                                   uint32_t *out_w,
+                                                   uint32_t *out_h)
 {
+    if (img == NULL)
+        return NULL;
     size_t w = CGImageGetWidth(img);
     size_t h = CGImageGetHeight(img);
-    if (w == 0 || h == 0)
-        return 0;
+    if (w == 0 || h == 0 || w > (size_t)(INT32_MAX / 4) || h > (size_t)INT32_MAX)
+        return NULL;
     int32_t iw = (int32_t)w;
     int32_t ih = (int32_t)h;
     int32_t bpe = 4;
@@ -138,13 +246,22 @@ static uint32_t ca_upload_cgimage_to_iosurface(CGImageRef img, NSMutableArray *r
         kCFAllocatorDefault, 6,
         &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (dict == NULL)
-        return 0;
+        return NULL;
 
     CFNumberRef nw = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &iw);
     CFNumberRef nh = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &ih);
     CFNumberRef nbpe = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bpe);
     CFNumberRef nbpr = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bpr);
     CFNumberRef npfmt = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &pfmt);
+    if (nw == NULL || nh == NULL || nbpe == NULL || nbpr == NULL || npfmt == NULL) {
+        if (nw != NULL) CFRelease(nw);
+        if (nh != NULL) CFRelease(nh);
+        if (nbpe != NULL) CFRelease(nbpe);
+        if (nbpr != NULL) CFRelease(nbpr);
+        if (npfmt != NULL) CFRelease(npfmt);
+        CFRelease(dict);
+        return NULL;
+    }
     CFDictionarySetValue(dict, kIOSurfaceWidth, nw);
     CFDictionarySetValue(dict, kIOSurfaceHeight, nh);
     CFDictionarySetValue(dict, kIOSurfaceBytesPerElement, nbpe);
@@ -157,31 +274,51 @@ static uint32_t ca_upload_cgimage_to_iosurface(CGImageRef img, NSMutableArray *r
     CFRelease(nbpr); CFRelease(npfmt); CFRelease(dict);
 
     if (surf == NULL)
-        return 0;
+        return NULL;
 
-    if (IOSurfaceLock(surf, 0, NULL) == KERN_SUCCESS) {
-        void *base = IOSurfaceGetBaseAddress(surf);
-        size_t actual_bpr = IOSurfaceGetBytesPerRow(surf);
-        if (base != NULL) {
-            memset(base, 0, actual_bpr * h);
-            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    uint32_t sid = (uint32_t)IOSurfaceGetID(surf);
+    if (sid == 0) {
+        CFRelease(surf);
+        return NULL;
+    }
+
+    if (IOSurfaceLock(surf, 0, NULL) != KERN_SUCCESS) {
+        CFRelease(surf);
+        return NULL;
+    }
+
+    int uploaded = 0;
+    void *base = IOSurfaceGetBaseAddress(surf);
+    size_t actual_bpr = IOSurfaceGetBytesPerRow(surf);
+    if (base != NULL) {
+        memset(base, 0, actual_bpr * h);
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        if (cs != NULL) {
             CGContextRef ctx = CGBitmapContextCreate(
                 base, w, h, 8, actual_bpr, cs,
                 kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
             if (ctx != NULL) {
                 CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), img);
                 CGContextRelease(ctx);
+                uploaded = 1;
             }
             CGColorSpaceRelease(cs);
         }
-        IOSurfaceUnlock(surf, 0, NULL);
+    }
+    IOSurfaceUnlock(surf, 0, NULL);
+
+    if (!uploaded) {
+        CFRelease(surf);
+        return NULL;
     }
 
-    uint32_t sid = (uint32_t)IOSurfaceGetID(surf);
-    if (retainPool != nil)
-        [retainPool addObject:(id)surf];
-    CFRelease(surf);
-    return sid;
+    if (out_sid != NULL)
+        *out_sid = sid;
+    if (out_w != NULL)
+        *out_w = (uint32_t)w;
+    if (out_h != NULL)
+        *out_h = (uint32_t)h;
+    return surf;
 }
 
 static void ca_serialize_layer_rec(CALayer *layer, int32_t parent_idx,
@@ -240,23 +377,62 @@ static void ca_serialize_layer_rec(CALayer *layer, int32_t parent_idx,
 
     id contents = [layer contents];
     if (contents != nil) {
-        Class o2ImgCls = NSClassFromString(@"O2Image");
+        Class o2ImgCls = ca_get_o2_image_class();
         if (o2ImgCls != Nil && [contents isKindOfClass:o2ImgCls]) {
             CGImageRef img = (CGImageRef)contents;
-            uint32_t sid = ca_upload_cgimage_to_iosurface(img, sb->tempSurfaces);
-            if (sid != 0) {
-                n->iosurface_id = sid;
-                n->content_w = (uint32_t)CGImageGetWidth(img);
-                n->content_h = (uint32_t)CGImageGetHeight(img);
+            struct ca_cgimage_cache_entry *hit =
+                (sb->cache != NULL) ? ca_cgimage_cache_lookup(sb->cache, img, sb->commit_gen) : NULL;
+            if (hit != NULL) {
+                n->iosurface_id = hit->surface_id;
+                n->content_w = hit->content_w;
+                n->content_h = hit->content_h;
                 n->flags |= CA_NODE_HAS_IOSURFACE;
+                sb->node_surfaces[idx] = hit->surface;
+                if (hit->surface != NULL && sb->retained_count < CA_MAX_TREE_NODES)
+                    sb->retained_surfaces[sb->retained_count++] =
+                        (IOSurfaceRef)CFRetain(hit->surface);
+            } else {
+                uint32_t sid = 0, cw = 0, ch = 0;
+                IOSurfaceRef surf = ca_upload_cgimage_to_iosurface(img, &sid, &cw, &ch);
+                if (surf != NULL) {
+                    if (sb->cache != NULL) {
+                        struct ca_cgimage_cache_entry e = {
+                            .image = img,
+                            .surface = surf,
+                            .surface_id = sid,
+                            .content_w = cw,
+                            .content_h = ch,
+                            .last_used_gen = sb->commit_gen,
+                        };
+                        if (ca_cgimage_cache_push_entry(sb->cache, &e)) {
+                            CGImageRetain(img);
+                            CFRetain(surf);
+                        }
+                    }
+                    if (sb->retained_count < CA_MAX_TREE_NODES) {
+                        sb->retained_surfaces[sb->retained_count++] = surf;
+                        sb->node_surfaces[idx] = surf;
+                    } else {
+                        CFRelease(surf);
+                    }
+                    n->iosurface_id = sid;
+                    n->content_w = cw;
+                    n->content_h = ch;
+                    n->flags |= CA_NODE_HAS_IOSURFACE;
+                }
             }
         } else if (CFGetTypeID((CFTypeRef)contents) == IOSurfaceGetTypeID()) {
             IOSurfaceRef surf = (IOSurfaceRef)contents;
             n->iosurface_id = (uint32_t)IOSurfaceGetID(surf);
             n->content_w = (uint32_t)IOSurfaceGetWidth(surf);
             n->content_h = (uint32_t)IOSurfaceGetHeight(surf);
-            if (n->iosurface_id != 0)
+            if (n->iosurface_id != 0) {
                 n->flags |= CA_NODE_HAS_IOSURFACE;
+                sb->node_surfaces[idx] = surf;
+                if (sb->retained_count < CA_MAX_TREE_NODES)
+                    sb->retained_surfaces[sb->retained_count++] =
+                        (IOSurfaceRef)CFRetain(surf);
+            }
         }
     }
 
@@ -275,10 +451,13 @@ struct ca_registered_client {
     mach_port_t port;
     uint32_t context_id;
     CALayer *(*get_layer)(void *owner);
-    NSMutableArray *lastTempSurfaces;
+    uint64_t client_gen;
+    uint64_t commit_gen;
+    struct ca_cgimage_cache image_cache;
 };
 
 static struct ca_registered_client g_clients[CA_MAX_LOCAL_CLIENTS];
+static uint64_t g_next_client_gen = 1;
 
 static void ca_register_client(void *owner, mach_port_t port, uint32_t ctx_id,
                                CALayer *(*get_layer)(void *))
@@ -291,7 +470,9 @@ static void ca_register_client(void *owner, mach_port_t port, uint32_t ctx_id,
             g_clients[i].port = port;
             g_clients[i].context_id = ctx_id;
             g_clients[i].get_layer = get_layer;
-            g_clients[i].lastTempSurfaces = nil;
+            g_clients[i].client_gen = g_next_client_gen++;
+            g_clients[i].commit_gen = 0;
+            memset(&g_clients[i].image_cache, 0, sizeof(g_clients[i].image_cache));
             break;
         }
     }
@@ -300,78 +481,143 @@ static void ca_register_client(void *owner, mach_port_t port, uint32_t ctx_id,
 
 static void ca_unregister_client(void *owner)
 {
+    struct ca_cgimage_cache evicted = { 0 };
     pthread_mutex_lock(&g_ca_client_lock);
     for (int i = 0; i < CA_MAX_LOCAL_CLIENTS; i++) {
         if (g_clients[i].used && g_clients[i].owner == owner) {
-            [g_clients[i].lastTempSurfaces release];
-            g_clients[i].lastTempSurfaces = nil;
+            evicted = g_clients[i].image_cache;
+            memset(&g_clients[i].image_cache, 0, sizeof(g_clients[i].image_cache));
             g_clients[i].used = 0;
             g_clients[i].owner = NULL;
+            g_clients[i].client_gen = 0;
+            g_clients[i].commit_gen = 0;
             break;
         }
     }
     pthread_mutex_unlock(&g_ca_client_lock);
+    ca_cgimage_cache_release_all(&evicted);
 }
 
-static void ca_commit_one_client(struct ca_registered_client *c)
+static void ca_commit_client_slot(int slot_idx)
 {
-    if (!c->used || c->port == MACH_PORT_NULL || c->context_id == 0)
+    pthread_mutex_lock(&g_ca_client_lock);
+    struct ca_registered_client *c = &g_clients[slot_idx];
+    if (!c->used || c->port == MACH_PORT_NULL || c->context_id == 0) {
+        pthread_mutex_unlock(&g_ca_client_lock);
         return;
+    }
+
+    mach_port_t port = c->port;
+    uint32_t context_id = c->context_id;
+    uint64_t client_gen = c->client_gen;
+    uint64_t commit_gen = ++c->commit_gen;
     CALayer *root = c->get_layer ? c->get_layer(c->owner) : nil;
 
     struct ca_serial_buf *sb = calloc(1, sizeof(*sb));
-    if (sb == NULL)
+    if (sb == NULL) {
+        pthread_mutex_unlock(&g_ca_client_lock);
         return;
-    sb->tempSurfaces = [[NSMutableArray alloc] init];
+    }
+    sb->cache = &c->image_cache;
+    sb->commit_gen = commit_gen;
     if (root != nil)
         ca_serialize_layer_rec(root, -1, sb);
+    sb->cache = NULL;
+    pthread_mutex_unlock(&g_ca_client_lock);
+
+    mach_port_t surf_ports[CA_MAX_TREE_NODES];
+    uint32_t surf_port_count = 0;
+    for (uint32_t i = 0; i < sb->count; i++) {
+        sb->nodes[i].surface_port_index = UINT32_MAX;
+        if ((sb->nodes[i].flags & CA_NODE_HAS_IOSURFACE) && sb->node_surfaces[i] != NULL) {
+            mach_port_t sp = IOSurfaceCreateMachPort(sb->node_surfaces[i]);
+            if (sp != MACH_PORT_NULL) {
+                sb->nodes[i].surface_port_index = surf_port_count;
+                surf_ports[surf_port_count++] = sp;
+            }
+        }
+    }
 
     size_t bytes = (size_t)sb->count * sizeof(ca_layer_node_t);
     vm_address_t ool_addr = 0;
+    vm_size_t ool_alloc_sz = 0;
     if (bytes > 0) {
-        if (vm_allocate(mach_task_self(), &ool_addr, round_page(bytes),
+        ool_alloc_sz = round_page(bytes);
+        if (vm_allocate(mach_task_self(), &ool_addr, ool_alloc_sz,
                         VM_FLAGS_ANYWHERE) == KERN_SUCCESS) {
             memcpy((void *)ool_addr, sb->nodes, bytes);
         } else {
             sb->count = 0;
             bytes = 0;
+            ool_alloc_sz = 0;
+        }
+    }
+
+    size_t ports_bytes = (size_t)surf_port_count * sizeof(mach_port_t);
+    vm_address_t ports_ool_addr = 0;
+    vm_size_t ports_ool_alloc_sz = 0;
+    if (surf_port_count > 0 && sb->count > 0) {
+        ports_ool_alloc_sz = round_page(ports_bytes);
+        if (vm_allocate(mach_task_self(), &ports_ool_addr, ports_ool_alloc_sz,
+                        VM_FLAGS_ANYWHERE) == KERN_SUCCESS) {
+            memcpy((void *)ports_ool_addr, surf_ports, ports_bytes);
+        } else {
+            ports_ool_alloc_sz = 0;
         }
     }
 
     ca_msg_commit_req_t req;
     memset(&req, 0, sizeof(req));
-    req.body.msgh_descriptor_count = 1;
+    req.body.msgh_descriptor_count = 2;
     req.nodes_ool.address = (void *)ool_addr;
     req.nodes_ool.size = (mach_msg_size_t)bytes;
-    req.nodes_ool.deallocate = (ool_addr != 0);
+    req.nodes_ool.deallocate = FALSE;
     req.nodes_ool.copy = MACH_MSG_VIRTUAL_COPY;
     req.nodes_ool.type = MACH_MSG_OOL_DESCRIPTOR;
-    req.context_id = c->context_id;
+    req.surface_ports_ool.address = (void *)ports_ool_addr;
+    req.surface_ports_ool.count = (ports_ool_addr != 0) ? surf_port_count : 0;
+    req.surface_ports_ool.deallocate = FALSE;
+    req.surface_ports_ool.copy = MACH_MSG_VIRTUAL_COPY;
+    req.surface_ports_ool.disposition = MACH_MSG_TYPE_COPY_SEND;
+    req.surface_ports_ool.type = MACH_MSG_OOL_PORTS_DESCRIPTOR;
+    req.context_id = context_id;
     req.node_count = sb->count;
     req.present_now = 1;
+    req.surface_port_count = req.surface_ports_ool.count;
 
     struct {
         ca_msg_commit_rep_t rep;
         mach_msg_trailer_t trailer;
     } rbuf;
 
-    ca_rpc(c->port, &req, sizeof(req), CA_MSG_COMMIT_TREE, 1,
+    ca_rpc(port, &req, sizeof(req), CA_MSG_COMMIT_TREE, 1,
            &rbuf, sizeof(rbuf));
 
-    /* Keep uploaded CGImage IOSurfaces alive until next commit */
-    [c->lastTempSurfaces release];
-    c->lastTempSurfaces = sb->tempSurfaces;
+    if (ports_ool_addr != 0)
+        vm_deallocate(mach_task_self(), ports_ool_addr, ports_ool_alloc_sz);
+    if (ool_addr != 0)
+        vm_deallocate(mach_task_self(), ool_addr, ool_alloc_sz);
+    for (uint32_t i = 0; i < surf_port_count; i++)
+        mach_port_deallocate(mach_task_self(), surf_ports[i]);
+
+    /* Evict cache entries not referenced by this commit after the RPC completes. */
+    struct ca_cgimage_cache evicted = { 0 };
+    pthread_mutex_lock(&g_ca_client_lock);
+    if (c->used && c->client_gen == client_gen && c->commit_gen == commit_gen)
+        ca_cgimage_cache_collect_stale(&c->image_cache, commit_gen, &evicted);
+    pthread_mutex_unlock(&g_ca_client_lock);
+
+    ca_cgimage_cache_release_all(&evicted);
+    for (uint32_t i = 0; i < sb->retained_count; i++)
+        CFRelease(sb->retained_surfaces[i]);
     free(sb);
 }
 
 void _CACommitAllClients(void)
 {
-    pthread_mutex_lock(&g_ca_client_lock);
     for (int i = 0; i < CA_MAX_LOCAL_CLIENTS; i++) {
-        if (g_clients[i].used)
-            ca_commit_one_client(&g_clients[i]);
+        ca_commit_client_slot(i);
     }
-    pthread_mutex_unlock(&g_ca_client_lock);
 }
 
 /* --- Server context create/destroy helpers --- */
@@ -521,10 +767,17 @@ bool CARenderServerRenderLayer(mach_port_t port, uint32_t clientId,
     if (port == MACH_PORT_NULL)
         return false;
 
-    ca_msg_render_req_t req;
+    mach_port_t surf_port = IOSurfaceCreateMachPort(surface);
+    if (surf_port == MACH_PORT_NULL)
+        return false;
+
+    ca_msg_render_port_req_t req;
     memset(&req, 0, sizeof(req));
+    req.body.msgh_descriptor_count = 1;
+    req.surface_port.name = surf_port;
+    req.surface_port.disposition = MACH_MSG_TYPE_COPY_SEND;
+    req.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
     req.context_id = clientId;
-    req.target_surface_id = (uint32_t)IOSurfaceGetID(surface);
     req.offset_x = ox;
     req.offset_y = oy;
 
@@ -533,8 +786,9 @@ bool CARenderServerRenderLayer(mach_port_t port, uint32_t clientId,
         mach_msg_trailer_t trailer;
     } rbuf;
 
-    kern_return_t kr = ca_rpc(port, &req, sizeof(req), CA_MSG_RENDER_TO_SURF, 0,
+    kern_return_t kr = ca_rpc(port, &req, sizeof(req), CA_MSG_RENDER_TO_SURF_PORT, 1,
                               &rbuf, sizeof(rbuf));
+    mach_port_deallocate(mach_task_self(), surf_port);
     return (kr == KERN_SUCCESS && rbuf.rep.status == 0);
 }
 
@@ -587,35 +841,21 @@ bool CARenderServerPresentIOSurface(mach_port_t port, uint32_t displayId,
     } rbuf;
 
     mach_port_t surf_port = IOSurfaceCreateMachPort(surface);
-    if (surf_port != MACH_PORT_NULL) {
-        ca_msg_present_port_req_t preq;
-        memset(&preq, 0, sizeof(preq));
-        preq.body.msgh_descriptor_count = 1;
-        preq.surface_port.name = surf_port;
-        preq.surface_port.disposition = MACH_MSG_TYPE_COPY_SEND;
-        preq.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
-        preq.display_id = did;
-        kern_return_t pkr = ca_rpc(port, &preq, sizeof(preq),
-                                   CA_MSG_PRESENT_SURF_PORT, 1,
-                                   &rbuf, sizeof(rbuf));
-        mach_port_deallocate(mach_task_self(), surf_port);
-        if (pkr == KERN_SUCCESS && rbuf.rep.status == 0) {
-            if (outPresentSeq != NULL)
-                *outPresentSeq = rbuf.rep.present_seq;
-            if (outFrameCRC != NULL)
-                *outFrameCRC = rbuf.rep.frame_crc;
-            return true;
-        }
-    }
+    if (surf_port == MACH_PORT_NULL)
+        return false;
 
-    ca_msg_present_req_t req;
-    memset(&req, 0, sizeof(req));
-    req.display_id = did;
-    req.surface_id = (uint32_t)IOSurfaceGetID(surface);
-
-    kern_return_t kr = ca_rpc(port, &req, sizeof(req), CA_MSG_PRESENT_SURF, 0,
-                              &rbuf, sizeof(rbuf));
-    if (kr == KERN_SUCCESS && rbuf.rep.status == 0) {
+    ca_msg_present_port_req_t preq;
+    memset(&preq, 0, sizeof(preq));
+    preq.body.msgh_descriptor_count = 1;
+    preq.surface_port.name = surf_port;
+    preq.surface_port.disposition = MACH_MSG_TYPE_COPY_SEND;
+    preq.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
+    preq.display_id = did;
+    kern_return_t pkr = ca_rpc(port, &preq, sizeof(preq),
+                               CA_MSG_PRESENT_SURF_PORT, 1,
+                               &rbuf, sizeof(rbuf));
+    mach_port_deallocate(mach_task_self(), surf_port);
+    if (pkr == KERN_SUCCESS && rbuf.rep.status == 0) {
         if (outPresentSeq != NULL)
             *outPresentSeq = rbuf.rep.present_seq;
         if (outFrameCRC != NULL)

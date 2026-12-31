@@ -474,7 +474,7 @@ static SUIWiFiBackendOps make_fake_wifi_ops(FakeWiFiBackend *b) {
 }
 
 /* Count distinct pixel luma values in a logical-pt box inside FakeSurface to confirm
- * real text/controls were drawn (mirrors gui_probes.py WIFI_LABELS check). */
+ * real text/controls were drawn (mirrors the WIFI_LABELS check). */
 static int count_distinct_luma_in_pt_box(const FakeSurface *surf, double scale, int x0, int y0,
                                          int x1, int y1) {
     assert(surf != NULL && surf->pixels != NULL);
@@ -652,7 +652,7 @@ static void test_async_scan_dedup_and_sort(const HSUITheme *theme) {
  * Test 2: Rendered pixels in all 3 WIFI_LABELS boxes (1x & 2x, all 3 states)
  * ========================================================================== */
 static void test_rendered_wifi_labels_boxes(const HSUITheme *theme) {
-    /* Exact local boxes from gui_probes.py WIFI_LABELS minus pop origin (982, 30):
+    /* Exact local boxes from the WIFI_LABELS minus pop origin (982, 30):
      * Box 1: (18, 14, 138, 32)
      * Box 2: (18, 60, 238, 84)
      * Box 3: (18, 130, 238, 160) */

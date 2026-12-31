@@ -32,7 +32,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [coder encodeObject:_titleCell forKey:@"NSBox titleCell"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -78,7 +78,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithFrame:(NSRect) frame {
+-(id)initWithFrame:(NSRect) frame {
   NSView *contentview;
 
   [super initWithFrame: frame];
@@ -119,7 +119,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [_titleCell font];
 }
 
--contentView {
+-(id)contentView {
    return [[self subviews] lastObject];
 }
 
@@ -178,7 +178,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setTitleWithMnemonic:(NSString *)value {
-   NSUnimplementedMethod();
+   [self setTitle:[value stringByReplacingOccurrencesOfString:@"&" withString:@""]];
 }
 
 -(NSAttributedString *)_attributedTitle {
@@ -250,11 +250,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSRect)borderRect {
-   NSUnimplementedMethod();
-   return NSMakeRect(0,0,0,0);
+   NSRect rect=[self bounds];
+   if(_borderType!=NSNoBorder)
+      rect=NSInsetRect(rect,1.0,1.0);
+   if(_titlePosition==NSAboveTop || _titlePosition==NSAtTop){
+      CGFloat titleHeight=[[self titleCell] cellSize].height;
+      if(titleHeight>0.0)
+         rect.size.height=MAX(0.0,rect.size.height-titleHeight);
+      if(_titlePosition==NSAboveTop)
+         rect.origin.y+=titleHeight;
+      else
+         rect.origin.y+=0.0;
+   }
+   return rect;
 }
 
--titleCell {
+-(id)titleCell {
    return _titleCell;
 }
 
@@ -264,7 +275,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)sizeToFit {
-   NSUnimplementedMethod();
+   NSView *content=[self contentView];
+   NSSize contentSize=content!=nil ? [content frame].size : NSZeroSize;
+   NSSize margins=_contentViewMargins;
+   NSSize size=NSMakeSize(contentSize.width+margins.width*2.0,
+                          contentSize.height+margins.height*2.0);
+   if(_titlePosition==NSAboveTop || _titlePosition==NSAtTop){
+      NSSize titleSize=[[self titleCell] cellSize];
+      size.height+=titleSize.height;
+      size.width=MAX(size.width,titleSize.width);
+   }
+   [self setFrameSize:size];
 }
 
 -(void)drawRect:(NSRect)rect {
@@ -375,17 +396,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         return [[_customData objectForKey:@"NSBorderWidth2"] doubleValue];
 }
 
-- (CGFloat)cornerRadius;
+- (CGFloat)cornerRadius
 {
         return [[_customData objectForKey:@"NSCornerRadius2"] doubleValue];
 }
 
-- (NSColor *)borderColor;
+- (NSColor *)borderColor
 {
    return [_customData objectForKey:@"NSBorderColor2"];
 }
 
-- (NSColor *)fillColor;
+- (NSColor *)fillColor
 {
    return [_customData objectForKey:@"NSFillColor2"];
 }

@@ -26,7 +26,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 // overrides NSCell behavior
--init {
+-(id)init {
    return [self initTextCell:@""];
 }
 
@@ -64,7 +64,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setImage:(NSImage *)value {
-   NSUnimplementedMethod();
+   [super setImage:value];
 }
 
 -(void)setAlternateImage:(NSImage *)value {
@@ -152,8 +152,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
    NSRectFill(frame);
 
-   if(drawTitle)
+   if(drawTitle) {
     [title _clipAndDrawInRect:titleRect];
+   }
 
     if(drawBranchImage){
         [branchImage drawInRect:NSMakeRect(branchImageOrigin.x,branchImageOrigin.y,branchImageSize.width,branchImageSize.height) fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1.0];

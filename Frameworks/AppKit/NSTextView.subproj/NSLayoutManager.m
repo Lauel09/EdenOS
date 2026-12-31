@@ -7,6 +7,8 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <sys/param.h>
+#include <stdlib.h>
+#include <string.h>
 #import <math.h>
 #import <objc/runtime.h>
 #import <AppKit/NSLayoutManager.h>
@@ -48,6 +50,14 @@ typedef struct {
    int _xxxNeedSomething;
 } NSInvalidFragment;
 
+static char kLMUsesScreenFontsKey;
+static char kLMGlyphOverridesKey;
+static char kLMDeletedGlyphsKey;
+static char kLMCharacterIndexesKey;
+static char kLMNotShownGlyphsKey;
+static char kLMDrawsOutsideGlyphsKey;
+static char kLMAttachmentSizesKey;
+
 typedef struct {
    NSTextBlock *block;
    NSRange glyphRange;
@@ -58,12 +68,14 @@ typedef struct {
 } EdenTextBlockRectEntry;
 
 // Forward declaration
-@interface NSLayoutManager()
+@interface NSLayoutManager (AppKitPrivate)
 -(NSRange)validateGlyphsAndLayoutForGlyphRange:(NSRange)glyphRange;
 -(NSRange)_currentGlyphRangeForTextContainer:(NSTextContainer *)container;
 @end
 
-@implementation NSLayoutManager
+/* NSLayoutManager is implemented in PrivateFrameworks/UIFoundation
+ * (re-exported by AppKit); extend it with AppKit's TextKit 1 engine. */
+@implementation NSLayoutManager (AppKit)
 
 static inline NSGlyphFragment *fragmentForGlyphRange(NSLayoutManager *self,NSRange range){
         NSGlyphFragment *result=NSRangeEntryAtRange(self->_glyphFragments,range);
@@ -85,7 +97,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
         return result;
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
 
@@ -117,7 +129,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    return self;
 }
 
--init {
+-(id)init {
    _typesetter=[NSTypesetter new];
    _glyphGenerator=[[NSGlyphGenerator sharedGlyphGenerator] retain];
    _textContainers=[NSMutableArray new];
@@ -167,6 +179,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    [_typesetter release];
    [_glyphGenerator release];
    [_textContainers release];
+   _textContainers=nil;
    NSFreeRangeEntries(_glyphFragments);
    NSFreeRangeEntries(_invalidFragments);
    NSZoneFree(NULL,_rectCache);
@@ -196,7 +209,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
    return [[_typesetter retain] autorelease];
 }
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 
@@ -261,11 +274,13 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 }
 
 -(BOOL)usesScreenFonts {
-   return YES;
+   NSNumber *value=objc_getAssociatedObject(self,&kLMUsesScreenFontsKey);
+   return value!=nil ? [value boolValue] : YES;
 }
 
 -(void)setUsesScreenFonts:(BOOL)yorn {
-
+   objc_setAssociatedObject(self,&kLMUsesScreenFontsKey,[NSNumber numberWithBool:yorn],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   _layoutInvalid=YES;
 }
 
 -(void)addTextContainer:(NSTextContainer *)container {
@@ -283,24 +298,99 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 }
 
 -(void)insertGlyph:(NSGlyph)glyph atGlyphIndex:(NSUInteger)glyphIndex characterIndex:(NSUInteger)characterIndex {
+   NSMutableDictionary *overrides=objc_getAssociatedObject(self,&kLMGlyphOverridesKey);
+   if(overrides==nil){
+    overrides=[NSMutableDictionary dictionary];
+    objc_setAssociatedObject(self,&kLMGlyphOverridesKey,overrides,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   NSMutableDictionary *shifted=[NSMutableDictionary dictionary];
+   for(NSNumber *key in overrides){
+    NSUInteger index=[key unsignedIntegerValue];
+    if(index>=glyphIndex)
+     index++;
+    [shifted setObject:[overrides objectForKey:key] forKey:[NSNumber numberWithUnsignedInteger:index]];
+   }
+   [shifted setObject:[NSNumber numberWithUnsignedInt:(unsigned int)glyph] forKey:[NSNumber numberWithUnsignedInteger:glyphIndex]];
+   objc_setAssociatedObject(self,&kLMGlyphOverridesKey,shifted,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   NSMutableDictionary *indexes=objc_getAssociatedObject(self,&kLMCharacterIndexesKey);
+   if(indexes==nil){
+    indexes=[NSMutableDictionary dictionary];
+    objc_setAssociatedObject(self,&kLMCharacterIndexesKey,indexes,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   [indexes setObject:[NSNumber numberWithUnsignedInteger:characterIndex] forKey:[NSNumber numberWithUnsignedInteger:glyphIndex]];
+   _layoutInvalid=YES;
+   [self invalidateDisplayForGlyphRange:NSMakeRange(glyphIndex,1)];
 }
 
 -(void)replaceGlyphAtIndex:(NSUInteger)glyphIndex withGlyph:(NSGlyph)glyph {
+   NSMutableDictionary *overrides=objc_getAssociatedObject(self,&kLMGlyphOverridesKey);
+   if(overrides==nil){
+    overrides=[NSMutableDictionary dictionary];
+    objc_setAssociatedObject(self,&kLMGlyphOverridesKey,overrides,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   [overrides setObject:[NSNumber numberWithUnsignedInt:(unsigned int)glyph] forKey:[NSNumber numberWithUnsignedInteger:glyphIndex]];
+   _layoutInvalid=YES;
+   [self invalidateDisplayForGlyphRange:NSMakeRange(glyphIndex,1)];
 }
 
 -(void)deleteGlyphsInRange:(NSRange)glyphRange {
+   NSMutableIndexSet *deleted=objc_getAssociatedObject(self,&kLMDeletedGlyphsKey);
+   if(deleted==nil){
+    deleted=[NSMutableIndexSet indexSet];
+    objc_setAssociatedObject(self,&kLMDeletedGlyphsKey,deleted,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   [deleted addIndexesInRange:glyphRange];
+   _layoutInvalid=YES;
+   [self invalidateDisplayForGlyphRange:glyphRange];
 }
 
 -(void)setCharacterIndex:(NSUInteger)characterIndex forGlyphAtIndex:(NSUInteger)glyphIndex {
+   NSMutableDictionary *indexes=objc_getAssociatedObject(self,&kLMCharacterIndexesKey);
+   if(indexes==nil){
+    indexes=[NSMutableDictionary dictionary];
+    objc_setAssociatedObject(self,&kLMCharacterIndexesKey,indexes,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   [indexes setObject:[NSNumber numberWithUnsignedInteger:characterIndex] forKey:[NSNumber numberWithUnsignedInteger:glyphIndex]];
+   [self invalidateDisplayForGlyphRange:NSMakeRange(glyphIndex,1)];
 }
 
 -(void)setNotShownAttribute:(BOOL)notShown forGlyphAtIndex:(unsigned)glyphIndex {
+   NSMutableIndexSet *notShownSet=objc_getAssociatedObject(self,&kLMNotShownGlyphsKey);
+   if(notShownSet==nil){
+    notShownSet=[NSMutableIndexSet indexSet];
+    objc_setAssociatedObject(self,&kLMNotShownGlyphsKey,notShownSet,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   if(notShown)
+    [notShownSet addIndex:glyphIndex];
+   else
+    [notShownSet removeIndex:glyphIndex];
+   _layoutInvalid=YES;
+   [self invalidateDisplayForGlyphRange:NSMakeRange(glyphIndex,1)];
 }
 
 -(void)setAttachmentSize:(NSSize)size forGlyphRange:(NSRange)glyphRange {
+   NSMutableDictionary *sizes=objc_getAssociatedObject(self,&kLMAttachmentSizesKey);
+   if(sizes==nil){
+    sizes=[NSMutableDictionary dictionary];
+    objc_setAssociatedObject(self,&kLMAttachmentSizesKey,sizes,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   [sizes setObject:[NSValue valueWithSize:size] forKey:[NSValue valueWithRange:glyphRange]];
+   _layoutInvalid=YES;
+   [self invalidateDisplayForGlyphRange:glyphRange];
 }
 
 -(void)setDrawsOutsideLineFragment:(BOOL)drawsOutside forGlyphAtIndex:(unsigned)glyphIndex {
+   NSMutableIndexSet *drawsOutsideSet=objc_getAssociatedObject(self,&kLMDrawsOutsideGlyphsKey);
+   if(drawsOutsideSet==nil){
+    drawsOutsideSet=[NSMutableIndexSet indexSet];
+    objc_setAssociatedObject(self,&kLMDrawsOutsideGlyphsKey,drawsOutsideSet,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   if(drawsOutside)
+    [drawsOutsideSet addIndex:glyphIndex];
+   else
+    [drawsOutsideSet removeIndex:glyphIndex];
+   _layoutInvalid=YES;
+   [self invalidateDisplayForGlyphRange:NSMakeRange(glyphIndex,1)];
 }
 
 -(unsigned)numberOfGlyphs {
@@ -336,6 +426,18 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
 
    [[_textStorage string] getCharacters:buffer range:characterRange];
    [font _getNSGlyphs:glyphs forCharacters:buffer length:characterRange.length];
+   NSDictionary *overrides=objc_getAssociatedObject(self,&kLMGlyphOverridesKey);
+   NSIndexSet *deleted=objc_getAssociatedObject(self,&kLMDeletedGlyphsKey);
+   for(NSUInteger i=0;i<characterRange.length;i++){
+    NSUInteger glyphIndex=glyphRange.location+i;
+    if([deleted containsIndex:glyphIndex]){
+     glyphs[i]=NSNullGlyph;
+     continue;
+    }
+    NSNumber *replacement=[overrides objectForKey:[NSNumber numberWithUnsignedInteger:glyphIndex]];
+    if(replacement!=nil)
+     glyphs[i]=(NSGlyph)[replacement unsignedIntValue];
+   }
 
 #if DEBUG_getGlyphs_range
     NSLog(@"returning %lu", (unsigned long)glyphRange.length);
@@ -344,7 +446,7 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
     return glyphRange.length;
 }
 
--(unsigned)getOrderedGlyphs:(NSGlyph *)glyphs range:(NSRange)glyphRange baseLevel:(uint8_t)baseLevel order:(NSUInteger *)order
+-(unsigned)getOrderedGlyphs:(NSGlyph *)glyphs range:(NSRange)glyphRange baseLevel:(uint8_t)baseLevel order:(uint32_t *)order
 {
 
 #if DEBUG_LM_LAYOUT
@@ -360,14 +462,14 @@ static inline NSGlyphFragment *fragmentAtGlyphIndex(NSLayoutManager *self,unsign
     unsigned result = [self getGlyphsInRange:glyphRange glyphs:NULL characterIndexes:NULL glyphInscriptions:NULL elasticBits:NULL bidiLevels:bidiLevels];
     BOOL needsOrdering = baseLevel&1;
 
-    for (int i = 0; i < glyphRange.length && !needsOrdering; i++) {
+    for (NSUInteger i = 0; i < glyphRange.length && !needsOrdering; i++) {
         if (bidiLevels[i]&1) {
             needsOrdering = YES;
             break;
         }
     }
     if (order) {
-        for (int i = 0; i < glyphRange.length; i++) {
+        for (NSUInteger i = 0; i < glyphRange.length; i++) {
             order[i] = i;
         }
     }
@@ -914,8 +1016,6 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
    }
 #endif
     // We could probably just invalidate paragraphs from the ones covering the charRange to the end of the dc
-   extern void EdenTextTableInvalidateColumnCache(void);
-   EdenTextTableInvalidateColumnCache();
    _layoutInvalid=YES;
 }
 
@@ -976,12 +1076,12 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
                 if (textView) {
                         NSRange selectedRange = [textView selectedRange];
                         NSRange textRange = NSMakeRange(0, [_textStorage length]);
-                        NSRange range = NSIntersectionRange(selectedRange, textRange);
-                        if (!NSEqualRanges(selectedRange, range)) {
+                        NSRange clampedRange = NSIntersectionRange(selectedRange, textRange);
+                        if (!NSEqualRanges(selectedRange, clampedRange)) {
 #if DEBUG_fixupSelectionInRange_changeInLength
-                NSLog(@"textView: %@ setSelectedRange: %@", textView, NSStringFromRange(range));
+                NSLog(@"textView: %@ setSelectedRange: %@", textView, NSStringFromRange(clampedRange));
 #endif
-                                [textView setSelectedRange:range];
+                                [textView setSelectedRange:clampedRange];
                         }
                 }
         }
@@ -1077,7 +1177,7 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
     }
 }
 
--(unsigned)glyphIndexForPoint:(NSPoint)point inTextContainer:(NSTextContainer *)container fractionOfDistanceThroughGlyph:(float *)fraction {
+-(NSUInteger)glyphIndexForPoint:(NSPoint)point inTextContainer:(NSTextContainer *)container fractionOfDistanceThroughGlyph:(float *)fraction {
 
 #if DEBUG_LM_LAYOUT
     NSLog(@"glyphIndexForPoint: %@ inTextContainer: %@ fractionOfDistanceThroughGlyph: %p", NSStringFromPoint(point), container, fraction);
@@ -1134,7 +1234,7 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
       NSRect   glyphRect=fragment->usedRect;
       glyphRect.origin.x=fragment->location.x;
       NSGlyph  glyphs[range.length];
-      NSUInteger  order[range.length];
+      uint32_t  order[range.length];
       NSFont  *font=[self _fontForGlyphRange:range];
       unsigned i,length=[self getOrderedGlyphs:glyphs range:range baseLevel:0 order:order];
       BOOL ltor = fragment->leftToRight;
@@ -1210,8 +1310,8 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
     return result;
 }
 
-/* Apple's documentation claims glyphIndexForPoint:inTextContainer:fractionOfDistanceThroughGlyph: is implemented using these two methods. Verify. The method was split in two for the sake of Java, inefficient to keep it split */
--(unsigned)glyphIndexForPoint:(NSPoint)point inTextContainer:(NSTextContainer *)container {
+/* the documentation claims glyphIndexForPoint:inTextContainer:fractionOfDistanceThroughGlyph: is implemented using these two methods. Verify. The method was split in two for the sake of Java, inefficient to keep it split */
+-(NSUInteger)glyphIndexForPoint:(NSPoint)point inTextContainer:(NSTextContainer *)container {
 
 #if DEBUG_LM_LAYOUT
     NSLog(@"glyphIndexForPoint: %@ inTextContainer: %@", NSStringFromPoint(point), container);
@@ -1329,11 +1429,33 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
 }
 
 -(NSRange)glyphRangeForBoundingRectWithoutAdditionalLayout:(NSRect)bounds inTextContainer:(NSTextContainer *)container {
-   return NSMakeRange(0,0);
+        NSRange           result=NSMakeRange(NSNotFound,0);
+        NSRangeEnumerator state=NSRangeEntryEnumerator(_glyphFragments);
+        NSRange           range;
+        NSGlyphFragment  *fragment;
+
+        while(NSNextRangeEnumeratorEntry(&state,&range,(void **)&fragment)){
+                if (fragment->container == container && NSIntersectsRect(bounds,fragment->rect)) {
+                        if(result.location==NSNotFound)
+                                result=range;
+                        else
+                                result=NSUnionRange(result,range);
+                }
+        }
+        return result.location==NSNotFound?NSMakeRange(0,0):result;
 }
 
 -(NSRange)rangeOfNominallySpacedGlyphsContainingIndex:(unsigned)glyphIndex {
-   return NSMakeRange(0,0);
+   [self validateGlyphsAndLayoutForGlyphRange:NSMakeRange(glyphIndex,1)];
+   NSRangeEnumerator state=NSRangeEntryEnumerator(_glyphFragments);
+   NSRange           range;
+   NSGlyphFragment  *fragment;
+
+   while(NSNextRangeEnumeratorEntry(&state,&range,(void **)&fragment)){
+    if(NSLocationInRange(glyphIndex,range))
+     return range;
+   }
+   return NSMakeRange(glyphIndex,0);
 }
 
 -(NSRect)boundingRectForGlyphRange:(NSRange)glyphRange inTextContainer:(NSTextContainer *)container {
@@ -1418,7 +1540,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
                                 fill=fragment->usedRect;
 
                                 NSGlyph glyphs[range.length],previousGlyph=NSNullGlyph;
-                NSUInteger order[range.length];
+                uint32_t order[range.length];
                                 int     i,length=[self getOrderedGlyphs:glyphs range:range baseLevel:0 order:order];
                                 NSFont *font=[self _fontForGlyphRange:range];
                                 float   advance;
@@ -1534,15 +1656,15 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
    return [self rectArrayForGlyphRange:glyphRange withinSelectedGlyphRange:glyphSelRange inTextContainer:container rectCount:rectCount];
 }
 
--(unsigned)firstUnlaidGlyphIndex {
+-(NSUInteger)firstUnlaidGlyphIndex {
    return NSNotFound;
 }
 
--(unsigned)firstUnlaidCharacterIndex {
+-(NSUInteger)firstUnlaidCharacterIndex {
    return NSNotFound;
 }
 
--(void)getFirstUnlaidCharacterIndex:(unsigned *)charIndex glyphIndex:(unsigned *)glyphIndex {
+-(void)getFirstUnlaidCharacterIndex:(NSUInteger *)charIndex glyphIndex:(NSUInteger *)glyphIndex {
    *charIndex=[self firstUnlaidCharacterIndex];
    *glyphIndex=[self firstUnlaidGlyphIndex];
 }
@@ -1557,10 +1679,14 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 #endif
 
         CGContextRef context=NSCurrentGraphicsPort();
-        CGGlyph     *cgGlyphs=(CGGlyph *)glyphs;
         int          cgGlyphsLength=length/2;
         if (cgGlyphsLength <= 0)
             return;
+    CGGlyph *cgGlyphs=(CGGlyph *)malloc(sizeof(CGGlyph)*cgGlyphsLength);
+    if (cgGlyphs == NULL)
+        return;
+    for (int i = 0; i < cgGlyphsLength; i++)
+        memcpy(&cgGlyphs[i], glyphs + i*sizeof(CGGlyph), sizeof(CGGlyph));
     CGSize advances[cgGlyphsLength];
     [font getAdvancements:advances forPackedGlyphs:cgGlyphs length:cgGlyphsLength];
 
@@ -1572,6 +1698,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
     CGContextSetTextPosition(context, point.x, point.y);
     CGContextShowGlyphsWithAdvances(context, cgGlyphs, advances, cgGlyphsLength);
+    free(cgGlyphs);
 }
 
 -(void)drawSelectionAtPoint:(NSPoint)origin {
@@ -1655,7 +1782,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
     BOOL continueSearch = YES;
     // We've got to look carefully because we need to chop the effectiveRange so that the temporary attributes get added at the right places
-    for (int tempOffset = effectiveRange.location; continueSearch && tempOffset < NSMaxRange(effectiveRange); tempOffset++) {
+    for (NSUInteger tempOffset = effectiveRange.location; continueSearch && tempOffset < NSMaxRange(effectiveRange); tempOffset++) {
         NSRange          tempEffectiveRange = NSMakeRange(0, 0);
         NSDictionary    *tempAttrs = [self temporaryAttributesAtCharacterIndex: tempOffset effectiveRange: &tempEffectiveRange];
         if (NSEqualRanges(effectiveRange, tempEffectiveRange)) {
@@ -1819,7 +1946,6 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 
     NSUInteger i,rectCount;
         NSRange characterRange = [self characterRangeForGlyphRange: glyphRange actualGlyphRange:NULL];
-    BOOL             isFlipped=[[NSGraphicsContext currentContext] isFlipped];
         NSTextContainer* container = [self textContainerForGlyphAtIndex: glyphRange.location effectiveRange: NULL];
     NSRect *rects=[self rectArrayForCharacterRange:characterRange withinSelectedCharacterRange:NSMakeRange(NSNotFound,0) inTextContainer:container rectCount:&rectCount];
 
@@ -1878,7 +2004,6 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
     NSUInteger i,rectCount;
         NSRange characterRange = [self characterRangeForGlyphRange: glyphRange actualGlyphRange:NULL];
     BOOL             isFlipped=[[NSGraphicsContext currentContext] isFlipped];
-    float            usedHeight=[self usedRectForTextContainer:container].size.height;
     NSRect *rects=[self rectArrayForCharacterRange:characterRange withinSelectedCharacterRange:NSMakeRange(NSNotFound,0) inTextContainer:container rectCount:&rectCount];
 
         NSBezierPath *path = [NSBezierPath bezierPath];
@@ -2185,9 +2310,6 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
 #define DEBUG_LM_DRAWGLYPHSFORGLYPHRANGE 0
 #endif
 
-        NSTextView *textView = [self textViewForBeginningOfSelection];
-        NSRange selectedRange = (textView == nil) ? NSMakeRange(0,0) : [textView selectedRange];
-
     glyphRange=[self validateGlyphsAndLayoutForGlyphRange:glyphRange];
 
         NSTextContainer *container=[self textContainerForGlyphAtIndex:glyphRange.location effectiveRange:NULL];
@@ -2247,6 +2369,7 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
                     }
                 }
                         }
+            (void)tempAttributesIndex;
 
 #if DEBUG_LM_DRAWGLYPHSFORGLYPHRANGE
             NSLog(@"    temporaryAttributesInRange: %@", tempAttributesInRange ? @"YES" : @"NO");
@@ -2387,24 +2510,6 @@ static CGFloat _ak_defaultBaselineOffsetForFont(id self, SEL _cmd, NSFont *font)
    return floor([font ascender] + 0.5);
 }
 
-__attribute__((constructor))
-static void _ak_installLayoutManagerFontMetrics(void) {
-   /* AppKit re-exports UIFoundation, whose NSLayoutManager class can win
-    * ObjC class registration at launch; ensure the active runtime class
-    * exposes Cocoa's CGFloat font-metric methods. */
-   Class activeLM = objc_getClass("NSLayoutManager");
-   if (activeLM == Nil) {
-      return;
-   }
-   if (!class_respondsToSelector(activeLM, @selector(defaultLineHeightForFont:))) {
-      class_addMethod(activeLM, @selector(defaultLineHeightForFont:),
-                      (IMP)_ak_defaultLineHeightForFont, "d@:@");
-   }
-   if (!class_respondsToSelector(activeLM, @selector(defaultBaselineOffsetForFont:))) {
-      class_addMethod(activeLM, @selector(defaultBaselineOffsetForFont:),
-                      (IMP)_ak_defaultBaselineOffsetForFont, "d@:@");
-   }
-}
 
 -(CGFloat)defaultLineHeightForFont:(NSFont *)font {
    return _ak_defaultLineHeightForFont(self, _cmd, font);

@@ -15,7 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSPopUpWindow *_self;
 }
 
-- initWithFrame:(NSRect)frame;
+- (id)initWithFrame:(NSRect)frame;
 
 - (void)setMenu:(NSMenu *)menu;
 - (void)setFont:(NSFont *)font;

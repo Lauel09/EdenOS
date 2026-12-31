@@ -57,10 +57,10 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
 + (BOOL)autosavesDrafts;
 + (BOOL)canConcurrentlyReadDocumentsOfType:(NSString *)typeName;
 
-- init;
-- initWithType:(NSString *)type error:(NSError **)error;
-- initWithContentsOfURL:(NSURL *)url ofType:(NSString *)type error:(NSError **)error;
-- initForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsURL ofType:(NSString *)type error:(NSError **)error;
+- (id)init;
+- (id)initWithType:(NSString *)type error:(NSError **)error;
+- (id)initWithContentsOfURL:(NSURL *)url ofType:(NSString *)type error:(NSError **)error;
+- (id)initForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsURL ofType:(NSString *)type error:(NSError **)error;
 
 - (NSURL *)autosavedContentsFileURL;
 - (NSDate *)fileModificationDate;
@@ -199,8 +199,8 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
 - (NSString *)fileName;
 - (NSString *)fileNameFromRunningSavePanelForSaveOperation:(NSSaveOperationType)operation;
 - (NSFileWrapper *)fileWrapperRepresentationOfType:(NSString *)type;
-- initWithContentsOfFile:(NSString *)path ofType:(NSString *)type;
-- initWithContentsOfURL:(NSURL *)url ofType:(NSString *)type;
+- (id)initWithContentsOfFile:(NSString *)path ofType:(NSString *)type;
+- (id)initWithContentsOfURL:(NSURL *)url ofType:(NSString *)type;
 - (BOOL)loadDataRepresentation:(NSData *)data ofType:(NSString *)type;
 - (BOOL)loadFileWrapperRepresentation:(NSFileWrapper *)wrapper ofType:(NSString *)type;
 - (void)printShowingPrintPanel:(BOOL)flag;

@@ -153,6 +153,8 @@ private:
     static const uint32_t kMaxTrackedResources = 512;
     static const uint32_t kMaxTrackedContexts  = 64;
     static const uint64_t kMaxBlobSize         = 256ULL * 1024ULL * 1024ULL;
+    static const uint32_t kTimeoutRecoveryThreshold = 2;
+    static const uint32_t kMaxRecoveryAttempts      = 4;
 
     IOPCIDevice              *fPCIDevice;
     IOVirtIOTransport         fTransport;
@@ -221,6 +223,16 @@ private:
     volatile bool             fCursorQDone;
     uint64_t                  fNextFenceId;
     uint64_t                  fCompletedFenceId;
+    uint64_t                  fResetEpoch;
+
+    // Timeout recovery state (protected by fCmdLock except fCursorTimeouts under fCursorLock)
+    bool                      fRecovering;
+    bool                      fDeviceFaulted;
+    uint32_t                  fConsecutiveTimeouts;
+    uint32_t                  fCursorTimeouts;
+    uint32_t                  fTimeoutCount;
+    uint32_t                  fRecoveryCount;
+    uint32_t                  fRecoveryFailures;
 
     // Resource & 3D context tracking tables (protected by fCmdLock)
     VirtIOGPUResourceEntry   *fResources;
@@ -248,6 +260,8 @@ private:
     bool waitCursorQCompletionLocked(uint32_t timeoutMs);
     bool submitControlChainLocked(const VirtIOChainEntry *chain, unsigned count,
                                   uint64_t fenceId, uint32_t timeoutMs);
+    bool recoverFromTimeoutLocked(const char *reason);
+    bool rebindCursorResourceLocked();
     bool sendControlCmdLocked(const void *req, uint32_t reqLen,
                               void *resp, uint32_t respLen,
                               uint64_t *outFenceId = NULL);

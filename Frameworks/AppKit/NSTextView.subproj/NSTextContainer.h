@@ -34,7 +34,7 @@ typedef NS_ENUM(NSUInteger, NSLineMovementDirection) {
     BOOL _heightTracksTextView;
 }
 
-- initWithContainerSize:(NSSize)size;
+- (id)initWithContainerSize:(NSSize)size;
 
 - (NSSize)containerSize;
 

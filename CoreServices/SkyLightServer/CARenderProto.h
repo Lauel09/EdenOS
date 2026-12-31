@@ -81,6 +81,8 @@
 #define CA_MSG_APP_HIDDEN 50144
 #define CA_APP_HIDDEN_ACT_SET 1u
 #define CA_APP_HIDDEN_ACT_GET 2u
+/* Mach-port IOSurface render target (PR 3, #447). */
+#define CA_MSG_RENDER_TO_SURF_PORT 50145
 
 #define CA_DRAG_PBOARD_MAX 128
 
@@ -95,12 +97,14 @@
 #define SL_HARMONY_ACCENT_INDIGO 4u
 #define SL_HARMONY_ACCENT_GRAPHITE 5u
 
+#define SL_HARMONY_THEME_ID_MAX 64u
 #define SL_HARMONY_PREF_THEME_FAMILY (1u << 0)
 #define SL_HARMONY_PREF_ACCENT_COLOR (1u << 1)
 #define SL_HARMONY_PREF_BACKDROP_BLUR (1u << 2)
 #define SL_HARMONY_PREF_REDUCE_MOTION (1u << 3)
 #define SL_HARMONY_PREF_INCREASE_CONTRAST (1u << 4)
 #define SL_HARMONY_PREF_DARK_MODE (1u << 5)
+#define SL_HARMONY_PREF_THEME_ID (1u << 6)
 #define SL_HARMONY_PREF_ALL 0x1Fu
 
 /* Backdrop vibrancy material presets (matching NSVisualEffectMaterial) */
@@ -239,10 +243,10 @@ typedef struct ca_layer_node {
     float corner_radius;
     uint32_t flags;
     float bg_r, bg_g, bg_b, bg_a;
-    uint32_t iosurface_id; /* W8 global IOSurfaceID, 0 if none */
+    uint32_t iosurface_id; /* informational IOSurfaceID, 0 if none */
     uint32_t content_w;
     uint32_t content_h;
-    uint32_t reserved;
+    uint32_t surface_port_index; /* index into surface_ports_ool, or UINT32_MAX */
 } ca_layer_node_t;
 
 typedef struct ca_msg_create_req {
@@ -273,10 +277,11 @@ typedef struct ca_msg_commit_req {
     mach_msg_header_t header;
     mach_msg_body_t body;
     mach_msg_ool_descriptor_t nodes_ool;
+    mach_msg_ool_ports_descriptor_t surface_ports_ool;
     uint32_t context_id;
     uint32_t node_count;
     uint32_t present_now; /* 1 = composite & present to /dev/fb */
-    uint32_t reserved;
+    uint32_t surface_port_count;
 } ca_msg_commit_req_t;
 
 typedef struct ca_msg_commit_rep {
@@ -294,10 +299,19 @@ typedef struct ca_msg_commit_rep {
 typedef struct ca_msg_render_req {
     mach_msg_header_t header;
     uint32_t context_id;        /* 0 = all committed contexts */
-    uint32_t target_surface_id; /* W8 global IOSurfaceID */
+    uint32_t target_surface_id; /* legacy; rejected in PR 3 (#447) */
     int32_t offset_x;
     int32_t offset_y;
 } ca_msg_render_req_t;
+
+typedef struct ca_msg_render_port_req {
+    mach_msg_header_t header;
+    mach_msg_body_t body;
+    mach_msg_port_descriptor_t surface_port;
+    uint32_t context_id; /* 0 = all committed contexts */
+    int32_t offset_x;
+    int32_t offset_y;
+} ca_msg_render_port_req_t;
 
 typedef struct ca_msg_render_rep {
     mach_msg_header_t header;
@@ -748,12 +762,13 @@ typedef struct ca_msg_win_get_shadow_rim_rep {
 typedef struct ca_msg_harmony_prefs_req {
     mach_msg_header_t header;
     uint32_t mask;              /* 0 = apply all Harmony pref fields */
-    uint32_t theme_family;      /* SL_HARMONY_THEME_* */
+    uint32_t theme_family;      /* legacy SL_HARMONY_THEME_* */
     uint32_t accent_color;      /* SL_HARMONY_ACCENT_* */
     uint32_t backdrop_blur;     /* 0 = OFF (default), 1 = ON */
     uint32_t reduce_motion;     /* 0 = OFF, 1 = ON */
     uint32_t increase_contrast; /* 0 = OFF, 1 = ON */
     uint32_t dark_mode;         /* applied only when mask & SL_HARMONY_PREF_DARK_MODE */
+    char theme_id[SL_HARMONY_THEME_ID_MAX]; /* canonical theme id when mask & SL_HARMONY_PREF_THEME_ID */
 } ca_msg_harmony_prefs_req_t;
 
 typedef struct ca_msg_harmony_prefs_rep {
@@ -768,6 +783,7 @@ typedef struct ca_msg_harmony_prefs_rep {
     uint64_t blur_cache_bytes;
     uint32_t blur_cache_cap_bytes;
     uint32_t prefs_seq;
+    char theme_id[SL_HARMONY_THEME_ID_MAX];
 } ca_msg_harmony_prefs_rep_t;
 
 /* Phase 8 P8-DSK-1: Cross-Process Drag-and-Drop IPC messages */

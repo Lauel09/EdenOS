@@ -198,11 +198,98 @@ static void test_cross_service_batch_sort(void) {
     check_eq_u32("xsvc_tie_tablet_1", idx3[3], 1u);
 }
 
+typedef struct mock_client_port {
+    uint32_t capacity;
+    uint32_t in_flight;
+    int dead;
+    uint32_t delivered[64];
+    uint32_t delivered_count;
+} mock_client_port_t;
+
+static int mock_client_send(void *ctx, const uint8_t *bytes, uint32_t len) {
+    mock_client_port_t *p = (mock_client_port_t *)ctx;
+    if (p->dead)
+        return EDEN_HIDD_SEND_DEAD;
+    if (p->in_flight >= p->capacity)
+        return EDEN_HIDD_SEND_FULL;
+    uint32_t tag = 0u;
+    if (len >= 4u)
+        memcpy(&tag, bytes, 4u);
+    if (p->delivered_count < 64u)
+        p->delivered[p->delivered_count++] = tag;
+    p->in_flight++;
+    return EDEN_HIDD_SEND_OK;
+}
+
+static void test_discrete_queue_preserves_rapid_keypresses_under_stall(void) {
+    eden_hidd_dqueue_t q;
+    eden_hidd_dqueue_init(&q);
+
+    /* Simulate a 5-slot Mach port (MACH_PORT_QLIMIT_DEFAULT) that stalls
+     * completely while 5 rapid Cmd+= presses (11 discrete events: Cmd down +
+     * 5x (= down, = up)) arrive interleaved with pure pointer motion. */
+    mock_client_port_t port;
+    memset(&port, 0, sizeof(port));
+    port.capacity = 5u;
+
+    const uint32_t keys[11] = {100u, 101u, 102u, 103u, 104u, 105u,
+                               106u, 107u, 108u, 109u, 110u};
+    const uint32_t motion_tag = 999u;
+
+    for (uint32_t i = 0u; i < 11u; i++) {
+        int rc = eden_hidd_dqueue_deliver(&q, (const uint8_t *)&keys[i], 4u, 0, mock_client_send,
+                                          &port);
+        if (i < 5u)
+            check_eq_int("dqueue_initial_5_ok", rc, EDEN_HIDD_SEND_OK);
+        else
+            check_eq_int("dqueue_stalled_buffers", rc, EDEN_HIDD_SEND_FULL);
+
+        /* Interleaved pure pointer motion while full MUST be dropped without
+         * entering the discrete queue or displacing keystrokes. */
+        if (i >= 4u) {
+            int mrc = eden_hidd_dqueue_deliver(&q, (const uint8_t *)&motion_tag, 4u, 1,
+                                               mock_client_send, &port);
+            check_eq_int("dqueue_motion_dropped_when_full", mrc, EDEN_HIDD_SEND_FULL);
+        }
+    }
+    check_eq_u32("dqueue_buffered_remaining_6", q.count, 6u);
+    check_eq_u32("dqueue_overflow_drops_0", (uint32_t)q.overflow_drops, 0u);
+
+    /* Client resumes draining its port in two 4-message bursts. */
+    port.in_flight = 0u;
+    int frc1 = eden_hidd_dqueue_flush(&q, mock_client_send, &port);
+    check_eq_int("dqueue_partial_flush_hits_full", frc1, EDEN_HIDD_SEND_FULL);
+    check_eq_u32("dqueue_remaining_1", q.count, 1u);
+
+    port.in_flight = 0u;
+    int frc2 = eden_hidd_dqueue_flush(&q, mock_client_send, &port);
+    check_eq_int("dqueue_final_flush_ok", frc2, EDEN_HIDD_SEND_OK);
+    check_eq_u32("dqueue_empty_after_drain", q.count, 0u);
+    check_eq_u32("dqueue_all_11_keys_delivered", port.delivered_count, 11u);
+
+    int order_ok = 1;
+    for (uint32_t i = 0u; i < 11u; i++) {
+        if (port.delivered[i] != keys[i])
+            order_ok = 0;
+    }
+    check_eq_int("dqueue_exact_fifo_order", order_ok, 1);
+
+    /* Dead client clears pending discrete queue cleanly. */
+    port.in_flight = port.capacity;
+    (void)eden_hidd_dqueue_deliver(&q, (const uint8_t *)&keys[0], 4u, 0, mock_client_send, &port);
+    check_eq_u32("dqueue_queued_before_death", q.count, 1u);
+    port.dead = 1;
+    check_eq_int("dqueue_dead_client_returns_dead",
+                 eden_hidd_dqueue_flush(&q, mock_client_send, &port), EDEN_HIDD_SEND_DEAD);
+    check_eq_u32("dqueue_cleared_on_death", q.count, 0u);
+}
+
 int main(void) {
     test_down_up_then_same_drain_move_abs();
     test_button_up_last_in_drain_is_reliable();
     test_pure_motion_coalesces_abs_and_rel();
     test_cross_service_batch_sort();
+    test_discrete_queue_preserves_rapid_keypresses_under_stall();
 
     if (g_fails != 0) {
         fprintf(stderr, "p2_live43_hidd_coalesce_test: %d failures\n", g_fails);

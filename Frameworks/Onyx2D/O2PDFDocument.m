@@ -373,7 +373,7 @@ static void O2PDFEnsurePDFiumInitialized(void) {
       return nil;
 
    O2PDFDictionary *dict = nil;
-   if (_xref != nil) {
+   if (_fpdfDoc == NULL && _xref != nil) {
       O2PDFDictionary *pages = [self pagesRoot];
       if (pages != nil)
          dict = [self _legacyPageDictionaryAtIndex:pageNumber - 1 pages:pages pagesOffset:0];

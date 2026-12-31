@@ -43,7 +43,7 @@
         _textStorage = [_textStorage retain];
 
         _attributesArray = [[NSMutableArray alloc] init];
-        int location = range.location;
+        NSUInteger location = range.location;
         do {
             NSRange effectiveRange;
             NSDictionary *attrs = [textStorage attributesAtIndex:location effectiveRange:&effectiveRange];

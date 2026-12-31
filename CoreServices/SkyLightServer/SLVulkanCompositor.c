@@ -1595,7 +1595,7 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
         cr = ca_resolve_window_corner_radius_px(
             cr, w->backdrop_corner_radius, w->titled, w->opaque, w->backdrop_material,
             w->menubar_extra, w->level, w->w, w->h, fb_w, fb_h,
-            desk ? desk->theme_family : SL_HARMONY_THEME_MODERN, backing_scale);
+            sl_backdrop_get_theme_data()->window_corner_radius_pt, backing_scale);
         int win_dark = desk->dark_mode;
         if (w->backdrop_appearance == SL_BACKDROP_APPEARANCE_LIGHT)
             win_dark = 0;
@@ -1792,10 +1792,8 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
             } else if (w->backdrop_material == SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
                 tint_a = win_dark ? 0.58f : 0.62f;
             } else {
-                /* Menu / Popover / HUD / Dock: crisp 95-98% elevated surface. */
-                tint_a = (sl_backdrop_get_harmony_theme_family() == SL_HARMONY_THEME_CLASSIC)
-                             ? 0.98f
-                             : (win_dark ? 0.95f : 0.96f);
+                /* Menu / Popover / HUD / Dock: crisp elevated surface from theme data. */
+                tint_a = sl_backdrop_get_theme_data()->no_blur_tint_alpha[win_dark ? 1 : 0];
             }
             if (sl_backdrop_get_harmony_high_contrast() &&
                 w->backdrop_material != SL_BACKDROP_MATERIAL_FULLSCREEN_UI)

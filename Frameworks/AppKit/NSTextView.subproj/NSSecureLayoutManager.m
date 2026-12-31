@@ -22,7 +22,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSDictionary *attributes=[_textStorage attributesAtIndex:characterRange.location effectiveRange:NULL];
    NSFont       *font=NSFontAttributeInDictionary(attributes);
    unichar       buffer[characterRange.length];
-   int           i;
+   NSUInteger    i;
 
    for(i=0;i<characterRange.length;i++)
     buffer[i]=_echosBullets?0x2022:' '; // unicode bullet

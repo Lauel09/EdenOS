@@ -142,6 +142,8 @@ static void print_record(FILE *fp, output_style_t style, bool first_json,
         print_json_escaped(fp, cat, cat_len);
         fputs(",\"process\":", fp);
         print_json_escaped(fp, proc, proc_len);
+        fputs(",\"processImagePath\":", fp);
+        print_json_escaped(fp, proc, proc_len);
         fputs(",\"signpostName\":", fp);
         print_json_escaped(fp, spname, spname_len);
         fputs(",\"eventMessage\":", fp);

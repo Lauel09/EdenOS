@@ -46,15 +46,15 @@ APPKIT_EXPORT const NSFontWeight NSFontWeightBlack;
     NSDictionary *_attributes;
 }
 
-- initWithFontAttributes:(NSDictionary *)attributes;
+- (id)initWithFontAttributes:(NSDictionary *)attributes;
 
-+ fontDescriptorWithFontAttributes:(NSDictionary *)attributes;
-+ fontDescriptorWithName:(NSString *)name matrix:(NSAffineTransform *)matrix;
-+ fontDescriptorWithName:(NSString *)name size:(CGFloat)pointSize;
++ (id)fontDescriptorWithFontAttributes:(NSDictionary *)attributes;
++ (id)fontDescriptorWithName:(NSString *)name matrix:(NSAffineTransform *)matrix;
++ (id)fontDescriptorWithName:(NSString *)name size:(CGFloat)pointSize;
 
 - (NSDictionary *)fontAttributes;
 
-- objectForKey:(NSString *)attributeKey;
+- (id)objectForKey:(NSString *)attributeKey;
 
 - (CGFloat)pointSize;
 - (NSAffineTransform *)matrix;

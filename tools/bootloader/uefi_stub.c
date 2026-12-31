@@ -1719,7 +1719,7 @@ typedef struct boot_args {
  *   Apple: xnu-6153.141.1/pexpert/pexpert/i386/boot.h
  *   Apple: xnu-6153.141.1/libkern/c++/OSKext.cpp:1758-1765
  *   Apple: xnu-6153.141.1/libsa/bootstrap.cpp:582-589
- * Gate: tools/tests/E6-handoff-asserts.sh. */
+ * Gate: tools/tests/legacy/E6-layout.sh. */
 #include "handoff_layout.h"
 
 /* Extra boot-args loaded from the ESP \boot-args file (ASCII, one argument

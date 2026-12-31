@@ -10,7 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSRangeArray
 
--init {
+-(id)init {
    _count=0;
    _capacity=2;
    _ranges=NSZoneMalloc([self zone],sizeof(NSRange)*_capacity);

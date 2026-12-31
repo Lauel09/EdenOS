@@ -22,10 +22,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSTableColumn
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   if(![coder allowsKeyedCoding])
+    return;
+   [coder encodeObject:_identifier forKey:@"NSIdentifier"];
+   [coder encodeObject:_headerCell forKey:@"NSHeaderCell"];
+   [coder encodeObject:_dataCell forKey:@"NSDataCell"];
+   [coder encodeDouble:_width forKey:@"NSWidth"];
+   [coder encodeDouble:_minWidth forKey:@"NSMinWidth"];
+   [coder encodeDouble:_maxWidth forKey:@"NSMaxWidth"];
+   [coder encodeBool:_isResizable forKey:@"NSIsResizeable"];
+   [coder encodeBool:_isEditable forKey:@"NSIsEditable"];
+   [coder encodeBool:_isHidden forKey:@"NSIsHidden"];
+   [coder encodeObject:_headerToolTip forKey:@"NSHeaderToolTip"];
+   [coder encodeObject:_sortDescriptorPrototype forKey:@"NSSortDescriptorPrototype"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
 
@@ -48,7 +60,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithIdentifier:(NSUserInterfaceItemIdentifier)identifier {
+-(id)initWithIdentifier:(NSUserInterfaceItemIdentifier)identifier {
    _identifier=[identifier copy];
    _width=100.0;
    _minWidth=10.0;
@@ -86,7 +98,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _tableView;
 }
 
--(id)headerCell {
+-(NSCell *)headerCell {
     return _headerCell;
 }
 
@@ -214,6 +226,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)_boundValuesChanged {
+    if(_tableView!=nil){
+        [[_tableView headerView] setNeedsDisplay:YES];
+        [_tableView reloadData];
+    }
 }
 
 -(void)prepareCell:(id)cell inRow:(NSInteger)row {

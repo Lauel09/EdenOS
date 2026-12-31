@@ -16,7 +16,9 @@ add_custom_command(
         --sysroot "${EDEN_SYSROOT}"
     DEPENDS
         "${CMAKE_SOURCE_DIR}/tools/build-harmony-theme.py"
-        "${CMAKE_SOURCE_DIR}/Resources/HarmonyTheme/harmony-tokens.json"
+        "${CMAKE_SOURCE_DIR}/Resources/HarmonyTheme/accents.json"
+        "${CMAKE_SOURCE_DIR}/Resources/HarmonyTheme/classic.json"
+        "${CMAKE_SOURCE_DIR}/Resources/HarmonyTheme/modern.json"
     COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Compiling and staging HarmonyTheme.car"
 )
 add_custom_target(eden-harmony-theme DEPENDS "${_harmony_theme_car}")

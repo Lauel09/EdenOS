@@ -43,7 +43,7 @@ typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
 + (NSColorSpace *)deviceGrayColorSpace;
 + (NSColorSpace *)deviceCMYKColorSpace;
 
-- initWithCGColorSpace:(CGColorSpaceRef)cgColorSpace;
+- (id)initWithCGColorSpace:(CGColorSpaceRef)cgColorSpace;
 /* SDK NSColorSpace.h:34-35. */
 - (instancetype)initWithICCProfileData:(NSData *)iccData;
 - (NSData *)ICCProfileData;

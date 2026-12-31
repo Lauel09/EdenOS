@@ -12,6 +12,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSColorPickerSliders.h>
 #import <AppKit/NSColorPickerWheel.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
+
+static char kNSColorPanelAccessoryViewKey;
+static char kNSColorPanelAttachedListsKey;
 
 NSString * const NSColorPanelColorDidChangeNotification=@"NSColorPanelColorDidChangeNotification";
 
@@ -55,7 +59,15 @@ static NSUInteger    _pickerMask=0;
 }
 
 + (void)setPickerMode:(NSColorPanelMode)mode {
-   NSUnimplementedMethod();
+   NSColorPanel *panel=[self sharedColorPanel];
+   if(panel==nil)
+      return;
+   [panel setMode:mode];
+   int index=(int)mode;
+   if(index>=0 && index<(int)[[panel->colorPickersMatrix cells] count]){
+      [panel->colorPickersMatrix selectCellAtRow:0 column:index];
+      [panel swapInNewView:panel->colorPickersMatrix];
+   }
 }
 
 +(BOOL)dragColor:(NSColor *)color withEvent:(NSEvent *)event fromView:(NSView *)view {
@@ -162,8 +174,7 @@ static NSUInteger    _pickerMask=0;
 }
 
 -(NSView *)accessoryView {
-   NSUnimplementedMethod();
-   return nil;
+   return objc_getAssociatedObject(self,&kNSColorPanelAccessoryViewKey);
 }
 
 -(void)setColorButtonClicked:sender {
@@ -198,6 +209,9 @@ static NSUInteger    _pickerMask=0;
 
 -(void)setShowsAlpha:(BOOL)flag {
    _showsAlpha=flag;
+   for(NSColorPicker *picker in _colorPickers)
+      if([picker respondsToSelector:@selector(alphaControlAddedOrRemoved:)])
+       [picker alphaControlAddedOrRemoved:self];
    [opacityTitle setHidden:_showsAlpha?NO:YES];
    [opacitySlider setHidden:_showsAlpha?NO:YES];
    [opacityTextField setHidden:_showsAlpha?NO:YES];
@@ -217,7 +231,17 @@ static NSUInteger    _pickerMask=0;
 }
 
 -(void)setAccessoryView:(NSView *)view {
-   NSUnimplementedMethod();
+   NSView *old=objc_getAssociatedObject(self,&kNSColorPanelAccessoryViewKey);
+   if(old!=view){
+      [old removeFromSuperview];
+      objc_setAssociatedObject(self,&kNSColorPanelAccessoryViewKey,view,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      if(view!=nil){
+         NSRect bounds=[[self contentView] bounds];
+         [view setFrame:NSMakeRect(0,0,bounds.size.width,[view frame].size.height)];
+         [[self contentView] addSubview:view];
+      }
+      [[self contentView] setNeedsDisplay:YES];
+   }
 }
 
 -(void)setAction:(SEL)action {
@@ -229,11 +253,28 @@ static NSUInteger    _pickerMask=0;
 }
 
 -(void)attachColorList:(NSColorList *)colorList {
-   NSUnimplementedMethod();
+   if(colorList==nil)
+      return;
+   NSMutableArray *lists=objc_getAssociatedObject(self,&kNSColorPanelAttachedListsKey);
+   if(lists==nil){
+      lists=[NSMutableArray array];
+      objc_setAssociatedObject(self,&kNSColorPanelAttachedListsKey,lists,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   if([lists indexOfObjectIdenticalTo:colorList]==NSNotFound)
+      [lists addObject:colorList];
+   for(NSColorPicker *picker in _colorPickers)
+      if([picker respondsToSelector:@selector(attachColorList:)])
+       [picker attachColorList:colorList];
 }
 
 -(void)detachColorList:(NSColorList *)colorList {
-   NSUnimplementedMethod();
+   NSMutableArray *lists=objc_getAssociatedObject(self,&kNSColorPanelAttachedListsKey);
+   if(lists==nil || colorList==nil)
+      return;
+   [lists removeObjectIdenticalTo:colorList];
+   for(NSColorPicker *picker in _colorPickers)
+      if([picker respondsToSelector:@selector(detachColorList:)])
+       [picker detachColorList:colorList];
 }
 
 -(void)_alphaChanged:sender {

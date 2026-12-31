@@ -826,7 +826,7 @@ static NSString *_pathForPID(pid_t pid) {
     /* D16 draw proof: RV_DRAW_PROOF paints a persistent magenta rectangle
        into the framebuffer every frame and prints a one-shot marker that
        xnu-boot.sh --screendump can key on.  Magenta is byte-order symmetric
-       (R=B=255), so fbcheck's assertion holds for RGBX or BGRX layouts. */
+       (R=B=255), so the assertion holds for RGBX or BGRX layouts. */
     BOOL drawProof = (getenv("RV_DRAW_PROOF") != NULL);
     BOOL drawProofLogged = NO;
     /* E9 stage trace: opt-in only. */

@@ -31,10 +31,35 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+    return;
+   unsigned flags=0;
+   if(_allowsMultipleSelection)
+    flags|=0x80000000;
+   if(!_allowsEmptySelection)
+    flags|=0x00020000;
+   if(_allowsBranchSelection)
+    flags|=0x40000000;
+   if(_separatesColumns)
+    flags|=0x04000000;
+   if(_isTitled)
+    flags|=0x10000000;
+   if(_hasHorizontalScroller)
+    flags|=0x00010000;
+   if(_acceptsArrowKeys)
+    flags|=0x00100000;
+   if(_sendsActionOnArrowKeys)
+    flags|=0x00040000;
+   [coder encodeInt:(int)flags forKey:@"NSBrFlags"];
+   [coder encodeInteger:_numberOfVisibleColumns forKey:@"NSNumberOfVisibleColumns"];
+   if([_explicitTitles count]>0)
+    [coder encodeObject:[_explicitTitles objectAtIndex:0] forKey:@"NSFirstColumnTitle"];
+   if([_explicitTitles count]>0)
+    [coder encodeObject:_explicitTitles forKey:@"NSExplicitTitles"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -80,7 +105,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
 
    _explicitTitles=[NSMutableArray new];
@@ -122,7 +147,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _cellClass;
 }
 
--target {
+-(id)target {
    return _target;
 }
 
@@ -138,7 +163,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _action=action;
 }
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 
@@ -211,7 +236,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSMatrix *)matrixInColumn:(NSInteger)column {
-   if(column<[_matrices count])
+   if(column<(NSInteger)[_matrices count])
     return [_matrices objectAtIndex:column];
 
    return nil;
@@ -224,13 +249,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSString *)titleOfColumn:(NSInteger)column {
    id result;
 
-   if(column>=[_titles count])
+   if(column>=(NSInteger)[_titles count])
     result=@"";
    else {
     result=[_titles objectAtIndex:column];
 
     if(result==[NSNull null]){
-     if(column<[_explicitTitles count])
+     if(column<(NSInteger)[_explicitTitles count])
       result=[_explicitTitles objectAtIndex:column];
      else
       result=@"";
@@ -244,11 +269,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return [[self matrixInColumn:_selectedColumn] selectedCells];
 }
 
--selectedCell {
+-(id)selectedCell {
     return [self selectedCellInColumn:_selectedColumn];
 }
 
--selectedCellInColumn:(NSInteger)column {
+-(id)selectedCellInColumn:(NSInteger)column {
     return [[self matrixInColumn:column] selectedCell];
 }
 
@@ -427,7 +452,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setTitle:(NSString *)title ofColumn:(NSInteger)column {
-   while([_explicitTitles count]<=column)
+   while((NSInteger)[_explicitTitles count]<=column)
     [_explicitTitles addObject:@""];
 
    [_explicitTitles replaceObjectAtIndex:column withObject:title];
@@ -435,7 +460,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)_unloadAfterColumn:(NSInteger)column {
-    while([_matrices count]>column+1){
+    while((NSInteger)[_matrices count]>column+1){
         NSMatrix *matrix=[_matrices lastObject];
 
         [matrix removeFromSuperview];
@@ -474,7 +499,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)selectRow:(NSInteger)row inColumn:(NSInteger)column {
    _selectedColumn = column;
 
-   if(column<[_matrices count]){
+   if(column<(NSInteger)[_matrices count]){
     NSMatrix *matrix=[self matrixInColumn:column];
 
 #if 0
@@ -498,8 +523,51 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)setPath:(NSString *)path {
-   NSUnimplementedMethod();
-   return NO;
+   if(path==nil)
+    return NO;
+   NSMutableArray *components=[NSMutableArray array];
+   for(NSString *component in [path componentsSeparatedByString:@"/"])
+    if([component length]>0)
+     [components addObject:component];
+   if([components count]==0)
+    return NO;
+   [self loadColumnZero];
+   NSInteger column=0;
+   for(NSString *component in components){
+    NSMatrix *matrix=[self matrixInColumn:column];
+    if(matrix==nil){
+     [self reloadColumn:column];
+     matrix=[self matrixInColumn:column];
+    }
+    if(matrix==nil)
+     return NO;
+    if([_delegate respondsToSelector:@selector(browser:selectCellWithString:inColumn:)]){
+     if(![_delegate browser:self selectCellWithString:component inColumn:column])
+      return NO;
+    }
+    else {
+     BOOL found=NO;
+     NSInteger row,rows=[matrix numberOfRows];
+     for(row=0;row<rows;row++){
+      NSCell *cell=[matrix cellAtRow:row column:0];
+      if([[cell stringValue] isEqualToString:component]){
+       [matrix selectCellAtRow:row column:0];
+       found=YES;
+       break;
+      }
+     }
+     if(!found)
+      return NO;
+    }
+    if(column==0 || [matrix selectedCell]!=nil){
+     NSBrowserCell *cell=(NSBrowserCell *)[matrix selectedCell];
+     if(cell!=nil && ![cell isLeaf] && column+1<(NSInteger)[components count])
+      [self _reloadSelectionInColumn:column];
+    }
+    column++;
+   }
+   [self tile];
+   return YES;
 }
 
 -(BOOL)sendAction {
@@ -545,7 +613,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSMatrix *)createMatrixInColumn:(NSInteger)column {
-   while([_matrices count]<=column){
+   while((NSInteger)[_matrices count]<=column){
     NSRect    frame=[self frameOfInsideOfColumn:column];
     NSMatrix *matrix=[[[_matrixClass alloc] initWithFrame:frame] autorelease];
 
@@ -635,13 +703,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)addColumn {
-   NSUnimplementedMethod();
+   NSInteger column=[_matrices count];
+   [self _reloadColumn:column preserveSelection:NO];
+   [self tile];
 }
 
 -(void)setLastColumn:(NSInteger)column {
    [self _reloadColumn:column preserveSelection:YES];
 
-   while([_matrices count]>column+1)
+   while((NSInteger)[_matrices count]>column+1)
     [_matrices removeLastObject];
 
    [self tile];
@@ -677,8 +747,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
     _firstVisibleColumn -= offset;
 
-    for (i = _firstVisibleColumn; i <= [self lastVisibleColumn] && i<[_matrices count]; i++){
-     NSView * matrix =(i<[_matrices count])?[_matrices objectAtIndex:i]:nil;
+    for (i = _firstVisibleColumn; i <= [self lastVisibleColumn] && i<(NSInteger)[_matrices count]; i++){
+     NSView * matrix =(i<(NSInteger)[_matrices count])?[_matrices objectAtIndex:i]:nil;
 
       [[_scrollViews objectAtIndex:scrollViewIndex++] setDocumentView:matrix];
     }
@@ -689,7 +759,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)scrollColumnsRightBy:(NSInteger)offset {
     NSInteger i, scrollViewIndex = 0;
 
-    if ([self lastVisibleColumn] + offset >= [_matrices count])
+    if ([self lastVisibleColumn] + offset >= (NSInteger)[_matrices count])
         offset = [_matrices count] - [self lastVisibleColumn] - 1;
 
     if (offset < 1)
@@ -742,10 +812,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)updateScroller {
-    if (_firstVisibleColumn+_numberOfVisibleColumns > [_matrices count])
+    if (_firstVisibleColumn+_numberOfVisibleColumns > (NSInteger)[_matrices count])
         [self scrollColumnsLeftBy:1];
 
-    if ([_matrices count] == 0 || [_matrices count] <= _numberOfVisibleColumns) {
+    if ((NSInteger)[_matrices count] == 0 || (NSInteger)[_matrices count] <= _numberOfVisibleColumns) {
         [_horizontalScroller setFloatValue:0.0 knobProportion:1.0];
         [_horizontalScroller setEnabled:NO];
     }
@@ -772,7 +842,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSScrollView *)createScrollViewAtIndex:(NSInteger)index {
-   while([_scrollViews count]<=index){
+   while((NSInteger)[_scrollViews count]<=index){
     NSInteger           column=_firstVisibleColumn+[_scrollViews count];
     NSRect        frame=[self frameOfColumn:column];
     NSScrollView *view=[[[NSScrollView alloc] initWithFrame:frame] autorelease];
@@ -800,7 +870,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [scrollView setFrame:frame];
    }
 
-   while([_scrollViews count]>_firstVisibleColumn+i){
+   while((NSInteger)[_scrollViews count]>_firstVisibleColumn+i){
     [[_scrollViews lastObject] removeFromSuperview];
     [_scrollViews removeLastObject];
    }

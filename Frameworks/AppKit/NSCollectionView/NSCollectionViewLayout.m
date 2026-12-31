@@ -104,7 +104,7 @@
     copy->_floating = _floating;
     copy->_indexPath = [_indexPath copyWithZone:zone];
     copy->_representedElementCategory = _representedElementCategory;
-    copy->_representedElementKind = [_representedElementKind copyWithZone:zone];
+    copy->_representedElementKind = [_representedElementKind copy];
     copy->_transform = _transform;
     return copy;
 }

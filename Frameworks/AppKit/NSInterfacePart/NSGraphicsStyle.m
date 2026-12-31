@@ -9,13 +9,42 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSInterfacePartAttributedString.h>
 #import <AppKit/NSInterfacePartDisabledAttributedString.h>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import "NSInterfaceGraphics.h"
+
+@interface NSView (EdenGraphicsStylePrivate)
+- (Margins)menuItemTextMargins;
+@end
+
+static void _edenFillLinearGradientInPath(NSBezierPath *path, NSRect r,
+                                          const CGFloat top[4], const CGFloat bot[4],
+                                          BOOL flipped) {
+    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+    if (!ctx) return;
+    CGContextSaveGState(ctx);
+    [path addClip];
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGFloat comps[8] = {
+        top[0], top[1], top[2], top[3],
+        bot[0], bot[1], bot[2], bot[3]
+    };
+    CGFloat locs[2] = { 0.0, 1.0 };
+    CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+    CGPoint p0 = flipped ? CGPointMake(NSMidX(r), NSMinY(r)) : CGPointMake(NSMidX(r), NSMaxY(r));
+    CGPoint p1 = flipped ? CGPointMake(NSMidX(r), NSMaxY(r)) : CGPointMake(NSMidX(r), NSMinY(r));
+    CGContextDrawLinearGradient(ctx, grad, p0, p1, 0);
+    CGGradientRelease(grad);
+    CGColorSpaceRelease(cs);
+    CGContextRestoreGState(ctx);
+}
 
 static BOOL _edenStyleIsDark(void) {
     Class cls = NSClassFromString(@"NSAppearance");
@@ -90,7 +119,7 @@ static NSFont *sMenuFont = nil;
 		nil];
 }
 
--initWithView:(NSView *)view {
+-(id)initWithView:(NSView *)view {
    _view=[view retain];
    return self;
 }
@@ -204,12 +233,12 @@ static NSFont *sMenuFont = nil;
 
 -(float)menuBarHeight
 {
-    return 0.0;
+    return 30.0;
 }
 
 -(float)menuItemGutterGap
 {
-	return 0;
+	return 10.0;
 }
 
 -(void)drawMenuSeparatorInRect:(NSRect)rect 
@@ -222,6 +251,14 @@ static NSFont *sMenuFont = nil;
 -(void)drawMenuGutterInRect:(NSRect)rect
 {
 	// Nothing to do.
+	if(rect.size.width<=0.0 || rect.size.height<=0.0)
+		return;
+	BOOL dark=_edenStyleIsDark();
+	NSColor *line=dark
+		?[NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.10]
+		:[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.08];
+	[line setFill];
+	NSRectFillUsingOperation(NSMakeRect(NSMaxX(rect)-1.0,NSMinY(rect),1.0,rect.size.height),NSCompositeSourceOver);
 }
 
 -(void)drawMenuItemText:(NSString *)string inRect:(NSRect)rect enabled:(BOOL)enabled selected:(BOOL)selected
@@ -375,6 +412,27 @@ static NSFont *sMenuFont = nil;
    if (r.size.width <= 2.0 || r.size.height <= 2.0)
       return;
 
+   NSHarmonyControlTheme ct;
+   [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
+   if (ct.buttonClassic) {
+      CGFloat radius = MIN(ct.controlCornerRadius, r.size.height * 0.28);
+      NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
+      if (defaulted) {
+         _edenFillLinearGradientInPath(path, r, ct.buttonAccentTop, ct.buttonAccentBottom, flipped);
+         _edenDrawTopSpecularHighlight(r, radius, 0.35, flipped);
+         [[NSColor colorWithSRGBRed:ct.buttonAccentBorder[0] green:ct.buttonAccentBorder[1]
+                               blue:ct.buttonAccentBorder[2] alpha:ct.buttonAccentBorder[3]] setStroke];
+      } else {
+         _edenFillLinearGradientInPath(path, r, ct.buttonTop, ct.buttonBottom, flipped);
+         _edenDrawTopSpecularHighlight(r, radius, dark ? 0.14 : 0.65, flipped);
+         [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                               blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3]] setStroke];
+      }
+      [path setLineWidth:1.0];
+      [path stroke];
+      return;
+   }
+
    CGFloat radius = MIN(6.0, r.size.height * 0.28);
    _edenDrawSoftContactShadow(r, radius, dark, flipped);
 
@@ -401,6 +459,7 @@ static NSFont *sMenuFont = nil;
 
 -(void)drawPushButtonPressedInRect:(NSRect)rect {
    BOOL dark = _edenStyleIsDark();
+   BOOL flipped = (_view != nil) ? [_view isFlipped] : NO;
    NSRect r = NSInsetRect(rect, 1.0, 1.5);
    r.origin.x = floor(r.origin.x) + 0.5;
    r.origin.y = floor(r.origin.y) + 0.5;
@@ -408,6 +467,19 @@ static NSFont *sMenuFont = nil;
    r.size.height = floor(r.size.height);
    if (r.size.width <= 2.0 || r.size.height <= 2.0)
       return;
+
+   NSHarmonyControlTheme ct;
+   [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
+   if (ct.buttonClassic) {
+      CGFloat radius = MIN(ct.controlCornerRadius, r.size.height * 0.28);
+      NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
+      _edenFillLinearGradientInPath(path, r, ct.buttonPressedTop, ct.buttonPressedBottom, flipped);
+      [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                            blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3]] setStroke];
+      [path setLineWidth:1.0];
+      [path stroke];
+      return;
+   }
 
    CGFloat radius = MIN(6.0, r.size.height * 0.28);
    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
@@ -430,6 +502,7 @@ static NSFont *sMenuFont = nil;
 
 -(void)drawPushButtonHighlightedInRect:(NSRect)rect {
    BOOL dark = _edenStyleIsDark();
+   BOOL flipped = (_view != nil) ? [_view isFlipped] : NO;
    NSRect r = NSInsetRect(rect, 1.0, 1.5);
    r.origin.x = floor(r.origin.x) + 0.5;
    r.origin.y = floor(r.origin.y) + 0.5;
@@ -437,6 +510,19 @@ static NSFont *sMenuFont = nil;
    r.size.height = floor(r.size.height);
    if (r.size.width <= 2.0 || r.size.height <= 2.0)
       return;
+
+   NSHarmonyControlTheme ct;
+   [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
+   if (ct.buttonClassic) {
+      CGFloat radius = MIN(ct.controlCornerRadius, r.size.height * 0.28);
+      NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
+      _edenFillLinearGradientInPath(path, r, ct.buttonPressedTop, ct.buttonPressedBottom, flipped);
+      [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                            blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3]] setStroke];
+      [path setLineWidth:1.0];
+      [path stroke];
+      return;
+   }
 
    CGFloat radius = MIN(6.0, r.size.height * 0.28);
    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius];
@@ -597,16 +683,63 @@ static NSRect _edenProgressTrackRect(NSRect rect) {
 
 -(void)drawScrollerButtonInRect:(NSRect)rect enabled:(BOOL)enabled pressed:(BOOL)pressed vertical:(BOOL)vertical upOrLeft:(BOOL)upOrLeft {
    /* Modern overlay-style scrollers have no arrow buttons */
+   if(rect.size.width<=0.0 || rect.size.height<=0.0)
+      return;
+   BOOL dark=_edenStyleIsDark();
+   NSBezierPath *background=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect,0.5,0.5) xRadius:3.0 yRadius:3.0];
+   NSColor *fill;
+   if(pressed)
+      fill=dark
+       ?[NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.20]
+       :[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.16];
+   else
+      fill=dark
+       ?[NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.07]
+       :[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.05];
+   [fill setFill];
+   [background fill];
+   if(!enabled)
+      return;
+   CGFloat alpha=pressed?0.9:0.6;
+   NSColor *arrowColor=dark
+    ?[NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:alpha]
+    :[NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:alpha];
+   [arrowColor setFill];
+   NSRect bounds=NSInsetRect(rect,MAX(3.0,rect.size.width*0.30),MAX(3.0,rect.size.height*0.30));
+   NSBezierPath *arrow=[NSBezierPath bezierPath];
+   if(vertical){
+      if(upOrLeft){
+         [arrow moveToPoint:NSMakePoint(NSMidX(bounds),NSMaxY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMinX(bounds),NSMinY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMaxX(bounds),NSMinY(bounds))];
+      } else {
+         [arrow moveToPoint:NSMakePoint(NSMidX(bounds),NSMinY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMinX(bounds),NSMaxY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMaxX(bounds),NSMaxY(bounds))];
+      }
+   } else {
+      if(upOrLeft){
+         [arrow moveToPoint:NSMakePoint(NSMinX(bounds),NSMidY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMaxX(bounds),NSMaxY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMaxX(bounds),NSMinY(bounds))];
+      } else {
+         [arrow moveToPoint:NSMakePoint(NSMaxX(bounds),NSMidY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMinX(bounds),NSMaxY(bounds))];
+         [arrow lineToPoint:NSMakePoint(NSMinX(bounds),NSMinY(bounds))];
+      }
+   }
+   [arrow closePath];
+   [arrow fill];
 }
 
 -(void)drawScrollerKnobInRect:(NSRect)rect vertical:(BOOL)vertical highlight:(BOOL)highlight {
    BOOL dark = _edenStyleIsDark();
-   NSRect knob = vertical ? NSInsetRect(rect, 3.0, 2.0) : NSInsetRect(rect, 2.0, 3.0);
+   NSRect knob = vertical ? NSInsetRect(rect, 2.5, 2.0) : NSInsetRect(rect, 2.0, 2.5);
    if (knob.size.width <= 1.0 || knob.size.height <= 1.0)
       return;
    CGFloat r = MIN(knob.size.width, knob.size.height) * 0.5;
    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:knob xRadius:r yRadius:r];
-   CGFloat a = highlight ? 0.55 : 0.35;
+   CGFloat a = highlight ? 0.62 : 0.42;
    NSColor *c = dark
        ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:a]
        : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:a];
@@ -846,6 +979,10 @@ static NSRect _edenProgressTrackRect(NSRect rect) {
 
 -(void)drawTabViewBackgroundInRect:(NSRect)rect {
    // do nothing
+   if(rect.size.width<=0.0 || rect.size.height<=0.0)
+      return;
+   [[NSColor controlBackgroundColor] setFill];
+   NSRectFillUsingOperation(rect,NSCompositeSourceOver);
 }
 
 @end

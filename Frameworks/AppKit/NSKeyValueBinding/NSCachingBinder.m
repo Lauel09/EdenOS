@@ -57,7 +57,7 @@ static void * NSCachingBinderChangeContext = (void *)@"NSCachingBinderChangeCont
 
 NSString *NSFormatDisplayPattern(NSString *pattern,id *values,NSUInteger valueCount);
 
--displayPatternedObject:object {
+-(id)displayPatternedObject:object {
    NSString *pattern=[_options objectForKey:NSDisplayPatternBindingOption];
    
    if(pattern!=nil)

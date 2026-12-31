@@ -22,8 +22,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <limits.h>
 #include <stdlib.h>
 
-/* CoreServices.h re-exports LaunchServices; declare the APIs used here that
- * Apple exposes in LaunchServices.h (EdenOS implements them in LSRegistry.c). */
 extern CFURLRef LSCopyDefaultApplicationURLForURL(CFURLRef inURL,
                                                   LSRolesMask inRoleMask,
                                                   CFErrorRef *outError);
@@ -57,11 +55,29 @@ static void _edenNotifyDocumentControllerDelegate(id delegate, SEL selector,
     delegateMethod(delegate, selector, controller, result, info);
 }
 
+@interface EdenDocumentControllerReviewResult : NSObject {
+@public
+   BOOL received;
+   BOOL didCloseAll;
+}
+- (void)controller:(NSDocumentController *)controller didCloseAll:(BOOL)flag contextInfo:(void *)info;
+@end
+
+@implementation EdenDocumentControllerReviewResult
+- (void)controller:(NSDocumentController *)controller didCloseAll:(BOOL)flag contextInfo:(void *)info {
+   (void)controller;
+   (void)info;
+   received=YES;
+   didCloseAll=flag;
+   [self release];
+}
+@end
+
 @implementation NSDocumentController
 
 static NSDocumentController *shared=nil;
 
-+sharedDocumentController {
++(id)sharedDocumentController {
    if(shared==nil){
     NSDocumentController *instance = [[self alloc] init];
     [instance release];
@@ -71,7 +87,7 @@ static NSDocumentController *shared=nil;
    return shared;
 }
 
--init {
+-(id)init {
    if(shared!=nil){
     [self release];
     return [shared retain];
@@ -96,13 +112,24 @@ static NSDocumentController *shared=nil;
    [super dealloc];
 }
 
--initWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
-   return nil;
+-(id)initWithCoder:(NSCoder *)coder {
+   self=[self init];
+   if(self!=nil && [coder allowsKeyedCoding]){
+      NSArray *urls=[coder decodeObjectForKey:@"NSRecentDocumentURLs"];
+      if([urls isKindOfClass:[NSArray class]]){
+         for(id url in urls)
+            if([url isKindOfClass:[NSURL class]])
+               [self noteNewRecentDocumentURL:url];
+      }
+   }
+   return self;
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   if([coder allowsKeyedCoding]){
+      [coder encodeObject:[self recentDocumentURLs] forKey:@"NSRecentDocumentURLs"];
+      [coder encodeBool:[self hasEditedDocuments] forKey:@"NSHasEditedDocuments"];
+   }
 }
 
 -(NSString *)defaultType {
@@ -208,7 +235,7 @@ static NSDocumentController *shared=nil;
    [_documents removeObjectIdenticalTo:document];
 }
 
--documentForURL:(NSURL *)url {
+-(id)documentForURL:(NSURL *)url {
    int i,count=[_documents count];
    
    for(i=0;i<count;i++){
@@ -222,7 +249,7 @@ static NSDocumentController *shared=nil;
    return nil;
 }
 
--currentDocument {
+-(id)currentDocument {
    return [[[NSApp mainWindow] windowController] document];
 }
 
@@ -256,7 +283,7 @@ static NSDocumentController *shared=nil;
    return NO;
 }
 
--documentForWindow:(NSWindow *)window {
+-(id)documentForWindow:(NSWindow *)window {
    return [[window windowController] document];
 }
 
@@ -286,7 +313,7 @@ static NSDocumentController *shared=nil;
    return nil;
 }
 
--makeDocumentWithContentsOfFile:(NSString *)path ofType:(NSString *)type {
+-(id)makeDocumentWithContentsOfFile:(NSString *)path ofType:(NSString *)type {
    id    result;
    Class class=[self documentClassForType:type];
 
@@ -295,7 +322,7 @@ static NSDocumentController *shared=nil;
    return result;
 }
 
--makeDocumentWithContentsOfURL:(NSURL *)url ofType:(NSString *)type error:(NSError **)error {
+-(id)makeDocumentWithContentsOfURL:(NSURL *)url ofType:(NSString *)type error:(NSError **)error {
    id    result;
    Class class=[self documentClassForType:type];
 
@@ -304,7 +331,7 @@ static NSDocumentController *shared=nil;
    return result;
 }
 
--makeDocumentForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsURL ofType:(NSString *)type error:(NSError **)error {
+-(id)makeDocumentForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsURL ofType:(NSString *)type error:(NSError **)error {
    id    result;
    Class class=[self documentClassForType:type];
 
@@ -356,7 +383,7 @@ static NSDocumentController *shared=nil;
    return result;
 }
 
--openUntitledDocumentOfType:(NSString *)type display:(BOOL)display {
+-(id)openUntitledDocumentOfType:(NSString *)type display:(BOOL)display {
    NSDocument *result=[self makeUntitledDocumentOfType:type error:NULL];
 
    if(result!=nil)
@@ -370,7 +397,7 @@ static NSDocumentController *shared=nil;
    return result;
 }
 
--openUntitledDocumentAndDisplay:(BOOL)display error:(NSError **)error {
+-(id)openUntitledDocumentAndDisplay:(BOOL)display error:(NSError **)error {
    NSString   *type=[self defaultType];
 
    /* Cocoa documentation says:
@@ -439,7 +466,7 @@ static NSDocumentController *shared=nil;
    return [document autorelease];
 }
 
--openDocumentWithContentsOfFile:(NSString *)path display:(BOOL)display {
+-(id)openDocumentWithContentsOfFile:(NSString *)path display:(BOOL)display {
    NSString   *extension=[path pathExtension];
    NSString   *type=[self typeFromFileExtension:extension];
    NSDocument *result=[self makeDocumentWithContentsOfFile:path ofType:type];
@@ -457,7 +484,7 @@ static NSDocumentController *shared=nil;
    return result;
 }
 
--openDocumentWithContentsOfURL:(NSURL *)url display:(BOOL)display error:(NSError **)error {
+-(id)openDocumentWithContentsOfURL:(NSURL *)url display:(BOOL)display error:(NSError **)error {
    IMP mine=[NSDocumentController instanceMethodForSelector:@selector(openDocumentWithContentsOfFile:display:)];
    IMP theirs=[self methodForSelector:@selector(openDocumentWithContentsOfFile:display:)];
 
@@ -521,8 +548,26 @@ static NSDocumentController *shared=nil;
 }
 
 -(BOOL)reopenDocumentForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsUL error:(NSError **)error {
-   NSUnimplementedMethod();
-   return 0;
+   if(url==nil)
+      return NO;
+   NSDocument *existing=[self documentForURL:url];
+   if(existing!=nil){
+      [existing makeWindowControllers];
+      [existing showWindows];
+      return YES;
+   }
+   NSURL *source=contentsUL!=nil ? contentsUL : url;
+   NSString *type=[self typeForContentsOfURL:source error:error];
+   if(type==nil)
+      return NO;
+   NSDocument *document=[self makeDocumentForURL:url withContentsOfURL:source ofType:type error:error];
+   if(document==nil)
+      return NO;
+   [self addDocument:document];
+   [document makeWindowControllers];
+   [document showWindows];
+   [self noteNewRecentDocument:document];
+   return YES;
 }
 
 -(void)_closeDocumentsStartingWith:(NSDocument *)document 
@@ -658,7 +703,7 @@ static NSDocumentController *shared=nil;
     if (![fileManager fileExistsAtPath:[paths objectAtIndex:i]])
      [paths removeObjectAtIndex:i];
 
-   if ([paths count]!=count)
+   if ((int)[paths count]!=count)
      [[NSUserDefaults standardUserDefaults] setObject:paths forKey:@"NSRecentDocumentPaths"];
 
    return paths;
@@ -669,7 +714,7 @@ static NSDocumentController *shared=nil;
    NSMenuItem *item=sender;
    int         tag=[item tag];
 
-   if(tag>=0 && tag<[paths count]){
+   if(tag>=0 && tag<(int)[paths count]){
     NSError *error=nil;
     NSURL   *url=[NSURL fileURLWithPath:[paths objectAtIndex:tag]];
     
@@ -808,7 +853,7 @@ static NSDocumentController *shared=nil;
 }
 
 -(void)saveAllDocuments:sender {
-   int i,count=[_documents count];
+   int count=[_documents count];
    
    while(--count>=0){
     NSDocument *document=[_documents objectAtIndex:count];
@@ -850,128 +895,22 @@ static BOOL actionIsDocumentController(SEL selector){
 }
 
 -(BOOL)closeAllDocuments {
-   NSUnimplementedMethod();
-   return NO;
+   [self closeAllDocumentsWithDelegate:nil didCloseAllSelector:NULL contextInfo:NULL];
+   return [_documents count]==0;
 }
 
 -(BOOL)reviewUnsavedDocumentsWithAlertTitle:(NSString *)title cancellable:(BOOL)cancellable {
-   NSUnimplementedMethod();
-   return 0;
-}
-
-@end
-
-static NSString *_edenWSMissingContentTypeIdentifier(id contentType) {
-   if (contentType == nil)
-      return nil;
-   if ([contentType isKindOfClass:[NSString class]])
-      return (NSString *)contentType;
-   if ([contentType respondsToSelector:@selector(identifier)]) {
-      id identifier = [contentType performSelector:@selector(identifier)];
-      if ([identifier isKindOfClass:[NSString class]])
-         return (NSString *)identifier;
-   }
-   return nil;
-}
-
-static NSString *_edenWSMissingExtensionForContentType(NSString *identifier) {
-   NSDictionary *extensions = [NSDictionary dictionaryWithObjectsAndKeys:
-      @"txt", @"public.plain-text",
-      @"txt", @"public.utf8-plain-text",
-      @"html", @"public.html",
-      @"png", @"public.png",
-      @"jpg", @"public.jpeg",
-      @"tiff", @"public.tiff",
-      @"pdf", @"com.adobe.pdf",
-      @"png", @"public.image",
-      @"mp3", @"public.audio",
-      @"mov", @"public.movie",
-      @"mp4", @"public.mpeg-4",
-      @"mp3", @"public.mp3",
-      @"zip", @"public.zip-archive",
-      @"zip", @"public.archive",
-      nil];
-   return [extensions objectForKey:identifier];
-}
-
-@implementation NSWorkspace (EdenMissingWorkspaceMethods)
-
-- (NSArray *)URLsForApplicationsToOpenURL:(NSURL *)url {
-   if (url == nil)
-      return [NSArray array];
-   CFArrayRef applications =
-       LSCopyApplicationURLsForURL((CFURLRef)url, EDEN_WS_ROLES_ALL);
-   if (applications == NULL)
-      return [NSArray array];
-   /* CFArray/CFURL are toll-free bridged; transfer the +1 ownership to the
-    * autorelease pool as the -Copy return contract requires. */
-   return [(NSArray *)applications autorelease];
-}
-
-- (NSURL *)URLForApplicationToOpenURL:(NSURL *)url {
-   if (url == nil)
-      return nil;
-   CFURLRef application =
-       LSCopyDefaultApplicationURLForURL((CFURLRef)url, EDEN_WS_ROLES_ALL, NULL);
-   return application != NULL ? [(NSURL *)application autorelease] : nil;
-}
-
-- (NSURL *)URLForApplicationToOpenContentType:(id)contentType {
-   NSString *identifier = _edenWSMissingContentTypeIdentifier(contentType);
-   if (identifier == nil || [identifier length] == 0)
-      return nil;
-   CFStringRef handler = LSCopyDefaultRoleHandlerForContentType(
-       (CFStringRef)identifier, EDEN_WS_ROLES_ALL);
-   if (handler != NULL) {
-      CFArrayRef applications =
-          LSCopyApplicationURLsForBundleIdentifier(handler, NULL);
-      CFRelease(handler);
-      if (applications != NULL) {
-         NSURL *result = nil;
-         if (CFArrayGetCount(applications) > 0)
-            result = [(NSURL *)CFRetain(CFArrayGetValueAtIndex(applications, 0))
-                autorelease];
-         CFRelease(applications);
-         if (result != nil)
-            return result;
-      }
-   }
-   NSString *extension = _edenWSMissingExtensionForContentType(identifier);
-   if (extension == nil || [extension length] == 0)
-      return nil;
-   NSURL *probe = [NSURL fileURLWithPath:
-       [@"/.eden-content-type-probe." stringByAppendingString:extension]];
-   return [self URLForApplicationToOpenURL:probe];
-}
-
-- (NSImage *)iconForContentType:(id)contentType {
-   NSString *identifier = _edenWSMissingContentTypeIdentifier(contentType);
-   return [self iconForFileType:identifier];
-}
-
-- (void)activateFileViewerSelectingURLs:(NSArray *)urls {
-   if ([urls count] == 0)
-      return;
-   NSMutableArray *arguments = [NSMutableArray array];
-   for (id item in urls) {
-      if (![item isKindOfClass:[NSURL class]])
-         continue;
-      NSString *path = [(NSURL *)item path];
-      if (path == nil || [path length] == 0)
-         continue;
-      [arguments addObject:@"-R"];
-      [arguments addObject:path];
-   }
-   if ([arguments count] == 0)
-      return;
-   NSTask *task = [[[NSTask alloc] init] autorelease];
-   [task setLaunchPath:@"/usr/bin/open"];
-   [task setArguments:arguments];
-   @try {
-      [task launch];
-   } @catch (id exception) {
-      (void)exception;
-   }
+   EdenDocumentControllerReviewResult *result=[[EdenDocumentControllerReviewResult alloc] init];
+   [result retain];
+   [self reviewUnsavedDocumentsWithAlertTitle:title
+                                   cancellable:cancellable
+                                      delegate:result
+                        didReviewAllSelector:@selector(controller:didCloseAll:contextInfo:)
+                                         info:NULL];
+   BOOL received=result->received;
+   BOOL didCloseAll=result->didCloseAll;
+   [result release];
+   return received && didCloseAll;
 }
 
 @end

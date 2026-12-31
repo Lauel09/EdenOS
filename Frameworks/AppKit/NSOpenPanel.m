@@ -22,7 +22,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[self new] autorelease];
 }
 
--init {
+-(id)init {
    [super init];
    _filenames=[NSArray new];
    [_dialogTitle release];

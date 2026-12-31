@@ -37,13 +37,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 // private
+extern NSString *_NSColorWellDidBecomeExclusiveNotification;
 NSString *_NSColorWellDidBecomeExclusiveNotification=@"_NSColorWellDidBecomeExclusiveNotification";
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+    return;
+   [coder encodeBool:_isEnabled forKey:@"NSEnabled"];
+   [coder encodeBool:!_isContinuous forKey:@"NSIsNotContinuous"];
+   [coder encodeBool:_isBordered forKey:@"NSIsBordered"];
+   [coder encodeObject:_color forKey:@"NSColor"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -60,7 +67,7 @@ NSString *_NSColorWellDidBecomeExclusiveNotification=@"_NSColorWellDidBecomeExcl
    return self;
 }
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
     [super initWithFrame:frame];
     _isEnabled=YES;
     _isContinuous=YES;

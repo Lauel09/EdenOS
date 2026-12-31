@@ -1,6 +1,7 @@
 #import <AppKit/NSDockTile.h>
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSProcessInfo.h>
+#import <Foundation/NSString.h>
 #include <string.h>
 #include <unistd.h>
 #include <mach/mach.h>
@@ -61,7 +62,7 @@ static void eden_dock_send_badge(NSString *badgeLabel) {
 
 @implementation NSDockTile
 
--initWithOwner:owner {
+-(id)initWithOwner:owner {
    _owner=owner;
    _size=NSMakeSize(48, 48);
    _showsApplicationBadge=YES;
@@ -78,7 +79,7 @@ static void eden_dock_send_badge(NSString *badgeLabel) {
    return _size;
 }
 
--owner {
+-(id)owner {
    return _owner;
 }
 

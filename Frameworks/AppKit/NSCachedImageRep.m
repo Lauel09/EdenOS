@@ -7,6 +7,10 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <math.h>
 #import <AppKit/NSCachedImageRep.h>
+@interface NSWindow (EdenCachedImagePrivate)
+- (void)addEntriesToDeviceDictionary:(NSDictionary *)entries;
+@end
+
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSGraphicsContext.h>
@@ -50,7 +54,7 @@ static void _ensureCachedWindowContextScale(NSWindow *window) {
 
 @implementation NSCachedImageRep
 
--initWithWindow:(NSWindow *)window rect:(NSRect)rect {
+-(id)initWithWindow:(NSWindow *)window rect:(NSRect)rect {
    _size=rect.size;
    _window=[window retain];
    _origin=rect.origin;
@@ -62,7 +66,7 @@ static void _ensureCachedWindowContextScale(NSWindow *window) {
    return self;
 }
 
--initWithSize:(NSSize)size depth:(NSWindowDepth)windowDepth separate:(BOOL)separateWindow alpha:(BOOL)hasAlpha {
+-(id)initWithSize:(NSSize)size depth:(NSWindowDepth)windowDepth separate:(BOOL)separateWindow alpha:(BOOL)hasAlpha {
 // FIXME: Implement shared caches, but also update NSImage to handle caching in them
 
 	int styleMask = NSBorderlessWindowMask;

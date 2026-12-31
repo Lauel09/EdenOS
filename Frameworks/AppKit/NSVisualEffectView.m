@@ -438,6 +438,8 @@ static void _addRoundedRectPath(CGContextRef ctx, CGRect r, CGFloat radius) {
             token = "windowBackgroundColor";
             break;
         case NSVisualEffectMaterialSidebar:
+            token = "sidebarBackgroundColor";
+            break;
         case NSVisualEffectMaterialUnderWindowBackground:
         case NSVisualEffectMaterialUnderPageBackground:
         default:
@@ -446,7 +448,18 @@ static void _addRoundedRectPath(CGContextRef ctx, CGRect r, CGFloat radius) {
     }
 
     double r = 0.94, g = 0.93, b = 0.92, a = 1.0;
-    CUIHarmonyThemeCopyColor(family, appCode, accent, token, &r, &g, &b, &a);
+    if (_material == NSVisualEffectMaterialSidebar) {
+        NSHarmonyControlTheme ct;
+        [NSAppearance _getHarmonyControlTheme:&ct forAppearance:[self effectiveAppearance]];
+        r = ct.sidebarBg[0];
+        g = ct.sidebarBg[1];
+        b = ct.sidebarBg[2];
+        a = ct.sidebarBg[3];
+    } else {
+        NSString *tidObj = [NSAppearance _harmonyThemeId];
+        const char *tid = tidObj ? [tidObj UTF8String] : "modern";
+        CUIHarmonyThemeCopyColorForId(tid, appCode, accent, token, &r, &g, &b, &a);
+    }
     /* When blur is disabled, render crisp opaque Harmony elevated surfaces. */
     if (_blendingMode == NSVisualEffectBlendingModeBehindWindow) {
         a = 1.0;

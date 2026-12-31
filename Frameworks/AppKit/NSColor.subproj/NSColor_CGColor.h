@@ -14,7 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSString *_colorSpaceName;
 }
 
-- initWithColorRef:(CGColorRef)colorRef spaceName:(NSString *)spaceName;
+- (id)initWithColorRef:(CGColorRef)colorRef spaceName:(NSString *)spaceName;
 
 + (NSColor *)colorWithColorRef:(CGColorRef)colorRef spaceName:(NSString *)spaceName;
 + (NSColor *)colorWithGray:(CGFloat)gray alpha:(CGFloat)alpha spaceName:(NSString *)spaceName;

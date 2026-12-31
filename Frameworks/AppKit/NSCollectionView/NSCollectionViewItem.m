@@ -13,6 +13,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSImage.h>
+#import <AppKit/NSBitmapImageRep.h>
+#import <AppKit/NSDragging.h>
 #import <Foundation/NSKeyedArchiver.h>
 
 @implementation NSCollectionViewItem
@@ -43,22 +46,31 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
-    (void)coder;
+    [super encodeWithCoder:coder];
+    if (![coder allowsKeyedCoding])
+        return;
+    [coder encodeObject:_textField forKey:@"NSTextField"];
+    [coder encodeObject:_imageView forKey:@"NSImageView"];
+    [coder encodeObject:_reuseIdentifier forKey:@"NSIdentifier"];
 }
 
 - (id)initWithCoder:(NSCoder *)coder {
-    self = [super init];
+    self = [super initWithCoder:coder];
     if (self != nil && [coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *)coder;
         _textField = [keyed decodeObjectForKey:@"NSTextField"];
         _imageView = [keyed decodeObjectForKey:@"NSImageView"];
+        NSString *identifier = [keyed decodeObjectForKey:@"NSIdentifier"];
+        if (identifier == nil)
+            identifier = [keyed decodeObjectForKey:@"NSReuseIdentifierKey"];
+        _reuseIdentifier = [identifier copy];
     }
     return self;
 }
 
 - (id)copyWithZone:(NSZone *)zone {
     NSCollectionViewItem *copy = [[[self class] allocWithZone:zone] initWithNibName:[self nibName] bundle:[self nibBundle]];
-    copy->_reuseIdentifier = [_reuseIdentifier copyWithZone:zone];
+    copy->_reuseIdentifier = [_reuseIdentifier copy];
     return copy;
 }
 
@@ -121,7 +133,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (NSArray *)draggingImageComponents {
-    return [NSArray array];
+    NSView *view = [self viewIfLoaded];
+    if (view == nil)
+        return [NSArray array];
+    NSRect bounds = [view bounds];
+    if (bounds.size.width <= 0.0 || bounds.size.height <= 0.0)
+        return [NSArray array];
+    NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:bounds];
+    if (rep == nil)
+        return [NSArray array];
+    [view cacheDisplayInRect:bounds toBitmapImageRep:rep];
+    NSImage *image = [[[NSImage alloc] initWithSize:bounds.size] autorelease];
+    [image addRepresentation:rep];
+    NSDraggingImageComponent *component =
+        [NSDraggingImageComponent draggingImageComponentWithKey:NSDraggingImageComponentIconKey];
+    [component setContents:image];
+    [component setFrame:NSMakeRect(0.0, 0.0, bounds.size.width, bounds.size.height)];
+    return [NSArray arrayWithObject:component];
 }
 
 - (void)prepareForReuse {

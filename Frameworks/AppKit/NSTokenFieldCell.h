@@ -27,7 +27,7 @@ typedef NS_ENUM(NSUInteger, NSTokenStyle) {
 - (NSTokenStyle)tokenStyle;
 - (NSCharacterSet *)tokenizingCharacterSet;
 - (NSTimeInterval)completionDelay;
-- delegate;
+- (id)delegate;
 
 - (void)setTokenStyle:(NSTokenStyle)style;
 - (void)setTokenizingCharacterSet:(NSCharacterSet *)set;

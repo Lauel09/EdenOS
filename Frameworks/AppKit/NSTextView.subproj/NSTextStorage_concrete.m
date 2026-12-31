@@ -8,10 +8,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import "NSTextStorage_concrete.h"
 #import <Foundation/NSKeyedArchiver.h>
+#import <AppKit/NSMutableAttributedString.h>
 
 @implementation NSTextStorage_concrete
 
--initWithCoder:(NSCoder *)coder {
+static inline void setAttributes(NSTextStorage_concrete *self,NSDictionary *attributes,NSRange range);
+
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -21,6 +24,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     _string=[[keyed decodeObjectForKey:@"NSString"] retain];
     _rangeToAttributes=NSCreateRangeToCopiedObjectEntries(0);
     NSRangeEntryInsert(_rangeToAttributes,NSMakeRange(0,[_string length]),[NSDictionary dictionary]);
+    NSArray *runs=[keyed decodeObjectForKey:@"NSAttributeRuns"];
+    if([runs isKindOfClass:[NSArray class]]){
+     for(NSDictionary *run in runs){
+      NSDictionary *attributes=[run objectForKey:@"NSAttributes"];
+      NSValue *rangeValue=[run objectForKey:@"NSRange"];
+      if([attributes isKindOfClass:[NSDictionary class]] && [rangeValue isKindOfClass:[NSValue class]]){
+       NSRange range=[rangeValue rangeValue];
+       if(NSMaxRange(range)<=[_string length])
+        setAttributes(self,attributes,range);
+      }
+     }
+    }
    }
    else {
     [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] is not implemented for coder %@",[self class],sel_getName(_cmd),coder];
@@ -29,7 +44,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
--initWithString:(NSString *)string {
+-(id)initWithString:(NSString *)string {
    [super initWithString:string];
    _string=[string mutableCopy];
    _rangeToAttributes=NSCreateRangeToCopiedObjectEntries(0);
@@ -143,6 +158,7 @@ static inline void replaceCharactersInRangeWithAttributedString(NSTextStorage_co
 }
 
 -(void)fixAttributesAfterEditingRange:(NSRange)range {
+   [self fixAttributesInRange:range];
 }
 
 

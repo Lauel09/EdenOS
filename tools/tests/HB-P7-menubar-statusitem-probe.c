@@ -204,13 +204,13 @@ static int sui_dispatch_action(mach_port_t sui, uint32_t action, uint32_t arg1,
 }
 
 static int sui_add_item(mach_port_t sui, mach_port_t cb_port, const char *title,
-                        float length, uint32_t surface_id, sui_msg_add_rep_t *out)
+                        float length, IOSurfaceRef icon_surf, sui_msg_add_rep_t *out)
 {
     mach_port_t reply = MACH_PORT_NULL;
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS)
         return -1;
     int rc = -1;
-    if (surface_id == 0) {
+    if (icon_surf == NULL) {
         sui_msg_add_req_t req;
         memset(&req, 0, sizeof(req));
         req.header.msgh_bits = MACH_MSGH_BITS_COMPLEX |
@@ -238,32 +238,38 @@ static int sui_add_item(mach_port_t sui, mach_port_t cb_port, const char *title,
             }
         }
     } else {
-        sui_msg_add_ex_req_t req;
-        memset(&req, 0, sizeof(req));
-        req.header.msgh_bits = MACH_MSGH_BITS_COMPLEX |
-            MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
-        req.header.msgh_size = sizeof(req);
-        req.header.msgh_remote_port = sui;
-        req.header.msgh_local_port = reply;
-        req.header.msgh_id = SUI_MSG_ADD_ITEM_EX;
-        req.body.msgh_descriptor_count = 1;
-        req.callback_port.name = cb_port;
-        req.callback_port.disposition = MACH_MSG_TYPE_MAKE_SEND;
-        req.callback_port.type = MACH_MSG_PORT_DESCRIPTOR;
-        req.pid = (int32_t)getpid();
-        req.length = length;
-        req.visible = 1;
-        strncpy(req.title, title, SUI_TITLE_MAX - 1);
-        req.icon_surface_id = surface_id;
-        if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-                     sizeof(req), 0, MACH_PORT_NULL, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
-            struct { sui_msg_add_rep_t rep; mach_msg_trailer_t tr; } rbuf;
-            memset(&rbuf, 0, sizeof(rbuf));
-            if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
-                         0, sizeof(rbuf), reply, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
-                *out = rbuf.rep;
-                rc = rbuf.rep.status;
+        mach_port_t sport = IOSurfaceCreateMachPort(icon_surf);
+        if (sport != MACH_PORT_NULL) {
+            sui_msg_add_port_req_t req;
+            memset(&req, 0, sizeof(req));
+            req.header.msgh_bits = MACH_MSGH_BITS_COMPLEX |
+                MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+            req.header.msgh_size = sizeof(req);
+            req.header.msgh_remote_port = sui;
+            req.header.msgh_local_port = reply;
+            req.header.msgh_id = SUI_MSG_ADD_ITEM_PORT;
+            req.body.msgh_descriptor_count = 2;
+            req.callback_port.name = cb_port;
+            req.callback_port.disposition = MACH_MSG_TYPE_MAKE_SEND;
+            req.callback_port.type = MACH_MSG_PORT_DESCRIPTOR;
+            req.icon_surface_port.name = sport;
+            req.icon_surface_port.disposition = MACH_MSG_TYPE_COPY_SEND;
+            req.icon_surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
+            req.pid = (int32_t)getpid();
+            req.length = length;
+            req.visible = 1;
+            strncpy(req.title, title, SUI_TITLE_MAX - 1);
+            if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                         sizeof(req), 0, MACH_PORT_NULL, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                struct { sui_msg_add_rep_t rep; mach_msg_trailer_t tr; } rbuf;
+                memset(&rbuf, 0, sizeof(rbuf));
+                if (mach_msg(&rbuf.rep.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                             0, sizeof(rbuf), reply, 8000, MACH_PORT_NULL) == KERN_SUCCESS) {
+                    *out = rbuf.rep;
+                    rc = rbuf.rep.status;
+                }
             }
+            mach_port_deallocate(mach_task_self(), sport);
         }
     }
     mach_port_destroy(mach_task_self(), reply);
@@ -601,8 +607,8 @@ int main(int argc, char **argv)
         uint32_t iconSid = iconSurf ? IOSurfaceGetID(iconSurf) : 0;
 
         sui_msg_add_rep_t a1, a2;
-        int r1 = sui_add_item(sui, cb1, "Alpha", 0.0f, 0, &a1);
-        int r2 = sui_add_item(sui, cb2, "Beta", 0.0f, iconSid, &a2);
+        int r1 = sui_add_item(sui, cb1, "Alpha", 0.0f, NULL, &a1);
+        int r2 = sui_add_item(sui, cb2, "Beta", 0.0f, iconSurf, &a2);
 
         sui_msg_query_rep_t q;
         int qok = (sui_query(sui, &q) == 0);

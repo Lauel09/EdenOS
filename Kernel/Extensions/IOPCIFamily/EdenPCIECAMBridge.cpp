@@ -481,21 +481,45 @@ EdenPCIECAMBridge::probeBus(IOService *, UInt8 busNum)
             UInt32 rev = r08 & 0xff;
             UInt32 classCode = (r08 >> 8) & 0xffffff;
 
+            UInt32 subVendor = r2c & 0xffff;
+            UInt32 subDevice = r2c >> 16;
+
             char nameBuf[24];
             snprintf(nameBuf, sizeof(nameBuf), "pci%04x,%04x", vendor, device);
 
             OSDictionary *props = OSDictionary::withCapacity(10);
             if (!props)
                 continue;
-            props->setObject("name", OSString::withCString(nameBuf));
-            props->setObject("vendor-id", OSNumber::withNumber(vendor, 32));
-            props->setObject("device-id", OSNumber::withNumber(device, 32));
-            props->setObject("class-code", OSNumber::withNumber(classCode, 32));
-            props->setObject("revision-id", OSNumber::withNumber(rev, 32));
-            props->setObject("subsystem-vendor-id",
-                             OSNumber::withNumber(r2c & 0xffff, 32));
-            props->setObject("subsystem-id",
-                             OSNumber::withNumber(r2c >> 16, 32));
+            /* Match Apple IOPCIConfigurator: PCI ID/class properties are 4-byte
+             * little-endian OSData (CFDataRef in user space), not OSNumber. */
+            if (OSString *s = OSString::withCString(nameBuf)) {
+                props->setObject("name", s);
+                s->release();
+            }
+            if (OSData *d = OSData::withBytes(&vendor, sizeof(vendor))) {
+                props->setObject("vendor-id", d);
+                d->release();
+            }
+            if (OSData *d = OSData::withBytes(&device, sizeof(device))) {
+                props->setObject("device-id", d);
+                d->release();
+            }
+            if (OSData *d = OSData::withBytes(&classCode, sizeof(classCode))) {
+                props->setObject("class-code", d);
+                d->release();
+            }
+            if (OSData *d = OSData::withBytes(&rev, sizeof(rev))) {
+                props->setObject("revision-id", d);
+                d->release();
+            }
+            if (OSData *d = OSData::withBytes(&subVendor, sizeof(subVendor))) {
+                props->setObject("subsystem-vendor-id", d);
+                d->release();
+            }
+            if (OSData *d = OSData::withBytes(&subDevice, sizeof(subDevice))) {
+                props->setObject("subsystem-id", d);
+                d->release();
+            }
             IOPCIAddressSpace regSpace = sp;
             regSpace.s.registerNum = 0;
             regSpace.s.space = kIOPCIConfigSpace;
@@ -503,7 +527,10 @@ EdenPCIECAMBridge::probeBus(IOService *, UInt8 busNum)
             regSpace.s.prefetch = 0;
             regSpace.s.t = 0;
             regSpace.s.resv = 0;
-            props->setObject("reg", OSData::withBytes(&regSpace, 4));
+            if (OSData *d = OSData::withBytes(&regSpace, 4)) {
+                props->setObject("reg", d);
+                d->release();
+            }
 
             IOPCIDevice *nub = createNub(props);
             if (!nub) {

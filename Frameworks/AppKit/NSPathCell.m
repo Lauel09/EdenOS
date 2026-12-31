@@ -7,7 +7,7 @@
 
 @implementation NSPathCell
 
--initWithCoder: (NSCoder *) coder {
+-(id)initWithCoder: (NSCoder *) coder {
 	self = [super initWithCoder: coder];
 	if (self) {
 		if (![coder allowsKeyedCoding]) {
@@ -35,11 +35,23 @@
 }
 
 - (void)mouseEntered:(NSEvent *)event withFrame:(NSRect)frame inView:(NSView *)view {
-	NSUnimplementedMethod();
+	NSPoint point=[view convertPoint:[event locationInWindow] fromView:nil];
+	NSPathComponentCell *cell=[self pathComponentCellAtPoint:point withFrame:frame inView:view];
+	if(cell!=_clickPathComponentCell){
+		[_clickPathComponentCell release];
+		_clickPathComponentCell=[cell retain];
+		[view setNeedsDisplay:YES];
+	}
 }
 
 - (void)mouseExited:(NSEvent *)event withFrame:(NSRect)frame inView:(NSView *)view {
-	NSUnimplementedMethod();
+	(void)event;
+	(void)frame;
+	if(_clickPathComponentCell!=nil){
+		[_clickPathComponentCell release];
+		_clickPathComponentCell=nil;
+		[view setNeedsDisplay:YES];
+	}
 }
 
 - (NSArray *)allowedTypes {
@@ -61,7 +73,7 @@
    [[self controlView] setNeedsDisplay: YES];
 }
 
-- objectValue {
+- (id)objectValue {
 	return [self URL];
 }
 
@@ -216,9 +228,9 @@
     NSArray         *pathComponents = [path pathComponents];
     NSMutableString *currentPath = [NSMutableString string];
     
-    for (NSString *path in pathComponents) {
+    for (NSString *component in pathComponents) {
      [currentPath appendString: @"/"];
-     [currentPath appendString: path];
+     [currentPath appendString: component];
      
      NSURL    *currentURL = [[[NSURL alloc] initWithScheme: scheme host: host path: currentPath] autorelease];
      NSString *title;
@@ -229,7 +241,7 @@
       image = [ws iconForFile: currentPath];
      }
      else {
-      title=[path stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+      title=[component stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
       image=nil;
      }
 				
@@ -245,7 +257,7 @@
    [self setPathComponentCells: cells];
 }
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 

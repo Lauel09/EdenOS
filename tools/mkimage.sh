@@ -602,6 +602,9 @@ stage_minimal_root() {
     # production root volume.  Leaving org.eden.d16ws-app in a real image
     # launches WindowServer and its D16 crash pollutes the boot verdict.
     rm -f "$STAGE/root/System/Library/LaunchDaemons"/org.eden.d16ws*.plist
+    if [ "${EDEN_KEEP_TEST_APPS:-0}" != 1 ]; then
+        rm -rf "$STAGE/root/Applications/Hex Fiend.app" "$STAGE/root/Applications/VLC.app" "$STAGE/root/Applications/Alacritty.app"
+    fi
     if [ -d "$STAGE/root/System/Library/Frameworks/AppKit.framework" ] && \
        [ ! -s "$STAGE/root/System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car" ]; then
         die "HarmonyTheme.car missing from staged desktop root (run tools/build-harmony-theme.py --arch $ARCH)"
@@ -781,6 +784,15 @@ case $MODE in
     stub|stub-milestones) stage_stub ;;
     root)                 stage_root ;;
 esac
+
+# "Ship less": the shipped image (build-image.sh sets EDEN_SHIP_LESS=1 for both
+# arm64 and amd64) drops debug/local symbols, build/dev/test artifacts, and the
+# local-AI stack from the staged root before it is packed.  Gate and test
+# images built with mkimage directly (or via eden-desktop.sh) leave the flag
+# unset and keep their probes.
+if [ "${EDEN_SHIP_LESS:-0}" = 1 ]; then
+    sh "$SCRIPT_DIR/prune-stage-root.sh" "$STAGE/root"
+fi
 
 STAGED_FILES=$(find "$STAGE/root" -type f | wc -l | tr -d ' ')
 STAGED_BYTES=$(find "$STAGE/root" -type f -exec cat {} + 2>/dev/null | wc -c | tr -d ' ')

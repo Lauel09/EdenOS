@@ -12,7 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @interface NSOpenGLPixelBuffer : NSObject {
 }
 
-- initWithTextureTarget:(GLenum)textureTarget textureInternalFormat:(GLenum)textureFormat textureMaxMipMapLevel:(GLint)mipMapLevel pixelsWide:(GLsizei)pixelsWide pixelsHigh:(GLsizei)pixelsHigh;
+- (id)initWithTextureTarget:(GLenum)textureTarget textureInternalFormat:(GLenum)textureFormat textureMaxMipMapLevel:(GLint)mipMapLevel pixelsWide:(GLsizei)pixelsWide pixelsHigh:(GLsizei)pixelsHigh;
 
 - (GLenum)textureTarget;
 - (GLenum)textureInternalFormat;

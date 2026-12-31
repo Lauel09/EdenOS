@@ -18,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSTableView.h>
 #import "NSKeyValueBinding/NSTextFieldBinder.h"
 #import "NSKeyValueBinding/NSObject+BindingSupport.h"
+#import <objc/runtime.h>
 
 
 @interface NSTextFieldCell (Private)
@@ -45,13 +46,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return [super _binderClassForBinding:binding];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
    [self registerForDraggedTypes:[NSArray arrayWithObject:NSStringPboardType]];
    return self;
 }
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
 // Default for a NSTextFieldCell is NOT the same as NSTextField
    [_cell setEditable:YES];
@@ -71,7 +72,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [_cell resetCursorRect:[self bounds] inView:self];
 }
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 
@@ -171,19 +172,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 -(void)setPreviousText:text {
-// FIX, not sure how to implement this
-//   [self setPreviousKeyView:text];
+   if([text isKindOfClass:[NSView class]])
+      [(NSView *)text setNextKeyView:self];
 }
 
 -(void)setNextText:text {
    [self setNextKeyView:text];
 }
 
--previousText {
+-(id)previousText {
    return [self previousKeyView];
 }
 
--nextText {
+-(id)nextText {
    return [self nextKeyView];
 }
 
@@ -217,8 +218,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                 if ([_currentEditor isKindOfClass:[NSTextView class]]) {
                     NSTextView *textview = (NSTextView *)_currentEditor;
                     NSAttributedString *text = [textview textStorage];
-                    NSAttributedString *string = [[[NSAttributedString alloc] initWithAttributedString:text] autorelease];
-                    [[self selectedCell] setAttributedStringValue:string];
+                    NSAttributedString *attributedString = [[[NSAttributedString alloc] initWithAttributedString:text] autorelease];
+                    [[self selectedCell] setAttributedStringValue:attributedString];
                 } else {
                     [[self selectedCell] setStringValue:string];
                 }
@@ -374,6 +375,81 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setTitleWithMnemonic:(NSString *)value {
    [self setStringValue:value];
+}
+
+
+
++ (instancetype)labelWithString:(NSString *)stringValue {
+   NSTextField *field = [[[self alloc] initWithFrame:NSMakeRect(0.0, 0.0, 0.0, 0.0)] autorelease];
+   [field setStringValue:(stringValue != nil ? stringValue : @"")];
+   [field setEditable:NO];
+   [field setSelectable:NO];
+   [field setBordered:NO];
+   [field setBezeled:NO];
+   [field setDrawsBackground:NO];
+   [field sizeToFit];
+   return field;
+}
+
++ (instancetype)wrappingLabelWithString:(NSString *)stringValue {
+   NSTextField *field = [self labelWithString:stringValue];
+   [field setLineBreakMode:NSLineBreakByWordWrapping];
+   [field setUsesSingleLineMode:NO];
+   [[field cell] setWraps:YES];
+   return field;
+}
+
++ (instancetype)textFieldWithString:(NSString *)stringValue {
+   NSTextField *field = [[[self alloc] initWithFrame:NSMakeRect(0.0, 0.0, 0.0, 0.0)] autorelease];
+   [field setStringValue:(stringValue != nil ? stringValue : @"")];
+   [field setEditable:YES];
+   [field setSelectable:YES];
+   [field setBezeled:YES];
+   [field setDrawsBackground:YES];
+   [field sizeToFit];
+   return field;
+}
+
+- (void)setBezelStyle:(NSTextFieldBezelStyle)style {
+   [[self cell] setBezelStyle:style];
+   [self setNeedsDisplay:YES];
+}
+
+- (NSString *)placeholderString {
+   return [[self cell] placeholderString];
+}
+
+- (void)setPlaceholderString:(NSString *)string {
+   [[self cell] setPlaceholderString:string];
+   [self setNeedsDisplay:YES];
+}
+
+- (NSAttributedString *)placeholderAttributedString {
+   return [[self cell] placeholderAttributedString];
+}
+
+- (void)setPlaceholderAttributedString:(NSAttributedString *)string {
+   [[self cell] setPlaceholderAttributedString:string];
+   [self setNeedsDisplay:YES];
+}
+
+static char kTextFieldMaximumNumberOfLinesKey;
+
+- (NSInteger)maximumNumberOfLines {
+   NSNumber *val = objc_getAssociatedObject(self, &kTextFieldMaximumNumberOfLinesKey);
+   return val != nil ? [val integerValue] : 0;
+}
+
+- (void)setMaximumNumberOfLines:(NSInteger)lines {
+   objc_setAssociatedObject(self, &kTextFieldMaximumNumberOfLinesKey,
+                            [NSNumber numberWithInteger:lines],
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if (lines == 1) {
+      [self setUsesSingleLineMode:YES];
+   } else if (lines == 0 || lines > 1) {
+      [self setUsesSingleLineMode:NO];
+   }
+   [self setNeedsDisplay:YES];
 }
 
 @end

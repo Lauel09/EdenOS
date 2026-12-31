@@ -26,7 +26,7 @@ ARCH_EXTRA_CFLAGS =
 TARGET_TRIPLE = x86_64-apple-darwin
 CLANG_ARCH = x86_64
 MATH_MEDIA_ARCH = amd64
-ARCH_EXTRA_CFLAGS = -mno-avx -mno-avx2
+ARCH_EXTRA_CFLAGS = -mno-avx -mno-avx2 -mno-fma
 .endif
 
 SDK_USE = ${EDEN_SDKROOT:U${SDKROOT}}
@@ -37,9 +37,10 @@ LD_PATH_FLAG = --ld-path=${LD}
 LD_PATH_FLAG =
 .endif
 
-THIRD_PARTY_MATH_MEDIA ?= ${.CURDIR:H:H:H}/build/third_party/math-media-${MATH_MEDIA_ARCH}
-THIRD_PARTY_ACCEL_DEPS ?= ${.CURDIR:H:H:H}/build/third_party/accelerate-deps-${MATH_MEDIA_ARCH}
-THIRD_PARTY_VIMAGE_DEPS ?= ${.CURDIR:H:H:H}/build/third_party/vimage-deps-${MATH_MEDIA_ARCH}
+_ACCEL_BUILD_ROOT = ${ROOT_BINARY_DIR:U${.CURDIR:H:H:H}/build}
+THIRD_PARTY_MATH_MEDIA ?= ${_ACCEL_BUILD_ROOT}/third_party/math-media-${MATH_MEDIA_ARCH}
+THIRD_PARTY_ACCEL_DEPS ?= ${_ACCEL_BUILD_ROOT}/third_party/accelerate-deps-${MATH_MEDIA_ARCH}
+THIRD_PARTY_VIMAGE_DEPS ?= ${_ACCEL_BUILD_ROOT}/third_party/vimage-deps-${MATH_MEDIA_ARCH}
 OPENBLAS_LP64  = ${THIRD_PARTY_MATH_MEDIA}/lib/libopenblas_lp64.a
 OPENBLAS_ILP64 = ${THIRD_PARTY_MATH_MEDIA}/lib/libopenblas_ilp64.a
 POCKETFFT_LIB  = ${THIRD_PARTY_MATH_MEDIA}/lib/libpocketfft.a

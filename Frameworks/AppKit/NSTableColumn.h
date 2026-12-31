@@ -40,7 +40,7 @@ typedef NSUInteger NSTableColumnResizingOptions;
 @property CGFloat minWidth;
 @property CGFloat maxWidth;
 @property (copy) NSString *title;
-@property (retain) id headerCell;
+@property (retain) NSCell *headerCell;
 @property (getter=isEditable) BOOL editable;
 @property (getter=isHidden) BOOL hidden;
 @property NSTableColumnResizingOptions resizingMask;
@@ -51,7 +51,7 @@ typedef NSUInteger NSTableColumnResizingOptions;
 
 - (NSUserInterfaceItemIdentifier)identifier;
 - (NSTableView *)tableView;
-- (id)headerCell;
+- (NSCell *)headerCell;
 - (id)dataCell;
 - (NSString *)headerToolTip;
 - (NSString *)title;

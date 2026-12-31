@@ -17,9 +17,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSTimeInterval _autosavingDelay;
 }
 
-+ sharedDocumentController;
++ (id)sharedDocumentController;
 
-- init;
+- (id)init;
 
 - (NSString *)defaultType;
 - (NSArray *)documentClassNames;
@@ -35,24 +35,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSArray *)documents;
 - (void)addDocument:(NSDocument *)document;
 - (void)removeDocument:(NSDocument *)document;
-- documentForURL:(NSURL *)url;
+- (id)documentForURL:(NSURL *)url;
 
-- currentDocument;
+- (id)currentDocument;
 - (NSString *)currentDirectory;
 - (BOOL)hasEditedDocuments;
-- documentForWindow:(NSWindow *)window;
+- (id)documentForWindow:(NSWindow *)window;
 
 - (NSString *)typeForContentsOfURL:(NSURL *)url error:(NSError **)error;
 
-- makeDocumentWithContentsOfFile:(NSString *)path ofType:(NSString *)type;
-- makeDocumentWithContentsOfURL:(NSURL *)url ofType:(NSString *)type error:(NSError **)error;
-- makeDocumentForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsURL ofType:(NSString *)type error:(NSError **)error;
-- makeUntitledDocumentOfType:(NSString *)type;
+- (id)makeDocumentWithContentsOfFile:(NSString *)path ofType:(NSString *)type;
+- (id)makeDocumentWithContentsOfURL:(NSURL *)url ofType:(NSString *)type error:(NSError **)error;
+- (id)makeDocumentForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsURL ofType:(NSString *)type error:(NSError **)error;
+- (id)makeUntitledDocumentOfType:(NSString *)type;
 
-- openUntitledDocumentOfType:(NSString *)type display:(BOOL)display;
-- openUntitledDocumentAndDisplay:(BOOL)display error:(NSError **)error;
-- openDocumentWithContentsOfFile:(NSString *)path display:(BOOL)display;
-- openDocumentWithContentsOfURL:(NSURL *)url display:(BOOL)display error:(NSError **)error;
+- (id)openUntitledDocumentOfType:(NSString *)type display:(BOOL)display;
+- (id)openUntitledDocumentAndDisplay:(BOOL)display error:(NSError **)error;
+- (id)openDocumentWithContentsOfFile:(NSString *)path display:(BOOL)display;
+- (id)openDocumentWithContentsOfURL:(NSURL *)url display:(BOOL)display error:(NSError **)error;
 - (void)openDocumentWithContentsOfURL:(NSURL *)url
                               display:(BOOL)displayDocument
                     completionHandler:(void (^)(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error))completionHandler;

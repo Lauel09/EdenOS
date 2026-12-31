@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSModalSessionX
 
--initWithWindow:(NSWindow *)window {
+-(id)initWithWindow:(NSWindow *)window {
     _window=[window retain];
     _unprocessedEvents=[[NSMutableArray alloc] init];
     _stopCode=NSRunContinuesResponse;
@@ -24,7 +24,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [super dealloc];
 }
 
-+sessionWithWindow:(NSWindow *)window {
++(id)sessionWithWindow:(NSWindow *)window {
    return [[[self alloc] initWithWindow:window] autorelease];
 }
 

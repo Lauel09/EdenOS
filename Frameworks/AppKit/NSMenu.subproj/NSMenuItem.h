@@ -45,8 +45,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 + (BOOL)usesUserKeyEquivalents;
 + (void)setUsesUserKeyEquivalents:(BOOL)value;
 
-- initWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)keyEquivalent;
-- initWithCoder:(NSCoder *)coder;
+- (id)initWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)keyEquivalent;
+- (id)initWithCoder:(NSCoder *)coder;
 
 - (NSMenu *)menu;
 - (NSMenuItem *)parentItem;
@@ -70,7 +70,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSAttributedString *)attributedTitle;
 - (NSString *)mnemonic;
 - (NSUInteger)mnemonicLocation;
-- target;
+- (id)target;
 - (SEL)action;
 - (NSInteger)indentationLevel;
 - (NSInteger)tag;
@@ -85,7 +85,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSString *)toolTip;
 - (int)DBusItemID;
 
-- representedObject;
+- (id)representedObject;
 
 - (BOOL)hasSubmenu;
 - (NSMenu *)submenu;

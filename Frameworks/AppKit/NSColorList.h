@@ -22,8 +22,8 @@ APPKIT_EXPORT NSString *const NSColorListDidChangeNotification;
 
 + (NSArray *)availableColorLists;
 
-- initWithName:(NSString *)name fromFile:(NSString *)path;
-- initWithName:(NSString *)name;
+- (id)initWithName:(NSString *)name fromFile:(NSString *)path;
+- (id)initWithName:(NSString *)name;
 
 + (NSColorList *)colorListNamed:(NSString *)name;
 

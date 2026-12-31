@@ -42,13 +42,17 @@ struct PhysMapping {
     bool                in_use;
 };
 
-IOLock     *g_map_lock = nullptr;
-PhysMapping g_mappings[kMaxMappings] = {};
+IOLock       *g_map_lock = nullptr;
+IOSimpleLock *g_irq_lock = nullptr;
+PhysMapping   g_mappings[kMaxMappings] = {};
 
 void ensure_osal_locks(void)
 {
     if (!g_map_lock) {
         g_map_lock = IOLockAlloc();
+    }
+    if (!g_irq_lock) {
+        g_irq_lock = IOSimpleLockAlloc();
     }
 }
 
@@ -82,6 +86,16 @@ struct XnuWorkItem {
     uacpi_handle       ctx;
     thread_call_t      call;
 };
+
+struct XnuIrqHandler {
+    uacpi_u32                irq = 0;
+    uacpi_interrupt_handler  handler = nullptr;
+    uacpi_handle             ctx = nullptr;
+    bool                     in_use = false;
+};
+
+constexpr unsigned kMaxIrqHandlers = 8;
+XnuIrqHandler g_irq_handlers[kMaxIrqHandlers] = {};
 
 volatile SInt32 g_pending_work = 0;
 
@@ -631,21 +645,73 @@ uacpi_status uacpi_kernel_install_interrupt_handler(
     uacpi_u32 irq, uacpi_interrupt_handler handler, uacpi_handle ctx,
     uacpi_handle *out_irq_handle)
 {
-    (void)irq;
-    (void)handler;
-    (void)ctx;
-    if (out_irq_handle) {
-        *out_irq_handle = reinterpret_cast<uacpi_handle>(static_cast<uintptr_t>(irq + 1));
+    if (!handler || !out_irq_handle) {
+        return UACPI_STATUS_INVALID_ARGUMENT;
     }
-    return UACPI_STATUS_OK;
+    if (!g_irq_lock) {
+        return UACPI_STATUS_OUT_OF_MEMORY;
+    }
+    uacpi_status status = UACPI_STATUS_OUT_OF_MEMORY;
+    IOInterruptState flags = IOSimpleLockLockDisableInterrupt(g_irq_lock);
+    for (unsigned i = 0; i < kMaxIrqHandlers; ++i) {
+        if (g_irq_handlers[i].in_use) {
+            if (g_irq_handlers[i].irq == irq && g_irq_handlers[i].handler == handler) {
+                g_irq_handlers[i].ctx = ctx;
+                *out_irq_handle = &g_irq_handlers[i];
+                status = UACPI_STATUS_OK;
+                break;
+            }
+            continue;
+        }
+        g_irq_handlers[i].irq = irq;
+        g_irq_handlers[i].handler = handler;
+        g_irq_handlers[i].ctx = ctx;
+        g_irq_handlers[i].in_use = true;
+        *out_irq_handle = &g_irq_handlers[i];
+        status = UACPI_STATUS_OK;
+        break;
+    }
+    IOSimpleLockUnlockEnableInterrupt(g_irq_lock, flags);
+    return status;
 }
 
 uacpi_status uacpi_kernel_uninstall_interrupt_handler(
     uacpi_interrupt_handler handler, uacpi_handle irq_handle)
 {
-    (void)handler;
-    (void)irq_handle;
+    auto *entry = reinterpret_cast<XnuIrqHandler *>(irq_handle);
+    if (!entry || !handler || !g_irq_lock) {
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+    IOInterruptState flags = IOSimpleLockLockDisableInterrupt(g_irq_lock);
+    if (!entry->in_use || entry->handler != handler) {
+        IOSimpleLockUnlockEnableInterrupt(g_irq_lock, flags);
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    }
+    entry->handler = nullptr;
+    entry->ctx = nullptr;
+    entry->in_use = false;
+    IOSimpleLockUnlockEnableInterrupt(g_irq_lock, flags);
     return UACPI_STATUS_OK;
+}
+
+int uacpi_osal_dispatch_interrupt(unsigned irq)
+{
+    int handled = 0;
+    if (!g_irq_lock) {
+        return 0;
+    }
+    IOInterruptState flags = IOSimpleLockLockDisableInterrupt(g_irq_lock);
+    for (unsigned i = 0; i < kMaxIrqHandlers; ++i) {
+        if (!g_irq_handlers[i].in_use || g_irq_handlers[i].irq != irq) {
+            continue;
+        }
+        uacpi_interrupt_handler fn = g_irq_handlers[i].handler;
+        if (fn && fn(g_irq_handlers[i].ctx)) {
+            handled = 1;
+        }
+    }
+    IOSimpleLockUnlockEnableInterrupt(g_irq_lock, flags);
+    return handled;
 }
 
 uacpi_handle uacpi_kernel_create_work_item(void)

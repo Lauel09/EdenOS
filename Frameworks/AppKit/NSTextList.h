@@ -18,11 +18,11 @@ enum {
     NSInteger _startingItemNumber;
 }
 
-- initWithMarkerFormat:(NSString *)format options:(NSTextListOptions)options;
-- initWithMarkerFormat:(NSString *)format
+- (id)initWithMarkerFormat:(NSString *)format options:(NSTextListOptions)options;
+- (id)initWithMarkerFormat:(NSString *)format
                 options:(NSTextListOptions)options
      startingItemNumber:(NSInteger)startingItemNumber;
-- initWithCoder:(NSCoder *)coder;
+- (id)initWithCoder:(NSCoder *)coder;
 - (void)encodeWithCoder:(NSCoder *)coder;
 
 - (NSString *)markerFormat;

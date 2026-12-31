@@ -69,7 +69,7 @@ typedef NS_ENUM(NSInteger, NSScrollElasticity) {
 
 - (NSSize)contentSize;
 
-- documentView;
+- (id)documentView;
 - (NSClipView *)contentView;
 - (NSRect)documentVisibleRect;
 

@@ -54,7 +54,7 @@
 
 @implementation NSIBObjectData
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
 	if([coder allowsKeyedCoding]){
 		NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
 		NSMutableDictionary  *nameTable=[NSMutableDictionary

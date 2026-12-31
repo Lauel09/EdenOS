@@ -4,6 +4,7 @@
 #include <indium/pipeline.hpp>
 #include <indium/linked-functions.hpp>
 #include <indium/binary-archive.hpp>
+#include <indium/function-table.hpp>
 
 #include <memory>
 #include <optional>
@@ -13,10 +14,7 @@
 namespace Indium {
 	class Device;
 	class Function;
-	class DynamicLibrary;
-	class FunctionHandle;
-	class VisibleFunctionTable;
-	struct VisibleFunctionTableDescriptor;
+	class Library;
 	class IntersectionFunctionTable;
 	struct IntersectionFunctionTableDescriptor;
 
@@ -47,7 +45,7 @@ namespace Indium {
 		std::optional<StageInputOutputDescriptor> stageInputDescriptor = std::nullopt;
 		std::unordered_map<size_t, PipelineBufferDescriptor> buffers;
 		bool supportIndirectCommandBuffers = false; // XXX: not sure what the actual default is
-		std::vector<std::shared_ptr<DynamicLibrary>> preloadedLibraries;
+		std::vector<std::shared_ptr<Library>> preloadedLibraries;
 		std::shared_ptr<LinkedFunctions> linkedFunctions;
 		bool supportAddingBinaryFunctions = false; // XXX: not sure what the actual default is
 		std::vector<std::shared_ptr<BinaryArchive>> binaryArchives;
@@ -66,8 +64,10 @@ namespace Indium {
 		virtual std::shared_ptr<Device> device() = 0;
 
 		virtual size_t imageblockMemoryLength(Size dimensions) = 0;
+		/** The handle of `function` (MTLFunctionHandle), or nullptr when it is not one of the pipeline's linked functions (not private ones). */
 		virtual std::shared_ptr<FunctionHandle> functionHandle(std::shared_ptr<Function> function) = 0;
 		virtual std::shared_ptr<ComputePipelineState> newComputePipelineState(const std::vector<std::shared_ptr<Function>>& functions) = 0;
+		/** A table of `descriptor.functionCount` entries that name no function yet. */
 		virtual std::shared_ptr<VisibleFunctionTable> newVisibleFunctionTable(const VisibleFunctionTableDescriptor& descriptor) = 0;
 		virtual std::shared_ptr<IntersectionFunctionTable> newIntersectionFunctionTable(const IntersectionFunctionTableDescriptor& descriptor) = 0;
 

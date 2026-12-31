@@ -312,8 +312,8 @@ APPKIT_EXPORT NSString *const NSWindowDidEndSheetNotification;
 
 + (instancetype)windowWithContentViewController:(NSViewController *)contentViewController;
 
-- initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer;
-- initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer screen:(NSScreen *)screen;
+- (id)initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer;
+- (id)initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer screen:(NSScreen *)screen;
 - (NSWindow *)initWithWindowRef:(void *)carbonRef;
 
 - (NSGraphicsContext *)graphicsContext;
@@ -614,7 +614,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndSheetNotification;
 
 - (void)dragImage:(NSImage *)image at:(NSPoint)location offset:(NSSize)offset event:(NSEvent *)event pasteboard:(NSPasteboard *)pasteboard source:source slideBack:(BOOL)slideBack;
 
-- validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType;
+- (id)validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType;
 
 - (void)update;
 
@@ -648,7 +648,7 @@ APPKIT_EXPORT NSString *const NSWindowDidEndSheetNotification;
 - (void)windowDidExpose:(NSNotification *)note;
 - (BOOL)windowShouldZoom:(NSWindow *)sender toFrame:(NSRect)frame;
 
-- windowWillReturnFieldEditor:(NSWindow *)sender toObject:object;
+- (id)windowWillReturnFieldEditor:(NSWindow *)sender toObject:object;
 
 - (NSRect)windowWillUseStandardFrame:(NSWindow *)sender defaultFrame:(NSRect)frame;
 

@@ -1,11 +1,3 @@
-/* NSAssetCatalog — reader for Apple compiled asset catalogs (Assets.car).
- *
- * Clean-room implementation from Docs/specs/coreui-car.md (sprint-10 R2):
- * BOMStore container (§1), CAR blocks/keys/trees (§2) and CSI records and
- * payloads (§3).  No closed Apple binary was inspected.  The macOS reader
- * is the private CoreUI.framework; this reader is ravyn-original code in
- * AppKit, called from +[NSImage imageNamed:] only.
- */
 #import <Foundation/Foundation.h>
 
 @interface NSAssetCatalogRendition : NSObject {
@@ -37,8 +29,6 @@
 - (NSAssetCatalogRendition *)renditionForName:(NSString *)name
                                         scale:(NSUInteger)scale
                                  appearanceID:(NSUInteger)appearanceID;
-/* Host-probed selection: smallest bitmap at least `points` * `scale` pixels
- * wide; falls back to the largest bitmap when none is large enough. */
 - (NSAssetCatalogRendition *)renditionForName:(NSString *)name
                                        points:(NSUInteger)points
                                         scale:(NSUInteger)scale
@@ -49,7 +39,6 @@
 
 /* assetutil-compatible Encoding name for a CSI pixel-format fourcc (§3.2). */
 NSString *D2CAREncodingName(NSUInteger pixelFormat);
-/* Reduced, sorted rendition facts for the parity probe (one line each). */
 NSArray *D2CARReducedLines(NSAssetCatalog *catalog, NSString *label);
 /* RGBA8 bitmap bytes, or nil for an unsupported pixel format/compression. */
 NSData *D2CARDecodeRGBA(NSAssetCatalogRendition *rendition);

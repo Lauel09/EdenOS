@@ -21,6 +21,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 static NSMutableDictionary *bindersForObjects=nil;
 static NSDictionary *defaultBindingOptions=nil;
 static NSMutableDictionary *defaultBindingOptionsCache=nil;
+static NSMutableDictionary *exposedBindingsByClass=nil;
 
 NSString * const NSObservedObjectKey=@"NSObservedObject";
 NSString * const NSObservedKeyPathKey=@"NSObservedKeyPath";
@@ -112,7 +113,7 @@ void NSDetermineBindingDebugLoggingLevel(void)
         return [_NSKVOBinder class];
 }
 
--(id)_binderForBinding:(id)binding;
+-(id)_binderForBinding:(id)binding
 {
         return [self _binderForBinding:binding create:NO];
 }
@@ -227,7 +228,33 @@ void NSDetermineBindingDebugLoggingLevel(void)
 
 +(void)exposeBinding:(id)binding
 {
+        if (binding == nil)
+                return;
+        if (exposedBindingsByClass == nil)
+                exposedBindingsByClass = [NSMutableDictionary new];
+        NSString *className = NSStringFromClass(self);
+        NSMutableArray *bindings = [exposedBindingsByClass objectForKey:className];
+        if (bindings == nil) {
+                bindings = [NSMutableArray array];
+                [exposedBindingsByClass setObject:bindings forKey:className];
+        }
+        if (![bindings containsObject:binding])
+                [bindings addObject:binding];
+}
 
++(NSArray *)exposedBindings
+{
+        NSMutableArray *result = [NSMutableArray array];
+        Class cls = self;
+        while (cls != Nil) {
+                NSArray *bindings = [exposedBindingsByClass objectForKey:NSStringFromClass(cls)];
+                for (id binding in bindings) {
+                        if (![result containsObject:binding])
+                                [result addObject:binding];
+                }
+                cls = [cls superclass];
+        }
+        return result;
 }
 
 -(NSArray *)_allUsedBinders {

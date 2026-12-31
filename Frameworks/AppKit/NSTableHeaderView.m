@@ -25,7 +25,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSTableHeaderView
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
    
    if([coder allowsKeyedCoding]){
@@ -44,13 +44,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSInteger)draggedColumn {
-    NSUnimplementedMethod();
-    return -1;
+    return _resizedColumn >= 0 ? _resizedColumn : -1;
 }
 
 -(CGFloat)draggedDistance {
-    NSUnimplementedMethod();
-    return -1;
+    return _resizedColumn >= 0 ? 0.0 : 0.0;
 }
 
 -(void)setTableView:(NSTableView *)tableView {
@@ -138,7 +136,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                 if (![resizingColumn isResizable])
                     return;
 
-                // if there is any editing going on, we have to end it. Apple ends editing, sends the
                 // setObjectValue, but does NOT select any following cells. sending nil to textDidEndEditing
                 // will cause a 0 or NSIllegalTextMovement, so no editing chain stuff will happen.
                 if ([_tableView editedColumn] != -1 || [_tableView editedRow] != -1)

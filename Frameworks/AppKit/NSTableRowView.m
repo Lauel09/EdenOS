@@ -257,11 +257,8 @@
 
 - (void)drawBackgroundInRect:(NSRect)dirtyRect {
     NSRect bounds = [self bounds];
-    NSAppearance *app = [self effectiveAppearance];
-    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
-    CUIHarmonyAppearance appCode = app ? (CUIHarmonyAppearance)[app _harmonyAppearanceCode]
-                                       : CUIHarmonyAppearanceLight;
-    CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+    NSHarmonyControlTheme ct;
+    [NSAppearance _getHarmonyControlTheme:&ct forAppearance:[self effectiveAppearance]];
 
     if (_groupRowStyle) {
         NSView *sv = [self superview];
@@ -273,14 +270,9 @@
                              _selectionHighlightStyle == NSTableViewSelectionHighlightStyleSourceList);
 
         if (_floating) {
-            double r = 0.965, g = 0.961, b = 0.945, a = 1.0;
-            const char *tok = isSourceList ? "titlebarBackgroundColor" : "windowBackgroundColor";
-            if (CUIHarmonyThemeCopyColor(family, appCode, accent, tok, &r, &g, &b, &a)) {
-                [[NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b
-                                     alpha:0.97] setFill];
-            } else {
-                [[NSColor windowBackgroundColor] setFill];
-            }
+            const CGFloat *bg = isSourceList ? ct.sidebarBg : ct.windowBg;
+            [[NSColor colorWithSRGBRed:bg[0] green:bg[1] blue:bg[2]
+                                 alpha:ct.windowClassic ? 1.0 : 0.97] setFill];
             NSRectFillUsingOperation(bounds, NSCompositeSourceOver);
         }
 
@@ -290,13 +282,8 @@
         }
 
         /* Plain/Inset/FullWidth group rows have a 1 pt bottom separator using Harmony separatorColor. */
-        double sr = 0.0, sg = 0.0, sb = 0.0, sa = 0.14;
-        if (CUIHarmonyThemeCopyColor(family, appCode, accent, "separatorColor", &sr, &sg, &sb, &sa)) {
-            [[NSColor colorWithSRGBRed:(CGFloat)sr green:(CGFloat)sg blue:(CGFloat)sb
-                                 alpha:(CGFloat)sa] setFill];
-        } else {
-            [[NSColor separatorColor] setFill];
-        }
+        [[NSColor colorWithSRGBRed:ct.separator[0] green:ct.separator[1]
+                              blue:ct.separator[2] alpha:ct.separator[3]] setFill];
         NSRectFillUsingOperation(NSMakeRect(bounds.origin.x, bounds.origin.y + bounds.size.height - 1.0,
                                             bounds.size.width, 1.0),
                                  NSCompositeSourceOver);
@@ -314,38 +301,23 @@
         return;
 
     NSRect bounds = [self bounds];
-    NSAppearance *app = [self effectiveAppearance];
-    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
-    CUIHarmonyAppearance appCode = app ? (CUIHarmonyAppearance)[app _harmonyAppearanceCode]
-                                       : CUIHarmonyAppearanceLight;
-    CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+    NSHarmonyControlTheme ct;
+    [NSAppearance _getHarmonyControlTheme:&ct forAppearance:[self effectiveAppearance]];
 
-    NSColor *selColor = nil;
-    double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
-    const char *token = _emphasized ? "selectedContentBackgroundColor"
-                                    : "unemphasizedSelectedContentBackgroundColor";
-    if (CUIHarmonyThemeCopyColor(family, appCode, accent, token, &r, &g, &b, &a)) {
-        selColor = [NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a];
-    } else {
-        selColor = _emphasized ? [NSColor selectedContentBackgroundColor]
-                               : [NSColor unemphasizedSelectedContentBackgroundColor];
-    }
+    const CGFloat *sc = _emphasized ? ct.selContentBg : ct.unemphSelContentBg;
+    NSColor *selColor = [NSColor colorWithSRGBRed:sc[0] green:sc[1] blue:sc[2] alpha:sc[3]];
 
     BOOL insetPill = [self _usesInsetPillStyle];
     if (insetPill) {
         NSRect pill = NSInsetRect(bounds, 6.0, 2.0);
         if (pill.size.width > 4.0 && pill.size.height > 4.0) {
-            double cornerR = 6.0;
-            if (!CUIHarmonyThemeGetMetric(family, "controlCornerRadius", &cornerR)) {
-                cornerR = (family == CUIHarmonyThemeFamilyClassic) ? 4.0 : 6.0;
-            }
             NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:pill
-                                                                 xRadius:(CGFloat)cornerR
-                                                                 yRadius:(CGFloat)cornerR];
+                                                                 xRadius:ct.controlCornerRadius
+                                                                 yRadius:ct.controlCornerRadius];
             [selColor setFill];
             [path fill];
 
-            if (CUIHarmonyThemeSupportsClassicBevel(family) && _emphasized) {
+            if (ct.buttonClassic && _emphasized) {
                 /* Harmony Classic tactile top satin rim inside pill. */
                 NSRect highlight = NSMakeRect(pill.origin.x + 2.0, pill.origin.y + 0.5,
                                               pill.size.width - 4.0, 1.0);
@@ -356,7 +328,7 @@
     } else {
         [selColor setFill];
         NSRectFill(bounds);
-        if (CUIHarmonyThemeSupportsClassicBevel(family) && _emphasized) {
+        if (ct.buttonClassic && _emphasized) {
             [[NSColor colorWithCalibratedWhite:1.0 alpha:0.18] setFill];
             NSRectFillUsingOperation(NSMakeRect(bounds.origin.x, bounds.origin.y, bounds.size.width, 1.0),
                                      NSCompositeSourceOver);

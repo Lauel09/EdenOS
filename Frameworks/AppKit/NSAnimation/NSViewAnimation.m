@@ -23,7 +23,7 @@ NSString * const NSViewAnimationFadeOutEffect=@"NSViewAnimationFadeOutEffect";
 
 @implementation NSViewAnimation
 
--initWithViewAnimations:(NSArray *)animations {
+-(id)initWithViewAnimations:(NSArray *)animations {
 // default is 0.5
    [super initWithDuration:0.5 animationCurve:NSAnimationEaseInOut];
    _animations=[animations retain];
@@ -35,7 +35,7 @@ NSString * const NSViewAnimationFadeOutEffect=@"NSViewAnimationFadeOutEffect";
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSViewAnimation *result=[super copyWithZone:zone];
    
    result->_animations=[_animations copy];

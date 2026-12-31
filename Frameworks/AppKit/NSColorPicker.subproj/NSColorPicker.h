@@ -12,7 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @protocol NSColorPickingDefault
 
-- initWithPickerMask:(NSUInteger)mask colorPanel:(NSColorPanel *)colorPanel;
+- (id)initWithPickerMask:(NSUInteger)mask colorPanel:(NSColorPanel *)colorPanel;
 
 - (void)setMode:(NSColorPanelMode)mode;
 - (void)attachColorList:(NSColorList *)colorList;

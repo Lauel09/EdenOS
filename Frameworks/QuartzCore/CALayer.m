@@ -3,6 +3,10 @@
 #import <Foundation/NSThread.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+
+extern id objc_storeWeak(id *location, id obj);
+extern id objc_loadWeakRetained(id *location);
+extern void objc_destroyWeak(id *location);
 #import <QuartzCore/CAAnimation.h>
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CATransaction.h>
@@ -47,6 +51,7 @@ static const char kEdenLayerHostViewKey;
 - (void)_edenMarkHostDirtyOnMain:(NSValue *)rectValue;
 - (void)_edenSetHostView:(id)view;
 - (id)_edenHostView;
+- (CALayer *)_edenRetainedSuperlayer;
 @end
 
 static CGPoint eden_layer_apply_transform(CATransform3D transform, CGPoint point) {
@@ -121,18 +126,22 @@ static CGRect eden_layer_rect_to_parent(CALayer *child, CALayer *parent, CGRect 
  * store.  NSView links its layer to itself without retaining; walk up from
  * the changed layer to the nearest view and mark only the changed area. */
 static void eden_layer_mark_host_dirty(CALayer *layer, CGRect rect) {
-    CALayer *cursor = layer;
+    CALayer *cursor = [layer retain];
     while (cursor != nil) {
         id view = objc_getAssociatedObject(cursor, &kEdenLayerHostViewKey);
         if (view != nil) {
             ((void (*)(id, SEL, CGRect))objc_msgSend)(
                 view, sel_registerName("setNeedsDisplayInRect:"), rect);
+            [cursor release];
             return;
         }
-        CALayer *parent = [cursor superlayer];
-        if (parent == nil)
+        CALayer *parent = [cursor _edenRetainedSuperlayer];
+        if (parent == nil) {
+            [cursor release];
             break;
+        }
         rect = eden_layer_rect_to_parent(cursor, parent, rect);
+        [cursor release];
         cursor = parent;
     }
 }
@@ -157,6 +166,9 @@ static void eden_layer_request_host_redraw(CALayer *layer, CGRect rect) {
 }
 - (id)_edenHostView {
     return objc_getAssociatedObject(self, &kEdenLayerHostViewKey);
+}
+- (CALayer *)_edenRetainedSuperlayer {
+    return objc_loadWeakRetained((id *)&_superlayer);
 }
 - (void)_edenMarkHostDirtyOnMain:(NSValue *)rectValue {
     CGRect rect = self->_bounds;
@@ -242,7 +254,7 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(CALayer *)superlayer {
-   return _superlayer;
+   return [objc_loadWeakRetained((id *)&_superlayer) autorelease];
 }
 
 -(NSArray *)sublayers {
@@ -576,7 +588,7 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 
 -(CFTimeInterval)_convertDown:(CFTimeInterval)t includeRoot:(BOOL)includeRoot {
    NSMutableArray *path=[NSMutableArray array];
-   for(CALayer *c=self;c!=nil;c=c->_superlayer)
+   for(CALayer *c=self;c!=nil;c=[c superlayer])
     [path insertObject:c atIndex:0];
    for(NSUInteger i=includeRoot?0:1;i<[path count];i++)
     t=[[path objectAtIndex:i] _applyTiming:t];
@@ -589,27 +601,27 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
    if(layer==self)
     return t;
    CALayer *common=nil;
-   for(CALayer *a=layer;a!=nil && common==nil;a=a->_superlayer)
-    for(CALayer *b=self;b!=nil;b=b->_superlayer)
+   for(CALayer *a=layer;a!=nil && common==nil;a=[a superlayer])
+    for(CALayer *b=self;b!=nil;b=[b superlayer])
      if(a==b){ common=a; break; }
    if(common!=nil){
     CALayer *x=layer;
-    while(x!=common){ t=[x _applyInverseTiming:t]; x=x->_superlayer; }
+    while(x!=common){ t=[x _applyInverseTiming:t]; x=[x superlayer]; }
     NSMutableArray *path=[NSMutableArray array];
-    for(CALayer *c=self;c!=common;c=c->_superlayer)
+    for(CALayer *c=self;c!=common;c=[c superlayer])
      [path insertObject:c atIndex:0];
     for(CALayer *c in path)
      t=[c _applyTiming:t];
     return t;
    }
-   for(CALayer *x=layer;x!=nil;x=x->_superlayer)
+   for(CALayer *x=layer;x!=nil;x=[x superlayer])
     t=[x _applyInverseTiming:t];
    return [self _convertDown:t includeRoot:YES];
 }
 
 -(CFTimeInterval)convertTime:(CFTimeInterval)t toLayer:(CALayer *)layer {
    if(layer==nil){
-    for(CALayer *x=self;x!=nil;x=x->_superlayer) t=[x _applyInverseTiming:t];
+    for(CALayer *x=self;x!=nil;x=[x superlayer]) t=[x _applyInverseTiming:t];
     return t;
    }
    return [layer convertTime:t fromLayer:self];
@@ -675,19 +687,28 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
    [_contents release];
    [_contentsGravity release];
    [_name release];
+   for (CALayer *child in _sublayers) {
+      CALayer *childSuper = objc_loadWeakRetained((id *)&child->_superlayer);
+      if (childSuper == self)
+         objc_storeWeak((id *)&child->_superlayer, nil);
+      [childSuper release];
+   }
    [_sublayers release];
    [_animations release];
    [_minificationFilter release];
    [_magnificationFilter release];
    [_fillMode release];
+   objc_destroyWeak((id *)&_superlayer);
    [super dealloc];
 }
 
 -(void)_setSuperLayer:(CALayer *)parent {
-   _superlayer=parent;
+   objc_storeWeak((id *)&_superlayer, parent);
 }
 
 -(void)_removeSublayer:(CALayer *)child {
+   if (_sublayers == nil)
+      return;
    NSMutableArray *layers=[_sublayers mutableCopy];
    [layers removeObjectIdenticalTo:child];
    [self setSublayers:layers];
@@ -695,14 +716,29 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(void)addSublayer:(CALayer *)layer {
-   [self setSublayers:[_sublayers arrayByAddingObject:layer]];
+   if (layer == nil)
+      return;
+   CALayer *oldParent = objc_loadWeakRetained((id *)&layer->_superlayer);
+   if (oldParent != nil && oldParent != self)
+      [oldParent _removeSublayer:layer];
+   [oldParent release];
+   if (_sublayers == nil)
+      [self setSublayers:[NSArray arrayWithObject:layer]];
+   else
+      [self setSublayers:[_sublayers arrayByAddingObject:layer]];
 }
 
 -(void)insertSublayer:(CALayer *)layer atIndex:(unsigned)index {
-   NSMutableArray *layers=[_sublayers mutableCopy];
+   if (layer == nil)
+      return;
+   CALayer *oldParent = objc_loadWeakRetained((id *)&layer->_superlayer);
+   if (oldParent != nil && oldParent != self)
+      [oldParent _removeSublayer:layer];
+   [oldParent release];
+   NSMutableArray *layers=_sublayers ? [_sublayers mutableCopy] : [[NSMutableArray alloc] init];
 
    if(index>[layers count])
-    index=[layers count];
+    index=(unsigned)[layers count];
    [layers insertObject:layer atIndex:index];
    [self setSublayers:layers];
    [layers release];
@@ -727,15 +763,18 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(void)replaceSublayer:(CALayer *)layer with:(CALayer *)other {
+   if (_sublayers == nil || layer == nil || other == nil)
+      return;
+   NSUInteger index=[_sublayers indexOfObjectIdenticalTo:layer];
+   if (index == NSNotFound)
+      return;
    NSMutableArray *layers=[_sublayers mutableCopy];
-   NSUInteger      index=[_sublayers indexOfObjectIdenticalTo:layer];
-
    [layers replaceObjectAtIndex:index withObject:other];
 
    [self setSublayers:layers];
    [layers release];
 
-   layer->_superlayer=nil;
+   [layer _setSuperLayer:nil];
 }
 
 -(void)display {
@@ -848,6 +887,31 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
    return path;
 }
 
+static void eden_draw_image_for_layer(CALayer *self, CGContextRef context, CGRect rect, CGImageRef img) {
+   if ([self contentsAreFlipped]) {
+      CGContextSaveGState(context);
+      CGContextTranslateCTM(context, 0.0, rect.origin.y * 2.0 + rect.size.height);
+      CGContextScaleCTM(context, 1.0, -1.0);
+      CGContextDrawImage(context, rect, img);
+      CGContextRestoreGState(context);
+   } else {
+      CGContextDrawImage(context, rect, img);
+   }
+}
+
+-(BOOL)contentsAreFlipped {
+   BOOL flipped = NO;
+   CALayer *cur = [self retain];
+   while (cur != nil) {
+      if ([cur isGeometryFlipped])
+         flipped = !flipped;
+      CALayer *parent = [[cur superlayer] retain];
+      [cur release];
+      cur = parent;
+   }
+   return flipped;
+}
+
 -(void)_renderSelfInContext:(CGContextRef)context {
    if (context == NULL || _hidden || _opacity <= 0.0f) return;
    CGContextSaveGState(context);
@@ -875,10 +939,10 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
       CFTypeID (*cgImageTypeID)(void) =
          (CFTypeID (*)(void))dlsym(RTLD_DEFAULT, "CGImageGetTypeID");
       if (o2ImgCls != Nil && [_contents isKindOfClass:o2ImgCls]) {
-         CGContextDrawImage(context, _bounds, (CGImageRef)_contents);
+         eden_draw_image_for_layer(self, context, _bounds, (CGImageRef)_contents);
       } else if (cgImageTypeID != NULL &&
                  CFGetTypeID((CFTypeRef)_contents) == cgImageTypeID()) {
-         CGContextDrawImage(context, _bounds, (CGImageRef)_contents);
+         eden_draw_image_for_layer(self, context, _bounds, (CGImageRef)_contents);
       } else if (CFGetTypeID((CFTypeRef)_contents) == IOSurfaceGetTypeID()) {
          IOSurfaceRef surf = (IOSurfaceRef)_contents;
          if (IOSurfaceLock(surf, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
@@ -900,7 +964,7 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
                      CGColorSpaceRelease(cs);
                      CGDataProviderRelease(prov);
                      if (img != NULL) {
-                        CGContextDrawImage(context, _bounds, img);
+                        eden_draw_image_for_layer(self, context, _bounds, img);
                         CGImageRelease(img);
                      }
                   }
@@ -948,6 +1012,10 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
       CGContextConcatCTM(context, CATransform3DGetAffineTransform(child->_transform));
    CGContextTranslateCTM(context, -child->_anchorPoint.x * child->_bounds.size.width - child->_bounds.origin.x,
                                 -child->_anchorPoint.y * child->_bounds.size.height - child->_bounds.origin.y);
+   if ([child isGeometryFlipped]) {
+      CGContextTranslateCTM(context, 0.0, child->_bounds.origin.y * 2.0 + child->_bounds.size.height);
+      CGContextScaleCTM(context, 1.0, -1.0);
+   }
    [child renderInContext:context];
    CGContextRestoreGState(context);
 }
@@ -984,8 +1052,12 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(void)removeFromSuperlayer {
-   [_superlayer _removeSublayer:self];
-   _superlayer=nil;
+   CALayer *parent = objc_loadWeakRetained((id *)&_superlayer);
+   if (parent != nil) {
+      [parent _removeSublayer:self];
+      [parent release];
+   }
+   objc_storeWeak((id *)&_superlayer, nil);
    [self _setContext:nil];
 }
 

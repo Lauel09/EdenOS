@@ -11,7 +11,7 @@
 
 @implementation NSSpellCheckerTagData
 
--init {
+-(id)init {
    _ignoredWords=[[NSMutableSet alloc] init];
    return self;
 }

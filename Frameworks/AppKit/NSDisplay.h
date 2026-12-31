@@ -65,7 +65,7 @@ SOFTWARE. */
 
 - (BOOL)containsAndRemovePeriodicEvents;
 
-- (unsigned)modifierForDefault:(NSString *)key:(unsigned)standard;
+- (unsigned)modifierForDefault:(NSString *)key standard:(unsigned)standard;
 
 - (void)beep;
 

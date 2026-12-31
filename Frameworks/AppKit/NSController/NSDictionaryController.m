@@ -142,7 +142,7 @@
 
 @implementation NSDictionaryController
 
--init {
+-(id)init {
    [super init];
    // NSDictionaryController has a default sort descriptor, NSArrayController does not
    [self setSortDescriptors:[NSArray arrayWithObject:[NSSortDescriptor sortDescriptorWithKey:@"key" ascending:YES]]];
@@ -151,7 +151,7 @@
    return self;
 }
 
--initWithCoder:(NSCoder*)coder {
+-(id)initWithCoder:(NSCoder*)coder {
    if([super initWithCoder:coder]==nil)
     return nil;
     
@@ -225,7 +225,7 @@
    return _initialKey;
 }
 
--initialValue {
+-(id)initialValue {
    return _initialValue;
 }
 

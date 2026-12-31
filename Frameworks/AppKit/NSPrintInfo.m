@@ -53,12 +53,12 @@ NSString * const NSPrintHeaderAndFooter=@"NSPrintHeaderAndFooter";
    return NSThreadSharedInstance(@"NSPrintInfo");
 }
 
--initWithDictionary:(NSDictionary *)dictionary {
+-(id)initWithDictionary:(NSDictionary *)dictionary {
    _attributes=[[NSMutableDictionary alloc] initWithDictionary:dictionary];
    return self;
 }
 
--init {
+-(id)init {
    NSDictionary *defaults= [NSDictionary dictionaryWithObjectsAndKeys:
 						   [NSNumber numberWithInt: 1],		NSPrintCopies,
 						   [NSNumber numberWithBool: YES],	NSPrintAllPages,
@@ -79,7 +79,7 @@ NSString * const NSPrintHeaderAndFooter=@"NSPrintHeaderAndFooter";
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSPrintInfo *copy=NSCopyObject(self,0,zone);
    
    copy->_attributes=[_attributes mutableCopy];
@@ -224,7 +224,12 @@ NSString * const NSPrintHeaderAndFooter=@"NSPrintHeaderAndFooter";
 }
 
 -(void)setUpPrintOperationDefaultValues {
-   // do nothing ?
+   if([_attributes objectForKey:@"NSReversePageOrder"]==nil)
+    [_attributes setObject:[NSNumber numberWithBool:NO] forKey:@"NSReversePageOrder"];
+   if([_attributes objectForKey:@"NSJobFeatures"]==nil)
+    [_attributes setObject:[NSDictionary dictionary] forKey:@"NSJobFeatures"];
+   if([_attributes objectForKey:@"NSPagesPerSheet"]==nil)
+    [_attributes setObject:[NSNumber numberWithInt:1] forKey:@"NSPagesPerSheet"];
 }
 
 @end

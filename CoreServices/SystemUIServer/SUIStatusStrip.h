@@ -35,6 +35,7 @@ typedef struct SUIStatusStripClientItem {
     float length;
     bool visible;
     uint32_t iconSurfaceId;
+    IOSurfaceRef iconSurface;
     const uint8_t *iconPixels;
     int32_t iconWidthPx;
     int32_t iconHeightPx;

@@ -14,7 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 + (NSWindowAnimationContext *)contextToTransformWindow:(id)window startRect:(NSRect)startRect targetRect:(NSRect)targetRect resizeTime:(NSTimeInterval)resizeTime display:(BOOL)display
 {
-    NSRect deltaRect, stepRect;
+    NSRect deltaRect, stepRect = NSZeroRect;
     float totalPixels = 0;
     int stepCount = 0;
     

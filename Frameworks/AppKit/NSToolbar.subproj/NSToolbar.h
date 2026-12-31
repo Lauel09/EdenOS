@@ -56,10 +56,10 @@ APPKIT_EXPORT NSString *const NSToolbarDidRemoveItemNotification;
     NSSet *_centeredItemIdentifiers;
 }
 
-- initWithIdentifier:(NSString *)identifier;
+- (id)initWithIdentifier:(NSString *)identifier;
 
 - (NSString *)identifier;
-- delegate;
+- (id)delegate;
 - (BOOL)isVisible;
 - (NSToolbarSizeMode)sizeMode;
 - (NSToolbarDisplayMode)displayMode;

@@ -136,7 +136,7 @@ APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotifi
 + (NSMenu *)defaultMenu;
 + (NSFocusRingType)defaultFocusRingType;
 
-- initWithFrame:(NSRect)frame;
+- (id)initWithFrame:(NSRect)frame;
 
 - (NSRect)frame;
 - (CGFloat)frameRotation;
@@ -197,7 +197,7 @@ APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotifi
 - (NSMenuItem *)enclosingMenuItem;
 - (NSString *)toolTip;
 
-- viewWithTag:(NSInteger)tag;
+- (id)viewWithTag:(NSInteger)tag;
 - (NSView *)hitTest:(NSPoint)point;
 
 - (NSPoint)convertPoint:(NSPoint)point fromView:(NSView *)viewOrNil;
@@ -414,6 +414,8 @@ APPKIT_EXPORT NSString *const NSTextInputContextKeyboardSelectionDidChangeNotifi
 - (NSRect)convertRectFromBacking:(NSRect)aRect;
 - (NSRect)backingAlignedRect:(NSRect)aRect options:(NSAlignmentOptions)options;
 - (void)viewDidChangeEffectiveAppearance;
+- (void)setWantsBestResolutionOpenGLSurface:(BOOL)flag;
+- (BOOL)wantsBestResolutionOpenGLSurface;
 - (BOOL)allowsVibrancy;
 
 - (void)showDefinitionForAttributedString:(NSAttributedString *)string atPoint:(NSPoint)origin;

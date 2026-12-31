@@ -8,6 +8,7 @@
 #include <indium/types.private.hpp>
 #include <indium/hazard-tracker.private.hpp>
 #include <indium/peer-texture-admission.private.hpp>
+#include <indium/command-timestamps.private.hpp>
 
 #include <vector>
 #include <atomic>
@@ -31,6 +32,7 @@ namespace Indium {
 		// we have to keep some encoders (e.g. render encoders) alive until the buffer has finished executing.
 		// the encoders themselves aren't too important, but the resources they reference are.
 		std::vector<std::shared_ptr<CommandEncoder>> _commandEncoders;
+		std::vector<size_t> _encoderSegmentPositions;
 		std::vector<std::shared_ptr<Drawable>> _drawablesToPresent;
 		std::vector<Handler> _scheduledHandlers;
 		std::vector<Handler> _completedHandlers;
@@ -42,7 +44,7 @@ namespace Indium {
 		struct Error {
 			enum class Code {
 				Cancelled, ExpiredPeerTexture, InvalidPeerTextureDevice, PeerTextureBusy,
-				EndRecording, ExportPeerSignal,
+				EndRecording, ExportPeerSignal, DeviceLost,
 			};
 			Code code;
 			VkResult vkResult = VK_SUCCESS;
@@ -71,6 +73,14 @@ namespace Indium {
 
 		virtual void encodeSignalEvent(const std::shared_ptr<Event>& event, uint64_t value) override;
 		virtual void encodeWaitForEvent(const std::shared_ptr<Event>& event, uint64_t value) override;
+		virtual void insertDebugSignpost(const std::string& string) override;
+		virtual void pushDebugGroup(const std::string& string) override;
+		virtual void popDebugGroup() override;
+
+		void encoderInsertDebugSignpost(const std::string& string);
+		void encoderPushDebugGroup(const std::string& string);
+		void encoderPopDebugGroup();
+		void endEncoderDebugGroups();
 
 		/**
 		 * Acquire an opted-in peer image before the first command in this buffer. The descriptor
@@ -98,6 +108,7 @@ namespace Indium {
 		virtual std::shared_ptr<CommandQueue> commandQueue() override;
 		virtual std::shared_ptr<Device> device() override;
 		virtual void waitUntilScheduled() override;
+		bool gpuTimeRange(uint64_t* startNanoseconds, uint64_t* endNanoseconds) const;
 
 		/**
 		 * Submits what can be submitted now: the batches up to the first one that waits for an event value nothing
@@ -111,6 +122,8 @@ namespace Indium {
 
 		/** The GPU has finished the command buffer (called by the queue, from the device's event loop). */
 		void markCompleted();
+		/** Records that the device was lost before the command buffer finished (an error unless it has one). */
+		void recordDeviceLoss();
 		/** The value its queue's completion timeline semaphore reaches when the GPU has finished it. */
 		uint64_t completionValue() const { return _completionValue; }
 
@@ -200,6 +213,7 @@ namespace Indium {
 
 	private:
 		VkCommandBuffer newSegment();
+		VkResult endSegment(VkCommandBuffer segment);
 
 		/**
 		 * An encodeSignalEvent() or encodeWaitForEvent(): it sits in front of the segment with the index
@@ -213,6 +227,8 @@ namespace Indium {
 		};
 		std::vector<EventOperation> _eventOperations;
 		std::atomic<bool> _encoderActive { false };
+		size_t _encoderDebugGroupDepth = 0;
+		std::vector<std::string> _debugGroups;
 
 		void addEventOperation(const std::shared_ptr<Event>& event, uint64_t value, bool signal);
 
@@ -227,6 +243,9 @@ namespace Indium {
 			// the event signals this batch ends with (the first ones of `signals`, once it is submitted)
 			std::vector<std::pair<std::shared_ptr<EventCore>, uint64_t>> eventSignals;
 			std::vector<VkSemaphoreSubmitInfo> signals;
+			std::vector<std::shared_ptr<Texture>> readOnlyTextures;
+			std::vector<std::shared_ptr<Texture>> readWriteTextures;
+			std::vector<std::shared_ptr<Texture>> presentableWrites;
 			// a signal has been added; nothing recorded after it joins the batch
 			bool closed = false;
 		};
@@ -285,5 +304,7 @@ namespace Indium {
 		std::condition_variable _scheduledCondvar;
 		bool _scheduledHandlersFinished = false;
 		bool _completedHandlersFinished = false;
+		// QuartzCore uses the offsets of the existing command buffer members.
+		std::shared_ptr<CommandTimestamps> _timestamps;
 	};
 };

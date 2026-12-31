@@ -114,6 +114,10 @@ static NSArray *_preferredFontNames = nil;
    return CGRectMake(0,0,0,0);
 }
 
+-(O2PathRef)createPathForGlyph:(O2Glyph)glyph transform:(const O2AffineTransform *)xform {
+   return NULL;
+}
+
 -(NSString *)copyGlyphNameForGlyph:(O2Glyph)glyph {
    O2InvalidAbstractInvocation();
    return nil;

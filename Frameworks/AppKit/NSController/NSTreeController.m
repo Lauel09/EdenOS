@@ -10,18 +10,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSTreeController
 
--initWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
-   return self;
+-(id)initWithCoder:(NSCoder *)coder {
+   return [super initWithCoder:coder];
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
 }
 
--copyWithZone:(NSZone *)zone {
-   NSUnimplementedMethod();
-   return [self retain];
+-(id)copyWithZone:(NSZone *)zone {
+   return [[[self class] allocWithZone:zone] init];
 }
 
 @end
