@@ -335,6 +335,9 @@ EDEN_EXPORT VkResult eden_vk_iosurface_import(
         (void)g_ios.get_virtio_info(iosurface_ref, &vinfo);
 
     int is_hw = eden_vk_loader_is_hardware();
+    int is_consumer_only =
+        (usage != 0 && (usage & ~(VkImageUsageFlags)VK_IMAGE_USAGE_SAMPLED_BIT) == 0);
+    int want_ext_mem = (is_hw && (vinfo.virtio_res_id != 0 || !is_consumer_only));
     VkImageUsageFlags eff_usage = usage ? usage
         : (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
@@ -348,7 +351,7 @@ EDEN_EXPORT VkResult eden_vk_iosurface_import(
     VkImageCreateInfo ici;
     memset(&ici, 0, sizeof(ici));
     ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    ici.pNext = is_hw ? &ext_ici : NULL;
+    ici.pNext = want_ext_mem ? &ext_ici : NULL;
     ici.imageType = VK_IMAGE_TYPE_2D;
     ici.format = vk_fmt;
     ici.extent.width = w;
@@ -422,8 +425,8 @@ EDEN_EXPORT VkResult eden_vk_iosurface_import(
                 mem = VK_NULL_HANDLE;
             }
         }
-    } else if (is_hw) {
-        /* First hardware GPU user: allocate exportable blob and publish res_id + sync_id */
+    } else if (is_hw && !is_consumer_only) {
+        /* First hardware GPU producer: allocate exportable blob and publish res_id + sync_id */
         PFN_vkGetMemoryFdKHR fn_get_fd =
             (PFN_vkGetMemoryFdKHR)vkGetDeviceProcAddr(device, "vkGetMemoryFdKHR");
         if (fn_get_fd) {
