@@ -119,14 +119,6 @@ nvme_eden_device_detach(void *vdev)
     return error;
 }
 
-void
-nvme_eden_device_shutdown(void *vdev)
-{
-    struct eden_device *dev = vdev;
-
-    (void)nvme_shutdown(dev);
-}
-
 static int
 nvme_eden_admin_has_work(struct nvme_controller *ctrlr)
 {
