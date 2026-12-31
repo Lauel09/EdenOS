@@ -404,8 +404,9 @@ const char *dock_harmony_icon_id(const char *name, const char *bundle_id) {
         return "atlas";
     if (strcasestr(n, "Settings") || strcasestr(n, "Preferences") || strcasestr(b, "preferences"))
         return "settings";
-    if (strcasestr(n, "Alacritty") || strcasestr(n, "Terminal") || strcasestr(n, "Console") ||
-        strcasestr(b, "terminal"))
+    if (strcasestr(n, "Alacritty") || strcasestr(n, "Terminal") || strcasestr(b, "terminal"))
+        return "terminal";
+    if (strcasestr(n, "Console") || strcasestr(b, "console"))
         return "console";
     if (strcasestr(n, "Beacon") || strcasestr(n, "Browser"))
         return "beacon";
