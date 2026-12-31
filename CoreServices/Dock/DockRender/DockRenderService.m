@@ -78,16 +78,16 @@
     IOSurfaceRef _sepHorizontalSurf;
 
     /* Layer pools */
-    NSMutableArray<CALayer *> *_iconSlots;
-    NSMutableArray<NSString *> *_iconSlotKeys;
-    NSMutableArray<CALayer *> *_indicatorSlots;
-    NSMutableArray<CALayer *> *_badgeSlots;
-    NSMutableArray<CALayer *> *_sepSlots;
-    NSMutableArray<CALayer *> *_stackItemSlots;
-    NSMutableArray<NSString *> *_stackItemSlotKeys;
+    NSMutableArray *_iconSlots;
+    NSMutableArray *_iconSlotKeys;
+    NSMutableArray *_indicatorSlots;
+    NSMutableArray *_badgeSlots;
+    NSMutableArray *_sepSlots;
+    NSMutableArray *_stackItemSlots;
+    NSMutableArray *_stackItemSlotKeys;
 
-    NSMutableDictionary<NSString *, NSValue *> *_badgeTextureCache;
-    NSMutableDictionary<NSNumber *, NSValue *> *_placeholderCache;
+    NSMutableDictionary *_badgeTextureCache;
+    NSMutableDictionary *_placeholderCache;
 
     BOOL _started;
     BOOL _treeVisible;

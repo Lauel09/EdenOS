@@ -67,7 +67,7 @@ static NSArray<DockStackEntry *> *dock_scan_sync(NSString *path, NSInteger arran
     if (d == NULL) {
         return @[];
     }
-    NSMutableArray<DockStackEntry *> *all = [NSMutableArray array];
+    NSMutableArray *all = [NSMutableArray array];
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
         if (de->d_name[0] == '.') {

@@ -18,6 +18,7 @@
 #import <mach/mach.h>
 #import <pthread.h>
 #import <notify.h>
+#import <dlfcn.h>
 
 @implementation DockDisplayInfo
 
@@ -181,7 +182,17 @@ static int dock_rpc_send(mach_port_t port, mach_msg_header_t *hdr, mach_msg_size
     if (cid == 0) {
         return kSLSErrorFailure;
     }
-    return SLSSetDockRectWithOrientation(cid, rectPx, orientation, reason);
+    typedef int (*fn_set_dock_rect_orient)(CGSConnectionID, CGRect, int, int);
+    static fn_set_dock_rect_orient p_orient = NULL;
+    static int resolved = 0;
+    if (!resolved) {
+        resolved = 1;
+        p_orient = (fn_set_dock_rect_orient)dlsym(RTLD_DEFAULT, "SLSSetDockRectWithOrientation");
+    }
+    if (p_orient != NULL) {
+        return p_orient(cid, rectPx, orientation, reason);
+    }
+    return SLSSetDockRect(cid, rectPx);
 }
 
 /* ---- CARenderServer maintenance channel ---- */
@@ -320,8 +331,18 @@ static int dock_rpc_send(mach_port_t port, mach_msg_header_t *hdr, mach_msg_size
         return kSLSErrorFailure;
     }
     /* SkyLight's dock cursor override: 0 = arrow, 1 = horizontal resize,
-     * 2 = vertical resize (values documented on SLSSetDockCursorOverride). */
-    return SLSSetDockCursorOverride(cid, (int)shape);
+     * 2 = vertical resize (resolved dynamically when SkyLight exports it). */
+    typedef int (*fn_set_cursor_override)(CGSConnectionID, int);
+    static fn_set_cursor_override p_cursor = NULL;
+    static int resolved = 0;
+    if (!resolved) {
+        resolved = 1;
+        p_cursor = (fn_set_cursor_override)dlsym(RTLD_DEFAULT, "SLSSetDockCursorOverride");
+    }
+    if (p_cursor != NULL) {
+        return p_cursor(cid, (int)shape);
+    }
+    return kSLSErrorSuccess;
 }
 
 + (uint32_t)postReopenNotificationForPid:(int32_t)pid {

@@ -102,10 +102,18 @@ _DOCK_SWIFT_LIBS+= ${_DOCK_SWIFT_LIBDIR}/libswiftos.dylib
 
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fuse-ld=${LD} -L${EDEN_SDKROOT}/usr/lib/system -L${SYSROOT_DIR}/usr/lib \
+	-L${_DOCK_SWIFT_LIBDIR} \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	${_DOCK_SWIFT_LIBS} \
+	-Wl,-U,__swift_FORCE_LOAD_$$_swiftCoreImage \
+	-Wl,-U,__swift_FORCE_LOAD_$$_swiftMetal \
+	-Wl,-U,__swift_FORCE_LOAD_$$_swiftOSLog \
+	-Wl,-U,__swift_FORCE_LOAD_$$_swiftQuartzCore \
+	-Wl,-U,__swift_FORCE_LOAD_$$_swiftSpatial \
+	-Wl,-U,__swift_FORCE_LOAD_$$_swiftUniformTypeIdentifiers \
+	-Wl,-U,__swift_FORCE_LOAD_$$_swiftsimd \
 	-Wl,-rpath,/usr/lib/swift
 
 # The Swift module object is linked like any other object in the program.
@@ -126,6 +134,7 @@ ${_DOCK_SWIFT_OBJ}: ${_DOCK_SWIFT_SRCS} ${_DOCK_SWIFT_HDRS}
 	"$$_swiftc" -O -wmo -swift-version 5 \
 		-module-name Dock \
 		-import-objc-header "${.CURDIR}/DockBridge.h" \
+		-Xcc -DDOCK_SWIFT_IMPORT=1 \
 		-Xcc -I"${.CURDIR}" -Xcc -I"${.CURDIR}/DockAdapters" -Xcc -I"${.CURDIR}/DockRender" \
 		-target ${_DOCK_SWIFT_TARGET} -sdk "$$_sdk" ${_DOCK_SWIFT_EXTRA} \
 		-c ${_DOCK_SWIFT_SRCS} -o ${.TARGET}

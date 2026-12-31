@@ -29,7 +29,7 @@
 
 + (NSArray<DockDisplayDescriptor *> *)displays {
     NSArray<DockDisplayInfo *> *infos = [DockSkyLight displays];
-    NSMutableArray<DockDisplayDescriptor *> *out = [NSMutableArray arrayWithCapacity:infos.count];
+    NSMutableArray *out = [NSMutableArray arrayWithCapacity:infos.count];
     for (DockDisplayInfo *d in infos) {
         DockDisplayDescriptor *desc = [[DockDisplayDescriptor alloc] init];
         desc.displayID = d.displayID;

@@ -243,18 +243,14 @@ CTFontRef DockCreateUIFont(CGFloat fontSize, BOOL bold) {
     return font;
 }
 
-static CTLineRef dock_create_line(NSString *text, CGFloat fontSize, BOOL bold, DockColor color,
-                                  CTFontRef *outFont) {
+static CTLineRef dock_create_line(NSString *text, CGFloat fontSize, BOOL bold, DockColor color) {
     CTFontRef font = DockCreateUIFont(fontSize, bold);
-    if (outFont) {
-        *outFont = font;
-    }
     if (font == NULL) {
         return NULL;
     }
     CGColorRef cg = DockCGCreateColor(color);
     NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
-                               (__bridge id)font, (__bridge id)kCTFontAttributeName,
+                               font, (__bridge id)kCTFontAttributeName,
                                (__bridge id)cg, (__bridge id)kCTForegroundColorAttributeName,
                                nil];
     if (cg != NULL) {
@@ -273,10 +269,8 @@ CGFloat DockDrawTextCentered(CGContextRef ctx, NSString *text, CGRect rect, CGFl
     if (ctx == NULL || text == nil || [text length] == 0) {
         return 0.0;
     }
-    CTFontRef font = NULL;
-    CTLineRef line = dock_create_line(text, fontSize, bold, color, &font);
+    CTLineRef line = dock_create_line(text, fontSize, bold, color);
     if (line == NULL) {
-        if (font != NULL) CFRelease(font);
         return 0.0;
     }
     CGFloat ascent = 0.0, descent = 0.0, leading = 0.0;
@@ -292,7 +286,6 @@ CGFloat DockDrawTextCentered(CGContextRef ctx, NSString *text, CGRect rect, CGFl
     CGContextRestoreGState(ctx);
 
     CFRelease(line);
-    if (font != NULL) CFRelease(font);
     return width;
 }
 
@@ -301,17 +294,14 @@ CGSize DockMeasureText(NSString *text, CGFloat fontSize, BOOL bold) {
     if (text == nil || [text length] == 0) {
         return size;
     }
-    CTFontRef font = NULL;
-    CTLineRef line = dock_create_line(text, fontSize, bold, DockColorMake(0, 0, 0, 1), &font);
+    CTLineRef line = dock_create_line(text, fontSize, bold, DockColorMake(0, 0, 0, 1));
     if (line == NULL) {
-        if (font != NULL) CFRelease(font);
         return size;
     }
     CGFloat ascent = 0.0, descent = 0.0, leading = 0.0;
     size.width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
     size.height = ascent + descent;
     CFRelease(line);
-    if (font != NULL) CFRelease(font);
     return size;
 }
 

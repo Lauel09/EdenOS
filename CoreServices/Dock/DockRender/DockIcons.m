@@ -386,7 +386,7 @@ IOSurfaceRef DockIconCreateApplicationTexture(const DockIconRequest *request, co
         if (path != nil) {
             NSURL *url = [NSURL fileURLWithPath:path];
             if (url != nil) {
-                CGImageRef img = LSCopyIconForBundleURL((__bridge CFURLRef)url,
+                CGImageRef img = (CGImageRef)LSCopyIconForBundleURL((__bridge CFURLRef)url,
                                                         request->pointSize > 0 ? request->pointSize : 64.0,
                                                         request->scale > 0 ? request->scale : 1.0);
                 if (img != NULL) {
@@ -418,7 +418,7 @@ IOSurfaceRef DockIconCreateFileTexture(const DockIconRequest *request, const Doc
         NSString *path = [NSString stringWithUTF8String:request->path];
         NSURL *url = path != nil ? [NSURL fileURLWithPath:path] : nil;
         if (url != nil) {
-            CGImageRef img = LSCopyIconForBundleURL((__bridge CFURLRef)url,
+            CGImageRef img = (CGImageRef)LSCopyIconForBundleURL((__bridge CFURLRef)url,
                                                     request->pointSize > 0 ? request->pointSize : 64.0,
                                                     request->scale > 0 ? request->scale : 1.0);
             if (img != NULL) {
@@ -458,7 +458,7 @@ IOSurfaceRef DockIconCreateWindowTexture(const DockIconRequest *request, const D
         NSString *path = [NSString stringWithUTF8String:request->path];
         NSURL *url = path != nil ? [NSURL fileURLWithPath:path] : nil;
         if (url != nil) {
-            CGImageRef img = LSCopyIconForBundleURL((__bridge CFURLRef)url,
+            CGImageRef img = (CGImageRef)LSCopyIconForBundleURL((__bridge CFURLRef)url,
                                                     request->pointSize > 0 ? request->pointSize : 64.0,
                                                     request->scale > 0 ? request->scale : 1.0);
             if (img != NULL) {

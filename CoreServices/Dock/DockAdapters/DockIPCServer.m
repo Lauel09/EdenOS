@@ -240,7 +240,7 @@ static void dock_ipc_send_reply(mach_port_t remotePort, mach_msg_id_t replyId, v
     dock_ipc_send_reply(req->header.msgh_remote_port, DOCK_MSG_SET_BADGE + 100, &rep,
                         sizeof(rep));
 
-    NSDictionary<NSString *, NSString *> *table = [self allBadges];
+    NSDictionary *table = [self allBadges];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self.onBadgesChanged != nil) {
             self.onBadgesChanged(table);
@@ -309,8 +309,8 @@ static void dock_ipc_send_reply(mach_port_t remotePort, mach_msg_id_t replyId, v
     return [NSString stringWithUTF8String:out];
 }
 
-- (NSDictionary<NSString *, NSString *> *)allBadges {
-    NSMutableDictionary<NSString *, NSString *> *dict = [NSMutableDictionary dictionary];
+- (NSDictionary *)allBadges {
+    NSMutableDictionary *dict = [NSMutableDictionary dictionary];
     pthread_mutex_lock(&g_dock_ipc_lock);
     for (int i = 0; i < DOCK_IPC_MAX_BADGES; i++) {
         if (!g_dock_ipc_badges[i].used || g_dock_ipc_badges[i].badge[0] == '\0') {

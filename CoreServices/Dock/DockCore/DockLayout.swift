@@ -444,7 +444,7 @@ public enum DockLayoutEngine {
             var bestDistance = CGFloat.greatestFiniteMagnitude
             let magnet = m.tileSize * 0.5 + m.tileGap
             for i in slots.indices where slots[i].isIcon {
-                let d = abs(pa - restCenters[i])
+                let d = abs(pa - (restFlowStart + restCenters[i]))
                 if d <= magnet && d < bestDistance {
                     bestDistance = d
                     best = i
@@ -467,7 +467,7 @@ public enum DockLayoutEngine {
             if slots[i].isIcon {
                 var scale: CGFloat = 1
                 if effBoost > 0.0001, let pa = pointerAxis {
-                    let d = abs(pa - restCenters[i])
+                    let d = abs(pa - (restFlowStart + restCenters[i]))
                     if d < m.magRadius {
                         let w = 0.5 * (1 + cos(CGFloat.pi * d / m.magRadius))
                         scale = 1 + effBoost * w
@@ -496,7 +496,7 @@ public enum DockLayoutEngine {
                          max(m.sideMargin, axisSpace - m.sideMargin - shelfLen))
         var flowStart = shelfStart + m.endPad
         if effBoost > 0.0001, let pa = pointerAxis, let hs = hoveredSlot {
-            let rel = min(max((pa - restCenters[hs]) / m.tileSize, -0.5), 0.5)
+            let rel = min(max((pa - (restFlowStart + restCenters[hs])) / m.tileSize, -0.5), 0.5)
             let anchoredFlowStart = pa - currentCenters[hs] - rel * widths[hs]
             let minFlowStart = m.sideMargin + m.endPad
             let maxFlowStart = max(minFlowStart, axisSpace - m.sideMargin - shelfLen + m.endPad)

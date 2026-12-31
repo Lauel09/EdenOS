@@ -31,6 +31,8 @@
 #import <limits.h>
 #import <string.h>
 
+extern OSStatus LSOpenCFURLRef(CFURLRef inURL, CFURLRef *outLaunchedURL);
+
 /* ---- Model objects ------------------------------------------------------- */
 
 @implementation DockWindowInfo
@@ -111,7 +113,7 @@ static NSString *dock_bundle_name_from_path(NSString *bundlePath) {
     int _winListToken;
     int _shieldToken;
     BOOL _shieldLocked;
-    NSMutableDictionary<NSString *, NSDictionary *> *_bundleInfoCache;
+    NSMutableDictionary *_bundleInfoCache;
     NSString *_lastSignature;
 }
 @end
@@ -310,7 +312,7 @@ static NSString *dock_bundle_name_from_path(NSString *bundlePath) {
     }
 
     pid_t myPid = getpid();
-    NSMutableArray<DockWindowInfo *> *windows = [NSMutableArray array];
+    NSMutableArray *windows = [NSMutableArray array];
 
     for (uint32_t i = 0; i < rep.count && i < CA_WIN_LIST_MAX; i++) {
         const ca_win_info_t *wi = &rep.wins[i];
@@ -334,7 +336,7 @@ static NSString *dock_bundle_name_from_path(NSString *bundlePath) {
     }
 
     /* Running application bundles from the process table. */
-    NSMutableArray<DockAppInfo *> *apps = [NSMutableArray array];
+    NSMutableArray *apps = [NSMutableArray array];
     dock_proc_pidpath_fn pidpath = dock_pidpath_fn();
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };
     size_t len = 0;
@@ -343,7 +345,7 @@ static NSString *dock_bundle_name_from_path(NSString *bundlePath) {
         struct kinfo_proc *procs = (struct kinfo_proc *)malloc(len);
         if (procs != NULL && sysctl(mib, 4, procs, &len, NULL, 0) == 0) {
             int count = (int)(len / sizeof(struct kinfo_proc));
-            NSMutableSet<NSString *> *seenBundles = [NSMutableSet set];
+            NSMutableSet *seenBundles = [NSMutableSet set];
             for (int i = 0; i < count; i++) {
                 pid_t pid = procs[i].kp_proc.p_pid;
                 if (pid <= 1 || pid == myPid || procs[i].kp_proc.p_stat == SZOMB) {
@@ -384,7 +386,7 @@ static NSString *dock_bundle_name_from_path(NSString *bundlePath) {
                 app.bundleIdentifier = bundleID ? bundleID : @"";
                 app.name = [info objectForKey:@"name"];
                 app.executablePath = [NSString stringWithUTF8String:ppath] ?: @"";
-                NSMutableArray<DockWindowInfo *> *appWindows = [NSMutableArray array];
+                NSMutableArray *appWindows = [NSMutableArray array];
                 BOOL focused = NO;
                 for (DockWindowInfo *w in windows) {
                     if (w.pid != pid) {

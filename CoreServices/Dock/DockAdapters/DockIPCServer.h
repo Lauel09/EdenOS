@@ -32,11 +32,17 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSArray<DockIPCTileSnapshot *> *tiles;
 @end
 
+#ifdef DOCK_SWIFT_IMPORT
+#define DOCK_STRING_DICT NSDictionary<NSString *, NSString *>
+#else
+#define DOCK_STRING_DICT NSDictionary
+#endif
+
 @interface DockIPCServer : NSObject
 
 /* Called on the main queue with the full badge table after any change.
  * Keys are lowercased bundle identifiers or application names. */
-@property (nonatomic, copy, nullable) void (^onBadgesChanged)(NSDictionary<NSString *, NSString *> *badges);
+@property (nonatomic, copy, nullable) void (^onBadgesChanged)(DOCK_STRING_DICT *badges);
 
 /* Called synchronously from the IPC thread; must be safe to call from a
  * background thread and return promptly. */
@@ -48,7 +54,7 @@ NS_ASSUME_NONNULL_BEGIN
 /* Thread-safe lookup used by DockCore when (re)building tiles. */
 - (nullable NSString *)badgeForBundleIdentifier:(nullable NSString *)bundleIdentifier
                                   name:(nullable NSString *)name;
-- (NSDictionary<NSString *, NSString *> *)allBadges;
+- (DOCK_STRING_DICT *)allBadges;
 
 @end
 
