@@ -838,29 +838,35 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
     float tb = (float)(dark_mode ? preset.dark_b : preset.light_b);
     float inv_tint = 1.0f - tint_a;
 
-    /* Collapse saturation, luminance calibration and tint into one fixed-point
-     * 16.16 linear transform.  Doing this arithmetic per output pixel in
-     * floating point with lroundf() is what made a full-window backdrop
-     * recomposite take tens of milliseconds; integer multiplies keep the same
-     * image while avoiding float conversions in the 4x upsample loop. */
-    int32_t k_r = (int32_t)lroundf(((1.0f - sat) + sat * 0.2126f) * 65536.0f);
-    int32_t k_g = (int32_t)lroundf((sat * 0.7152f) * 65536.0f);
-    int32_t k_b = (int32_t)lroundf((sat * 0.0722f) * 65536.0f);
+    /* Collapse the 3x3 saturation matrix, luminance calibration and tint into
+     * one fixed-point 16.16 transform, matching blur_up.frag: saturation, then
+     * the Light/Dark calibration, clamp, then translucent tint.  Doing this
+     * arithmetic per output pixel in floating point with lroundf() is what
+     * made a full-window backdrop recomposite take tens of milliseconds;
+     * integer multiplies keep the same image while avoiding float conversions
+     * in the 4x upsample loop. */
+    float lr = 0.2126f, lg = 0.7152f, lb = 0.0722f;
+    float inv_sat = 1.0f - sat;
+    float s_rr = sat + inv_sat * lr, s_rg = inv_sat * lg, s_rb = inv_sat * lb;
+    float s_gr = inv_sat * lr, s_gg = sat + inv_sat * lg, s_gb = inv_sat * lb;
+    float s_br = inv_sat * lr, s_bg = inv_sat * lg, s_bb = sat + inv_sat * lb;
     float scale_r = dark_mode ? 0.90f : 0.95f;
     float scale_g = dark_mode ? 0.90f : 0.95f;
     float scale_b = dark_mode ? 0.92f : 0.95f;
     int32_t add_r_fp = (int32_t)lroundf((dark_mode ? 0.0f : 12.0f) * 65536.0f);
     int32_t add_g_fp = (int32_t)lroundf((dark_mode ? 0.0f : 12.0f) * 65536.0f);
     int32_t add_b_fp = (int32_t)lroundf((dark_mode ? 0.0f : 13.0f) * 65536.0f);
-    int32_t cf_rr = (int32_t)lroundf((float)k_r * scale_r);
-    int32_t cf_rg = (int32_t)lroundf((float)k_g * scale_r);
-    int32_t cf_rb = (int32_t)lroundf((float)k_b * scale_r);
-    int32_t cf_gr = (int32_t)lroundf((float)k_r * scale_g);
-    int32_t cf_gg = (int32_t)lroundf((float)k_g * scale_g);
-    int32_t cf_gb = (int32_t)lroundf((float)k_b * scale_g);
-    int32_t cf_br = (int32_t)lroundf((float)k_r * scale_b);
-    int32_t cf_bg = (int32_t)lroundf((float)k_g * scale_b);
-    int32_t cf_bb = (int32_t)lroundf((float)k_b * scale_b);
+    /* With preset saturation <= 1.28 the negative diagonal terms are small
+     * and |coeff| * 255 sums well below INT32_MAX (~26M worst case). */
+    int32_t cf_rr = (int32_t)lroundf(s_rr * scale_r * 65536.0f);
+    int32_t cf_rg = (int32_t)lroundf(s_rg * scale_r * 65536.0f);
+    int32_t cf_rb = (int32_t)lroundf(s_rb * scale_r * 65536.0f);
+    int32_t cf_gr = (int32_t)lroundf(s_gr * scale_g * 65536.0f);
+    int32_t cf_gg = (int32_t)lroundf(s_gg * scale_g * 65536.0f);
+    int32_t cf_gb = (int32_t)lroundf(s_gb * scale_g * 65536.0f);
+    int32_t cf_br = (int32_t)lroundf(s_br * scale_b * 65536.0f);
+    int32_t cf_bg = (int32_t)lroundf(s_bg * scale_b * 65536.0f);
+    int32_t cf_bb = (int32_t)lroundf(s_bb * scale_b * 65536.0f);
     int32_t inv_tint_fp = (int32_t)lroundf(inv_tint * 65536.0f);
     int32_t tint_r_fp = (int32_t)lroundf(tr * tint_a * 65536.0f);
     int32_t tint_g_fp = (int32_t)lroundf(tg * tint_a * 65536.0f);

@@ -181,6 +181,102 @@ static void test_blur_apply_deterministic(void) {
     free(b);
 }
 
+/* Mirrors CoreServices/SkyLightServer/shaders/blur_up.frag: saturation,
+ * Light/Dark calibration, clamp, then translucent tint. */
+static void shader_blur_expected(int r, int g, int b, const sl_backdrop_preset_t *p, int dark,
+                                 float tint_override, int out[3]) {
+    float sat = p->saturation;
+    float c[3] = {(float)r, (float)g, (float)b};
+    float luma = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+    for (int i = 0; i < 3; i++)
+        c[i] = luma + (c[i] - luma) * sat;
+    if (dark) {
+        c[0] *= 0.90f;
+        c[1] *= 0.90f;
+        c[2] *= 0.92f;
+    } else {
+        c[0] = c[0] * 0.95f + 12.0f;
+        c[1] = c[1] * 0.95f + 12.0f;
+        c[2] = c[2] * 0.95f + 13.0f;
+    }
+    for (int i = 0; i < 3; i++) {
+        if (c[i] < 0.0f)
+            c[i] = 0.0f;
+        if (c[i] > 255.0f)
+            c[i] = 255.0f;
+    }
+    float tint_a = tint_override >= 0.0f ? (tint_override > 1.0f ? 1.0f : tint_override)
+                                         : (dark ? p->dark_tint_alpha : p->light_tint_alpha);
+    float tint[3] = {(float)(dark ? p->dark_r : p->light_r), (float)(dark ? p->dark_g : p->light_g),
+                     (float)(dark ? p->dark_b : p->light_b)};
+    for (int i = 0; i < 3; i++) {
+        float v = floorf(c[i] * (1.0f - tint_a) + tint[i] * tint_a + 0.5f);
+        if (v < 0.0f)
+            v = 0.0f;
+        if (v > 255.0f)
+            v = 255.0f;
+        out[i] = (int)v;
+    }
+}
+
+static void test_blur_color_matches_shader(void) {
+    const int W = 96, H = 64;
+    const int colors[4][3] = {{220, 30, 30}, {30, 200, 40}, {40, 70, 160}, {100, 100, 100}};
+    const float tint_overrides[2] = {-1.0f, 0.0f};
+    uint8_t *fb = (uint8_t *)malloc((size_t)W * (size_t)H * 4u);
+    assert(fb != NULL);
+    sl_backdrop_set_blur_enabled(1);
+    sl_backdrop_set_harmony_style(SL_HARMONY_THEME_MODERN, 0);
+    int fails[2] = {0, 0};
+    int grey_fail = 0;
+    const int samples[2][2] = {{W / 2, H / 2}, {W / 2, 1}}; /* fast + corner path */
+    for (int dark = 0; dark < 2; dark++) {
+        for (int material = SL_BACKDROP_MATERIAL_TITLEBAR;
+             material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI; material++) {
+            sl_backdrop_preset_t p;
+            sl_backdrop_get_preset(material, &p);
+            for (int ti = 0; ti < 2; ti++) {
+                for (int ci = 0; ci < 4; ci++) {
+                    uint32_t fill = (255u << 24) | ((uint32_t)colors[ci][0] << 16) |
+                                    ((uint32_t)colors[ci][1] << 8) | (uint32_t)colors[ci][2];
+                    for (int i = 0; i < W * H; i++)
+                        memcpy(fb + (size_t)i * 4u, &fill, 4u);
+                    sl_clip_rect_t dirty = {0, 0, W, H};
+                    sl_backdrop_apply_bgra(fb, W, H, W * 4, dirty, (uint32_t)(material + 1), 0, 0,
+                                           W, H, material, dark, 8.0f, 12.0f, tint_overrides[ti],
+                                           1.0f, 1.0f);
+                    int exp[3];
+                    shader_blur_expected(colors[ci][0], colors[ci][1], colors[ci][2], &p, dark,
+                                         tint_overrides[ti], exp);
+                    for (int si = 0; si < 2; si++) {
+                        const uint8_t *px = fb + ((size_t)samples[si][1] * W + samples[si][0]) * 4u;
+                        int got[3] = {px[2], px[1], px[0]};
+                        for (int k = 0; k < 3; k++) {
+                            if (abs(got[k] - exp[k]) > 2)
+                                fails[dark]++;
+                        }
+                        if (ci == 3 && tint_overrides[ti] == 0.0f) {
+                            int lo = got[0] < got[1] ? got[0] : got[1];
+                            int hi = got[0] > got[1] ? got[0] : got[1];
+                            if (got[2] < lo)
+                                lo = got[2];
+                            if (got[2] > hi)
+                                hi = got[2];
+                            if (hi - lo > 2)
+                                grey_fail++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    check("blur_color_shader_parity_light", fails[0] == 0);
+    check("blur_color_shader_parity_dark", fails[1] == 0);
+    check("blur_grey_stays_grey", grey_fail == 0);
+    sl_backdrop_set_blur_enabled(0);
+    free(fb);
+}
+
 static void test_symmetric_shadow_corner_parity(void) {
     /* Horizontally symmetric shadows alias the right corner tables onto the
      * left ones, halving cache-miss table builds; the rendered output must
@@ -249,6 +345,7 @@ int main(void) {
     test_resize_blit_scope();
     test_dock_shell_shadow_cache();
     test_blur_apply_deterministic();
+    test_blur_color_matches_shader();
     test_symmetric_shadow_corner_parity();
     test_asymmetric_shadow_keeps_four_corners();
     printf("SUMMARY: FAILS=%d\n", g_fails);
