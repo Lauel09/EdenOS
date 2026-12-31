@@ -479,6 +479,17 @@ def ps_text(vm, args="command"):
     return text
 
 
+def dock_edges(image, text):
+    """Sharp colour steps along the middle of the Dock shelf. The wallpaper there is smooth, so
+    an undrawn Dock gives 0; the shelf border and the tiles give many."""
+    m = re.search(r"shelf=(\d+),(\d+),(\d+),(\d+)", text)
+    if not m:
+        return 0
+    x, y, w, h = map(int, m.groups())
+    row = [image.pixel(i, y + h // 2) for i in range(max(0, x - 20), min(image.width, x + w + 20))]
+    return sum(max(abs(p - q) for p, q in zip(a, b)) >= 16 for a, b in zip(row, row[1:]))
+
+
 def skylight_pid(vm):
     text = ps_text(vm, "pid,command")
     m = re.search(r"^\s*(\d+)\s+\S*SkyLightServer", text, re.M)
@@ -492,7 +503,9 @@ with EdenVM(img, out) as vm:
     if PROVE_DOCK:
         rc, text = vm.run(f"{DOCK_WINDOW} --test-offscreen")
         vm.check("dock-check-fails-offscreen", rc == 0 and "rejected=1 restored=1" in text, text)
-    vm.screenshot("desktop.png")
+    # The window can exist with nothing drawn in it, so look at the picture too.
+    drawn = vm.wait_screen("desktop.png", lambda image: dock_edges(image, ready) >= 4)
+    vm.check("dock-drawn", drawn, f"edges={dock_edges(vm.screenshot('desktop.png'), ready)} min=4")
     shot = os.environ["EDEN_GATE_SHOT"]
     shutil.copyfile(Path(out) / "pngs" / "desktop.png", shot)
     print(f"screenshot: {shot}", flush=True)
@@ -505,6 +518,8 @@ with EdenVM(img, out) as vm:
             vm.check("dock-check-fails-killed", rc != 0 and "no Dock process" in text, text)
             # The window matched above went away with the Dock, so it was the Dock's.
             vm.check("dock-window-gone-with-dock", "fullscreen_windows=0" in text, text)
+            blank = vm.wait_screen("dock-killed.png", lambda image: dock_edges(image, ready) == 0)
+            vm.check("dock-drawn-fails-killed", blank)
         finally:
             vm.run(f"mv {DOCK}.off {DOCK}")
         back = vm.wait_until(lambda: vm.run(DOCK_WINDOW)[0] == 0, 60)
