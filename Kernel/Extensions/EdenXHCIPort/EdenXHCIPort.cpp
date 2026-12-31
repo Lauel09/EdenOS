@@ -1192,7 +1192,13 @@ bool EdenXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, 
         }
 
         AbsoluteTime sliceDeadline = 0;
-        clock_interval_to_deadline(1, kMillisecondScale, &sliceDeadline);
+        if (fInterruptsEnabled) {
+            /* MSI/interrupts wake &fEventWaitChannel immediately on completion;
+             * sleep until the next doorbell-recovery tick instead of 1 ms polling. */
+            sliceDeadline = nextDoorbell;
+        } else {
+            clock_interval_to_deadline(1, kMillisecondScale, &sliceDeadline);
+        }
         if (sliceDeadline > endDeadline)
             sliceDeadline = endDeadline;
         if (fEventWaitLock) {

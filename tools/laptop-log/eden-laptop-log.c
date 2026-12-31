@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <libproc.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -49,7 +50,7 @@
 #define EDEN_STAGE_DIR          "/tmp/eden-log-stage"
 #define EDEN_ROTATED_MARKER     "/var/run/eden-laptop-log.rotated"
 #define EDEN_MSDOS_MAGIC        0xe4eff301U
-#define EDEN_DAEMON_INTERVAL_S  30
+#define EDEN_DAEMON_INTERVAL_S  300
 
 #ifndef EDEN_USERS_DIR
 #define EDEN_USERS_DIR          "/Users"
@@ -233,8 +234,21 @@ run_cmd_to_fp(FILE *fp, const char *path, char *const argv[],
             }
         }
 
-        usleep(20000);
-        elapsed_ms += 20;
+        struct pollfd pfd_ev;
+        pfd_ev.fd = pfd[0];
+        pfd_ev.events = POLLIN | POLLHUP;
+        pfd_ev.revents = 0;
+        int wait_ms = timeout_ms - elapsed_ms;
+        if (wait_ms > 200)
+            wait_ms = 200;
+        if (wait_ms < 10)
+            wait_ms = 10;
+        struct timeval t0, t1;
+        gettimeofday(&t0, NULL);
+        (void)poll(&pfd_ev, 1, wait_ms);
+        gettimeofday(&t1, NULL);
+        int dt_ms = (int)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_usec - t0.tv_usec) / 1000);
+        elapsed_ms += (dt_ms > 0) ? dt_ms : 1;
     }
 
     close(pfd[0]);
@@ -1199,7 +1213,13 @@ take_snapshot(bool wait_for_usb, unsigned int snapshot_num, bool verbose_log)
     const char *stage_blog = EDEN_STAGE_DIR "/current_boot.log";
 
     save_kernel_log(stage_klog);
-    save_devices_log(stage_dlog);
+    /* IORegistry attached-device tree is static after boot; dump once per boot
+     * instead of walking the entire registry on every periodic snapshot. */
+    static bool devices_dumped_once = false;
+    if (!devices_dumped_once || access(stage_dlog, R_OK) != 0) {
+        save_devices_log(stage_dlog);
+        devices_dumped_once = true;
+    }
     save_current_boot_log(stage_blog, blk_dev, snapshot_num, stage_klog);
 
     mkdir(EDEN_USB_MOUNT_POINT, 0700);
