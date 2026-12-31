@@ -18,7 +18,9 @@ imported through its repository.
 | Component | License (SPDX) | Evidence |
 |---|---|---|
 | Kernel/XNU, `Kernel/Extensions/*`, libkmod | APSL-2.0 (some APSL-1.1) | `Kernel/_PROVENANCE`; `@APPLE_OSREFERENCE_LICENSE_HEADER` in sources |
-| PureDarwin storage and VirtIO drivers: `Kernel/Extensions/IONVMEFamily`, `Kernel/Extensions/IOVirtIOBlock`, `Kernel/Extensions/IOVirtIOFamily` | MPL-2.0 OR BSD-2-Clause, Copyright (c) 2026 The PureDarwin Project | `SPDX-License-Identifier` and copyright lines in sources |
+| PureDarwin storage driver: `Kernel/Extensions/IONVMEFamily` | MPL-2.0 OR BSD-2-Clause, Copyright (c) 2026 The PureDarwin Project | `SPDX-License-Identifier` and copyright lines in sources |
+| FreeBSD VirtIO split queue, modern PCI transport and block driver: `Kernel/Extensions/IOVirtIOFamily/freebsd`, `Kernel/Extensions/IOVirtIOBlock/freebsd` (freebsd-src `23ad750008374f8906f1afb68acc1d2a2a24a5c5`) | BSD-2-Clause | `Kernel/Extensions/IOVirtIOFamily/_PROVENANCE`, `Kernel/Extensions/IOVirtIOBlock/_PROVENANCE`, and per-file copyright/license headers |
+| Eden VirtIO IOKit bridges and VirtIO device drivers: `Kernel/Extensions/IOVirtIOFamily`, `Kernel/Extensions/IOVirtIOBlock`, `Kernel/Extensions/IOVirtIOGPU`, `Kernel/Extensions/IOVirtIOFS`, `Kernel/Extensions/IOVirtIOSound` (non-`freebsd/` files) | MPL-2.0 | `Kernel/Extensions/IOVirtIOFamily/_PROVENANCE`, `Kernel/Extensions/IOVirtIOBlock/_PROVENANCE`, and `SPDX-License-Identifier` headers |
 | PureDarwin parts of `Kernel/Extensions/IOUSBFamily` (files marked "PureDarwin reconstruction", "replacement" or "stub") | Not stated in the files; to be confirmed with PureDarwin | File header comments |
 | Libraries: Libsystem, libdispatch, dyld, libpthread, CommonCrypto, libplatform, libmalloc, libnotify, Libinfo | APSL-2.0 | `Libraries/_PROVENANCE` |
 | ICU (`Libraries/ICU`) | Unicode-3.0 | `Libraries/_PROVENANCE`, `Libraries/ICU/LICENSE` |
