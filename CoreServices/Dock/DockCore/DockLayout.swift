@@ -316,9 +316,9 @@ public enum DockLayoutEngine {
         } else {
             boost = 0
         }
-        // Raised-cosine bell radius: 112pt at a 128pt large size, never less
-        // than ~2.3 tile pitches so neighbours visibly participate.
-        let magRadius = boost > 0 ? max(tileSize * 2.3, 112 * (largeSize / 128)) : 0
+        // Raised-cosine bell radius: wide enough that 3-4 neighbouring icons
+        // rise and fall together like a continuous wave with no dip in gaps.
+        let magRadius = boost > 0 ? max(tileSize * 2.8, 128 * (largeSize / 128)) : 0
 
         let extraCross = CGFloat(max(0, theme.pillExtraCross))
         let thickness = tileSize + DockLayoutConstants.shelfCrossPadding + extraCross
@@ -457,9 +457,11 @@ public enum DockLayoutEngine {
         }
 
         // 4. Magnification scales (raised-cosine bell around the pointer).
+        // Driven smoothly by magFactor (even while ramping down on exit) so
+        // magnification never drops abruptly in a single frame.
         let magFactor = min(max(input.magnificationFactor, 0), 1)
         var effBoost: CGFloat = 0
-        if m.magnificationEnabled, input.pointerInBar, !input.isDragging, let _ = pointerAxis {
+        if m.magnificationEnabled, !input.isDragging, magFactor > 0.0001, let _ = pointerAxis {
             effBoost = m.boost * magFactor
         }
         var widths = [CGFloat](repeating: 0, count: slots.count)
@@ -489,15 +491,46 @@ public enum DockLayoutEngine {
         let currentFlowWidth = flowCursor
         let currentShelfLen = min(axisSpace, currentFlowWidth + 2 * m.endPad)
 
-        // 6. Shelf start: centred at rest, anchored under the pointer when magnified.
+        // 6. Shelf start: centred at rest, anchored smoothly under the pointer
+        // via a continuous piecewise-linear rest->magnified mapping M(u) across
+        // all icons, gaps, separators, and clamped ends (zero jumps anywhere).
         var shelfLen = currentShelfLen
         var shelfStart = (axisSpace - shelfLen) / 2
         shelfStart = min(max(shelfStart, m.sideMargin),
                          max(m.sideMargin, axisSpace - m.sideMargin - shelfLen))
         var flowStart = shelfStart + m.endPad
-        if effBoost > 0.0001, let pa = pointerAxis, let hs = hoveredSlot {
-            let rel = min(max((pa - (restFlowStart + restCenters[hs])) / m.tileSize, -0.5), 0.5)
-            let anchoredFlowStart = pa - currentCenters[hs] - rel * widths[hs]
+        if effBoost > 0.0001, let pa = pointerAxis, restFlowWidth > 0.5 {
+            let u = pa - restFlowStart
+            let mapped: CGFloat
+            if u <= 0 {
+                mapped = u
+            } else if u >= restFlowWidth {
+                mapped = currentFlowWidth + (u - restFlowWidth)
+            } else {
+                var restCur: CGFloat = 0
+                var curCur: CGFloat = 0
+                var mVal: CGFloat = currentFlowWidth
+                for i in slots.indices {
+                    let g = gaps[i]
+                    if u <= restCur + g {
+                        mVal = curCur + (u - restCur)
+                        break
+                    }
+                    restCur += g
+                    curCur += g
+                    let rw = slots[i].restWidth
+                    let cw = widths[i]
+                    if u <= restCur + rw {
+                        let frac = rw > 0.0001 ? (u - restCur) / rw : 0
+                        mVal = curCur + frac * cw
+                        break
+                    }
+                    restCur += rw
+                    curCur += cw
+                }
+                mapped = mVal
+            }
+            let anchoredFlowStart = pa - mapped
             let minFlowStart = m.sideMargin + m.endPad
             let maxFlowStart = max(minFlowStart, axisSpace - m.sideMargin - shelfLen + m.endPad)
             let clamped = min(max(anchoredFlowStart, minFlowStart), maxFlowStart)

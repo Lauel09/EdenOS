@@ -65,6 +65,7 @@ final class DockBar {
 
     // Pointer / input state (display-local logical points, top-left origin).
     var pointerPt: CGPoint? = nil
+    var smoothedWavePoint: CGPoint? = nil
     var pointerDirty = false
     var pointerInBar = false
     var hoveredTileID: UInt32? = nil
@@ -302,6 +303,29 @@ final class DockController: NSObject, NSApplicationDelegate {
                 }
             }
             if bar.animations.step(now: now, dt: dt) { active = true }
+            // Smoothly glide the magnification wave center toward the live pointer
+            // while inside the bar; hold the last position while ramping down on exit.
+            if bar.pointerInBar, !bar.isDragging, let target = bar.pointerPt {
+                if theme.reduceMotion || bar.smoothedWavePoint == nil ||
+                   bar.animations.magnification.value < 0.01 {
+                    bar.smoothedWavePoint = target
+                } else if var cur = bar.smoothedWavePoint {
+                    let dx = target.x - cur.x
+                    let dy = target.y - cur.y
+                    if dx * dx + dy * dy <= 0.0225 { // <= 0.15 pt
+                        bar.smoothedWavePoint = target
+                    } else {
+                        let stepDt = max(dt, 1.0 / 240.0)
+                        let alpha = CGFloat(1.0 - exp(-stepDt / 0.022))
+                        cur.x += dx * alpha
+                        cur.y += dy * alpha
+                        bar.smoothedWavePoint = cur
+                        active = true
+                    }
+                }
+            } else if bar.animations.magnification.value <= 0.0005 {
+                bar.smoothedWavePoint = nil
+            }
             cleanupAfterStep(bar, now: now)
         }
         if active || needsFrame {
@@ -392,7 +416,11 @@ final class DockController: NSObject, NSApplicationDelegate {
         input.menubarHeight = CGFloat(bar.display.menuBarHeightPx / max(1.0, bar.display.scale))
         input.tiles = orderedTiles
         input.magnificationFactor = CGFloat(bar.animations.magnification.value)
-        input.pointer = bar.pointerPt
+        if !bar.isDragging, bar.stack == nil, let wp = bar.smoothedWavePoint {
+            input.pointer = wp
+        } else {
+            input.pointer = bar.pointerPt
+        }
         input.pointerInBar = bar.pointerInBar
         input.autoHideReveal = CGFloat(bar.animations.autoHide.value)
         input.hiddenForFullscreen = bar.hiddenForFullscreen
