@@ -13,9 +13,9 @@
 #include <kern/thread.h>
 #include <kern/sched_prim.h>
 #include <kern/thread_call.h>
-#include <libkern/OSAtomic.h>
 #include <IOKit/IOMemoryDescriptor.h>
 
+#pragma GCC visibility push(hidden)
 #include "eden_usb_osdep.h"
 
 struct eden_os_block {
@@ -241,12 +241,14 @@ eden_os_vsnprintf(char *buf, size_t len, const char *fmt, va_list ap)
 extern "C" void *
 eden_os_dma_alloc(size_t size, size_t align, uint64_t highaddr, void **handle)
 {
-	/* Contiguous, below "highaddr", as the mask argument requires. */
+	/*
+	 * Contiguous, below "highaddr". PCI DMA is coherent, so the memory
+	 * stays cacheable: the USB code copies to it with unaligned accesses.
+	 */
 	mach_vm_address_t mask = highaddr & ~((mach_vm_address_t)align - 1);
 	IOBufferMemoryDescriptor *md =
 	    IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
-	    kIODirectionInOut | kIOMemoryPhysicallyContiguous |
-	    kIOMapInhibitCache, size, mask);
+	    kIODirectionInOut | kIOMemoryPhysicallyContiguous, size, mask);
 
 	if (md == NULL)
 		return NULL;
@@ -289,5 +291,10 @@ eden_os_phys(const void *vaddr, size_t len, size_t *run)
 extern "C" void
 eden_os_dma_sync(void)
 {
-	OSSynchronizeIO();
+	/* Orders accesses to coherent DMA memory against device registers. */
+#if defined(__arm64__)
+	__asm__ volatile("dsb sy" ::: "memory");
+#else
+	__asm__ volatile("mfence" ::: "memory");
+#endif
 }

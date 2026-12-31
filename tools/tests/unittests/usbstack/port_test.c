@@ -208,7 +208,37 @@ static void test_sync(void) {
     mtx_destroy(&test_mtx);
 }
 
+/* The thread itself clears the pointer on exit, as usb_process.c does. */
+static struct thread *test_td;
+static struct cv thread_cv;
+static struct mtx thread_mtx;
+
+static void exiting_thread(void *arg) {
+    (void)arg;
+    mtx_lock(&thread_mtx);
+    CHECK(test_td != NULL, "kthread_pointer_set_in_thread");
+    test_td = NULL;
+    cv_broadcast(&thread_cv);
+    mtx_unlock(&thread_mtx);
+    kthread_exit();
+}
+
+static void test_kthread(void) {
+    mtx_init(&thread_mtx, "k", NULL, MTX_DEF);
+    cv_init(&thread_cv, "k");
+    mtx_lock(&thread_mtx);
+    CHECK(kthread_add(exiting_thread, &thread_cv, NULL, &test_td, 0, 0, "t") == 0 &&
+              test_td != NULL,
+          "kthread_pointer_set");
+    while (test_td != NULL && cv_timedwait(&thread_cv, &thread_mtx, 2000) != EWOULDBLOCK)
+        ;
+    CHECK(test_td == NULL, "kthread_exit_clears_pointer");
+    mtx_unlock(&thread_mtx);
+    mtx_destroy(&thread_mtx);
+}
+
 int main(void) {
+    test_kthread();
     test_descriptors();
     test_dma();
     test_sync();

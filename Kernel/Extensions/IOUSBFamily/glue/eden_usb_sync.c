@@ -315,9 +315,19 @@ kthread_add(void (*fn)(void *), void *arg, struct proc *p,
 	(void)flags;
 	(void)pages;
 	(void)fmt;
+	/*
+	 * usb_process.c waits while its thread pointer is set and the thread
+	 * clears it when it exits: set it before the thread can run. It is
+	 * only ever compared with NULL.
+	 */
 	if (newtd != NULL)
-		*newtd = NULL;
-	return (eden_os_thread_start(fn, arg) ? ENOMEM : 0);
+		*newtd = (struct thread *)arg;
+	if (eden_os_thread_start(fn, arg) != 0) {
+		if (newtd != NULL)
+			*newtd = NULL;
+		return (ENOMEM);
+	}
+	return (0);
 }
 
 int

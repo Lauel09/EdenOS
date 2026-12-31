@@ -117,7 +117,12 @@ struct sysctl_req {
 #define	MALLOC_DECLARE(...)
 #define	MALLOC_DEFINE(...)
 #define	EVENTHANDLER_DECLARE(...)
-#define	EVENTHANDLER_INVOKE(...)
+/* Event handlers are fixed functions in glue/eden_usb_events.c. */
+#define	EVENTHANDLER_INVOKE(name, ...) eden_usb_event_##name(__VA_ARGS__)
+struct usb_device;
+struct usb_attach_arg;
+void	eden_usb_event_usb_dev_configured(struct usb_device *,
+	    struct usb_attach_arg *);
 #define	KASSERT(...)
 #define	CTASSERT(x) _Static_assert(x, "compile-time assertion failed")
 #define	SCHEDULER_STOPPED(x) (0)
