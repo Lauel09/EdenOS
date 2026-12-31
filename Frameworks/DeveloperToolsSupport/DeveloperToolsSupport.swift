@@ -43,3 +43,21 @@ public struct ImageResource: Hashable, @unchecked Sendable {
         hasher.combine(ObjectIdentifier(bundle))
     }
 }
+
+@available(macOS 14.0, *)
+@MainActor public struct Preview {
+    public struct ViewTraits {}
+    public init() {}
+}
+
+@available(macOS 14.0, *)
+@MainActor public struct PreviewTrait<T> {
+    public init(_ traits: PreviewTrait<T>...) {}
+}
+
+@available(macOS 14.0, *)
+@resultBuilder public struct PreviewMacroBodyBuilder<Content> {
+    public static func buildBlock(_ content: Content) -> Content {
+        return content
+    }
+}

@@ -59,7 +59,7 @@ import fat  # noqa: E402  (protective_mbr, gpt_header, gpt_entries, GUIDs)
 SECTOR = fat.SECTOR
 MIB_SECTORS = (1 << 20) // SECTOR
 PART_START = MIB_SECTORS                  # 1 MiB alignment
-LABEL = "RAVYNUSB"
+LABEL = "EDENUSB"
 ROOT_PART_NAME = "RAVYNROOT"
 HFS_TYPE_GUID = uuid.UUID("48465300-0000-11AA-AA11-00306543ECAC")
 RAMDISK_REL = "ravyn/root.img"
@@ -67,7 +67,7 @@ RAMDISK_REL = "ravyn/root.img"
 RAMDISK_MAX_BYTES = 0x3C000000
 # MBR data disk: one FAT32 LBA partition (0x0C) at 1 MiB.  IOFDiskPartitionScheme
 # maps type 0x0C to DOS_FAT_32, which msdosfs mounts (Info.plist Content Table).
-DATA_LABEL = "RAVYNDATA"
+DATA_LABEL = "EDENDATA"
 DATA_TYPE = 0x0C
 DATA_START = MIB_SECTORS
 
@@ -220,7 +220,7 @@ def cmd_build(a: argparse.Namespace) -> int:
         root_start = write_gpt(tmp, total_sectors, part_sectors, root_sectors)
         dev = f"{tmp}@@{PART_START * SECTOR}"
         run(["mformat", "-i", dev, "-F", "-T", str(part_sectors),
-             "-h", "64", "-s", "32", "-v", LABEL, "-N", "52564e55", "::"])
+             "-h", "64", "-s", "32", "-v", LABEL, "-N", "4544454e", "::"])
         names = sorted(os.listdir(esp))
         run(["mcopy", "-i", dev, "-s", "-Q", "-m"] + [str(esp / n) for n in names] + ["::/"])
         if a.loader:
@@ -438,7 +438,7 @@ def cmd_data(a: argparse.Namespace) -> int:
         write_data_mbr(tmp, part_sectors)
         dev = f"{tmp}@@{DATA_START * SECTOR}"
         run(["mformat", "-i", dev, "-F", "-T", str(part_sectors),
-             "-h", "64", "-s", "32", "-v", DATA_LABEL, "-N", "52564e55", "::"])
+             "-h", "64", "-s", "32", "-v", DATA_LABEL, "-N", "4544454e", "::"])
         for spec in a.file:
             if ":" not in spec:
                 raise ValueError(f"data file {spec!r} must be HOST:PATH")

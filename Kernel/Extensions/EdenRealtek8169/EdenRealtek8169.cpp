@@ -31,7 +31,7 @@
 #define RL_BUF_SIZE             2048
 #define RL_POLL_FAST_US         200
 #define RL_POLL_IDLE_US         5000
-#define RL_POLL_IRQ_US          50000
+#define RL_POLL_IRQ_US          1000000
 
 enum {
     kRLMediumAuto = 0,
