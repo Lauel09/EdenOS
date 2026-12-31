@@ -655,6 +655,88 @@ void SSDrawSettingsIcon(NSRect iconRect, SSIconKind kind, NSColor *tint) {
         SSIconFillBody(frontBust, frontBase, NSMakeRect(x0 + 6.0, y0 + 7.0, 31.0, 15.0), dark);
         break;
     }
+    case SSIconKindDock: {
+        /* Rounded dock bar with three colored app icon tiles. */
+        NSBezierPath *bar =
+            [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x0 + 5.0, y0 + 13.0, 46.0, 18.0)
+                                            xRadius:6.0
+                                            yRadius:6.0];
+        SSIconFillBody(bar, base, NSMakeRect(x0 + 5.0, y0 + 13.0, 46.0, 18.0), dark);
+        NSColor *tileColors[3] = {
+            SSIconRGB(0.28, 0.56, 0.92, 1.0),
+            SSIconRGB(0.95, 0.62, 0.22, 1.0),
+            SSIconRGB(0.32, 0.78, 0.52, 1.0),
+        };
+        for (NSInteger i = 0; i < 3; i++) {
+            NSRect tr = NSMakeRect(x0 + 10.5 + (CGFloat)i * 12.5, y0 + 19.0, 10.0, 10.0);
+            NSBezierPath *tp = [NSBezierPath bezierPathWithRoundedRect:tr xRadius:2.5 yRadius:2.5];
+            SSIconFillSolidGradient(tp, SSIconMix(tileColors[i], white, 0.28),
+                                    SSIconMix(tileColors[i], black, 0.18), -45.0);
+        }
+        /* Subtle desktop backdrop band above the dock */
+        NSBezierPath *screen =
+            [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x0 + 8.0, y0 + 34.0, 40.0, 13.0)
+                                            xRadius:3.0
+                                            yRadius:3.0];
+        SSIconFillSolidGradient(screen, light, deep, -45.0);
+        break;
+    }
+    case SSIconKindBattery: {
+        /* Horizontal battery body + terminal nub + bright green charge fill. */
+        NSBezierPath *body =
+            [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x0 + 6.0, y0 + 16.0, 40.0, 24.0)
+                                            xRadius:5.0
+                                            yRadius:5.0];
+        SSIconFillBody(body, SSIconRGB(0.38, 0.42, 0.46, 1.0),
+                       NSMakeRect(x0 + 6.0, y0 + 16.0, 40.0, 24.0), dark);
+        NSBezierPath *nub =
+            [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x0 + 46.0, y0 + 23.0, 4.5, 10.0)
+                                            xRadius:2.0
+                                            yRadius:2.0];
+        SSIconFillSolidGradient(nub, SSIconRGB(0.68, 0.72, 0.76, 1.0),
+                                SSIconRGB(0.38, 0.42, 0.46, 1.0), -45.0);
+        NSBezierPath *inner =
+            [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x0 + 9.5, y0 + 19.5, 33.0, 17.0)
+                                            xRadius:3.0
+                                            yRadius:3.0];
+        [SSIconRGB(0.14, 0.16, 0.18, 1.0) setFill];
+        [inner fill];
+        NSBezierPath *charge =
+            [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x0 + 11.0, y0 + 21.0, 24.0, 14.0)
+                                            xRadius:2.2
+                                            yRadius:2.2];
+        SSIconFillSolidGradient(charge, SSIconMix(base, white, dark ? 0.36 : 0.28),
+                                SSIconMix(base, black, dark ? 0.18 : 0.22), -45.0);
+        break;
+    }
+    case SSIconKindDateTime: {
+        /* Analog clock bezel, light face, filled hour & minute hands, center dot. */
+        NSBezierPath *bezel =
+            [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x0 + 6.0, y0 + 6.0, 44.0, 44.0)];
+        SSIconFillBody(bezel, base, NSMakeRect(x0 + 6.0, y0 + 6.0, 44.0, 44.0), dark);
+        NSBezierPath *face =
+            [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x0 + 10.5, y0 + 10.5, 35.0, 35.0)];
+        SSIconFillSolidGradient(face, SSIconRGB(0.98, 0.98, 0.99, 1.0),
+                                SSIconRGB(0.84, 0.87, 0.91, 1.0), -45.0);
+        NSPoint c = NSMakePoint(x0 + 28.0, y0 + 28.0);
+        NSBezierPath *hourHand =
+            SSIconCapsule(c, NSMakePoint(c.x - 6.5, c.y + 7.5), 1.9);
+        [SSIconRGB(0.16, 0.19, 0.24, 1.0) setFill];
+        [hourHand fill];
+        NSBezierPath *minHand =
+            SSIconCapsule(c, NSMakePoint(c.x + 9.0, c.y + 9.0), 1.4);
+        [SSIconRGB(0.16, 0.19, 0.24, 1.0) setFill];
+        [minHand fill];
+        NSBezierPath *secHand =
+            SSIconCapsule(c, NSMakePoint(c.x + 2.0, c.y - 11.0), 0.9);
+        [SSIconRGB(0.86, 0.22, 0.22, 1.0) setFill];
+        [secHand fill];
+        NSBezierPath *hub =
+            [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c.x - 2.6, c.y - 2.6, 5.2, 5.2)];
+        [SSIconRGB(0.16, 0.19, 0.24, 1.0) setFill];
+        [hub fill];
+        break;
+    }
     }
 }
 

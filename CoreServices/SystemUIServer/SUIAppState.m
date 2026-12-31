@@ -1532,18 +1532,80 @@ void sui_read_dns_servers(char *out, size_t out_sz) {
         snprintf(out, out_sz, "None");
 }
 
+static int sui_clock_pref_bool(CFStringRef key, int default_val) {
+    CFPropertyListRef pv = CFPreferencesCopyValue(
+        key, CFSTR("com.apple.menuextra.clock"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    int val = default_val;
+    if (pv != NULL) {
+        if (CFGetTypeID(pv) == CFBooleanGetTypeID()) {
+            val = CFBooleanGetValue((CFBooleanRef)pv) ? 1 : 0;
+        } else if (CFGetTypeID(pv) == CFNumberGetTypeID()) {
+            int n = 0;
+            if (CFNumberGetValue((CFNumberRef)pv, kCFNumberIntType, &n))
+                val = (n != 0) ? 1 : 0;
+        }
+        CFRelease(pv);
+    }
+    return val;
+}
+
 void sui_refresh_clock_only(void) {
+    CFPreferencesSynchronize(CFSTR("com.apple.menuextra.clock"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    CFPropertyListRef tz_pv =
+        CFPreferencesCopyValue(CFSTR("TimeZoneName"), CFSTR("com.apple.menuextra.clock"),
+                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (tz_pv != NULL) {
+        if (CFGetTypeID(tz_pv) == CFStringGetTypeID()) {
+            char tz_pref[64];
+            if (CFStringGetCString((CFStringRef)tz_pv, tz_pref, sizeof(tz_pref),
+                                   kCFStringEncodingUTF8) &&
+                tz_pref[0] != '\0') {
+                const char *cur_tz = getenv("TZ");
+                if (!cur_tz || strcmp(cur_tz, tz_pref) != 0) {
+                    setenv("TZ", tz_pref, 1);
+                    tzset();
+                }
+            }
+        }
+        CFRelease(tz_pv);
+    }
+
+    int show_24h = sui_clock_pref_bool(CFSTR("Show24Hour"), 0);
+    int show_sec = sui_clock_pref_bool(CFSTR("ShowSeconds"), 0);
+    int show_day = sui_clock_pref_bool(CFSTR("ShowDayOfWeek"), 1);
+
     time_t now = time(NULL);
     struct tm tm_now;
     char cbuf[24], dbuf[48], tzbuf[32];
     if (localtime_r(&now, &tm_now) != NULL) {
         char daybuf[16];
         strftime(daybuf, sizeof(daybuf), "%a", &tm_now);
-        int h12 = tm_now.tm_hour % 12;
-        if (h12 == 0)
-            h12 = 12;
-        const char *ampm = (tm_now.tm_hour >= 12) ? "PM" : "AM";
-        snprintf(cbuf, sizeof(cbuf), "%s %02d:%02d %s", daybuf, h12, tm_now.tm_min, ampm);
+        char tbuf[16];
+        if (show_24h) {
+            if (show_sec) {
+                snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", tm_now.tm_hour, tm_now.tm_min,
+                         tm_now.tm_sec);
+            } else {
+                snprintf(tbuf, sizeof(tbuf), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
+            }
+        } else {
+            int h12 = tm_now.tm_hour % 12;
+            if (h12 == 0)
+                h12 = 12;
+            const char *ampm = (tm_now.tm_hour >= 12) ? "PM" : "AM";
+            if (show_sec) {
+                snprintf(tbuf, sizeof(tbuf), "%d:%02d:%02d %s", h12, tm_now.tm_min, tm_now.tm_sec,
+                         ampm);
+            } else {
+                snprintf(tbuf, sizeof(tbuf), "%02d:%02d %s", h12, tm_now.tm_min, ampm);
+            }
+        }
+        if (show_day) {
+            snprintf(cbuf, sizeof(cbuf), "%s %s", daybuf, tbuf);
+        } else {
+            snprintf(cbuf, sizeof(cbuf), "%s", tbuf);
+        }
         strftime(dbuf, sizeof(dbuf), "%A, %B %d, %Y", &tm_now);
         const char *tzn = (tm_now.tm_zone && tm_now.tm_zone[0]) ? tm_now.tm_zone : "UTC";
         snprintf(tzbuf, sizeof(tzbuf), "%s", tzn);
@@ -1553,6 +1615,7 @@ void sui_refresh_clock_only(void) {
         snprintf(tzbuf, sizeof(tzbuf), "UTC");
     }
     pthread_mutex_lock(&g_sui.lock);
+    g_sui.clock_show_seconds = show_sec;
     strncpy(g_sui.clock_str, cbuf, sizeof(g_sui.clock_str) - 1);
     g_sui.clock_str[sizeof(g_sui.clock_str) - 1] = '\0';
     strncpy(g_sui.date_str, dbuf, sizeof(g_sui.date_str) - 1);

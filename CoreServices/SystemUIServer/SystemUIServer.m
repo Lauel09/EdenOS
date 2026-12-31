@@ -4967,6 +4967,18 @@ static void sui_clock_rearm_timer(void *ctx, double delay_s) {
     (void)ctx;
     if (g_sui.stop || g_sui.main_runloop == NULL)
         return;
+    pthread_mutex_lock(&g_sui.lock);
+    int show_sec = g_sui.clock_show_seconds;
+    pthread_mutex_unlock(&g_sui.lock);
+    if (show_sec && delay_s > 1.0) {
+        double now = sui_clock_now_epoch_sec(NULL);
+        double rem = fmod(now, 1.0);
+        if (rem < 0.0)
+            rem += 1.0;
+        delay_s = (rem < 1e-6) ? 1.0 : (1.0 - rem);
+        if (delay_s < 0.05)
+            delay_s = 0.05;
+    }
     CFAbsoluteTime fire_at = CFAbsoluteTimeGetCurrent() + delay_s;
     if (g_sui.clock_timer == NULL) {
         /* Use a large fallback interval (1 day) so the timer stays valid while

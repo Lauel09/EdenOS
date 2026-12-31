@@ -68,6 +68,19 @@
 @property (nonatomic, copy) NSString *loginShell;
 @end
 
+/* ---- 9. Battery & Power ---- */
+@interface SSBatteryInfo : NSObject
+@property (nonatomic, assign) BOOL hasBattery;
+@property (nonatomic, assign) NSInteger currentCapacity;
+@property (nonatomic, assign) NSInteger maxCapacity;
+@property (nonatomic, assign) NSInteger percentage;
+@property (nonatomic, assign) BOOL isCharging;
+@property (nonatomic, assign) BOOL externalConnected;
+@property (nonatomic, assign) NSInteger cycleCount;
+@property (nonatomic, assign) NSInteger healthPercent;
+@property (nonatomic, copy) NSString *powerSourceName;
+@end
+
 @interface SSBackend : NSObject
 
 + (instancetype)sharedBackend;
@@ -106,6 +119,7 @@
 /* 4. Sound (CoreAudio HAL) */
 - (NSArray<SSAudioDeviceInfo *> *)outputAudioDevices;
 - (AudioDeviceID)defaultOutputAudioDevice;
+- (BOOL)setDefaultOutputAudioDevice:(AudioDeviceID)deviceID;
 - (float)masterVolumeScalar;
 - (float)masterVolumeDecibels;
 - (BOOL)setMasterVolumeScalar:(float)scalar;
@@ -157,5 +171,37 @@
 - (BOOL)setDiagnosticsTelemetryEnabled:(BOOL)enabled;
 - (BOOL)isCloudSyncEnabled;
 - (BOOL)setCloudSyncEnabled:(BOOL)enabled;
+
+/* 9. Battery & Power (IOKit IOPMPowerSource / AppleSmartBattery) */
+- (SSBatteryInfo *)readBatteryInfo;
++ (NSString *)formatBatteryStatus:(SSBatteryInfo *)info;
+
+/* 10. Date & Time (com.apple.menuextra.clock + timezone) */
+- (NSString *)currentTimeZoneName;
+- (NSArray<NSString *> *)commonTimeZoneNames;
+- (BOOL)setTimeZoneName:(NSString *)tzName error:(NSString **)outError;
+- (BOOL)isClock24HourEnabled;
+- (BOOL)setClock24HourEnabled:(BOOL)enabled;
+- (BOOL)isClockShowSecondsEnabled;
+- (BOOL)setClockShowSecondsEnabled:(BOOL)enabled;
+- (BOOL)isClockShowDayOfWeekEnabled;
+- (BOOL)setClockShowDayOfWeekEnabled:(BOOL)enabled;
++ (NSString *)formatClockSampleFor24Hour:(BOOL)is24Hour
+                             showSeconds:(BOOL)showSeconds
+                           showDayOfWeek:(BOOL)showDay
+                                    date:(NSDate *)date
+                                timeZone:(NSTimeZone *)tz;
+
+/* 11. Dock & Menu Bar (com.apple.dock) */
++ (NSInteger)clampDockTileSize:(NSInteger)tileSize;
++ (NSString *)normalizeDockOrientation:(NSString *)orientation;
+- (NSInteger)dockTileSize;
+- (BOOL)setDockTileSize:(NSInteger)tileSize;
+- (BOOL)isDockAutoHideEnabled;
+- (BOOL)setDockAutoHideEnabled:(BOOL)enabled;
+- (BOOL)isDockMagnificationEnabled;
+- (BOOL)setDockMagnificationEnabled:(BOOL)enabled;
+- (NSString *)dockOrientation;
+- (BOOL)setDockOrientation:(NSString *)orientation;
 
 @end

@@ -1711,6 +1711,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 @property (nonatomic, strong) SSAlignedLabelView *volumeReadout;
 @property (nonatomic, strong) NSSwitch *muteSwitch;
 @property (nonatomic, strong) NSTextField *soundStatusLabel;
+@property (nonatomic, strong) NSArray<SSAudioDeviceInfo *> *outputDevices;
 @end
 
 @implementation SSSoundPaneController
@@ -1737,6 +1738,22 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
                                                                       (int)roundf(vol * 100.0f), db,
                                                                       muted ? @" • Muted" : @""]];
     }
+}
+
+- (void)selectOutputDevice:(NSButton *)sender {
+    NSInteger idx = sender.tag;
+    if (idx < 0 || (NSUInteger)idx >= self.outputDevices.count)
+        return;
+    SSAudioDeviceInfo *dev = self.outputDevices[(NSUInteger)idx];
+    BOOL ok = [[SSBackend sharedBackend] setDefaultOutputAudioDevice:dev.deviceID];
+    [self rebuildUI];
+    if (self.soundStatusLabel) {
+        [self.soundStatusLabel
+            setStringValue:ok ? [NSString stringWithFormat:@"Output switched to %@.", dev.name]
+                              : [NSString stringWithFormat:@"Failed to switch output to %@.",
+                                                           dev.name]];
+    }
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)volumeChanged:(NSSlider *)sender {
@@ -1772,10 +1789,11 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     CGFloat cardW = w - 48.0;
     CGFloat y =
         [self addIntroToView:root
-                    subtitle:@"Output devices, master volume, mute, and live CoreAudio HAL sync"];
+                    subtitle:@"Output devices, master volume, and live CoreAudio HAL sync"];
 
     SSBackend *be = [SSBackend sharedBackend];
     NSArray<SSAudioDeviceInfo *> *devs = [be outputAudioDevices];
+    self.outputDevices = devs;
 
     /* Output devices card */
     [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Output Devices", 13.0,
@@ -1791,11 +1809,22 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     } else {
         for (NSUInteger i = 0; i < devs.count; i++) {
             SSAudioDeviceInfo *d = devs[i];
+            CGFloat rowY = i * 40.0;
             NSString *val =
                 d.isDefaultOutput
-                    ? [NSString stringWithFormat:@"Default • ID %u", (unsigned)d.deviceID]
+                    ? [NSString stringWithFormat:@"Active • ID %u", (unsigned)d.deviceID]
                     : [NSString stringWithFormat:@"ID %u", (unsigned)d.deviceID];
-            SSAddKeyValueRow(devCard, i * 40.0, cardW, d.name, val, (i + 1 < devs.count));
+            SSAddKeyValueRow(devCard, rowY, cardW - 108.0, d.name, val, (i + 1 < devs.count));
+
+            NSButton *useBtn =
+                [[NSButton alloc] initWithFrame:NSMakeRect(cardW - 100.0, rowY + 7.0, 84.0, 26.0)];
+            [useBtn setTitle:(d.isDefaultOutput ? @"Selected" : @"Use")];
+            [useBtn setBezelStyle:NSBezelStyleRounded];
+            [useBtn setEnabled:!d.isDefaultOutput];
+            [useBtn setTag:(NSInteger)i];
+            [useBtn setTarget:self];
+            [useBtn setAction:@selector(selectOutputDevice:)];
+            [devCard addSubview:useBtn];
         }
     }
     [root addSubview:devCard];
@@ -2679,6 +2708,418 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
     NSRect f = root.frame;
     /* Pages size to their content; the app fits the window (P8-DIFF-3). */
+    f.size.height = y;
+    root.frame = f;
+}
+
+@end
+
+/* ========================================================================= */
+/* 9. Battery & Power Pane (IOKit IOPMPowerSource / AppleSmartBattery)       */
+/* ========================================================================= */
+
+@implementation SSPowerPaneController
+
+- (void)rebuildUI {
+    [self clearRootSubviews];
+    SSFlippedView *root = (SSFlippedView *)self.rootView;
+    root.fillColor = [SSTheme currentTheme].detailBackground;
+
+    CGFloat w = root.bounds.size.width;
+    CGFloat cardW = w - 48.0;
+    CGFloat y = [self addIntroToView:root
+                            subtitle:@"Live IOKit power source and battery health telemetry"];
+
+    SSBackend *be = [SSBackend sharedBackend];
+    SSBatteryInfo *bat = [be readBatteryInfo];
+
+    /* Power status card */
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Power Source", 13.0,
+                                 NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
+
+    NSInteger rows = bat.hasBattery ? (bat.healthPercent > 0 ? 4 : 3) : 2;
+    SSFlippedView *statusCard = SSMakeCard(NSMakeRect(24, y, cardW, (CGFloat)rows * 40.0));
+    CGFloat ry = 0.0;
+    SSAddKeyValueRow(statusCard, ry, cardW, @"Power Source",
+                     bat.powerSourceName ?: @"AC Power (Desktop / VM)", YES);
+    ry += 40.0;
+    if (bat.hasBattery) {
+        SSAddKeyValueRow(statusCard, ry, cardW, @"Charge Status",
+                         [SSBackend formatBatteryStatus:bat], YES);
+        ry += 40.0;
+        SSAddKeyValueRow(statusCard, ry, cardW, @"Cycle Count",
+                         [NSString stringWithFormat:@"%ld", (long)bat.cycleCount],
+                         bat.healthPercent > 0);
+        ry += 40.0;
+        if (bat.healthPercent > 0) {
+            SSAddKeyValueRow(statusCard, ry, cardW, @"Maximum Capacity",
+                             [NSString stringWithFormat:@"%ld%%", (long)bat.healthPercent], NO);
+        }
+    } else {
+        SSAddKeyValueRow(statusCard, ry, cardW, @"Battery", @"Not installed", NO);
+    }
+    [root addSubview:statusCard];
+    y += (CGFloat)rows * 40.0 + 24.0;
+
+    NSRect f = root.frame;
+    f.size.height = y;
+    root.frame = f;
+}
+
+@end
+
+/* ========================================================================= */
+/* 10. Date & Time Pane (com.apple.menuextra.clock + timezone)               */
+/* ========================================================================= */
+
+@interface SSDateTimePaneController ()
+@property (nonatomic, strong) SSAlignedLabelView *liveClockLabel;
+@property (nonatomic, strong) SSAlignedLabelView *tzValueLabel;
+@property (nonatomic, strong) NSArray<NSString *> *timeZones;
+@property (nonatomic, strong) NSSwitch *hour24Switch;
+@property (nonatomic, strong) NSSwitch *secondsSwitch;
+@property (nonatomic, strong) NSSwitch *dayOfWeekSwitch;
+@property (nonatomic, strong) NSTimer *clockTimer;
+@property (nonatomic, strong) NSTextField *statusLabel;
+@property (nonatomic, copy) NSString *pendingStatusMessage;
+@end
+
+@implementation SSDateTimePaneController
+
+- (void)dealloc {
+    [self.clockTimer invalidate];
+    self.clockTimer = nil;
+}
+
+- (void)willDisappear {
+    [self.clockTimer invalidate];
+    self.clockTimer = nil;
+}
+
+- (void)_updateLiveClock {
+    SSBackend *be = [SSBackend sharedBackend];
+    NSString *tzName = [be currentTimeZoneName];
+    NSTimeZone *tz = [NSTimeZone timeZoneWithName:tzName] ?: [NSTimeZone systemTimeZone];
+    NSString *sample = [SSBackend formatClockSampleFor24Hour:[be isClock24HourEnabled]
+                                                 showSeconds:[be isClockShowSecondsEnabled]
+                                               showDayOfWeek:[be isClockShowDayOfWeekEnabled]
+                                                        date:[NSDate date]
+                                                    timeZone:tz];
+    if (self.liveClockLabel)
+        [self.liveClockLabel setStringValue:sample];
+    if (self.tzValueLabel)
+        [self.tzValueLabel setStringValue:tzName ?: @"UTC"];
+}
+
+- (void)selectTimeZone:(NSButton *)sender {
+    NSInteger idx = sender.tag;
+    if (idx < 0 || (NSUInteger)idx >= self.timeZones.count)
+        return;
+    NSString *tzName = self.timeZones[(NSUInteger)idx];
+    NSString *err = nil;
+    BOOL ok = [[SSBackend sharedBackend] setTimeZoneName:tzName error:&err];
+    self.pendingStatusMessage = ok ? [NSString stringWithFormat:@"Time zone set to %@.", tzName]
+                                   : (err ?: @"Unable to update time zone.");
+    [self rebuildUI];
+    SSPresentWindowForViewNow(self.rootView);
+}
+
+- (void)hour24Toggled:(NSSwitch *)sender {
+    [[SSBackend sharedBackend] setClock24HourEnabled:([sender state] == NSControlStateValueOn)];
+    [self _updateLiveClock];
+    SSPresentWindowForViewNow(self.rootView);
+}
+
+- (void)secondsToggled:(NSSwitch *)sender {
+    [[SSBackend sharedBackend]
+        setClockShowSecondsEnabled:([sender state] == NSControlStateValueOn)];
+    [self _updateLiveClock];
+    SSPresentWindowForViewNow(self.rootView);
+}
+
+- (void)dayOfWeekToggled:(NSSwitch *)sender {
+    [[SSBackend sharedBackend]
+        setClockShowDayOfWeekEnabled:([sender state] == NSControlStateValueOn)];
+    [self _updateLiveClock];
+    SSPresentWindowForViewNow(self.rootView);
+}
+
+- (void)rebuildUI {
+    [self.clockTimer invalidate];
+    self.clockTimer = nil;
+
+    [self clearRootSubviews];
+    SSFlippedView *root = (SSFlippedView *)self.rootView;
+    root.fillColor = [SSTheme currentTheme].detailBackground;
+
+    CGFloat w = root.bounds.size.width;
+    CGFloat cardW = w - 48.0;
+    CGFloat y = [self addIntroToView:root
+                            subtitle:@"Live menu bar clock format and system time zone"];
+
+    SSBackend *be = [SSBackend sharedBackend];
+    NSString *curTZ = [be currentTimeZoneName];
+    self.timeZones = [be commonTimeZoneNames];
+
+    /* Live clock card */
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Current Time", 13.0,
+                                 NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
+
+    SSFlippedView *nowCard = SSMakeCard(NSMakeRect(24, y, cardW, 82));
+    [nowCard addSubview:SSMakeAlignedLabel(NSMakeRect(16, 10, 150, 20), @"Clock Preview", 13.0,
+                                           NSFontWeightRegular, [NSColor labelColor], 0)];
+    self.liveClockLabel = SSMakeAlignedLabel(NSMakeRect(170, 10, cardW - 186, 20), @"", 14.0,
+                                             NSFontWeightSemibold, [NSColor labelColor], 2);
+    [self.liveClockLabel setAutoresizingMask:NSViewWidthSizable];
+    [nowCard addSubview:self.liveClockLabel];
+
+    [nowCard addSubview:SSMakeSeparator(NSMakeRect(16, 40, cardW - 32, 1))];
+
+    [nowCard addSubview:SSMakeAlignedLabel(NSMakeRect(16, 50, 150, 20), @"Current Time Zone", 13.0,
+                                           NSFontWeightRegular, [NSColor labelColor], 0)];
+    self.tzValueLabel =
+        SSMakeAlignedLabel(NSMakeRect(170, 50, cardW - 186, 20), curTZ, 13.0, NSFontWeightRegular,
+                           [NSColor secondaryLabelColor], 2);
+    [self.tzValueLabel setAutoresizingMask:NSViewWidthSizable];
+    [nowCard addSubview:self.tzValueLabel];
+
+    [root addSubview:nowCard];
+    y += 102.0;
+
+    /* Menu bar clock format card */
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Menu Bar Clock Format", 13.0,
+                                 NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
+
+    SSFlippedView *fmtCard = SSMakeCard(NSMakeRect(24, y, cardW, 174));
+    [fmtCard addSubview:SSMakeLabel(NSMakeRect(16, 18, cardW - 88, 20), @"Use a 24-hour clock",
+                                    13.0, NSFontWeightRegular, [NSColor labelColor])];
+    self.hour24Switch = SSMakeSwitch(NSMakeRect(cardW - 54, 17, 38, 22), [be isClock24HourEnabled],
+                                     self, @selector(hour24Toggled:));
+    [fmtCard addSubview:self.hour24Switch];
+
+    [fmtCard addSubview:SSMakeSeparator(NSMakeRect(16, 58, cardW - 32, 1))];
+
+    [fmtCard addSubview:SSMakeLabel(NSMakeRect(16, 76, cardW - 88, 20),
+                                    @"Display the time with seconds", 13.0, NSFontWeightRegular,
+                                    [NSColor labelColor])];
+    self.secondsSwitch =
+        SSMakeSwitch(NSMakeRect(cardW - 54, 75, 38, 22), [be isClockShowSecondsEnabled], self,
+                     @selector(secondsToggled:));
+    [fmtCard addSubview:self.secondsSwitch];
+
+    [fmtCard addSubview:SSMakeSeparator(NSMakeRect(16, 116, cardW - 32, 1))];
+
+    [fmtCard addSubview:SSMakeLabel(NSMakeRect(16, 134, cardW - 88, 20), @"Show the day of the week",
+                                    13.0, NSFontWeightRegular, [NSColor labelColor])];
+    self.dayOfWeekSwitch =
+        SSMakeSwitch(NSMakeRect(cardW - 54, 133, 38, 22), [be isClockShowDayOfWeekEnabled], self,
+                     @selector(dayOfWeekToggled:));
+    [fmtCard addSubview:self.dayOfWeekSwitch];
+
+    [root addSubview:fmtCard];
+    y += 194.0;
+
+    /* Time zone picker card (direct button list, zero NSPopUpButton) */
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Time Zone", 13.0,
+                                 NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
+
+    CGFloat rowH = 38.0;
+    CGFloat totalListH = MAX((NSUInteger)1, self.timeZones.count) * rowH;
+    CGFloat visibleListH = MIN(totalListH, 228.0);
+    SSFlippedView *tzCard = SSMakeCard(NSMakeRect(24, y, cardW, visibleListH + 12.0));
+    SSFlippedView *tzList =
+        [[SSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, cardW - 24.0, totalListH)];
+    [tzList setAutoresizingMask:NSViewWidthSizable];
+
+    for (NSUInteger i = 0; i < self.timeZones.count; i++) {
+        NSString *name = self.timeZones[i];
+        BOOL isCur = [name isEqualToString:curTZ];
+        CGFloat rowY = (CGFloat)i * rowH;
+        [tzList addSubview:SSMakeAlignedLabel(
+                               NSMakeRect(12, rowY + 9, cardW - 140.0, 20), name, 13.0,
+                               isCur ? NSFontWeightSemibold : NSFontWeightRegular,
+                               [NSColor labelColor], 0)];
+        NSButton *useBtn =
+            [[NSButton alloc] initWithFrame:NSMakeRect(cardW - 118.0, rowY + 6.0, 84.0, 26.0)];
+        [useBtn setTitle:(isCur ? @"Selected" : @"Use")];
+        [useBtn setBezelStyle:NSBezelStyleRounded];
+        [useBtn setEnabled:!isCur];
+        [useBtn setTag:(NSInteger)i];
+        [useBtn setTarget:self];
+        [useBtn setAction:@selector(selectTimeZone:)];
+        [tzList addSubview:useBtn];
+        if (i + 1 < self.timeZones.count) {
+            [tzList addSubview:SSMakeSeparator(NSMakeRect(12, rowY + rowH - 1.0, cardW - 48.0, 1))];
+        }
+    }
+
+    NSScrollView *tzScroll =
+        [[NSScrollView alloc] initWithFrame:NSMakeRect(12, 6, cardW - 24.0, visibleListH)];
+    [tzScroll setDocumentView:tzList];
+    [tzScroll setHasVerticalScroller:YES];
+    [tzScroll setHasHorizontalScroller:NO];
+    [tzScroll setAutohidesScrollers:YES];
+    [tzScroll setBorderType:NSNoBorder];
+    [tzScroll setDrawsBackground:NO];
+    [tzCard addSubview:tzScroll];
+
+    [root addSubview:tzCard];
+    y += visibleListH + 24.0;
+
+    self.statusLabel =
+        SSMakeLabel(NSMakeRect(26, y, cardW - 8, 18), self.pendingStatusMessage ?: @"", 11.0,
+                    NSFontWeightRegular, [NSColor secondaryLabelColor]);
+    [root addSubview:self.statusLabel];
+    y += 28.0;
+
+    [self _updateLiveClock];
+
+    __weak SSDateTimePaneController *weakSelf = self;
+    self.clockTimer = [NSTimer scheduledTimerWithTimeInterval:1.0
+                                                      repeats:YES
+                                                        block:^(NSTimer *timer) {
+                                                            (void)timer;
+                                                            [weakSelf _updateLiveClock];
+                                                        }];
+
+    NSRect f = root.frame;
+    f.size.height = y;
+    root.frame = f;
+}
+
+@end
+
+/* ========================================================================= */
+/* 11. Dock & Menu Bar Pane (com.apple.dock)                                 */
+/* ========================================================================= */
+
+@interface SSDockPaneController ()
+@property (nonatomic, strong) NSSlider *tileSizeSlider;
+@property (nonatomic, strong) SSAlignedLabelView *tileSizeLabel;
+@property (nonatomic, strong) NSSwitch *autoHideSwitch;
+@property (nonatomic, strong) NSSwitch *magnificationSwitch;
+@property (nonatomic, strong) NSSegmentedControl *orientationControl;
+@end
+
+@implementation SSDockPaneController
+
+- (void)tileSizeChanged:(NSSlider *)sender {
+    NSInteger sz = [SSBackend clampDockTileSize:(NSInteger)llround([sender doubleValue])];
+    [[SSBackend sharedBackend] setDockTileSize:sz];
+    [self.tileSizeLabel setStringValue:[NSString stringWithFormat:@"%ld pt", (long)sz]];
+    SSPresentWindowForViewNow(self.rootView);
+}
+
+- (void)autoHideToggled:(NSSwitch *)sender {
+    [[SSBackend sharedBackend] setDockAutoHideEnabled:([sender state] == NSControlStateValueOn)];
+    SSPresentWindowForViewNow(self.rootView);
+}
+
+- (void)magnificationToggled:(NSSwitch *)sender {
+    [[SSBackend sharedBackend]
+        setDockMagnificationEnabled:([sender state] == NSControlStateValueOn)];
+    SSPresentWindowForViewNow(self.rootView);
+}
+
+- (void)orientationChanged:(NSSegmentedControl *)sender {
+    NSInteger seg = [sender selectedSegment];
+    NSString *orient = (seg == 1) ? @"left" : ((seg == 2) ? @"right" : @"bottom");
+    [[SSBackend sharedBackend] setDockOrientation:orient];
+    SSPresentWindowForViewNow(self.rootView);
+}
+
+- (void)rebuildUI {
+    [self clearRootSubviews];
+    SSFlippedView *root = (SSFlippedView *)self.rootView;
+    root.fillColor = [SSTheme currentTheme].detailBackground;
+
+    CGFloat w = root.bounds.size.width;
+    CGFloat cardW = w - 48.0;
+    CGFloat y = [self addIntroToView:root
+                            subtitle:@"Dock icon size, screen position, magnification, and auto-hide"];
+
+    SSBackend *be = [SSBackend sharedBackend];
+    NSInteger tileSize = [be dockTileSize];
+    BOOL autoHide = [be isDockAutoHideEnabled];
+    BOOL mag = [be isDockMagnificationEnabled];
+    NSString *orient = [be dockOrientation];
+
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Dock Appearance & Behavior", 13.0,
+                                 NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
+
+    SSFlippedView *card = SSMakeCard(NSMakeRect(24, y, cardW, 248));
+
+    [card addSubview:SSMakeAlignedLabel(NSMakeRect(16, 14, 180, 20), @"Size", 13.0,
+                                        NSFontWeightRegular, [NSColor labelColor], 0)];
+    self.tileSizeLabel = SSMakeAlignedLabel(
+        NSMakeRect(200, 14, cardW - 216, 20), [NSString stringWithFormat:@"%ld pt", (long)tileSize],
+        12.5, NSFontWeightRegular, [NSColor secondaryLabelColor], 2);
+    [self.tileSizeLabel setAutoresizingMask:NSViewWidthSizable];
+    [card addSubview:self.tileSizeLabel];
+
+    self.tileSizeSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(16, 40, cardW - 32, 24)];
+    [self.tileSizeSlider setMinValue:32.0];
+    [self.tileSizeSlider setMaxValue:72.0];
+    [self.tileSizeSlider setDoubleValue:(double)tileSize];
+    [self.tileSizeSlider setContinuous:YES];
+    [self.tileSizeSlider setTarget:self];
+    [self.tileSizeSlider setAction:@selector(tileSizeChanged:)];
+    [self.tileSizeSlider setAutoresizingMask:NSViewWidthSizable];
+    [card addSubview:self.tileSizeSlider];
+
+    [card addSubview:SSMakeSeparator(NSMakeRect(16, 74, cardW - 32, 1))];
+
+    [card addSubview:SSMakeLabel(NSMakeRect(16, 86, 180, 20), @"Position on screen", 13.0,
+                                 NSFontWeightRegular, [NSColor labelColor])];
+    self.orientationControl = [[NSSegmentedControl alloc]
+        initWithFrame:NSMakeRect(cardW - 226, 83, 210, 26)];
+    [self.orientationControl setSegmentCount:3];
+    [self.orientationControl setLabel:@"Bottom" forSegment:0];
+    [self.orientationControl setLabel:@"Left" forSegment:1];
+    [self.orientationControl setLabel:@"Right" forSegment:2];
+    NSInteger seg = 0;
+    if ([orient isEqualToString:@"left"])
+        seg = 1;
+    else if ([orient isEqualToString:@"right"])
+        seg = 2;
+    [self.orientationControl setSelectedSegment:seg];
+    [self.orientationControl setTarget:self];
+    [self.orientationControl setAction:@selector(orientationChanged:)];
+    [card addSubview:self.orientationControl];
+
+    [card addSubview:SSMakeSeparator(NSMakeRect(16, 124, cardW - 32, 1))];
+
+    [card addSubview:SSMakeLabel(NSMakeRect(16, 136, cardW - 88, 20),
+                                 @"Magnification on hover", 13.0, NSFontWeightRegular,
+                                 [NSColor labelColor])];
+    [card addSubview:SSMakeLabel(NSMakeRect(16, 156, cardW - 88, 16),
+                                 @"Enlarge Dock icons as the pointer moves across them", 11.0,
+                                 NSFontWeightRegular, [NSColor secondaryLabelColor])];
+    self.magnificationSwitch = SSMakeSwitch(NSMakeRect(cardW - 54, 143, 38, 22), mag, self,
+                                            @selector(magnificationToggled:));
+    [card addSubview:self.magnificationSwitch];
+
+    [card addSubview:SSMakeSeparator(NSMakeRect(16, 182, cardW - 32, 1))];
+
+    [card addSubview:SSMakeLabel(NSMakeRect(16, 194, cardW - 88, 20),
+                                 @"Automatically hide and show the Dock", 13.0, NSFontWeightRegular,
+                                 [NSColor labelColor])];
+    [card addSubview:SSMakeLabel(NSMakeRect(16, 214, cardW - 88, 16),
+                                 @"Reveals Dock when the pointer reaches the screen edge", 11.0,
+                                 NSFontWeightRegular, [NSColor secondaryLabelColor])];
+    self.autoHideSwitch = SSMakeSwitch(NSMakeRect(cardW - 54, 201, 38, 22), autoHide, self,
+                                       @selector(autoHideToggled:));
+    [card addSubview:self.autoHideSwitch];
+
+    [root addSubview:card];
+    y += 272.0;
+
+    NSRect f = root.frame;
     f.size.height = y;
     root.frame = f;
 }

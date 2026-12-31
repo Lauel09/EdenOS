@@ -152,6 +152,7 @@ typedef struct SUIAppState {
     char clock_str[24];
     char date_str[48];
     char tz_str[32];
+    int clock_show_seconds;
     int wifi_up;
     int net_up;
     int wifi_rssi;

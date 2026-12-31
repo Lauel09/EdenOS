@@ -605,7 +605,50 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     pUsers.groupIndex = 3;
     pUsers.iconKind = SSIconKindUsers;
 
-    self.allPanes = @[ pAbout, pAppear, pPrivacy, pDisp, pSound, pKB, pNet, pUsers ];
+    SSPaneDescriptor *pDock = [[SSPaneDescriptor alloc] init];
+    pDock.identifier = @"dock";
+    pDock.title = @"Dock & Menu Bar";
+    pDock.symbolName = @"dock.rectangle";
+    pDock.iconGlyph = @"M";
+    pDock.iconTint = [NSColor colorWithSRGBRed:0.220 green:0.490 blue:0.780 alpha:1.0];
+    pDock.keywords = @[
+        @"dock", @"menu bar", @"menubar", @"tile", @"size", @"autohide", @"magnification",
+        @"position", @"orientation", @"bottom", @"left", @"right"
+    ];
+    pDock.controllerClass = [SSDockPaneController class];
+    pDock.groupIndex = 0;
+    pDock.iconKind = SSIconKindDock;
+
+    SSPaneDescriptor *pBattery = [[SSPaneDescriptor alloc] init];
+    pBattery.identifier = @"battery";
+    pBattery.title = @"Battery & Power";
+    pBattery.symbolName = @"battery.100";
+    pBattery.iconGlyph = @"B";
+    pBattery.iconTint = [NSColor colorWithSRGBRed:0.196 green:0.659 blue:0.357 alpha:1.0];
+    pBattery.keywords = @[
+        @"battery", @"power", @"energy", @"sleep", @"charging", @"adapter", @"cycle", @"health",
+        @"lid", @"dim", @"brightness"
+    ];
+    pBattery.controllerClass = [SSPowerPaneController class];
+    pBattery.groupIndex = 1;
+    pBattery.iconKind = SSIconKindBattery;
+
+    SSPaneDescriptor *pDateTime = [[SSPaneDescriptor alloc] init];
+    pDateTime.identifier = @"datetime";
+    pDateTime.title = @"Date & Time";
+    pDateTime.symbolName = @"clock";
+    pDateTime.iconGlyph = @"T";
+    pDateTime.iconTint = [NSColor colorWithSRGBRed:0.365 green:0.396 blue:0.510 alpha:1.0];
+    pDateTime.keywords = @[
+        @"date", @"time", @"clock", @"timezone", @"time zone", @"24-hour", @"seconds", @"weekday",
+        @"calendar"
+    ];
+    pDateTime.controllerClass = [SSDateTimePaneController class];
+    pDateTime.groupIndex = 3;
+    pDateTime.iconKind = SSIconKindDateTime;
+
+    self.allPanes =
+        @[ pAbout, pAppear, pPrivacy, pDock, pDisp, pSound, pKB, pBattery, pNet, pUsers, pDateTime ];
 }
 
 - (NSString *)_normalizePaneID:(NSString *)raw {
@@ -639,6 +682,16 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         [s containsString:@"telemetry"] || [s containsString:@"location"] ||
         [s containsString:@"cloud"])
         return @"privacy";
+    if ([s containsString:@"battery"] || [s containsString:@"power"] ||
+        [s containsString:@"energy"])
+        return @"battery";
+    if ([s containsString:@"datetime"] || [s containsString:@"date"] ||
+        [s containsString:@"time"] || [s containsString:@"clock"] ||
+        [s containsString:@"timezone"])
+        return @"datetime";
+    if ([s containsString:@"dock"] || [s containsString:@"menubar"] ||
+        [s containsString:@"menu bar"])
+        return @"dock";
     return @"about";
 }
 

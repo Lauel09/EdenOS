@@ -22,6 +22,9 @@ typedef NS_ENUM(NSInteger, SSIconKind) {
     SSIconKindKeyboard,    /* slate keyboard keys */
     SSIconKindNetwork,     /* jade signal arcs */
     SSIconKindUsers,       /* olive person bust */
+    SSIconKindDock,        /* sky dock bar + app tiles */
+    SSIconKindBattery,     /* green battery + charge bar */
+    SSIconKindDateTime,    /* slate/red analog clock face */
 };
 
 /* Shared icon painter (also used by smoke checks for tint sanity). */
