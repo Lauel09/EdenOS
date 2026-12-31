@@ -7,3 +7,8 @@ Auto-update pipeline for the XNU base. Design: Docs/kernel/K1.md.
 - base.txt: pinned tag and commit sha.
 - patches/series: ordered patch-dir names; each dir holds NN-*.patch git-format diffs, one feature per dir.
 - symalias.sh: host wrapper that feeds make_symbol_aliasing.sh an SDK containing availability.pl.
+
+One-CPU boot, to tell SMP faults from others (XNU's `cpus=` boot-arg): run `EDEN_BOOT_ARGS=cpus=1 sh tools/qemu/eden-desktop.sh ...` without `--reuse-img`, with its own `--img-dir`.
+
+One-CPU boot, to tell SMP faults from others (XNU's `cpus=` boot-arg): clone the image directory, rewrite `/boot-args` on the ESP and boot the clone with `--reuse-img`:
+`cp -cR <img-dir> <img-dir>-cpu1; printf 'serial=3 eden.autologin=1 cpus=1\n' | mcopy -o -i <img-dir>-cpu1/desktop.esp.img - ::/boot-args`
