@@ -57,7 +57,8 @@ for t in clang clang++; do
 done
 # One kext at a time, so that one failure does not hide the others.
 EXT=$SRC/Kernel/Extensions
-KEXTS=${KEXTS:-$(bmake -m "$ROOT/BSD/share/mk" -C "$EXT" TARGET_ARCH=arm64 -V SUBDIR)}
+# IOACPIFamily is not in the arm64 list, but EdenBacklight depends on it.
+KEXTS=${KEXTS:-IOACPIFamily $(bmake -m "$ROOT/BSD/share/mk" -C "$EXT" TARGET_ARCH=arm64 -V SUBDIR)}
 DEST=$OUT/sysroot/System/Library/Extensions
 mkdir -p "$DEST"
 failed=
@@ -70,7 +71,15 @@ for k in $KEXTS; do
         HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ \
         LLVM_VERSION_MAJOR=17 LLVM_VERSION_MINOR=0 LLVM_VERSION_PATCH=6 LLVM_VERSION=17.0.6 \
         SKIP_STAGE_DEPS=1 TOP_SUBDIR="Kernel/Extensions/$k" all > "$OUT/$k.log" 2>&1; then
-        find "$OUT/obj$EXT/$k" -name '*.kext' -prune -exec cp -R {} "$DEST/" \;
+        # The bundles that Kernel/Extensions/Makefile installs.
+        case "$k" in
+            IOGraphics) name=IOGOPFramebuffer ;;
+            IOSurface) name=IOSurfaceRoot ;;
+            *) name=$k ;;
+        esac
+        rm -rf "${DEST:?}/$name.kext"
+        cp -R "$OUT/obj$EXT/$k/$name.kext" "$DEST/"
+        [ "$k" != hfs ] || cp -R "$OUT/obj$EXT/hfs/hfs_encodings/hfs_encodings.kext" "$DEST/"
         echo "PASS $k"
     else
         failed="$failed $k"
@@ -79,3 +88,17 @@ for k in $KEXTS; do
 done
 echo "kexts: $DEST"
 [ -z "$failed" ] || { echo "kexts.sh: failed:$failed" >&2; exit 1; }
+# System.kext: the build leaves the symbol set binaries beside its bundles.
+CONFIG=$BUILD/$TAG/obj/RELEASE_ARM64_QEMU_VIRT/config
+rm -rf "$OUT/System.kext"
+cp -R "$CONFIG/System.kext" "$OUT/System.kext"
+for p in "$OUT/System.kext/PlugIns"/*.kext; do
+    name=${p##*/}
+    name=${name%.kext}
+    [ ! -f "$CONFIG/$name.symbolset" ] || cp "$CONFIG/$name.symbolset" "$p/$name"
+done
+# Linking the kernelcache checks that the kernel exports what the kexts use.
+/usr/bin/python3 -I "$ROOT/tools/image/kcgen.py" --kernel "$BUILD/$TAG/obj/kernel.release.qemu_virt" \
+    --kext-dir "$DEST" --library-kext "$OUT/System.kext" \
+    --format coalesced --out "$OUT/kernelcache" --manifest "$OUT/kernelcache.manifest.json"
+echo "kernelcache: $OUT/kernelcache"
