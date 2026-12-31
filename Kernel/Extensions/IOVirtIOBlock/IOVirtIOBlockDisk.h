@@ -1,10 +1,11 @@
 /*
- * IOVirtIOBlockDisk.h - the IOBlockStorageDevice IOVirtIOBlock publishes for
- * its disk.
+ * IOVirtIOBlockDisk.h - the IOBlockStorageDevice published for the ported
+ * FreeBSD virtio_blk disk.
  *
- * Copyright (c) 2026 The PureDarwin Project
- *
- * SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
  */
 #ifndef _PD_IOVIRTIO_BLOCK_DISK_H
 #define _PD_IOVIRTIO_BLOCK_DISK_H
@@ -31,6 +32,9 @@ public:
                            UInt64 nblks,
                            IOStorageSynchronizeOptions options = 0) override;
     IOReturn doSynchronizeCache(void) override;
+    IOReturn doUnmap(IOBlockStorageDeviceExtent *extents,
+                     UInt32 extentsCount,
+                     IOStorageUnmapOptions options = 0) override;
     IOReturn doEjectMedia(void) override;
     IOReturn doFormatMedia(UInt64 byteCapacity) override;
     UInt32 doGetFormatCapacities(UInt64 *capacities,
