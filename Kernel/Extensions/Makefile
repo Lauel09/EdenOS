@@ -11,6 +11,7 @@ SUBDIR = IOPCIFamily IOStorageFamily IONVMEFamily IOVirtIOFamily \
 	 EdenBacklight \
 	 EdenVirtIOHID EdenXHCIPort IOUSBFamily \
 	 IONetworkingFamily EdenVirtIONet EdenVirtIOConsole IOSurface \
+	 EdenGPUCore \
 	 IOAudioFamily IOVirtIOSound EdenIntelHDA IOVirtIOGPU \
 	 PDI2CFamily PDDesignWareI2C PDI2CHID
 .else
@@ -21,6 +22,7 @@ SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily AppleI386PCI IOStorageFamily IONVMEF
          EdenVirtIOHID EdenXHCIPort IOUSBFamily \
 	 IONetworkingFamily EdenVirtIONet EdenRealtek8169 EdenIntelE1000e \
 	 EdenVirtIOConsole IOSurface \
+	 EdenGPUCore \
 	 IOAudioFamily IOVirtIOSound EdenIntelHDA IOVirtIOGPU \
 	 PDI2CFamily PDDesignWareI2C PDI2CHID
 .endif
