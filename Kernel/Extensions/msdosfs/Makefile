@@ -20,7 +20,10 @@ SRCS = 	msdosfs_conv.c \
 	msdosfs_vfsops.c \
 	msdosfs_vnops.c
 
+# Nothing on EdenOS can load a kext again after boot, so msdosfs must not unload
+# itself after an unmount: the next mount would fail with ENODEV.
 CFLAGS = -DPRIVATE -DDEBUG=0 -DKERNEL=1 \
+	-DMSDOSFS_AUTO_UNLOAD=0 \
 	-Wno-implicit-int-conversion -Wno-sign-conversion \
 	-I${.CURDIR}/include \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/iokit \
