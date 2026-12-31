@@ -272,6 +272,16 @@ static void *fake_server_main(void *arg) {
                 memcpy(g_last_nodes, req->nodes_ool.address, n * sizeof(ca_layer_node_t));
             }
             pthread_mutex_unlock(&g_capture_lock);
+            if (req->body.msgh_descriptor_count >= 2 && req->surface_ports_ool.address != NULL &&
+                req->surface_ports_ool.count > 0) {
+                mach_port_t *ports = (mach_port_t *)req->surface_ports_ool.address;
+                for (mach_msg_size_t i = 0; i < req->surface_ports_ool.count; i++) {
+                    if (ports[i] != MACH_PORT_NULL)
+                        mach_port_deallocate(mach_task_self(), ports[i]);
+                }
+                vm_deallocate(mach_task_self(), (vm_address_t)req->surface_ports_ool.address,
+                              (vm_size_t)req->surface_ports_ool.count * sizeof(mach_port_t));
+            }
             if (req->nodes_ool.address != NULL && req->nodes_ool.size > 0) {
                 vm_deallocate(mach_task_self(), (vm_address_t)req->nodes_ool.address,
                               req->nodes_ool.size);
