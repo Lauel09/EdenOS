@@ -69,7 +69,7 @@ static uint64_t FLThemeSignature(void) {
     return h ? h : 1ULL;
 }
 
-@interface FilerAppDelegate : NSObject <NSApplicationDelegate> {
+@interface FilerAppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate> {
     int _harmonyNotifyToken;
     atomic_bool _themeRefreshPending;
     BOOL _isApplyingTheme;
@@ -77,6 +77,7 @@ static uint64_t FLThemeSignature(void) {
     uint64_t _lastThemeSig;
 }
 @property (nonatomic, strong) NSMutableArray<FLBrowserController *> *controllers;
+@property (nonatomic, strong, nullable) NSMenu *openWithFileSubmenu;
 @property (nonatomic, copy, nullable) NSString *initialPath;
 @property (nonatomic, assign) FLViewMode initialViewMode;
 @property (nonatomic, assign) BOOL selfTestMode;
@@ -142,12 +143,25 @@ static uint64_t FLThemeSignature(void) {
         setKeyEquivalentModifierMask:(NSEventModifierFlagCommand | NSEventModifierFlagShift)];
     [fileMenu addItem:[NSMenuItem separatorItem]];
     [fileMenu addItemWithTitle:@"Open" action:@selector(menuOpen:) keyEquivalent:@"o"];
+    NSMenuItem *openWithMenuItem = [[NSMenuItem alloc] initWithTitle:@"Open With"
+                                                              action:NULL
+                                                       keyEquivalent:@""];
+    NSMenu *openWithSub = [[NSMenu alloc] initWithTitle:@"Open With"];
+    [openWithSub setAutoenablesItems:NO];
+    [openWithSub setDelegate:self];
+    [openWithMenuItem setSubmenu:openWithSub];
+    self.openWithFileSubmenu = openWithSub;
+    [fileMenu addItem:openWithMenuItem];
     NSMenuItem *infoMenuItem = [fileMenu addItemWithTitle:@"Get Info"
                                                    action:@selector(menuGetInfo:)
                                             keyEquivalent:@"i"];
     [infoMenuItem setTarget:self];
     [fileMenu addItemWithTitle:@"Rename..." action:@selector(menuRename:) keyEquivalent:@""];
     [fileMenu addItemWithTitle:@"Duplicate" action:@selector(menuDuplicate:) keyEquivalent:@"d"];
+    NSMenuItem *moveToMenuItem = [fileMenu addItemWithTitle:@"Move To..."
+                                                     action:@selector(menuMoveTo:)
+                                              keyEquivalent:@""];
+    [moveToMenuItem setTarget:self];
     [fileMenu addItem:[NSMenuItem separatorItem]];
     NSMenuItem *trashItem = [fileMenu addItemWithTitle:@"Move to Trash"
                                                 action:@selector(menuMoveToTrash:)
@@ -323,8 +337,37 @@ static uint64_t FLThemeSignature(void) {
         return;
     [c selectAllItems:sender];
 }
+- (void)menuMoveTo:(id)sender {
+    [[self activeController] moveSelectedItems:sender];
+}
 - (void)menuMoveToTrash:(id)sender {
     [[self activeController] moveSelectedToTrash:sender];
+}
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    if (menu != self.openWithFileSubmenu) {
+        return;
+    }
+    [menu removeAllItems];
+    FLBrowserController *c = [self activeController];
+    FLFileItem *sel = nil;
+    if (c) {
+        NSInteger idx = [c selectedTableRow];
+        if (idx >= 0 && idx < (NSInteger)c.displayedItems.count) {
+            sel = c.displayedItems[(NSUInteger)idx];
+        }
+    }
+    NSMenu *built = c ? [c buildOpenWithSubmenuForItem:sel] : nil;
+    if (built) {
+        for (NSMenuItem *mi in [[built itemArray] copy]) {
+            [built removeItem:mi];
+            [menu addItem:mi];
+        }
+    } else {
+        NSMenuItem *otherItem = [menu addItemWithTitle:@"Other..."
+                                                action:NULL
+                                         keyEquivalent:@""];
+        [otherItem setEnabled:NO];
+    }
 }
 - (void)menuEmptyTrash:(id)sender {
     [[self activeController] emptyTrash:sender];
