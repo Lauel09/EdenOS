@@ -10,7 +10,7 @@ Copied unchanged under freebsd/ from sys/:
   lookup, handle_request, util, dynamic, error, debug, msctest and hid
   sources with their headers; controller/xhci.c, xhci_pci.c,
   usb_controller.c, xhci.h, xhcireg.h; quirk/usb_quirk.{c,h}; usbdevs;
-  dev/usb/input/usbhid.c; dev/hid/hid.{c,h}, hidquirk.h; dev/pci/pcireg.h; sys/bitset.h, _bitset.h, queue.h, errno.h
+  dev/usb/input/usbhid.c; dev/usb/storage/umass.c; dev/hid/hid.{c,h}, hidquirk.h; dev/pci/pcireg.h; sys/bitset.h, _bitset.h, queue.h, errno.h
 Generated from usbdevs with sys/tools/usbdevs2h.awk: usbdevs.h, usbdevs_data.h
 
 Ported with changes from stand/kshim (BSD-2-Clause, notice kept):

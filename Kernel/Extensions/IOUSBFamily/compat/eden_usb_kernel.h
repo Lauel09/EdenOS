@@ -117,6 +117,10 @@ struct sysctl_req {
 #define	MALLOC_DECLARE(...)
 #define	MALLOC_DEFINE(...)
 #define	EVENTHANDLER_DECLARE(...)
+/* umass.c's hook for ejecting installer media is not run. */
+typedef void *eventhandler_tag;
+#define	EVENTHANDLER_REGISTER(name, func, arg, pri) ((void)(func), (void *)NULL)
+#define	EVENTHANDLER_DEREGISTER(name, tag) ((void)(tag))
 /* Event handlers are fixed functions in glue/eden_usb_events.c. */
 #define	EVENTHANDLER_INVOKE(name, ...) eden_usb_event_##name(__VA_ARGS__)
 struct usb_device;

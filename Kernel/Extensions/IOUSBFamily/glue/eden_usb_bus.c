@@ -567,27 +567,43 @@ bus_dmamap_load(bus_dma_tag_t dmat, bus_dmamap_t map, void *buf,
 		callback(arg, NULL, 0, ENOMEM);
 		return (ENOMEM);
 	}
+	/*
+	 * Page by page, joined up to the tag's limits: every segment but the
+	 * first then starts on a page, as usb_busdma.c expects.
+	 */
 	while (buflen != 0) {
 		size_t run = 0;
 		uint64_t pa = eden_os_phys(va, buflen, &run);
 		bus_size_t len = run < buflen ? run : buflen;
+		bus_size_t room = PAGE_SIZE - (pa & (PAGE_SIZE - 1));
 
+		if (len > room)
+			len = room;
 		if (len > t->maxsegsz)
 			len = t->maxsegsz;
 		if (t->boundary != 0) {
-			bus_size_t room = t->boundary - (pa & (t->boundary - 1));
-
+			room = t->boundary - (pa & (t->boundary - 1));
 			if (len > room)
 				len = room;
 		}
-		if (pa == 0 || len == 0 || pa + len - 1 > t->lowaddr ||
-		    nseg == t->nsegments) {
+		if (pa == 0 || len == 0 || pa + len - 1 > t->lowaddr) {
 			error = EFBIG;
 			break;
 		}
-		segs[nseg].ds_addr = pa;
-		segs[nseg].ds_len = len;
-		nseg++;
+		if (nseg != 0 &&
+		    segs[nseg - 1].ds_addr + segs[nseg - 1].ds_len == pa &&
+		    segs[nseg - 1].ds_len + len <= t->maxsegsz &&
+		    (t->boundary == 0 || (pa & (t->boundary - 1)) != 0)) {
+			segs[nseg - 1].ds_len += len;
+		} else {
+			if (nseg == t->nsegments) {
+				error = EFBIG;
+				break;
+			}
+			segs[nseg].ds_addr = pa;
+			segs[nseg].ds_len = len;
+			nseg++;
+		}
 		va += len;
 		buflen -= len;
 	}

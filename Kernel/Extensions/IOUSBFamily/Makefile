@@ -8,12 +8,13 @@ BUNDLE_VERSION = 1.0.0
 
 .PATH: ${.CURDIR}/src ${.CURDIR}/glue ${.CURDIR}/freebsd/dev/usb \
 	${.CURDIR}/freebsd/dev/usb/controller ${.CURDIR}/freebsd/dev/usb/quirk \
-	${.CURDIR}/freebsd/dev/usb/input ${.CURDIR}/freebsd/dev/hid
+	${.CURDIR}/freebsd/dev/usb/input ${.CURDIR}/freebsd/dev/usb/storage ${.CURDIR}/freebsd/dev/hid
 
 # The FreeBSD USB stack (freebsd/, unchanged) and the C glue that runs it.
 FBSD_SRCS = \
 	freebsd/dev/hid/hid.c \
 	freebsd/dev/usb/input/usbhid.c \
+	freebsd/dev/usb/storage/umass.c \
 	freebsd/dev/usb/controller/usb_controller.c \
 	freebsd/dev/usb/controller/xhci.c \
 	freebsd/dev/usb/controller/xhci_pci.c \
@@ -41,9 +42,10 @@ FBSD_SRCS = \
 	glue/eden_usb_hid.c \
 	glue/eden_usb_modules.c \
 	glue/eden_usb_newbus.c \
+	glue/eden_usb_scsi.c \
 	glue/eden_usb_sync.c
 
-SRCS = ${FBSD_SRCS:T} EdenUSBController.cpp EdenUSBBus.cpp EdenUSBHID.cpp eden_usb_osdep.cpp IOUSBBus.cpp IOUSBNub.cpp \
+SRCS = ${FBSD_SRCS:T} EdenUSBController.cpp EdenUSBBus.cpp EdenUSBHID.cpp EdenUSBDisk.cpp eden_usb_osdep.cpp IOUSBBus.cpp IOUSBNub.cpp \
 	IOUSBDevice.cpp IOUSBInterface.cpp IOUSBPipe.cpp IOUSBPipeV2.cpp \
 	IOUSBCompositeDriver.cpp IOUSBFamily.cpp
 
@@ -58,6 +60,7 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-inconsistent-missing-override \
 	-I${.CURDIR}/include/IOKit/usb \
 	-iquote ${.CURDIR}/compat -iquote ${.CURDIR}/glue \
 	-I${.CURDIR:H}/IOPCIFamily \
+	-I${.CURDIR:H}/IOStorageFamily \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/iokit \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \

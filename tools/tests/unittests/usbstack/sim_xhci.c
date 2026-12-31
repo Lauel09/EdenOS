@@ -6,7 +6,7 @@
  *
  * The least of an xHCI controller (xHCI 1.2) with one device: capability and
  * operational registers, the command, event and transfer rings, and a HID boot
- * keyboard (HID 1.11) on the first port. Physical addresses are pointers.
+ * keyboard (HID 1.11) or a bulk-only disk on the first port. Physical addresses are pointers.
  * A thread polls the registers and rings.
  */
 #include <pthread.h>
@@ -72,6 +72,27 @@ static const uint8_t config_desc[34] = {
 static const uint8_t product[] = {18, 3,   'S', 0,   'i', 0,   'm', 0,   ' ',
                                   0,  'k', 0,   'e', 0,   'y', 0,   's', 0};
 static const uint8_t langids[] = {4, 3, 9, 4};
+
+static const uint8_t disk_device_desc[18] = {18,   1,    0x00, 0x02, 0, 0, 0, 64, 0xf4,
+                                             0x46, 0x01, 0x00, 0x00, 1, 0, 1, 0,  1};
+static const uint8_t disk_config_desc[32] = {
+    9, 2, 32,   0, 1, 1, 0, 0x80, 50, /* configuration */
+    9, 4, 0,    0, 2, 8, 6, 0x50, 0,  /* interface: SCSI, bulk only */
+    7, 5, 0x81, 2, 0, 2, 0,           /* bulk IN */
+    7, 5, 0x02, 2, 0, 2, 0};          /* bulk OUT */
+
+/* The disk, under "lock". */
+static uint8_t medium[SIM_DISK_BLOCKS * 512];
+static int disk, fault, hung, stalls, clears;
+
+/* The disk's command in progress; the thread's. */
+enum { BOT_CBW, BOT_IN, BOT_OUT, BOT_CSW };
+static struct {
+    int phase, failed;
+    uint8_t tag[4], key, asc;
+    uint8_t *data, reply[36];
+    uint32_t expected, length, done;
+} bot;
 
 static uint32_t regs[SIM_XHCI_SIZE / 4];
 static volatile int running;
@@ -208,15 +229,21 @@ static int request(void) {
 
     reply_offset = 0;
     reply_length = 0;
-    if (setup[1] == 6) { /* GET_DESCRIPTOR */
+    if (disk && setup[0] == 0xa1 && setup[1] == 0xfe) { /* GET MAX LUN */
+        data = status;
+        length = 1;
+    } else if (disk && setup[0] == 0x21 && setup[1] == 0xff) { /* reset */
+        bot.phase = BOT_CBW;
+        return 1;
+    } else if (setup[1] == 6) { /* GET_DESCRIPTOR */
         switch (setup[3]) {
         case 1:
-            data = device_desc;
+            data = disk ? disk_device_desc : device_desc;
             length = sizeof(device_desc);
             break;
         case 2:
-            data = config_desc;
-            length = sizeof(config_desc);
+            data = disk ? disk_config_desc : config_desc;
+            length = disk ? sizeof(disk_config_desc) : sizeof(config_desc);
             break;
         case 3:
             data = setup[2] == 0 ? langids : product;
@@ -232,6 +259,9 @@ static int request(void) {
     } else if (setup[0] == 0x80 && setup[1] == 0) {
         data = status;
         length = 2;
+    } else if (setup[0] == 0x02 && setup[1] == 1) { /* CLEAR_FEATURE(halt) */
+        clears++;
+        return 1;
     } else if ((setup[0] & 0x60) == 0 && (setup[1] == 9 || setup[1] == 1 || setup[1] == 11)) {
         return 1; /* SET_CONFIGURATION, CLEAR_FEATURE, SET_INTERFACE */
     } else if (setup[0] == 0x21 && (setup[1] == 10 || setup[1] == 11 || setup[1] == 9)) {
@@ -242,6 +272,146 @@ static int request(void) {
     reply_length = length < wlength ? length : wlength;
     memcpy(reply, data, reply_length);
     return 1;
+}
+
+static uint32_t be32(const uint8_t *b) {
+    return (uint32_t)b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3];
+}
+
+static void put_be32(uint8_t *b, uint32_t v) {
+    b[0] = v >> 24;
+    b[1] = v >> 16;
+    b[2] = v >> 8;
+    b[3] = v;
+}
+
+/* Decodes a command block wrapper and prepares its data. */
+static void bot_command(const uint8_t *cbw) {
+    const uint8_t *cdb = cbw + 15;
+    uint32_t lba = be32(cdb + 2), count = cdb[7] << 8 | cdb[8];
+
+    memcpy(bot.tag, cbw + 4, 4);
+    memcpy(&bot.expected, cbw + 8, 4);
+    memset(bot.reply, 0, sizeof(bot.reply));
+    bot.data = bot.reply;
+    bot.length = bot.done = 0;
+    bot.failed = 0;
+    switch (cdb[0]) {
+    case 0x00: /* TEST UNIT READY */
+    case 0x35: /* SYNCHRONIZE CACHE */
+        break;
+    case 0x03: /* REQUEST SENSE */
+        bot.reply[0] = 0x70;
+        bot.reply[2] = bot.key;
+        bot.reply[7] = 10;
+        bot.reply[12] = bot.asc;
+        bot.length = 18;
+        bot.key = bot.asc = 0;
+        break;
+    case 0x12: /* INQUIRY */
+        bot.reply[1] = 0x80;
+        bot.reply[2] = 6;
+        bot.reply[4] = 31;
+        memcpy(bot.reply + 8, "Eden    Sim disk        1.0 ", 28);
+        bot.length = 36;
+        break;
+    case 0x25: /* READ CAPACITY(10) */
+        put_be32(bot.reply, SIM_DISK_BLOCKS - 1);
+        put_be32(bot.reply + 4, 512);
+        bot.length = 8;
+        break;
+    case 0x1a: /* MODE SENSE(6) */
+        bot.reply[0] = 3;
+        bot.length = 4;
+        break;
+    case 0x5a: /* MODE SENSE(10) */
+        bot.reply[1] = 6;
+        bot.length = 8;
+        break;
+    case 0x28: /* READ(10) */
+    case 0x2a: /* WRITE(10) */
+        if (lba + count <= SIM_DISK_BLOCKS) {
+            bot.data = medium + lba * 512;
+            bot.length = count * 512;
+            break;
+        }
+        /* fall through */
+    default:
+        bot.failed = 1;
+        bot.key = 5; /* ILLEGAL REQUEST */
+        bot.asc = 0x20;
+        break;
+    }
+    if (bot.length > bot.expected)
+        bot.length = bot.expected;
+    bot.phase = bot.expected == 0 ? BOT_CSW : (cbw[12] & 0x80) ? BOT_IN : BOT_OUT;
+}
+
+/*
+ * A bulk TRB of the disk: the bytes moved, -1 to leave it pending, -2 to stall
+ * the endpoint.
+ */
+static int bot_transfer(unsigned dci, uint8_t *data, unsigned length) {
+    int n = -1, what = SIM_DISK_GOOD;
+
+    pthread_mutex_lock(&lock);
+    if (!(port & PS_CCS))
+        goto out;
+    if (dci == 4 && bot.phase == BOT_CBW) {
+        if (length == 31 && memcmp(data, "USBC", 4) == 0) {
+            bot_command(data);
+            n = length;
+        }
+        goto out;
+    }
+    if ((dci == 3 && bot.phase == BOT_IN) || (dci == 4 && bot.phase == BOT_OUT)) {
+        /* Faults apply to the medium's data only. */
+        if (bot.data != bot.reply && bot.done == 0) {
+            what = fault;
+            if (what == SIM_DISK_HANG) {
+                hung = 1;
+                goto out;
+            }
+            fault = SIM_DISK_GOOD;
+        }
+        if (what == SIM_DISK_STALL) {
+            stalls++;
+            bot.failed = 1;
+            bot.key = 3; /* MEDIUM ERROR */
+            bot.asc = 0x11;
+            bot.phase = BOT_CSW;
+            n = -2;
+            goto out;
+        }
+        if (what == SIM_DISK_SHORT)
+            bot.length /= 2;
+    }
+    if (dci == 3 && bot.phase == BOT_IN) {
+        n = bot.length - bot.done < length ? bot.length - bot.done : length;
+        memcpy(data, bot.data + bot.done, n);
+        bot.done += n;
+        if ((unsigned)n < length || bot.done == bot.expected)
+            bot.phase = BOT_CSW;
+    } else if (dci == 4 && bot.phase == BOT_OUT) {
+        n = length;
+        if (!bot.failed && bot.done + length <= bot.length)
+            memcpy(bot.data + bot.done, data, length);
+        bot.done += n;
+        if (bot.done >= bot.expected)
+            bot.phase = BOT_CSW;
+    } else if (dci == 3 && bot.phase == BOT_CSW && length >= 13) {
+        uint32_t residue = bot.expected - (bot.done < bot.length ? bot.done : bot.length);
+
+        memcpy(data, "USBS", 4);
+        memcpy(data + 4, bot.tag, 4);
+        memcpy(data + 8, &residue, 4);
+        data[12] = bot.failed;
+        bot.phase = BOT_CBW;
+        n = 13;
+    }
+out:
+    pthread_mutex_unlock(&lock);
+    return n;
 }
 
 /* Moves one TRB of endpoint "dci"; returns 0 when there is nothing to do. */
@@ -281,6 +451,19 @@ static int transfer(unsigned dci) {
                 }
             }
             reply_offset += n;
+        } else if (disk) {
+            int moved = bot_transfer(dci, data, length);
+
+            if (moved == -2) {
+                r->halted = 1;
+                endpoint_state(dci, 2);
+                post((uint64_t)(uintptr_t)t, CC_STALL << 24 | length,
+                     32u << 10 | dci << 16 | 1u << 24);
+                return 0;
+            }
+            if (moved < 0)
+                return 0;
+            n = moved;
         } else {
             pthread_mutex_lock(&lock);
             if (!report_pending || !(port & PS_CCS)) {
@@ -386,13 +569,52 @@ static void *sim_run(void *arg) {
     return NULL;
 }
 
-void sim_xhci_plug(void) {
+static void plug(int is_disk) {
     pthread_mutex_lock(&lock);
+    disk = is_disk;
+    memset(&bot, 0, sizeof(bot));
+    fault = SIM_DISK_GOOD;
+    hung = 0;
     port |= PS_CCS | PS_HIGH | PS_CSC;
     __atomic_store_n(&regs[PORTSC], port, __ATOMIC_RELEASE);
     port_event = 1;
     report_pending = 0;
     leds = -1;
+    pthread_mutex_unlock(&lock);
+}
+
+void sim_xhci_plug(void) {
+    plug(0);
+}
+
+void sim_xhci_plug_disk(void) {
+    plug(1);
+}
+
+uint8_t *sim_xhci_medium(void) {
+    return medium;
+}
+
+void sim_xhci_disk_fault(int what) {
+    pthread_mutex_lock(&lock);
+    fault = what;
+    hung = 0;
+    pthread_mutex_unlock(&lock);
+}
+
+int sim_xhci_disk_hung(void) {
+    int value;
+
+    pthread_mutex_lock(&lock);
+    value = hung;
+    pthread_mutex_unlock(&lock);
+    return value;
+}
+
+void sim_xhci_disk_counts(int *stalled, int *cleared) {
+    pthread_mutex_lock(&lock);
+    *stalled = stalls;
+    *cleared = clears;
     pthread_mutex_unlock(&lock);
 }
 

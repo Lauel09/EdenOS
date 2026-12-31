@@ -25,7 +25,8 @@ $CC $SAN "$OUT"/*.o -lpthread -o "$OUT/port_test"
 mkdir "$OUT/stack"
 for f in "$W"/freebsd/dev/usb/*.c "$W"/freebsd/dev/usb/controller/*.c "$W"/freebsd/dev/usb/quirk/*.c \
     "$W"/freebsd/dev/usb/input/*.c "$W"/freebsd/dev/hid/*.c \
-    "$W"/glue/*.c "$T/stack_test.c" "$T/hid_test.c"; do
+    "$W"/freebsd/dev/usb/storage/*.c \
+    "$W"/glue/*.c "$T/stack_test.c" "$T/hid_test.c" "$T/scsi_test.c"; do
     # Upstream adds offsets to null pointers (usbd_get_iface); nothing reads them.
     # HID sign extension and xHCI TRB fields shift into the sign bit.
     case $f in

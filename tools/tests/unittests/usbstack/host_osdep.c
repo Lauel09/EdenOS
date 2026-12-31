@@ -117,8 +117,20 @@ static void *host_timer_thread(void *arg) {
     struct host_timer *t = shot.t;
 
     free(arg);
-    usleep(shot.ms * 1000);
+    struct timespec end;
+
+    clock_gettime(CLOCK_REALTIME, &end);
+    end.tv_sec += shot.ms / 1000;
+    end.tv_nsec += (long)(shot.ms % 1000) * 1000000;
+    if (end.tv_nsec >= 1000000000) {
+        end.tv_sec++;
+        end.tv_nsec -= 1000000000;
+    }
     pthread_mutex_lock(&t->lock);
+    /* A cancelled or re-armed shot ends at once. */
+    while (t->pending && t->generation == shot.generation &&
+           pthread_cond_timedwait(&t->idle, &t->lock, &end) == 0)
+        ;
     if (t->pending && t->generation == shot.generation) {
         t->pending = 0;
         t->running++;
@@ -154,6 +166,7 @@ void eden_os_timer_arm(void *timer, uint32_t ms) {
     shot->generation = ++t->generation;
     shot->ms = ms;
     t->threads++;
+    pthread_cond_broadcast(&t->idle);
     pthread_mutex_unlock(&t->lock);
     pthread_create(&thread, NULL, host_timer_thread, shot);
     pthread_detach(thread);
@@ -166,6 +179,7 @@ int eden_os_timer_cancel(void *timer) {
     pthread_mutex_lock(&t->lock);
     was = t->pending;
     t->pending = 0;
+    pthread_cond_broadcast(&t->idle);
     pthread_mutex_unlock(&t->lock);
     return was;
 }

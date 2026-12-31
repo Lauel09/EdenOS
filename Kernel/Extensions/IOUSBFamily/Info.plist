@@ -74,6 +74,8 @@
 	<string>1.0</string>
 	<key>OSBundleLibraries</key>
 	<dict>
+		<key>com.apple.iokit.IOStorageFamily</key>
+		<string>2.1</string>
 		<key>com.apple.iokit.IOHIDFamily</key>
 		<string>1.5.2</string>
 		<key>com.apple.iokit.IOPCIFamily</key>

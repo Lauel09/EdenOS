@@ -243,7 +243,9 @@ static int descriptors(void) {
     return (failures);
 }
 
-int hid_tests(void); /* hid_test.c */
+int hid_tests(void);     /* hid_test.c */
+int scsi_tests(void);    /* scsi_test.c */
+int disk_on_stack(void); /* scsi_test.c */
 
 /* What the IOKit side would hold for the simulated keyboard. */
 static struct eden_usb_hid *hid_handle;
@@ -343,11 +345,31 @@ static int keyboard(void) {
     return (failures);
 }
 
+/* A disk plugged in, used, broken and pulled. */
+static int storage(void) {
+    void *controller;
+    int failures = 0;
+
+    set_bar(BAR_ADDR);
+    sim_xhci_plug_disk();
+    controller = eden_usb_controller_attach(&hw);
+    EXPECT("usb_disk_controller", controller != NULL);
+    if (failures != 0)
+        return (failures);
+    failures += disk_on_stack();
+    EXPECT("usb_disk_detach", eden_usb_controller_detach(controller) == 0);
+    if (nub_dev != NULL)
+        eden_usb_dev_release(nub_dev);
+    nub_dev = NULL;
+    return (failures);
+}
+
 int main(void) {
     int failures = 0;
 
     failures += descriptors();
     failures += hid_tests();
+    failures += scsi_tests();
     registers = sim_xhci_start();
     eden_usb_stack_init();
 
@@ -363,6 +385,7 @@ int main(void) {
     has_window = 0;
     failures += nubs();
     failures += keyboard();
+    failures += storage();
     set_bar(0);
     if (eden_usb_controller_attach(&hw) != NULL) {
         printf("CHECK unassigned_without_window: FAIL\n");
