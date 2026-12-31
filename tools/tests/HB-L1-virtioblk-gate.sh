@@ -237,10 +237,17 @@ run_qemu_boot "$BOOT2_SER" "$BOOT2_QEMU" \
 # those two known messages out and rejoin the line they broke before matching.
 join_split_lines() {
     awk '{
-        if (match($0, /(IOMediaBSDClient::getWholeMedia:|EdenVirtIONet: )/) && RSTART > 1)
-            printf "%s", substr($0, 1, RSTART - 1)
-        else
-            print
+        if (match($0, /(IOMediaBSDClient::getWholeMedia:|EdenVirtIONet: )/)) {
+            if (RSTART > 1) {
+                printf "%s", substr($0, 1, RSTART - 1)
+                cut = 1
+                next
+            }
+            if (cut)
+                next
+        }
+        cut = 0
+        print
     }' "$1" > "$2"
 }
 join_split_lines "$BOOT1_SER" "$OUT/boot1-joined.log"
