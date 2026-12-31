@@ -77,6 +77,7 @@ typedef struct {
 } EFI_INPUT_KEY;
 
 #include "edenboot_common.h"
+#include "eden_boot_splash.h"
 
 /* ---------------------------------------------------------------------- */
 /* Device paths (only what LoadImage needs)                                */
@@ -2320,12 +2321,19 @@ static void fill_random_seed_cpu(UINT8 out[XNU_RANDOM_SEED_SIZE])
  * read the same in RGB and BGR pixel order: green, white, magenta. */
 static UINT64 gFbBase = 0;
 static UINT32 gFbPitchPx = 0, gFbWidth = 0, gFbHeight = 0;
+static eden_splash_t gBootSplash;
+static int gBootSplashEnabled = 0;
+static int gBootDebugMode = 0;
 
 /* Slot n is a 48x32 block on the bottom edge, 64 px apart. */
 static void fb_mark(UINT32 slot, UINT32 color)
 {
     volatile UINT32 *fb = (volatile UINT32 *)(UINTN)gFbBase;
     UINT32 x0 = 16 + slot * 64, y0, x, y;
+
+    if (gBootSplash.active) {
+        return;
+    }
 
     if (!gFbBase || gFbHeight < 64 || x0 + 48 > gFbWidth) {
         return;
@@ -3346,6 +3354,122 @@ static void run_boot_picker_x64(EFI_SYSTEM_TABLE *st, edenboot_state_t *state,
     }
 }
 
+static void strip_verbose_arg(char *cmdline)
+{
+    UINTN r = 0, w = 0;
+    if (!cmdline) return;
+    while (cmdline[r]) {
+        if ((r == 0 || cmdline[r - 1] == ' ') &&
+            cmdline[r] == '-' && cmdline[r + 1] == 'v' &&
+            (cmdline[r + 2] == ' ' || cmdline[r + 2] == 0)) {
+            r += 2;
+            while (cmdline[r] == ' ') r++;
+            continue;
+        }
+        cmdline[w++] = cmdline[r++];
+    }
+    while (w > 0 && cmdline[w - 1] == ' ') w--;
+    cmdline[w] = 0;
+}
+
+static void init_boot_splash_and_menu(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st)
+{
+    Boot_Video early_video;
+    EFI_INPUT_KEY key;
+    int is_ci = boot_args_file_has("eden_ci_probe=1") || boot_args_file_has("eden_ebs_test=1");
+    int opened = 0;
+    int step;
+
+    if (!bs || !st || is_ci) {
+        return;
+    }
+
+    bs->SetMem(&early_video, sizeof(early_video), 0);
+    fill_video_from_gop(bs, &early_video);
+    if (!gFbBase || gFbWidth < 320 || gFbHeight < 240) {
+        return;
+    }
+
+    /* Silence UEFI console text over the framebuffer; serial + memlog stay active. */
+    gMirrorConOut = 0;
+    gBootSplashEnabled = 1;
+    gBootDebugMode = 0;
+    eden_splash_begin(&gBootSplash, gFbBase, gFbPitchPx, gFbWidth, gFbHeight, 1);
+
+    /* Drain any stale buffered keystrokes before starting the 2-second window. */
+    if (st->ConIn && st->ConIn->ReadKeyStroke) {
+        while (!EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
+            opened = 1;
+        }
+    }
+
+    /* 2-second non-blocking boot options window (80 x 25 ms). */
+    for (step = 0; !opened && step < 80; step++) {
+        if (st->ConIn && st->ConIn->ReadKeyStroke &&
+            !EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
+            opened = 1;
+            break;
+        }
+        if ((step % 8) == 0) {
+            eden_splash_progress(&gBootSplash, (UINT32)(4 + (step * 14) / 80));
+        }
+        if (bs->Stall) {
+            bs->Stall(25000);
+        }
+    }
+
+    if (!opened) {
+        strip_verbose_arg(gBootArgsFile);
+        gBootArgsFileLen = ascii_strlen(gBootArgsFile);
+        eden_splash_clear_hint(&gBootSplash);
+        eden_splash_progress(&gBootSplash, 20);
+        return;
+    }
+
+    /* Interactive minimal boot options picker. */
+    {
+        int selected = 0; /* 0 = Normal Boot, 1 = Debug Mode (Verbose) */
+        eden_splash_draw_menu(&gBootSplash, selected);
+        for (;;) {
+            if (st->ConIn && st->ConIn->ReadKeyStroke &&
+                !EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
+                if (key.ScanCode == 0x01 /* UP */ || key.ScanCode == 0x02 /* DOWN */ ||
+                    key.UnicodeChar == L'j' || key.UnicodeChar == L'k' ||
+                    key.UnicodeChar == L' ' || key.UnicodeChar == L'\t') {
+                    selected ^= 1;
+                    eden_splash_draw_menu(&gBootSplash, selected);
+                } else if (key.UnicodeChar == L'1') {
+                    selected = 0;
+                    break;
+                } else if (key.UnicodeChar == L'2') {
+                    selected = 1;
+                    break;
+                } else if (key.UnicodeChar == L'\r' || key.UnicodeChar == L'\n') {
+                    break;
+                } else if (key.ScanCode == 0x17 /* ESC */) {
+                    selected = 0;
+                    break;
+                }
+            }
+            if (bs->Stall) {
+                bs->Stall(15000);
+            }
+        }
+        gBootDebugMode = selected;
+        if (gBootDebugMode) {
+            eden_splash_fill_rect(&gBootSplash, 0, 0, gFbWidth, gFbHeight, 0x00);
+            gBootSplash.active = 0;
+            gMirrorConOut = 1;
+            loader_log(LOG_INFO, "Boot Options: Debug Mode (Verbose) selected");
+        } else {
+            strip_verbose_arg(gBootArgsFile);
+            gBootArgsFileLen = ascii_strlen(gBootArgsFile);
+            eden_splash_restore_bar(&gBootSplash, 20);
+            loader_log(LOG_INFO, "Boot Options: Normal Boot selected");
+        }
+    }
+}
+
 static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
                                 EFI_HANDLE dev_handle,
                                 UINT64 kphys_base, UINT64 kphys_size)
@@ -3692,6 +3816,13 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
         if (gEdenDecision.extra_boot_args[0]) {
             edenboot_append_args(ba->CommandLine, BOOT_LINE_LENGTH,
                                  gEdenDecision.extra_boot_args);
+        }
+        if (gBootSplashEnabled) {
+            if (gBootDebugMode) {
+                edenboot_append_args(ba->CommandLine, BOOT_LINE_LENGTH, "-v");
+            } else {
+                strip_verbose_arg(ba->CommandLine);
+            }
         }
         loader_log(LOG_INFO, "kernel command line: %s", ba->CommandLine);
         for (i = 0; ba->CommandLine[i]; i++) {
@@ -4166,6 +4297,9 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                 }
             }
 
+            /* Show minimal Apple-style EdenOS boot splash & optional boot menu. */
+            init_boot_splash_and_menu(bs, st);
+
             /* P8-HW-1: Load \EFI\EDEN\EdenBoot.plist and resolve A/B slot. */
             edenboot_state_init(&gEdenState);
             bs->SetMem(&gEdenDecision, sizeof(gEdenDecision), 0);
@@ -4243,15 +4377,18 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                         }
                         if (ok) {
                             loaded_from_ab = 1;
+                            eden_splash_progress(&gBootSplash, 40);
                             if (is_macho) {
                                 stage_booter_kexts(bs, li->DeviceHandle);
                                 stage_ramdisk(bs, li->DeviceHandle);
+                                eden_splash_progress(&gBootSplash, 70);
                                 if (!build_device_tree(bs, st, li->DeviceHandle, kphys_base, kphys_size)) {
                                     loader_log(LOG_ERROR, "no device tree, not handing off");
                                     free_staged_kexts(bs);
                                     bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)data, data_pages);
                                     break;
                                 }
+                                eden_splash_progress(&gBootSplash, 85);
                                 UINT32 bargs = build_boot_args(bs, st, kphys_base, kphys_size);
                                 if (!bargs) {
                                     loader_log(LOG_ERROR, "no boot_args, not handing off");
@@ -4264,6 +4401,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                                     bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)data, data_pages);
                                     break;
                                 }
+                                eden_splash_progress(&gBootSplash, 95);
                                 handoff_to_xnu(bs, image_handle, entry, bargs, rsp);
                                 if (gBootDataStage) {
                                     bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)gBootDataStage,
@@ -4336,9 +4474,11 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                                               &kphys_base, &kphys_size);
                     }
                     if (ok) {
+                        eden_splash_progress(&gBootSplash, 40);
                         if (is_macho) {
                             stage_booter_kexts(bs, li->DeviceHandle);
                             stage_ramdisk(bs, li->DeviceHandle);
+                            eden_splash_progress(&gBootSplash, 70);
                             if (!build_device_tree(bs, st, li->DeviceHandle, kphys_base, kphys_size)) {
                                 loader_log(LOG_ERROR, "no device tree, not handing off");
                                 free_staged_kexts(bs);
@@ -4346,6 +4486,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                                               data_pages);
                                 break;
                             }
+                            eden_splash_progress(&gBootSplash, 85);
                             UINT32 bargs = build_boot_args(bs, st, kphys_base, kphys_size);
                             if (!bargs) {
                                 loader_log(LOG_ERROR, "no boot_args, not handing off");
@@ -4360,6 +4501,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                                               data_pages);
                                 break;
                             }
+                            eden_splash_progress(&gBootSplash, 95);
                             handoff_to_xnu(bs, image_handle, entry, bargs, rsp);
                             if (gBootDataStage) {
                                 bs->FreePages(

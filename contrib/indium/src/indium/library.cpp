@@ -312,13 +312,16 @@ Indium::PrivateLibrary::PrivateLibrary(std::shared_ptr<PrivateDevice> device, co
 			const auto* words = reinterpret_cast<const uint32_t*>(data);
 			withoutUnsupportedStageIO.assign(words, words + dataLength / sizeof(uint32_t));
 		}
-		std::unordered_set<std::string> loweredDrawParams;
+		std::unordered_map<std::string, uint32_t> loweredDrawParams;
 		if (spirvLowerDrawParametersToPushConstants(withoutUnsupportedStageIO, loweredDrawParams)) {
 			data = reinterpret_cast<const char*>(withoutUnsupportedStageIO.data());
 			dataLength = withoutUnsupportedStageIO.size() * sizeof(uint32_t);
-			for (const auto& name: loweredDrawParams) {
+			for (const auto& [name, offset]: loweredDrawParams) {
 				auto info = _functionInfos.find(name);
-				if (info != _functionInfos.end()) info->second.readsDrawParameters = true;
+				if (info != _functionInfos.end()) {
+					info->second.readsDrawParameters = true;
+					info->second.drawParametersOffset = offset;
+				}
 			}
 		}
 	}
@@ -345,10 +348,15 @@ Indium::PrivateLibrary::PrivateLibrary(std::shared_ptr<PrivateDevice> device, co
 	markSeparateStageIO(StageIOFeature::PrimitiveId, _privateDevice->geometryShaderEnabled());
 	if (!_privateDevice->shaderDrawParametersEnabled()) {
 		for (auto& [name, words]: _entryPointWords) {
-			std::unordered_set<std::string> loweredDrawParams;
+			std::unordered_map<std::string, uint32_t> loweredDrawParams;
 			if (spirvLowerDrawParametersToPushConstants(words, loweredDrawParams)) {
-				auto info = _functionInfos.find(name);
-				if (info != _functionInfos.end()) info->second.readsDrawParameters = true;
+				for (const auto& [fnName, offset]: loweredDrawParams) {
+					auto info = _functionInfos.find(fnName);
+					if (info != _functionInfos.end()) {
+						info->second.readsDrawParameters = true;
+						info->second.drawParametersOffset = offset;
+					}
+				}
 			}
 		}
 	}

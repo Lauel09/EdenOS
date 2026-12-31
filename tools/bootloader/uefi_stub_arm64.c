@@ -613,7 +613,12 @@ typedef struct {
 #define GRAPHICS_MODE_ARM64 1 /* pe_init.c:522 selects graphics iff nonzero */
 typedef EFI_STATUS (EFIAPI *LHB_FN)(UINTN, EFI_GUID *, void *, UINTN *, EFI_HANDLE **);
 
+#include "eden_boot_splash.h"
+
 static edenboot_display_info_t gDisplayInfo;
+static eden_splash_t gBootSplash;
+static int gBootSplashEnabled = 0;
+static int gBootDebugMode = 0;
 static edenboot_fw_tables_t gFwTables;
 
 static void discover_gop_arm64(EFI_BOOT_SERVICES *bs)
@@ -733,7 +738,7 @@ static void fill_video_from_gop_arm64(boot_args_arm64_t *ba)
     if (!gDisplayInfo.valid || !gDisplayInfo.fb_base) {
         return;
     }
-    ba->Video.v_display  = GRAPHICS_MODE_ARM64;
+    ba->Video.v_display  = (gBootSplashEnabled && gBootDebugMode) ? 2 : GRAPHICS_MODE_ARM64;
     ba->Video.v_baseAddr = gDisplayInfo.fb_base;
     ba->Video.v_rowBytes = (UINT64)gDisplayInfo.row_bytes;
     ba->Video.v_width    = gDisplayInfo.width;
@@ -3466,6 +3471,133 @@ static void persist_edenboot_state(EFI_SYSTEM_TABLE *st, EFI_SIMPLE_FILE_SYSTEM 
     mirror_nvram_state(st, plist_out, (UINTN)n);
 }
 
+static int boot_args_has_tok_arm64(const char *tok)
+{
+    UINTN i = 0, tlen = 0;
+    if (!tok || !tok[0] || !gBootArgsFileLen) return 0;
+    while (tok[tlen]) tlen++;
+    while (i + tlen <= gBootArgsFileLen) {
+        UINTN k = 0;
+        if (i == 0 || gBootArgsFile[i - 1] == ' ') {
+            while (k < tlen && gBootArgsFile[i + k] == tok[k]) k++;
+            if (k == tlen &&
+                (i + tlen == gBootArgsFileLen || gBootArgsFile[i + tlen] == ' ')) {
+                return 1;
+            }
+        }
+        i++;
+    }
+    return 0;
+}
+
+static void strip_verbose_arg_arm64(char *cmdline)
+{
+    UINTN r = 0, w = 0;
+    if (!cmdline) return;
+    while (cmdline[r]) {
+        if ((r == 0 || cmdline[r - 1] == ' ') &&
+            cmdline[r] == '-' && cmdline[r + 1] == 'v' &&
+            (cmdline[r + 2] == ' ' || cmdline[r + 2] == 0)) {
+            r += 2;
+            while (cmdline[r] == ' ') r++;
+            continue;
+        }
+        cmdline[w++] = cmdline[r++];
+    }
+    while (w > 0 && cmdline[w - 1] == ' ') w--;
+    cmdline[w] = 0;
+}
+
+static void init_boot_splash_arm64(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st)
+{
+    EFI_INPUT_KEY key;
+    int is_ci = boot_args_has_tok_arm64("eden_ci_probe=1") ||
+                boot_args_has_tok_arm64("eden_ebs_test=1");
+    int opened = 0;
+    int step;
+
+    if (!bs || !st || is_ci) return;
+    discover_gop_arm64(bs);
+    if (!gDisplayInfo.valid || !gDisplayInfo.fb_base ||
+        gDisplayInfo.width < 320 || gDisplayInfo.height < 240) {
+        return;
+    }
+
+    gMirrorConOut = 0;
+    gBootSplashEnabled = 1;
+    gBootDebugMode = 0;
+    eden_splash_begin(&gBootSplash, gDisplayInfo.fb_base, gDisplayInfo.pitch,
+                      gDisplayInfo.width, gDisplayInfo.height, 1);
+
+    if (st->ConIn && st->ConIn->ReadKeyStroke) {
+        while (!EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
+            opened = 1;
+        }
+    }
+
+    for (step = 0; !opened && step < 80; step++) {
+        if (st->ConIn && st->ConIn->ReadKeyStroke &&
+            !EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
+            opened = 1;
+            break;
+        }
+        if ((step % 8) == 0) {
+            eden_splash_progress(&gBootSplash, (UINT32)(4 + (step * 14) / 80));
+        }
+        if (bs->Stall) ((EFI_STATUS (*)(UINTN))bs->Stall)(25000);
+    }
+
+    if (!opened) {
+        strip_verbose_arg_arm64(gBootArgsFile);
+        gBootArgsFileLen = 0;
+        while (gBootArgsFile[gBootArgsFileLen]) gBootArgsFileLen++;
+        eden_splash_clear_hint(&gBootSplash);
+        eden_splash_progress(&gBootSplash, 20);
+        return;
+    }
+
+    {
+        int selected = 0;
+        eden_splash_draw_menu(&gBootSplash, selected);
+        for (;;) {
+            if (st->ConIn && st->ConIn->ReadKeyStroke &&
+                !EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
+                if (key.ScanCode == 0x01 || key.ScanCode == 0x02 ||
+                    key.UnicodeChar == L'j' || key.UnicodeChar == L'k' ||
+                    key.UnicodeChar == L' ' || key.UnicodeChar == L'\t') {
+                    selected ^= 1;
+                    eden_splash_draw_menu(&gBootSplash, selected);
+                } else if (key.UnicodeChar == L'1') {
+                    selected = 0;
+                    break;
+                } else if (key.UnicodeChar == L'2') {
+                    selected = 1;
+                    break;
+                } else if (key.UnicodeChar == L'\r' || key.UnicodeChar == L'\n') {
+                    break;
+                } else if (key.ScanCode == 0x17) {
+                    selected = 0;
+                    break;
+                }
+            }
+            if (bs->Stall) ((EFI_STATUS (*)(UINTN))bs->Stall)(15000);
+        }
+        gBootDebugMode = selected;
+        if (gBootDebugMode) {
+            eden_splash_fill_rect(&gBootSplash, 0, 0, gDisplayInfo.width, gDisplayInfo.height, 0x00);
+            gBootSplash.active = 0;
+            gMirrorConOut = 1;
+            loader_log(LOG_INFO, "Boot Options: Debug Mode (Verbose) selected");
+        } else {
+            strip_verbose_arg_arm64(gBootArgsFile);
+            gBootArgsFileLen = 0;
+            while (gBootArgsFile[gBootArgsFileLen]) gBootArgsFileLen++;
+            eden_splash_restore_bar(&gBootSplash, 20);
+            loader_log(LOG_INFO, "Boot Options: Normal Boot selected");
+        }
+    }
+}
+
 static void run_boot_picker_if_requested(EFI_SYSTEM_TABLE *st, edenboot_state_t *eb_st,
                                          edenboot_decision_t *dec)
 {
@@ -3599,6 +3731,9 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
             loader_log(LOG_INFO, "ESP boot-args: %s", gBootArgsFile);
         }
     }
+
+    /* Show minimal Apple-style EdenOS boot splash & optional boot menu. */
+    init_boot_splash_arm64(bs, st);
 
     /* A/B slot state machine (\EFI\EDEN\EdenBoot.plist) + zero-delay picker. */
     edenboot_state_init(&eb_state);
@@ -3734,11 +3869,21 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
         if (eb_dec.extra_boot_args[0]) {
             edenboot_append_args(cmdline, sizeof(cmdline), eb_dec.extra_boot_args);
         }
+        if (gBootSplashEnabled) {
+            if (gBootDebugMode) {
+                edenboot_append_args(cmdline, sizeof(cmdline), "-v");
+            } else {
+                strip_verbose_arg_arm64(cmdline);
+            }
+        }
         cmd_i = 0;
         while (cmdline[cmd_i]) { cmd_i++; }
     }
 
-    discover_gop_arm64(bs);
+    eden_splash_progress(&gBootSplash, 65);
+    if (!gDisplayInfo.valid) {
+        discover_gop_arm64(bs);
+    }
     boot_time = rtc_utc_seconds(st);
     { UINT64 redist_sz; UINT32 ncpu_found;
       scan_gicr_frames(gFacts.gicr_base, gFacts.gicr_size, &redist_sz, &ncpu_found);
@@ -3754,6 +3899,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     loader_log(LOG_INFO, "handoff: dram-base 0x%016llx dram-size 0x%016llx",
                ram_base, ram_end > ram_base ? ram_end - ram_base : 0);
     loader_log(LOG_NOTE, "DT bytes %llu (detail in contract §6)", dt_len);
+    eden_splash_progress(&gBootSplash, 90);
 
     ba = (boot_args_arm64_t *)(void *)(window + BD_BA_OFF);
     bs->SetMem(ba, sizeof(*ba), 0);

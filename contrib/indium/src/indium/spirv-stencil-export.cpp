@@ -288,98 +288,203 @@ bool Indium::spirvWithoutStencilExport(std::vector<uint32_t>& words, std::unorde
 }
 
 bool Indium::spirvLowerDrawParametersToPushConstants(std::vector<uint32_t>& words,
-		std::unordered_set<std::string>& functions) {
+		std::unordered_map<std::string, uint32_t>& functionOffsets) {
 	FeatureAnalysis analysis;
 	if (!analyze(words.data(), words.size(), StageIOFeature::DrawParameters, analysis)) return false;
 	if (analysis.privateVariables.empty()) return false;
 
-	constexpr uint32_t opTypeInt = 21, opTypeStruct = 30, opConstant = 43, opAccessChain = 65, opBitcast = 124;
+	constexpr uint32_t opTypeInt = 21, opTypeFloat = 22, opTypeVector = 23, opTypeStruct = 30,
+		opConstant = 43, opAccessChain = 65, opBitcast = 124;
 	constexpr uint32_t storageClassPushConstant = 9;
 	constexpr uint32_t decorationBlock = 2, decorationOffset = 35;
 	constexpr uint32_t builtinBaseVertex = 4424, builtinBaseInstance = 4425;
 	// Offset 64 lies past mslc's vertex (0..32) and fragment (32..64) texture_flags push constants
 	// and stays within Vulkan's guaranteed 128-byte minimum maxPushConstantsSize.
-	// Note: mslc also uses 64..128 for storage_mip_counts; this offset is safe only because
-	// lowering below refuses any entry point that already references a PushConstant block.
-	constexpr uint32_t drawParamsOffset = 64;
+	// If an entry point's existing PushConstant block already occupies 64..72 (e.g. storage_mip_counts),
+	// we pick the first non-overlapping 4-byte-aligned slot in [64, 120] and report it per function.
+	constexpr uint32_t defaultDrawParamsOffset = 64;
 
 	std::unordered_map<uint32_t, uint32_t> varToField;
-	std::unordered_set<uint32_t> existingPushVars;
+	std::unordered_map<uint32_t, uint32_t> pushPtrPointee;      // ptrTypeId -> structTypeId
+	std::unordered_map<uint32_t, uint32_t> existingPushVarPtr;  // pcVarId -> ptrTypeId
+	std::unordered_map<uint32_t, std::vector<uint32_t>> structMembers;
+	std::unordered_map<uint32_t, std::vector<std::vector<uint32_t>>> structMemberDecorations;
+	std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint32_t>> structMemberOffsets;
+	std::unordered_map<uint32_t, uint32_t> typeByteSize;
+	std::unordered_map<uint32_t, std::string> entryFnToName;
+	std::unordered_set<uint32_t> drawParamEntryFns;
 	uint32_t existingU32Type = 0;
 	bool inFunction = false;
+
 	for (size_t at = headerWords; at < words.size();) {
 		const uint32_t count = words[at] >> 16;
 		const uint32_t opcode = words[at] & 0xffff;
 		if (opcode == opFunction) inFunction = true;
 		else if (opcode == opFunctionEnd) inFunction = false;
-		if (!inFunction && opcode == opVariable && count >= 4 && words[at + 3] == storageClassPushConstant) {
-			existingPushVars.insert(words[at + 2]);
+		if (opcode == opEntryPoint && count >= 4) {
+			size_t interface = 0;
+			auto name = literalString(words.data(), at + 3, at + count, interface);
+			entryFnToName[words[at + 2]] = name;
+			if (analysis.functions.count(name)) {
+				drawParamEntryFns.insert(words[at + 2]);
+			}
 		}
-		if (opcode == opTypeInt && count == 4 && words[at + 2] == 32 && words[at + 3] == 0) {
-			existingU32Type = words[at + 1];
-		}
-		if (opcode == opDecorate && count == 4 && words[at + 2] == decorationBuiltIn) {
+		if (opcode == opTypeInt && count == 4) {
+			typeByteSize[words[at + 1]] = (words[at + 2] + 7u) / 8u;
+			if (words[at + 2] == 32 && words[at + 3] == 0) {
+				existingU32Type = words[at + 1];
+			}
+		} else if (opcode == opTypeFloat && count == 3) {
+			typeByteSize[words[at + 1]] = (words[at + 2] + 7u) / 8u;
+		} else if (opcode == opTypeVector && count == 4) {
+			auto it = typeByteSize.find(words[at + 2]);
+			if (it != typeByteSize.end()) typeByteSize[words[at + 1]] = it->second * words[at + 3];
+		} else if (opcode == opTypeStruct && count >= 2) {
+			std::vector<uint32_t> members;
+			for (size_t i = 2; i < count; ++i) members.push_back(words[at + i]);
+			structMembers[words[at + 1]] = std::move(members);
+		} else if (opcode == opTypePointer && count == 4 && words[at + 2] == storageClassPushConstant) {
+			pushPtrPointee[words[at + 1]] = words[at + 3];
+		} else if (!inFunction && opcode == opVariable && count >= 4 && words[at + 3] == storageClassPushConstant) {
+			existingPushVarPtr[words[at + 2]] = words[at + 1];
+		} else if (opcode == opDecorate && count == 4 && words[at + 2] == decorationBuiltIn) {
 			if (words[at + 3] == builtinBaseVertex) varToField[words[at + 1]] = 0;
 			else if (words[at + 3] == builtinBaseInstance) varToField[words[at + 1]] = 1;
+		} else if (opcode == opMemberDecorate && count >= 4) {
+			std::vector<uint32_t> inst(words.begin() + at, words.begin() + at + count);
+			structMemberDecorations[words[at + 1]].push_back(std::move(inst));
+			if (words[at + 3] == decorationOffset && count >= 5) {
+				structMemberOffsets[words[at + 1]][words[at + 2]] = words[at + 4];
+			}
 		}
 		at += count;
 	}
-	if (varToField.empty()) return false;
+	if (varToField.empty() || drawParamEntryFns.empty()) return false;
 
-	// Only refuse lowering if an entry point that reads BaseVertex/BaseInstance ALSO references an existing
-	// PushConstant block (Vulkan allows at most one PushConstant variable statically used per entry point).
-	if (!existingPushVars.empty()) {
-		const bool listsAllGlobals = words[1] >= version1_4;
-		if (listsAllGlobals) {
-			for (size_t at = headerWords; at < words.size();) {
-				const uint32_t count = words[at] >> 16;
-				const uint32_t opcode = words[at] & 0xffff;
-				if (opcode == opEntryPoint && count >= 4 && analysis.entryFunctions.count(words[at + 2])) {
-					size_t interface = 0;
-					literalString(words.data(), at + 3, at + count, interface);
-					for (size_t i = interface; i < at + count; ++i) {
-						if (existingPushVars.count(words[i])) return false;
+	// Map each entry point that reads BaseVertex/BaseInstance to its existing PushConstant variable, if any.
+	std::unordered_map<uint32_t, uint32_t> entryExistingPcVar;
+	if (!existingPushVarPtr.empty()) {
+		for (size_t at = headerWords; at < words.size();) {
+			const uint32_t count = words[at] >> 16;
+			const uint32_t opcode = words[at] & 0xffff;
+			if (opcode == opEntryPoint && count >= 4 && drawParamEntryFns.count(words[at + 2])) {
+				size_t interface = 0;
+				literalString(words.data(), at + 3, at + count, interface);
+				for (size_t i = interface; i < at + count; ++i) {
+					if (existingPushVarPtr.count(words[i])) {
+						entryExistingPcVar[words[at + 2]] = words[i];
+						break;
 					}
 				}
-				at += count;
 			}
-		} else {
-			uint32_t curFn = 0;
-			for (size_t at = headerWords; at < words.size();) {
-				const uint32_t count = words[at] >> 16;
-				const uint32_t opcode = words[at] & 0xffff;
-				if (opcode == opFunction && count >= 3) curFn = words[at + 2];
-				else if (opcode == opFunctionEnd) curFn = 0;
-				else if (curFn && analysis.entryFunctions.count(curFn)) {
-					for (size_t i = 1; i < count; ++i) {
-						if (existingPushVars.count(words[at + i])) return false;
+			at += count;
+		}
+		uint32_t curFn = 0;
+		for (size_t at = headerWords; at < words.size();) {
+			const uint32_t count = words[at] >> 16;
+			const uint32_t opcode = words[at] & 0xffff;
+			if (opcode == opFunction && count >= 3) curFn = words[at + 2];
+			else if (opcode == opFunctionEnd) curFn = 0;
+			else if (curFn && drawParamEntryFns.count(curFn) && !entryExistingPcVar.count(curFn)) {
+				for (size_t i = 1; i < count; ++i) {
+					if (existingPushVarPtr.count(words[at + i])) {
+						entryExistingPcVar[curFn] = words[at + i];
+						break;
 					}
 				}
-				at += count;
 			}
+			at += count;
 		}
 	}
+
+	struct ExpandedPushBlock {
+		uint32_t oldStructType = 0;
+		uint32_t newStructType = 0;
+		uint32_t newPtrType = 0;
+		uint32_t field0Const = 0;
+		uint32_t field1Const = 0;
+		uint32_t drawParamsOffset = defaultDrawParamsOffset;
+		uint32_t baseMemberIndex = 0;
+	};
+
+	uint32_t bound = words[3];
+	const uint32_t u32Type = existingU32Type ? existingU32Type : bound++;
+	const uint32_t pcU32PtrType = bound++;
+
+	std::unordered_map<uint32_t, ExpandedPushBlock> expandedPcVars; // pcVarId -> ExpandedPushBlock
+	bool needFreshPcVar = false;
+
+	for (uint32_t entryFn: drawParamEntryFns) {
+		auto it = entryExistingPcVar.find(entryFn);
+		if (it == entryExistingPcVar.end()) {
+			needFreshPcVar = true;
+			continue;
+		}
+		const uint32_t pcVarId = it->second;
+		if (expandedPcVars.count(pcVarId)) continue;
+
+		const uint32_t oldPtr = existingPushVarPtr[pcVarId];
+		auto pointeeIt = pushPtrPointee.find(oldPtr);
+		if (pointeeIt == pushPtrPointee.end()) return false;
+		const uint32_t oldStruct = pointeeIt->second;
+		auto membersIt = structMembers.find(oldStruct);
+		if (membersIt == structMembers.end()) return false;
+
+		// Collect byte intervals occupied by existing members so our appended fields never overlap.
+		std::vector<std::pair<uint32_t, uint32_t>> usedIntervals;
+		const auto& offsetsMap = structMemberOffsets[oldStruct];
+		for (size_t m = 0; m < membersIt->second.size(); ++m) {
+			auto offIt = offsetsMap.find(static_cast<uint32_t>(m));
+			if (offIt == offsetsMap.end()) return false;
+			uint32_t sz = 4;
+			auto szIt = typeByteSize.find(membersIt->second[m]);
+			if (szIt != typeByteSize.end() && szIt->second > 0) sz = szIt->second;
+			usedIntervals.push_back({ offIt->second, offIt->second + sz });
+		}
+		auto overlaps = [&](uint32_t start, uint32_t end) {
+			for (const auto& [uStart, uEnd]: usedIntervals) {
+				if (start < uEnd && uStart < end) return true;
+			}
+			return false;
+		};
+		uint32_t chosenOffset = UINT32_MAX;
+		for (uint32_t cand = defaultDrawParamsOffset; cand + 8u <= 128u; cand += 4u) {
+			if (!overlaps(cand, cand + 8u)) {
+				chosenOffset = cand;
+				break;
+			}
+		}
+		if (chosenOffset == UINT32_MAX) return false;
+
+		ExpandedPushBlock exp;
+		exp.oldStructType = oldStruct;
+		exp.newStructType = bound++;
+		exp.newPtrType = bound++;
+		exp.field0Const = bound++;
+		exp.field1Const = bound++;
+		exp.drawParamsOffset = chosenOffset;
+		exp.baseMemberIndex = static_cast<uint32_t>(membersIt->second.size());
+		expandedPcVars[pcVarId] = exp;
+	}
+
+	const uint32_t freshStructType = needFreshPcVar ? bound++ : 0;
+	const uint32_t freshPcStructPtrType = needFreshPcVar ? bound++ : 0;
+	const uint32_t freshConst0 = needFreshPcVar ? bound++ : 0;
+	const uint32_t freshConst1 = needFreshPcVar ? bound++ : 0;
+	const uint32_t freshPcVar = needFreshPcVar ? bound++ : 0;
 
 	auto isTypeOrGlobal = [](uint32_t op) {
 		return (op >= 19 && op <= 39) || (op >= 41 && op <= 52) || op == opVariable || op == opFunction;
 	};
 
-	uint32_t bound = words[3];
-	const uint32_t u32Type = existingU32Type ? existingU32Type : bound++;
-	const uint32_t structType = bound++;
-	const uint32_t pcStructPtrType = bound++;
-	const uint32_t pcU32PtrType = bound++;
-	const uint32_t const0 = bound++;
-	const uint32_t const1 = bound++;
-	const uint32_t pcVar = bound++;
-
 	const bool listsAllGlobals = words[1] >= version1_4;
 	std::vector<uint32_t> result(words.begin(), words.begin() + headerWords);
-	result.reserve(words.size() + 64);
+	result.reserve(words.size() + 128);
 
 	bool emittedAnnotations = false;
 	bool emittedGlobals = false;
 	inFunction = false;
+	uint32_t curFn = 0;
 
 	for (size_t at = headerWords; at < words.size();) {
 		const uint32_t count = words[at] >> 16;
@@ -388,27 +493,61 @@ bool Indium::spirvLowerDrawParametersToPushConstants(std::vector<uint32_t>& word
 		at += count;
 
 		if (!emittedAnnotations && isTypeOrGlobal(opcode)) {
-			result.insert(result.end(), { 3u << 16 | opDecorate, structType, decorationBlock });
-			result.insert(result.end(), { 5u << 16 | opMemberDecorate, structType, 0u, decorationOffset, drawParamsOffset });
-			result.insert(result.end(), { 5u << 16 | opMemberDecorate, structType, 1u, decorationOffset, drawParamsOffset + 4u });
+			if (needFreshPcVar) {
+				result.insert(result.end(), { 3u << 16 | opDecorate, freshStructType, decorationBlock });
+				result.insert(result.end(), { 5u << 16 | opMemberDecorate, freshStructType, 0u, decorationOffset, defaultDrawParamsOffset });
+				result.insert(result.end(), { 5u << 16 | opMemberDecorate, freshStructType, 1u, decorationOffset, defaultDrawParamsOffset + 4u });
+			}
+			for (const auto& [pcVarId, exp]: expandedPcVars) {
+				(void)pcVarId;
+				result.insert(result.end(), { 3u << 16 | opDecorate, exp.newStructType, decorationBlock });
+				auto decIt = structMemberDecorations.find(exp.oldStructType);
+				if (decIt != structMemberDecorations.end()) {
+					for (auto inst: decIt->second) {
+						inst[1] = exp.newStructType;
+						result.insert(result.end(), inst.begin(), inst.end());
+					}
+				}
+				result.insert(result.end(), { 5u << 16 | opMemberDecorate, exp.newStructType, exp.baseMemberIndex, decorationOffset, exp.drawParamsOffset });
+				result.insert(result.end(), { 5u << 16 | opMemberDecorate, exp.newStructType, exp.baseMemberIndex + 1u, decorationOffset, exp.drawParamsOffset + 4u });
+			}
 			emittedAnnotations = true;
 		}
 		if (!emittedGlobals && opcode == opFunction) {
 			if (!existingU32Type) {
 				result.insert(result.end(), { 4u << 16 | opTypeInt, u32Type, 32u, 0u });
 			}
-			result.insert(result.end(), { 4u << 16 | opTypeStruct, structType, u32Type, u32Type });
-			result.insert(result.end(), { 4u << 16 | opTypePointer, pcStructPtrType, storageClassPushConstant, structType });
 			result.insert(result.end(), { 4u << 16 | opTypePointer, pcU32PtrType, storageClassPushConstant, u32Type });
-			result.insert(result.end(), { 4u << 16 | opConstant, u32Type, const0, 0u });
-			result.insert(result.end(), { 4u << 16 | opConstant, u32Type, const1, 1u });
-			result.insert(result.end(), { 4u << 16 | opVariable, pcStructPtrType, pcVar, storageClassPushConstant });
+			if (needFreshPcVar) {
+				result.insert(result.end(), { 4u << 16 | opTypeStruct, freshStructType, u32Type, u32Type });
+				result.insert(result.end(), { 4u << 16 | opTypePointer, freshPcStructPtrType, storageClassPushConstant, freshStructType });
+				result.insert(result.end(), { 4u << 16 | opConstant, u32Type, freshConst0, 0u });
+				result.insert(result.end(), { 4u << 16 | opConstant, u32Type, freshConst1, 1u });
+				result.insert(result.end(), { 4u << 16 | opVariable, freshPcStructPtrType, freshPcVar, storageClassPushConstant });
+			}
+			for (const auto& [pcVarId, exp]: expandedPcVars) {
+				const auto& oldMembers = structMembers[exp.oldStructType];
+				std::vector<uint32_t> structInst;
+				structInst.reserve(2 + oldMembers.size() + 2);
+				structInst.push_back(static_cast<uint32_t>(2 + oldMembers.size() + 2) << 16 | opTypeStruct);
+				structInst.push_back(exp.newStructType);
+				structInst.insert(structInst.end(), oldMembers.begin(), oldMembers.end());
+				structInst.push_back(u32Type);
+				structInst.push_back(u32Type);
+				result.insert(result.end(), structInst.begin(), structInst.end());
+				result.insert(result.end(), { 4u << 16 | opTypePointer, exp.newPtrType, storageClassPushConstant, exp.newStructType });
+				result.insert(result.end(), { 4u << 16 | opConstant, u32Type, exp.field0Const, exp.baseMemberIndex });
+				result.insert(result.end(), { 4u << 16 | opConstant, u32Type, exp.field1Const, exp.baseMemberIndex + 1u });
+				result.insert(result.end(), { 4u << 16 | opVariable, exp.newPtrType, pcVarId, storageClassPushConstant });
+			}
 			emittedGlobals = true;
 		}
 
 		if (opcode == opCapability && count == 2 && first[1] == analysis.description.capability) continue;
 		if (opcode == opDecorate && count >= 3 && varToField.count(first[1])) continue;
 		if (!inFunction && opcode == opVariable && count >= 4 && varToField.count(first[2])) continue;
+		if (!inFunction && opcode == opVariable && count >= 4 && first[3] == storageClassPushConstant
+			&& expandedPcVars.count(first[2])) continue;
 
 		if (opcode == opEntryPoint) {
 			size_t interface = 0;
@@ -418,24 +557,40 @@ bool Indium::spirvLowerDrawParametersToPushConstants(std::vector<uint32_t>& word
 			for (size_t i = interface; i < at; ++i) {
 				if (!varToField.count(words[i])) result.push_back(words[i]);
 			}
-			if (listsAllGlobals && analysis.entryFunctions.count(first[2])) {
-				result.push_back(pcVar);
+			if (listsAllGlobals && drawParamEntryFns.count(first[2]) && !entryExistingPcVar.count(first[2])) {
+				result.push_back(freshPcVar);
 			}
 			result[start] = static_cast<uint32_t>(result.size() - start) << 16 | opcode;
 			continue;
 		}
 
-		if (opcode == opFunction) inFunction = true;
-		else if (opcode == opFunctionEnd) inFunction = false;
+		if (opcode == opFunction && count >= 3) {
+			inFunction = true;
+			curFn = first[2];
+		} else if (opcode == opFunctionEnd) {
+			inFunction = false;
+			curFn = 0;
+		}
 
 		if (inFunction && opcode == opLoad && count >= 4) {
 			auto it = varToField.find(first[3]);
 			if (it != varToField.end()) {
 				const uint32_t resultType = first[1];
 				const uint32_t resultId = first[2];
-				const uint32_t fieldConst = it->second == 0 ? const0 : const1;
+				uint32_t targetPcVar = freshPcVar;
+				uint32_t fieldConst = it->second == 0 ? freshConst0 : freshConst1;
+				auto pcIt = entryExistingPcVar.find(curFn);
+				if (pcIt != entryExistingPcVar.end()) {
+					const auto& exp = expandedPcVars[pcIt->second];
+					targetPcVar = pcIt->second;
+					fieldConst = it->second == 0 ? exp.field0Const : exp.field1Const;
+				} else if (!needFreshPcVar && !expandedPcVars.empty()) {
+					const auto& [pcVarId, exp] = *expandedPcVars.begin();
+					targetPcVar = pcVarId;
+					fieldConst = it->second == 0 ? exp.field0Const : exp.field1Const;
+				}
 				const uint32_t tmpPtr = bound++;
-				result.insert(result.end(), { 5u << 16 | opAccessChain, pcU32PtrType, tmpPtr, pcVar, fieldConst });
+				result.insert(result.end(), { 5u << 16 | opAccessChain, pcU32PtrType, tmpPtr, targetPcVar, fieldConst });
 				if (resultType == u32Type) {
 					result.insert(result.end(), { 4u << 16 | opLoad, u32Type, resultId, tmpPtr });
 				} else {
@@ -452,6 +607,15 @@ bool Indium::spirvLowerDrawParametersToPushConstants(std::vector<uint32_t>& word
 
 	result[3] = bound;
 	words.swap(result);
-	functions.insert(analysis.functions.begin(), analysis.functions.end());
+	for (uint32_t entryFn: drawParamEntryFns) {
+		auto nameIt = entryFnToName.find(entryFn);
+		if (nameIt == entryFnToName.end()) continue;
+		uint32_t off = defaultDrawParamsOffset;
+		auto pcIt = entryExistingPcVar.find(entryFn);
+		if (pcIt != entryExistingPcVar.end()) {
+			off = expandedPcVars[pcIt->second].drawParamsOffset;
+		}
+		functionOffsets[nameIt->second] = off;
+	}
 	return true;
 }

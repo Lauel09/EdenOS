@@ -55,33 +55,26 @@ static NSComparisonResult dock_stack_sort(id aa, id bb, void *ctx) {
     return result;
 }
 
-static NSArray<DockStackEntry *> *dock_scan_sync(NSString *path, NSInteger arrangement,
-                                                 NSInteger maxItems, BOOL *outHasMore) {
-    if (outHasMore != NULL) {
-        *outHasMore = NO;
-    }
-    if (path.length == 0) {
-        return @[];
-    }
-    DIR *d = opendir([path fileSystemRepresentation]);
+static void dock_scan_one_dir(NSString *dirPath, NSMutableArray *all, NSMutableSet *seen) {
+    DIR *d = opendir([dirPath fileSystemRepresentation]);
     if (d == NULL) {
-        return @[];
+        return;
     }
-    NSMutableArray *all = [NSMutableArray array];
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
         if (de->d_name[0] == '.') {
             continue; /* "." ".." and hidden dotfiles */
         }
         NSString *name = [NSString stringWithUTF8String:de->d_name];
-        if (name == nil) {
+        if (name == nil || [seen containsObject:name]) {
             continue;
         }
-        NSString *full = [path stringByAppendingPathComponent:name];
+        NSString *full = [dirPath stringByAppendingPathComponent:name];
         struct stat st;
         if (lstat([full fileSystemRepresentation], &st) != 0) {
             continue;
         }
+        [seen addObject:name];
         DockStackEntry *e = [[DockStackEntry alloc] init];
         e.name = name;
         e.path = full;
@@ -92,6 +85,27 @@ static NSArray<DockStackEntry *> *dock_scan_sync(NSString *path, NSInteger arran
         [all addObject:e];
     }
     closedir(d);
+}
+
+static NSArray<DockStackEntry *> *dock_scan_sync(NSString *path, NSInteger arrangement,
+                                                 NSInteger maxItems, BOOL *outHasMore) {
+    if (outHasMore != NULL) {
+        *outHasMore = NO;
+    }
+    if (path.length == 0) {
+        return @[];
+    }
+    NSMutableArray *all = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    dock_scan_one_dir(path, all, seen);
+
+    /* Like macOS Finder/Dock Applications view, merge /System/Applications and
+     * /System/Applications/Utilities when viewing /Applications. */
+    NSString *trimmed = [path stringByStandardizingPath];
+    if ([trimmed isEqualToString:@"/Applications"]) {
+        dock_scan_one_dir(@"/System/Applications", all, seen);
+        dock_scan_one_dir(@"/System/Applications/Utilities", all, seen);
+    }
 
     NSInteger arr = arrangement;
     if (arr < 1 || arr > 5) {
