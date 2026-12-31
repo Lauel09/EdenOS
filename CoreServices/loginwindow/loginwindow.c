@@ -2261,8 +2261,8 @@ static void lw_ensure_session_agent(pid_t *pid, pid_t *shared_pid, const char *p
 }
 
 static pid_t launch_default_terminal(const lw_user_info_t *uinfo) {
-    const char *alacritty = "/Applications/Alacritty.app/Contents/MacOS/alacritty";
-    if (access(alacritty, X_OK) != 0)
+    const char *terminal = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+    if (access(terminal, X_OK) != 0)
         return -1;
     int is_gate = (access("/usr/local/share/gate-cmds.sh", F_OK) == 0 ||
                    access("/tmp/eden-no-auto-terminal", F_OK) == 0);
@@ -2271,7 +2271,7 @@ static pid_t launch_default_terminal(const lw_user_info_t *uinfo) {
          access("/tmp/eden-auto-terminal", F_OK) == 0 || getenv("EDEN_AUTO_TERMINAL") != NULL);
     if (is_gate && !force_auto)
         return -1;
-    return spawn_session_agent(alacritty, "/tmp/alacritty-session.log", uinfo);
+    return spawn_session_agent(terminal, "/tmp/terminal-session.log", uinfo);
 }
 
 static int lw_run_helper(const char *path, char *const argv[]) {

@@ -1196,9 +1196,10 @@ static uint64_t PLProcessMemMetric(PLProcessInfo *p) {
                        [lname isEqualToString:@"skylightserver"] ||
                        [lname isEqualToString:@"loginwindow"]) {
                 nc.iconKind = PLRowIconSystemUI;
-            } else if ([lname containsString:@"alacritty"] || [lname containsString:@"atlas"] ||
-                       [lname containsString:@"settings"] || [lname containsString:@"filer"] ||
-                       [lname containsString:@"hexfiend"] || [lname containsString:@"installer"]) {
+            } else if ([lname containsString:@"terminal"] || [lname containsString:@"alacritty"] ||
+                       [lname containsString:@"atlas"] || [lname containsString:@"settings"] ||
+                       [lname containsString:@"filer"] || [lname containsString:@"hexfiend"] ||
+                       [lname containsString:@"installer"]) {
                 nc.iconKind = PLRowIconApp;
             } else {
                 nc.iconKind = PLRowIconNone;

@@ -399,7 +399,7 @@ int dock_title_matches_tile(const char *title, const dock_tile_t *t) {
     if (t->win_title[0] && strcasecmp(title, t->win_title) == 0)
         return 1;
 
-    /* Known EdenOS app window title conventions (Atlas/Filer, System Settings, Alacritty) */
+    /* Known EdenOS app window title conventions (Atlas/Filer, System Settings, Terminal) */
     int is_atlas = (strcasestr(t->bundle_id, "finder") != NULL ||
                     strcasecmp(t->name, "Atlas") == 0 || strcasecmp(t->name, "Filer") == 0);
     if (is_atlas) {
@@ -417,11 +417,12 @@ int dock_title_matches_tile(const char *title, const dock_tile_t *t) {
             strcasestr(title, "Change Password") != NULL)
             return 1;
     }
-    int is_alacritty =
-        (strcasestr(t->bundle_id, "alacritty") != NULL || strcasecmp(t->name, "Alacritty") == 0 ||
-         strcasecmp(t->name, "Terminal") == 0);
-    if (is_alacritty) {
-        if (strcasestr(title, "Alacritty") != NULL || strcasestr(title, "Terminal") != NULL ||
+    int is_terminal =
+        (strcasestr(t->bundle_id, "terminal") != NULL || strcasestr(t->bundle_id, "alacritty") != NULL ||
+         strcasecmp(t->name, "Terminal") == 0 || strcasecmp(t->name, "Alacritty") == 0);
+    if (is_terminal) {
+        if (strcasestr(title, "Terminal") != NULL || strcasestr(title, "Alacritty") != NULL ||
+            strcasestr(title, "-zsh") != NULL || strcasestr(title, "-sh") != NULL ||
             strcasecmp(title, "zsh") == 0 || strcasecmp(title, "bash") == 0 ||
             strcasecmp(title, "sh") == 0 || strcasecmp(title, "fish") == 0 ||
             strcasecmp(title, "login") == 0 || strcasestr(title, "root@") != NULL ||
@@ -485,7 +486,7 @@ void dock_rebuild_tiles_locked(dock_state_t *dock, const ca_msg_win_list_rep_t *
     dock_app_policy_cache_clear();
     dock_owner_prune(wl);
 
-    /* 1. Pinned apps (from com.apple.dock.plist or default Alacritty-first list) */
+    /* 1. Pinned apps (from com.apple.dock.plist or default Terminal-first list) */
     for (int i = 0; i < dock->pinned_count && dock->tile_count < DOCK_MAX_TILES - 4; i++) {
         if (access(dock->pinned_paths[i], F_OK) != 0)
             continue;

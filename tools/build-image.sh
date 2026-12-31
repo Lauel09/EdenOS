@@ -55,7 +55,7 @@ run() { # LOG COMMAND...
 
 # EdenOS's own code; the outside libraries are in the "desktop-base" target.
 OWN="eden-frameworks eden-harmony-shell-ui eden-app-pulse eden-app-beacon
-eden-app-system-information eden-app-system-settings eden-app-atlas eden-ipconfigd
+eden-app-system-information eden-app-terminal eden-app-system-settings eden-app-atlas eden-ipconfigd
 eden-mdnsresponder eden-fseventsd
 eden-usernoted eden-coreaudiod eden-loginwindow eden-dock eden-systemuiserver
 eden-reportcrash eden-login"
@@ -155,11 +155,6 @@ if [ "$COMPILE" = 1 ]; then
     run "$OUT/build.log" env EDEN_BUILD_DIR="$BUILD" EDEN_SDKROOT="$SDK" \
         bash tools/build-desktop-services.sh "$ARCH"
     if [ "$ARCH" = amd64 ]; then
-        if [ ! -d "$SYSROOT/Applications/Alacritty.app" ] &&
-            [ -d "$BUILD/sysroot-arm64/Applications/Alacritty.app" ]; then
-            mkdir -p "$SYSROOT/Applications"
-            cp -R "$BUILD/sysroot-arm64/Applications/Alacritty.app" "$SYSROOT/Applications/Alacritty.app"
-        fi
         # Start clean: a renamed driver left behind would claim the same device twice.
         # System.kext comes from the kernel build above.
         _ext="$SYSROOT/System/Library/Extensions"
@@ -216,10 +211,11 @@ if [ "$COMPILE" = 1 ]; then
     check_fresh "System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics" "Frameworks/CoreGraphics" "CoreServices/SkyLightServer/CARenderProto.h"
     check_fresh "System/Library/Frameworks/AppKit.framework/Versions/C/AppKit" "Frameworks/AppKit" "CoreServices/SkyLightServer/CARenderProto.h"
     check_fresh "System/Applications/Pulse.app/Contents/MacOS/Pulse" "Applications/Pulse"
+    check_fresh "System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal" "Applications/Terminal"
     check_fresh "System/Library/CoreServices/Atlas.app/Contents/MacOS/Atlas" "CoreServices/Filer"
 fi
-[ -x "$SYSROOT/Applications/Alacritty.app/Contents/MacOS/alacritty" ] || \
-    echo "build-image: warning: /Applications/Alacritty.app not staged in $SYSROOT" >&2
+[ -x "$SYSROOT/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal" ] || \
+    die "required binary /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal missing from $SYSROOT"
 _lipo="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/lipo"
 [ -x "$_lipo" ] || _lipo=$(command -v lipo || command -v llvm-lipo || true)
 for _req in usr/libexec/eden-auth usr/libexec/eden-wallpaper; do
