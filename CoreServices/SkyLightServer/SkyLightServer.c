@@ -670,6 +670,7 @@ static uint32_t g_harmony_increase_contrast = 0;
 static uint32_t g_harmony_prefs_seq = 0;
 static uint32_t g_cursor_shape = CA_CURSOR_ARROW;
 static uint32_t g_app_cursor_shape = CA_CURSOR_ARROW;
+static struct sconn *g_app_cursor_owner_conn = NULL;
 static int g_dark_mode = 0;
 static int g_dock_x = 0, g_dock_y = 0, g_dock_w = 0, g_dock_h = 0;
 static int64_t g_last_resize_wake_ns = 0;
@@ -5828,6 +5829,9 @@ static void cursor_visibility_apply(int changed) {
         ca_damage_notify();
 }
 
+static int sls_pointer_update_hover_shape_locked(int32_t nx, int32_t ny, int *dirty_io,
+                                                 uint32_t *out_shape);
+
 static void handle_cursor_set(mach_msg_header_t *h, struct sconn *conn) {
     ca_msg_cursor_set_req_t *req = (ca_msg_cursor_set_req_t *)h;
     if (h->msgh_size < sizeof(*req))
@@ -5835,15 +5839,31 @@ static void handle_cursor_set(mach_msg_header_t *h, struct sconn *conn) {
     int hw_cur = ca_render_server_hw_cursor_available();
     int32_t cx, cy, hx, hy;
     int vis;
+    int is_shape_cmd = (req->width == 1u && req->height == 1u && req->hot_x < 0 && req->hot_y < 0);
+    int has_custom = (!is_shape_cmd && req->width > 0 && req->height > 0 &&
+                      req->width <= CA_CURSOR_MAX && req->height <= CA_CURSOR_MAX);
+    uint32_t req_shape = CA_CURSOR_ARROW;
+    if (is_shape_cmd) {
+        int32_t decoded = -req->hot_x - 1;
+        if (decoded >= (int32_t)CA_CURSOR_ARROW && decoded <= (int32_t)CA_CURSOR_RESIZE_NESW)
+            req_shape = (uint32_t)decoded;
+    }
     pthread_mutex_lock(&g_wlock);
     if (!hw_cur)
         mark_cursor_dirty(g_cursor_x, g_cursor_y);
-    if (req->width > 0 && req->height > 0 && req->width <= CA_CURSOR_MAX &&
-        req->height <= CA_CURSOR_MAX) {
+    if (is_shape_cmd) {
+        g_cursor_bw = 0;
+        g_cursor_bh = 0;
+        g_app_cursor_shape = req_shape;
+        g_app_cursor_owner_conn = (req_shape != CA_CURSOR_ARROW) ? conn : NULL;
+        g_cursor_shape = req_shape;
+        (void)sls_pointer_update_hover_shape_locked(g_cursor_x, g_cursor_y, NULL, &req_shape);
+    } else if (has_custom) {
         g_cursor_bw = (int)req->width;
         g_cursor_bh = (int)req->height;
         g_cursor_hx = req->hot_x;
         g_cursor_hy = req->hot_y;
+        g_app_cursor_owner_conn = conn;
         memcpy(g_cursor_bitmap, req->pixels, (size_t)g_cursor_bw * (size_t)g_cursor_bh * 4);
         /* A custom bitmap is the app cursor until a resize border overrides it. */
         g_cursor_shape = g_app_cursor_shape;
@@ -5874,15 +5894,30 @@ static void handle_cursor_set(mach_msg_header_t *h, struct sconn *conn) {
     hx = g_cursor_hx;
     hy = g_cursor_hy;
     vis = g_cursor_visible;
-    int has_custom = (req->width > 0 && req->height > 0 && req->width <= CA_CURSOR_MAX &&
-                      req->height <= CA_CURSOR_MAX);
     if (!hw_cur)
         mark_cursor_dirty(g_cursor_x, g_cursor_y);
     pthread_mutex_unlock(&g_wlock);
     if (hw_cur) {
-        if (has_custom)
+        if (is_shape_cmd) {
+            (void)ca_render_server_hw_cursor_set_shape(req_shape, &hx, &hy);
+            pthread_mutex_lock(&g_wlock);
+            g_cursor_hx = hx;
+            g_cursor_hy = hy;
+            pthread_mutex_unlock(&g_wlock);
+        } else if (has_custom) {
             (void)ca_render_server_hw_cursor_set_bitmap(req->pixels, req->width, req->height, hx,
                                                         hy);
+            float scale = 1.0f;
+            ca_render_server_get_display_metrics(NULL, NULL, NULL, &scale);
+            if (scale >= 1.5f && req->width <= 32u && req->height <= 32u) {
+                hx = (hx > 0 ? hx : 0) * 2;
+                hy = (hy > 0 ? hy : 0) * 2;
+                pthread_mutex_lock(&g_wlock);
+                g_cursor_hx = hx;
+                g_cursor_hy = hy;
+                pthread_mutex_unlock(&g_wlock);
+            }
+        }
         ca_render_server_hw_cursor_update(cx, cy, hx, hy, vis);
     } else {
         ca_damage_notify();
@@ -8078,14 +8113,32 @@ static int sls_pointer_update_hover_shape_locked(int32_t nx, int32_t ny, int *di
         new_part = (hhit != NULL) ? (int)sls_wm_part_to_control_button(hpart) : 0;
         new_hover = (new_part != 0) ? hhit->wid : 0u;
         if (hhit != NULL) {
-            if (hpart == WM_PART_RESIZE_L || hpart == WM_PART_RESIZE_R)
+            if (hpart == WM_PART_RESIZE_L || hpart == WM_PART_RESIZE_R) {
                 desired_shape = CA_CURSOR_RESIZE_EW;
-            else if (hpart == WM_PART_RESIZE_T || hpart == WM_PART_RESIZE_B)
+            } else if (hpart == WM_PART_RESIZE_T || hpart == WM_PART_RESIZE_B) {
                 desired_shape = CA_CURSOR_RESIZE_NS;
-            else if (hpart == WM_PART_RESIZE_TL || hpart == WM_PART_RESIZE_BR)
+            } else if (hpart == WM_PART_RESIZE_TL || hpart == WM_PART_RESIZE_BR) {
                 desired_shape = CA_CURSOR_RESIZE_NWSE;
-            else if (hpart == WM_PART_RESIZE_TR || hpart == WM_PART_RESIZE_BL)
+            } else if (hpart == WM_PART_RESIZE_TR || hpart == WM_PART_RESIZE_BL) {
                 desired_shape = CA_CURSOR_RESIZE_NESW;
+            } else if (hpart == WM_PART_TITLEBAR ||
+                       (g_app_cursor_owner_conn != NULL &&
+                        hhit->conn != g_app_cursor_owner_conn)) {
+                g_app_cursor_shape = CA_CURSOR_ARROW;
+                g_app_cursor_owner_conn = NULL;
+                g_cursor_bw = 0;
+                g_cursor_bh = 0;
+                desired_shape = CA_CURSOR_ARROW;
+            }
+        } else {
+            if (g_app_cursor_shape != CA_CURSOR_ARROW || g_app_cursor_owner_conn != NULL ||
+                g_cursor_bw != 0 || g_cursor_bh != 0) {
+                g_app_cursor_shape = CA_CURSOR_ARROW;
+                g_app_cursor_owner_conn = NULL;
+                g_cursor_bw = 0;
+                g_cursor_bh = 0;
+            }
+            desired_shape = CA_CURSOR_ARROW;
         }
     }
     int tb_h = ca_render_server_get_titlebar_height();

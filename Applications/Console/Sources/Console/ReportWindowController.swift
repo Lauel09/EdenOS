@@ -126,7 +126,7 @@ final class ReportWindowController: NSWindowController, NSWindowDelegate {
 
     private let rootView = FlippedView()
     private let previewView = ReportPreviewView()
-    private let revealButton = ReportToolbarButton(icon: "reveal", tooltip: "Reveal in Finder", target: nil, action: #selector(ReportWindowController.revealInFinder(_:)))
+    private let revealButton = ReportToolbarButton(icon: "reveal", tooltip: "Reveal in Atlas", target: nil, action: #selector(ReportWindowController.revealInFinder(_:)))
     private let reloadButton = ReportToolbarButton(icon: "reload", tooltip: "Reload", target: nil, action: #selector(ReportWindowController.reloadReport(_:)))
 
     init(file: ReportFile, relativeTo parent: NSWindow?) {
@@ -153,6 +153,10 @@ final class ReportWindowController: NSWindowController, NSWindowDelegate {
             guard let self = self else { return }
             self.rootView.setLayerBackground(Theme.contentBackground)
             self.window?.backgroundColor = Theme.contentBackground.resolved(for: self.rootView.effectiveAppearance)
+            self.revealButton.contentTintColor = Theme.controlTint
+            self.reloadButton.contentTintColor = Theme.controlTint
+            self.revealButton.needsDisplay = true
+            self.reloadButton.needsDisplay = true
         }
         window.contentView = rootView
 

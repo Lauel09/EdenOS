@@ -37,21 +37,27 @@ final class MessageDetailView: FlippedView {
     private let bodyTextView = NSTextView()
     private let emptyLabel = NSTextField(labelWithString: "No Message Selected")
 
-    private var separatorTopNormal: NSLayoutConstraint!
-    private var separatorTopExpanded: NSLayoutConstraint!
+    private var separatorTop: NSLayoutConstraint!
 
     private(set) var showingDetails = false
     private var currentBody: String = ""
-    private var detailsText: String = ""
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         setLayerBackground(Theme.contentBackground)
-        onAppearanceChange = { [weak self] in self?.setLayerBackground(Theme.contentBackground) }
+        onAppearanceChange = { [weak self] in self?.applyThemeColors() }
         setup()
         showEmpty()
+    }
+
+    private func applyThemeColors() {
+        setLayerBackground(Theme.contentBackground)
+        bodyScroll.backgroundColor = Theme.underPageBackground
+        bodyTextView.backgroundColor = Theme.underPageBackground
+        setDetailsTitle(showingDetails ? "Hide" : "Details")
+        applyBodyText(currentBody)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -90,6 +96,7 @@ final class MessageDetailView: FlippedView {
         detailsButton.isBordered = false
         detailsButton.bezelStyle = .regularSquare
         detailsButton.focusRingType = .none
+        detailsButton.refusesFirstResponder = true
         detailsButton.target = self
         detailsButton.action = #selector(toggleDetails)
         detailsButton.translatesAutoresizingMaskIntoConstraints = false
@@ -174,17 +181,20 @@ final class MessageDetailView: FlippedView {
         bodyScroll.translatesAutoresizingMaskIntoConstraints = false
         bodyScroll.hasVerticalScroller = true
         bodyScroll.autohidesScrollers = true
-        bodyScroll.drawsBackground = false
+        bodyScroll.drawsBackground = true
+        bodyScroll.backgroundColor = Theme.underPageBackground
         bodyScroll.borderType = .noBorder
         bodyScroll.automaticallyAdjustsContentInsets = false
         addSubview(bodyScroll)
 
         bodyTextView.isEditable = false
         bodyTextView.isSelectable = true
-        bodyTextView.drawsBackground = false
+        bodyTextView.isRichText = false
+        bodyTextView.drawsBackground = true
+        bodyTextView.backgroundColor = Theme.underPageBackground
         bodyTextView.font = Theme.mono(12)
         bodyTextView.textColor = Theme.text
-        bodyTextView.textContainerInset = NSSize(width: 0, height: 2)
+        bodyTextView.textContainerInset = NSSize(width: 10, height: 8)
         bodyTextView.textContainer?.lineFragmentPadding = 0
         bodyTextView.isVerticallyResizable = true
         bodyTextView.isHorizontallyResizable = false
@@ -206,6 +216,7 @@ final class MessageDetailView: FlippedView {
             emptyLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
 
+        separatorTop = separator.topAnchor.constraint(equalTo: metaRow.bottomAnchor, constant: 13)
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 13),
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
@@ -213,15 +224,13 @@ final class MessageDetailView: FlippedView {
 
             metaRow.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 7),
             secondMetaRow.topAnchor.constraint(equalTo: metaRow.bottomAnchor, constant: 4),
+            separatorTop,
 
-            bodyScroll.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 14),
+            bodyScroll.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 12),
             bodyScroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             bodyScroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
             bodyScroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12)
         ])
-        separatorTopNormal = separator.topAnchor.constraint(equalTo: metaRow.bottomAnchor, constant: 13)
-        separatorTopExpanded = separator.topAnchor.constraint(equalTo: secondMetaRow.bottomAnchor, constant: 11)
-        separatorTopNormal.isActive = true
     }
 
     private func setDetailsTitle(_ title: String) {
@@ -242,9 +251,34 @@ final class MessageDetailView: FlippedView {
         bodyScroll.isHidden = false
     }
 
+    private func applyBodyText(_ text: String) {
+        let monoFont = Theme.mono(12)
+        let color = Theme.text.resolved(for: effectiveAppearance)
+        let attr = NSAttributedString(string: text, attributes: [
+            .font: monoFont,
+            .foregroundColor: color
+        ])
+        if let storage = bodyTextView.textStorage {
+            storage.setAttributedString(attr)
+        } else {
+            bodyTextView.string = text
+        }
+        bodyTextView.font = monoFont
+        bodyTextView.textColor = color
+    }
+
     func configure(message: LogMessage) {
         showContent()
-        titleLabel.stringValue = message.titleText
+        let sender = (message.senderImagePath as NSString).lastPathComponent
+        if !message.process.isEmpty {
+            if !sender.isEmpty && sender != message.process {
+                titleLabel.stringValue = "\(message.process) (\(sender))"
+            } else {
+                titleLabel.stringValue = message.process
+            }
+        } else {
+            titleLabel.stringValue = message.titleText
+        }
         let subsystem = message.subsystem.isEmpty ? "" : message.subsystem
         let category = message.category.isEmpty ? "" : message.category
         subsystemLabel.stringValue = "Subsystem: \(subsystem)"
@@ -255,21 +289,9 @@ final class MessageDetailView: FlippedView {
         threadLabel.stringValue = "Thread ID: 0x\(String(message.threadID, radix: 16))"
         pidLabel.stringValue = "PID: \(message.pid)"
 
-        // The composed message is shown by default in monospace, including for single-line entries.
         let fullMessage = message.message.isEmpty ? message.formatString : message.message
         currentBody = fullMessage
         showingDetails = false
-
-        var lines: [String] = []
-        lines.append("Process: \(message.process) (PID \(message.pid))")
-        lines.append("Type: \(message.level.rawValue)")
-        if message.activityID != 0 { lines.append("Activity ID: \(message.activityID)") }
-        if message.parentActivityID != 0 { lines.append("Parent Activity ID: \(message.parentActivityID)") }
-        if !message.formatString.isEmpty { lines.append("Format: \(message.formatString)") }
-        if !message.senderImagePath.isEmpty { lines.append("Sender Image: \(message.senderImagePath)") }
-        if !message.processImagePath.isEmpty { lines.append("Process Image: \(message.processImagePath)") }
-        lines.append("Timestamp: \(message.fullTimestampText)")
-        detailsText = lines.joined(separator: "\n")
         applyDetailsState()
     }
 
@@ -292,40 +314,26 @@ final class MessageDetailView: FlippedView {
         Last message: \(activity.lastTimeText)
         """
         showingDetails = false
-        detailsText = """
-        First message: \(activity.firstTimeText)
-        Last message: \(activity.lastTimeText)
-        Last timestamp: \(activity.lastTimestampText)
-        """
         applyDetailsState()
     }
 
     private func applyDetailsState() {
         secondMetaRow.isHidden = !showingDetails
-        separatorTopNormal.isActive = !showingDetails
-        separatorTopExpanded.isActive = showingDetails
+        separatorTop.constant = showingDetails ? 35 : 13
         setDetailsTitle(showingDetails ? "Hide" : "Details")
-
-        if showingDetails {
-            bodyTextView.string = currentBody.isEmpty ? detailsText : currentBody + "\n\n" + detailsText
-        } else {
-            bodyTextView.string = currentBody
-        }
+        applyBodyText(currentBody)
         bodyTextView.scrollToBeginningOfDocument(nil)
-        bodyTextView.layoutSubtreeIfNeeded()
         needsLayout = true
     }
 
     func showEmpty() {
         currentBody = ""
-        detailsText = ""
         showingDetails = false
         emptyLabel.isHidden = false
         titleLabel.isHidden = true
         metaRow.isHidden = true
         secondMetaRow.isHidden = true
-        separatorTopExpanded.isActive = false
-        separatorTopNormal.isActive = true
+        separatorTop.constant = 13
         separator.isHidden = true
         bodyScroll.isHidden = true
         setDetailsTitle("Details")

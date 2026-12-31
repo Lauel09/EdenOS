@@ -328,8 +328,12 @@ static NSAttributedString *_truncateSingleParagraphTail(NSAttributedString *para
    BOOL needsClip = (truncateTail || size.width > rect.size.width + 0.5 || size.height > rect.size.height + 0.5);
    CGContextRef graphicsPort = needsClip ? NSCurrentGraphicsPort() : NULL;
    if (needsClip && graphicsPort != NULL) {
+      NSRect clipRect = rect;
+      if (truncateTail && size.height <= rect.size.height + 2.0) {
+         clipRect.size.height += 2.0;
+      }
       CGContextSaveGState(graphicsPort);
-      CGContextClipToRect(graphicsPort, rect);
+      CGContextClipToRect(graphicsPort, clipRect);
    }
    if (truncateTail) {
       NSSize drawSize = NSMakeSize(MAX(rect.size.width, size.width), MAX(rect.size.height, size.height));

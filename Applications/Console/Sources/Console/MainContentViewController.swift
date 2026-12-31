@@ -4,6 +4,46 @@
 // Year: 2026
 import AppKit
 
+/// Draggable vertical divider for resizing the sidebar column.
+private final class SidebarDividerView: NSView {
+    var onDragStart: (() -> Void)?
+    var onDragDelta: ((CGFloat) -> Void)?
+    private var dragStartX: CGFloat = 0
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.divider.setFill()
+        NSRect(x: floor(bounds.midX), y: bounds.minY, width: 1, height: bounds.height).fill()
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        NSCursor.resizeLeftRight.set()
+        dragStartX = event.locationInWindow.x
+        onDragStart?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        NSCursor.resizeLeftRight.set()
+        var latest = event
+        while let next = window?.nextEvent(matching: .leftMouseDragged, until: .distantPast, inMode: .eventTracking, dequeue: true) {
+            latest = next
+        }
+        onDragDelta?(latest.locationInWindow.x - dragStartX)
+    }
+}
+
 /// Hosts the custom Catalina header, the source sidebar and the active content view.
 final class MainContentViewController: NSViewController {
     let headerView = CatalinaHeaderView()
@@ -12,11 +52,13 @@ final class MainContentViewController: NSViewController {
 
     private let rootView = FlippedView()
     private let sidebarWrapper = FlippedView()
-    private let dividerView = RuleView(color: Theme.divider)
+    private let dividerView = SidebarDividerView()
     private let contentContainer = FlippedView()
     private var sidebarWidth: NSLayoutConstraint!
     private var dividerWidth: NSLayoutConstraint!
     private var headerHeight: NSLayoutConstraint!
+    private var savedSidebarWidth: CGFloat = 172
+    private var dragInitialWidth: CGFloat = 172
     private var currentChild: NSViewController?
     private(set) var isSidebarCollapsed = false
 
@@ -32,11 +74,11 @@ final class MainContentViewController: NSViewController {
 
         rootView.addSubview(headerView)
         rootView.addSubview(sidebarWrapper)
-        rootView.addSubview(dividerView)
         rootView.addSubview(contentContainer)
+        rootView.addSubview(dividerView)
 
-        sidebarWidth = sidebarWrapper.widthAnchor.constraint(equalToConstant: 172)
-        dividerWidth = dividerView.widthAnchor.constraint(equalToConstant: 1)
+        sidebarWidth = sidebarWrapper.widthAnchor.constraint(equalToConstant: savedSidebarWidth)
+        dividerWidth = dividerView.widthAnchor.constraint(equalToConstant: 7)
         headerHeight = headerView.heightAnchor.constraint(equalToConstant: CatalinaHeaderView.totalHeight)
 
         NSLayoutConstraint.activate([
@@ -50,16 +92,31 @@ final class MainContentViewController: NSViewController {
             sidebarWrapper.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
             sidebarWidth,
 
-            dividerView.leadingAnchor.constraint(equalTo: sidebarWrapper.trailingAnchor),
-            dividerView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
-            dividerView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
-            dividerWidth,
-
-            contentContainer.leadingAnchor.constraint(equalTo: dividerView.trailingAnchor),
+            contentContainer.leadingAnchor.constraint(equalTo: sidebarWrapper.trailingAnchor, constant: 1),
             contentContainer.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
             contentContainer.topAnchor.constraint(equalTo: headerView.bottomAnchor),
-            contentContainer.bottomAnchor.constraint(equalTo: rootView.bottomAnchor)
+            contentContainer.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+
+            dividerView.centerXAnchor.constraint(equalTo: sidebarWrapper.trailingAnchor, constant: 0.5),
+            dividerView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
+            dividerView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor),
+            dividerWidth
         ])
+
+        dividerView.onDragStart = { [weak self] in
+            guard let self = self, !self.isSidebarCollapsed else { return }
+            self.dragInitialWidth = self.sidebarWidth.constant
+        }
+        dividerView.onDragDelta = { [weak self] delta in
+            guard let self = self, !self.isSidebarCollapsed else { return }
+            let maxWidth = max(240, self.rootView.bounds.width * 0.45)
+            let clamped = round(min(max(self.dragInitialWidth + delta, 120), maxWidth))
+            guard abs(clamped - self.sidebarWidth.constant) >= 1 else { return }
+            self.savedSidebarWidth = clamped
+            self.sidebarWidth.constant = clamped
+            self.sidebarVC.updateColumnWidth(clamped)
+            self.view.layoutSubtreeIfNeeded()
+        }
 
         // Embed the sidebar view controller.
         addChild(sidebarVC)
@@ -78,7 +135,10 @@ final class MainContentViewController: NSViewController {
             self?.onSourceSelected?(kind, title)
         }
 
-        rootView.onAppearanceChange = { [weak self] in self?.applyThemeColors() }
+        rootView.onAppearanceChange = { [weak self] in
+            self?.applyThemeColors()
+            self?.dividerView.needsDisplay = true
+        }
         applyThemeColors()
     }
 
@@ -116,13 +176,13 @@ final class MainContentViewController: NSViewController {
 
     func toggleSidebar() {
         isSidebarCollapsed.toggle()
-        let targetWidth: CGFloat = isSidebarCollapsed ? 0 : 172
-        let targetDivider: CGFloat = isSidebarCollapsed ? 0 : 1
+        let targetWidth: CGFloat = isSidebarCollapsed ? 0 : savedSidebarWidth
+        dividerView.isHidden = isSidebarCollapsed
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.18
             context.allowsImplicitAnimation = true
             sidebarWidth.constant = targetWidth
-            dividerWidth.constant = targetDivider
+            dividerWidth.constant = isSidebarCollapsed ? 0 : 7
             view.layoutSubtreeIfNeeded()
         })
     }

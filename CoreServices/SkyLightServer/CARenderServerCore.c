@@ -1044,18 +1044,31 @@ int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels, uint32_t w
         return -1;
     uint32_t buf[64 * 64];
     memset(buf, 0, sizeof(buf));
+    uint32_t scale = (g_disp.backing_scale >= 1.5f && width <= 32u && height <= 32u) ? 2u : 1u;
     for (uint32_t y = 0; y < height; y++) {
         for (uint32_t x = 0; x < width; x++) {
             const uint8_t *p = rgba_pixels + ((size_t)y * width + x) * 4u;
             /* Convert RGBA8888 to BGRA8888 */
-            buf[(size_t)y * 64u + x] = ((uint32_t)p[3] << 24) | ((uint32_t)p[0] << 16) |
-                                       ((uint32_t)p[1] << 8) | (uint32_t)p[2];
+            uint32_t bgra = ((uint32_t)p[3] << 24) | ((uint32_t)p[0] << 16) |
+                            ((uint32_t)p[1] << 8) | (uint32_t)p[2];
+            if (scale == 2u) {
+                size_t dy = (size_t)y * 2u;
+                size_t dx = (size_t)x * 2u;
+                buf[dy * 64u + dx] = bgra;
+                buf[dy * 64u + dx + 1u] = bgra;
+                buf[(dy + 1u) * 64u + dx] = bgra;
+                buf[(dy + 1u) * 64u + dx + 1u] = bgra;
+            } else {
+                buf[(size_t)y * 64u + x] = bgra;
+            }
         }
     }
     if (hot_x < 0)
         hot_x = 0;
     if (hot_y < 0)
         hot_y = 0;
+    hot_x *= (int32_t)scale;
+    hot_y *= (int32_t)scale;
     uint64_t in[4] = {64ULL, 64ULL, 0ULL, 0ULL};
     kern_return_t kr = IOConnectCallMethod(g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage, in, 4,
                                            buf, sizeof(buf), NULL, NULL, NULL, NULL);

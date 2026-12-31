@@ -1339,7 +1339,7 @@ static const char kNSViewAllowedTouchTypesKey = 0;
    NSCursorRect *cursorRect=[[NSCursorRect alloc] initWithCursor:cursor];
    NSTrackingArea *area=nil;
 
-   area=[[NSTrackingArea alloc] _initWithRect:rect options:NSTrackingCursorUpdate|NSTrackingActiveInKeyWindow owner:cursorRect userData:NULL retainUserData:NO isToolTip:NO isLegacy:YES];
+   area=[[NSTrackingArea alloc] _initWithRect:rect options:NSTrackingCursorUpdate|NSTrackingActiveInKeyWindow owner:cursorRect userData:cursorRect retainUserData:YES isToolTip:NO isLegacy:YES];
    [_trackingAreas addObject:area];
    [area release];
    [cursorRect release];
@@ -1383,6 +1383,41 @@ static const char kNSViewAllowedTouchTypesKey = 0;
 
 -(void)resetCursorRects {
    // do nothing
+}
+
+-(NSCursor *)_edenCursorForWindowPoint:(NSPoint)windowPoint {
+   if (_isHidden)
+      return nil;
+
+   NSPoint local = [self convertPoint:windowPoint fromView:nil];
+   if (!NSMouseInRect(local, [self bounds], [self isFlipped]))
+      return nil;
+
+   if ([self methodForSelector:@selector(resetCursorRects)] !=
+       [NSView instanceMethodForSelector:@selector(resetCursorRects)]) {
+      NSInteger idx = (NSInteger)[_trackingAreas count];
+      while (--idx >= 0) {
+         NSTrackingArea *area = [_trackingAreas objectAtIndex:(NSUInteger)idx];
+         if ([area _isLegacy] && ([area options] & NSTrackingCursorUpdate)) {
+            [_trackingAreas removeObjectAtIndex:(NSUInteger)idx];
+         }
+      }
+      [self resetCursorRects];
+   }
+
+   NSInteger count = (NSInteger)[_trackingAreas count];
+   while (--count >= 0) {
+      NSTrackingArea *area = [_trackingAreas objectAtIndex:(NSUInteger)count];
+      if (!([area options] & NSTrackingCursorUpdate))
+         continue;
+      if (!NSMouseInRect(local, [area rect], [self isFlipped]))
+         continue;
+      id owner = [area owner];
+      if ([owner isKindOfClass:[NSCursorRect class]]) {
+         return [(NSCursorRect *)owner cursor];
+      }
+   }
+   return nil;
 }
 
 -(void)_collectTrackingAreasForWindowInto:(NSMutableArray *)collector {

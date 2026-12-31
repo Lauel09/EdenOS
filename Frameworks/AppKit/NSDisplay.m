@@ -242,9 +242,9 @@ static void W10RenderMask(const W10Mask *k, uint8_t *rgba) {
                    (y == 0 || !k->m[y - 1][x]) || (y + 1 == k->h || !k->m[y + 1][x]);
             p = rgba + ((size_t)y * k->w + x) * 4;
             if (edge) {
-                p[0] = 16; p[1] = 20; p[2] = 28; p[3] = 255;
+                p[0] = 0xF8; p[1] = 0xF8; p[2] = 0xF6; p[3] = 255;
             } else {
-                p[0] = 255; p[1] = 255; p[2] = 255; p[3] = 255;
+                p[0] = 0x14; p[1] = 0x17; p[2] = 0x16; p[3] = 255;
             }
         }
 }
@@ -1488,6 +1488,8 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
     shape=3;
    else if([name isEqualToString:@"crosshairCursor"])
     shape=4;
+   else if([name isEqualToString:@"pointingHandCursor"])
+    shape=5;
    return [[[W10Cursor alloc] initWithShape:shape] autorelease];
 }
 
@@ -1497,9 +1499,23 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
    if(![cursor isKindOfClass:[W10Cursor class]])
     return;
    c=(W10Cursor *)cursor;
-   if(_lastCursorSent && _lastCursorShape==c->_shape)
+   if(_lastCursorSent && _lastCursorShape==c->_shape && c->_shape==0)
     return;
    cid=SLSMainConnectionID();
+   int caShape = -1;
+   if(c->_shape == 0) caShape = 0;       /* CA_CURSOR_ARROW */
+   else if(c->_shape == 1) caShape = 1;  /* CA_CURSOR_IBEAM */
+   else if(c->_shape == 5) caShape = 2;  /* CA_CURSOR_POINTING_HAND */
+   else if(c->_shape == 2) caShape = 3;  /* CA_CURSOR_RESIZE_EW */
+   else if(c->_shape == 3) caShape = 4;  /* CA_CURSOR_RESIZE_NS */
+   if(caShape >= 0) {
+    static const uint8_t kShapeSentinel[4] = {0, 0, 0, 0};
+    if(SLSSetCursorBitmap(cid, kShapeSentinel, 1, 1, -(caShape + 1), -1)==kSLSErrorSuccess) {
+     _lastCursorShape=c->_shape;
+     _lastCursorSent=1;
+    }
+    return;
+   }
    if(SLSSetCursorBitmap(cid, c->_rgba, c->_width, c->_height, c->_hotX, c->_hotY)==kSLSErrorSuccess) {
     _lastCursorShape=c->_shape;
     _lastCursorSent=1;

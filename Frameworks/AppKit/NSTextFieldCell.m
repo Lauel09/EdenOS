@@ -325,6 +325,12 @@ static const char kEdenCellUsesSingleLineModeKey = 0;
     else
     {
         size.width += 4;
+        NSFont *font = [self font];
+        if (font != nil) {
+            CGFloat metricH = ceil(fabs([font ascender]) + fabs([font descender]) + fabs([font leading])) + 2.0;
+            if (size.height < metricH)
+                size.height = metricH;
+        }
     }
     return size;
 }

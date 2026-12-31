@@ -38,11 +38,17 @@ final class SidebarGroupCell: NSTableCellView {
         label.drawsBackground = false
         label.isBordered = false
         label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        label.cell?.usesSingleLineMode = true
+        label.cell?.isScrollable = false
+        label.cell?.truncatesLastVisibleLine = true
         label.translatesAutoresizingMaskIntoConstraints = false
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         addSubview(label)
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4)
         ])
     }
@@ -67,8 +73,13 @@ final class SidebarItemCell: NSTableCellView {
         label.drawsBackground = false
         label.isBordered = false
         label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
         label.cell?.usesSingleLineMode = true
+        label.cell?.isScrollable = false
+        label.cell?.truncatesLastVisibleLine = true
         label.translatesAutoresizingMaskIntoConstraints = false
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         addSubview(label)
 
         NSLayoutConstraint.activate([
@@ -77,7 +88,7 @@ final class SidebarItemCell: NSTableCellView {
             iconView.widthAnchor.constraint(equalToConstant: 18),
             iconView.heightAnchor.constraint(equalToConstant: 18),
             label.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             label.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -0.5)
         ])
     }
@@ -101,8 +112,10 @@ final class SidebarRowView: NSTableRowView {
 
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectable else { return }
+        let inset = bounds.insetBy(dx: 6, dy: 1)
+        let rad = min(Theme.controlCornerRadius, inset.height * 0.45)
         Theme.sidebarSelection.setFill()
-        bounds.fill()
+        NSBezierPath(roundedRect: inset, xRadius: rad, yRadius: rad).fill()
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
@@ -197,6 +210,30 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outlineView.reloadData()
         for section in sections { outlineView.expandItem(section) }
         outlineView.sizeLastColumnToFit()
+    }
+
+    func updateColumnWidth(_ width: CGFloat) {
+        let w = max(100, width)
+        outlineView.outlineTableColumn?.width = w
+        var f = outlineView.frame
+        f.size.width = w
+        outlineView.frame = f
+        let rows = outlineView.numberOfRows
+        for r in 0..<rows {
+            if let rowView = outlineView.rowView(atRow: r, makeIfNecessary: false) {
+                var rf = rowView.frame
+                rf.size.width = w
+                rowView.frame = rf
+                if let cell = rowView.view(atColumn: 0) as? NSView {
+                    var cf = cell.frame
+                    cf.size.width = w
+                    cell.frame = cf
+                    cell.layoutSubtreeIfNeeded()
+                }
+            }
+        }
+        outlineView.tile()
+        outlineView.needsDisplay = true
     }
 
     override func viewDidLayout() {

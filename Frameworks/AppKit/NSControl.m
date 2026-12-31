@@ -98,7 +98,9 @@ static const NSEventMask kNSControlSupportedActionMask =
     // Don't do anything with the cell until we've cleared the bindings!
     [self _unbindAllBindings];
 
+   [_cell setControlView:nil];
    [_cell release];
+   _cell=nil;
    [super dealloc];
 }
 
