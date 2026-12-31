@@ -617,7 +617,7 @@ fn gpt_entries_u(partition_start: u64, partition_end: u64
     if has_root {
         mut r := zeros_vec(128)
         put_bytes_at(mut r, 0, hfs_guid_le())
-        put_bytes_at(mut r, 16, det_guid_le("RAVYNUSB:root"))
+        put_bytes_at(mut r, 16, det_guid_le("EDENUSB:root"))
         put_le64(mut r, 32, root_start)
         put_le64(mut r, 40, root_end)
         put_le64(mut r, 48, 0)
