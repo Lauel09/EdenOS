@@ -1,6 +1,6 @@
 name: Real-image pipeline
 
-# Forward step 4 of the ravynOS roadmap: keep the two-partition real image
+# Forward step 4 of the EdenOS roadmap: keep the two-partition real image
 # (FAT16 ESP + Apple_HFS root) portable and root-free on both hosts.  The
 # structure job is a host-independent gate (syntax, unit tests, CLI plan).  The
 # image job actually builds a root image with the pure-Python writers, runs the

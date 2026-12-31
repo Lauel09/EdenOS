@@ -39,7 +39,7 @@ TAG = re.compile(
 # (layer, regex) -- first match wins, so list the specific layers first.
 LAYERS = [
     ("firmware", re.compile(r"^(BdsDxe|UEFI|EFI stub|Boot\d{4}|\[Bds\])|^Shell>|^BootOrder")),
-    ("loader", re.compile(r"^(loader:|ravynOS UEFI loader|BOOTAA64|RAVYNOS-LOADER-OK64|RAVYNOS-KERNEL-LOAD64)")),
+    ("loader", re.compile(r"^(loader:|(?:EdenOS|ravynOS) UEFI loader|BOOTAA64|(?:EDENOS|RAVYNOS)-LOADER-OK64|(?:EDENOS|RAVYNOS)-KERNEL-LOAD64)")),
     ("launchd", re.compile(r"com\.apple\.launchd|launchd(\[\d+\])?[: ]|^Job |^\s*Executing fsck")),
     ("dyld", re.compile(r"dyld[: \[]|Library not loaded|Symbol not found")),
     ("getty", re.compile(r"^(login:|Password:|Darwin/\S+ |getty[: \[]|login[: \[])")),
@@ -49,7 +49,7 @@ LAYERS = [
         r"^(kernel_bootstrap|bsd_init|bsd_do_post|load_init_program|Physical memory|"
         r"IOKit|IO[A-Z]\w+|hfs:|devfs|vm_|zone |PCI |Found type|Probing type|iterate |"
         r"\[ACPI|ACPI|Boot cpu|kernel tracing|Got boot device|BSD root|ifnet_|panic|"
-        r"Panic|Debugger|RAVYNOS|WARNING: |Kext|kext|Darwin Kernel|mach_|Copyright|"
+        r"Panic|Debugger|EDENOS|RAVYNOS|WARNING: |Kext|kext|Darwin Kernel|mach_|Copyright|"
         r"Timeouts adjusted|\s+(Lock|TLB)Time|Marking const|Failed to open swap|"
         r"Error unserializing|OSUnserialize|AppleACPI|display\[)")),
     ("daemon", re.compile(r"propertyListFromData|\d{4}-\d\d-\d\d \d\d:\d\d:\d\d")),
@@ -72,7 +72,7 @@ SEVERITY = [
 # produced the evidence we trust; missing the *next* one names where it stalled.
 MILESTONES = [
     ("firmware", "firmware started", re.compile(r"BdsDxe|UEFI QEMU|Boot0001")),
-    ("loader", "loader ran", re.compile(r"ravynOS UEFI loader|^loader: found|^found \S+ \(\d+ bytes at |BOOTAA64|RAVYNOS-LOADER-OK64")),
+    ("loader", "loader ran", re.compile(r"(?:EdenOS|ravynOS) UEFI loader|^loader: found|^found \S+ \(\d+ bytes at |BOOTAA64|(?:EDENOS|RAVYNOS)-LOADER-OK64")),
     ("kernel", "kernel up", re.compile(r"kernel_bootstrap|Physical memory|Darwin Kernel")),
     ("bsd", "BSD init", re.compile(r"bsd_init|bsd_do_post")),
     ("launchd", "launchd running", re.compile(r"launchd\[1\] has started up|load_init_program: attempting to load /sbin/launchd")),
@@ -236,16 +236,16 @@ def self_test():
               "launchd[1] has started up.\n[getty] NOTE: login prompt on /dev/console\n"
               "login: \n")
     bad_log = ok_log.replace("login: \n", "") + "[kernel] FATAL: boom\n"
-    stall_log = "ravynOS UEFI loader\nkernel_bootstrap\n"
+    stall_log = "EdenOS UEFI loader\nkernel_bootstrap\n"
     arm64_ok_log = ("[loader] INFO: BOOTAA64 entry; PL011 at 0x0000000009000000\n"
-                    "[loader] INFO: RAVYNOS-LOADER-OK64\n"
+                    "[loader] INFO: EDENOS-LOADER-OK64\n"
                     "version = Darwin Kernel Version 19.6.0: Thu Dec 10 16:57:34 IST 2026; "
                     "solus:xnu/RELEASE_ARM64\n"
                     "Physical memory: 2048 MB\nbsd_init: done\n"
                     "launchd[1] has started up.\n[getty] NOTE: login prompt on /dev/console\n"
                     "login: \n")
     arm64_stall_log = ("[loader] INFO: BOOTAA64 entry; PL011 at 0x0000000009000000\n"
-                       "[loader] INFO: RAVYNOS-LOADER-OK64\n")
+                       "[loader] INFO: EDENOS-LOADER-OK64\n")
     # (name, text, expected prefix, expected status)
     cases = [
         ("synthetic ok", ok_log, "BOOT OK", 0),

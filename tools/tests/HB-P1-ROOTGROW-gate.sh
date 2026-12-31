@@ -3,7 +3,7 @@
 # Contributor name: Siddharth Upadhyay
 # Contributor email: siddharthu333@gmail.com
 # Year: 2026
-# HB-P1-ROOTGROW gate: eden-rootgrow (grow the booted RAVYNROOT GPT partition
+# HB-P1-ROOTGROW gate: eden-rootgrow (grow the booted EDENROOT GPT partition
 # and HFS+ volume to fill the disk on first boot).
 #
 # Host checks:

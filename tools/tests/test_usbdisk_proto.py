@@ -201,7 +201,7 @@ class UsbDiskProtoParity(unittest.TestCase):
                                ["--ramdisk", "--extra-mb=-60"])
         self.assertIsNotNone(out)
         self._run_both(["verify", out])
-        self._run_both(["read", out, "ravyn/root.img"])
+        self._run_both(["read", out, "eden/root.img"])
         # --ramdisk is required for the old layout; default rejects its
         # rd=md0 boot-args unless root.img exists (here it does not exist
         # in the partition-root layout).
@@ -323,7 +323,7 @@ class UsbDiskProtoParity(unittest.TestCase):
             fh.write(b"JUNK" * 2048)
         dev = out + "@@1048576"
         subprocess.run(["mcopy", "-o", "-i", dev, junk,
-                        "::/ravyn/root.img"], check=True, env=ENV,
+                        "::/eden/root.img"], check=True, env=ENV,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self._run_both(["verify", out])
 

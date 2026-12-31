@@ -3,7 +3,7 @@
  * Contributor email: siddharthu333@gmail.com
  * Year: 2026
  *
- * eden-rootgrow -- grow the booted RAVYNROOT GPT partition and its HFS+
+ * eden-rootgrow -- grow the booted EDENROOT GPT partition and its HFS+
  * volume to fill the disk the image was written to, at boot.
  *
  * Runs once per boot as a LaunchDaemon (org.edenos.rootgrow).  It stores no
@@ -12,7 +12,7 @@
  *
  *   1. Gates: -no_rootgrow boot-arg, root read-only, root is the matched
  *      boot-uuid partition on a whole disk, 512-byte sectors, valid primary
- *      GPT, RAVYNROOT is the last used partition, first partition >= LBA 66.
+ *      GPT, EDENROOT is the last used partition, first partition >= LBA 66.
  *   2. Protective MBR check-and-fix every boot: 0xEE entry size =
  *      min(total_sectors - 1, 0xFFFFFFFF).
  *   3. Journaling (only when a resize will follow; a same-size disk stays
@@ -402,15 +402,20 @@ static void gpt_guid_str(const uint8_t *g, char out[37])
     out[i] = '\0';
 }
 
-static bool name_is_ravynroot(const uint8_t *name72)
+static bool gpt_name_is(const uint8_t *name72, const char *want)
 {
-    static const char want[] = "RAVYNROOT";
-    size_t n = sizeof(want); /* incl NUL */
+    size_t n = strlen(want) + 1; /* incl NUL */
     for (size_t i = 0; i < n; i++) {
         uint16_t ch = rd16le(name72 + i * 2);
         if (ch != (uint16_t)(unsigned char)want[i]) return false;
     }
     return true;
+}
+
+static bool name_is_eden_root(const uint8_t *name72)
+{
+    /* Disks installed with older image tools use RAVYNROOT. */
+    return gpt_name_is(name72, "EDENROOT") || gpt_name_is(name72, "RAVYNROOT");
 }
 
 static bool entry_type_all_zero(const uint8_t *entry)
@@ -487,7 +492,7 @@ static const char *parse_gpt(int fd, uint64_t total_sectors, struct gpt_state *g
             return "partition outside disk";
         }
         if (start < min_start) min_start = start;
-        if (memcmp(e, HFS_TYPE_GUID, 16) == 0 && name_is_ravynroot(e + 56) &&
+        if (memcmp(e, HFS_TYPE_GUID, 16) == 0 && name_is_eden_root(e + 56) &&
             found < 0) {
             found = (int)i;
             g->root_start = start;
@@ -496,7 +501,7 @@ static const char *parse_gpt(int fd, uint64_t total_sectors, struct gpt_state *g
     }
     if (found < 0) {
         free(g->entries); g->entries = NULL;
-        return "no RAVYNROOT partition";
+        return "no EDENROOT partition";
     }
     for (uint32_t i = 0; i < g->num_entries; i++) {
         if ((int)i == found) continue;
@@ -504,7 +509,7 @@ static const char *parse_gpt(int fd, uint64_t total_sectors, struct gpt_state *g
         if (entry_type_all_zero(e)) continue;
         if (rd64le(e + 40) >= g->root_start) {
             free(g->entries); g->entries = NULL;
-            return "RAVYNROOT is not the last partition";
+            return "EDENROOT is not the last partition";
         }
     }
     if (min_start < GPT_FIRST_USABLE) {
@@ -915,7 +920,7 @@ int main(void)
     char root_uuid[37];
     gpt_guid_str(g.entries + (size_t)g.root_idx * g.entry_size + 16, root_uuid);
     if (strcasecmp(root_uuid, bootuuid) != 0) {
-        finish("stopped: boot-uuid %s does not match RAVYNROOT %s",
+        finish("stopped: boot-uuid %s does not match EDENROOT %s",
                bootuuid, root_uuid);
         free(g.entries);
         close(fd);

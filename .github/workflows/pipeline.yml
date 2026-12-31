@@ -260,8 +260,8 @@ jobs:
         run: |
           set -u
           found=0
-          for f in "$TMPDIR"/ravynos-bootcheck.*/serial.log \
-                   "$TMPDIR"/ravynos-pipeline-selftest.*/boot-*/serial.log; do
+          for f in "$TMPDIR"/edenos-bootcheck.*/serial.log \
+                   "$TMPDIR"/edenos-pipeline-selftest.*/boot-*/serial.log; do
             [ -f "$f" ] || continue
             found=1
             {
@@ -271,8 +271,8 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           done
-          for f in "$TMPDIR"/ravynos-pipeline-selftest.*/boot-*.json \
-                   "$TMPDIR"/ravynos-bootcheck.*/verdict.json; do
+          for f in "$TMPDIR"/edenos-pipeline-selftest.*/boot-*.json \
+                   "$TMPDIR"/edenos-bootcheck.*/verdict.json; do
             [ -f "$f" ] || continue
             echo "### verdict: $f" >> "$GITHUB_STEP_SUMMARY"
             echo '```json' >> "$GITHUB_STEP_SUMMARY"
@@ -284,8 +284,8 @@ jobs:
               >> "$GITHUB_STEP_SUMMARY"
           fi
           # Same content as a commit comment, which also survives the run.
-          logs="$(ls -t "$TMPDIR"/ravynos-bootcheck.*/serial.log \
-                        "$TMPDIR"/ravynos-pipeline-selftest.*/boot-*/serial.log \
+          logs="$(ls -t "$TMPDIR"/edenos-bootcheck.*/serial.log \
+                        "$TMPDIR"/edenos-pipeline-selftest.*/boot-*/serial.log \
                         2>/dev/null | head -6 | tr '\n' ' ')"
           echo "CI_BOOT_LOGS=$logs" >> "$GITHUB_ENV"
 
@@ -309,15 +309,15 @@ jobs:
         with:
           name: boot-${{ matrix.os }}
           path: |
-            ${{ runner.temp }}/ravynos-pipeline-selftest.*/*.iso
-            ${{ runner.temp }}/ravynos-pipeline-selftest.*/*.img
-            ${{ runner.temp }}/ravynos-pipeline-selftest.*/*.json
-            ${{ runner.temp }}/ravynos-pipeline-selftest.*/*.manifest.txt
-            ${{ runner.temp }}/ravynos-bootcheck.*/serial.log
-            ${{ runner.temp }}/ravynos-pipeline-selftest.*/stub.json
-            ${{ runner.temp }}/ravynos-pipeline-selftest.*/stub.manifest.txt
-            ${{ runner.temp }}/ravynos-bootcheck.*/qemu.log
-            ${{ runner.temp }}/ravynos-bootcheck.*/screenshot.ppm
+            ${{ runner.temp }}/edenos-pipeline-selftest.*/*.iso
+            ${{ runner.temp }}/edenos-pipeline-selftest.*/*.img
+            ${{ runner.temp }}/edenos-pipeline-selftest.*/*.json
+            ${{ runner.temp }}/edenos-pipeline-selftest.*/*.manifest.txt
+            ${{ runner.temp }}/edenos-bootcheck.*/serial.log
+            ${{ runner.temp }}/edenos-pipeline-selftest.*/stub.json
+            ${{ runner.temp }}/edenos-pipeline-selftest.*/stub.manifest.txt
+            ${{ runner.temp }}/edenos-bootcheck.*/qemu.log
+            ${{ runner.temp }}/edenos-bootcheck.*/screenshot.ppm
             ${{ runner.temp }}/selftest.log
           if-no-files-found: ignore
           retention-days: 30
@@ -447,8 +447,8 @@ jobs:
           # A valid default El Torito entry as well: spec-compliant media
           # carries one even when the firmware will pick the 0xEF section.
           python3 tools/image/bootstub.py -o "$stage/BOOT/BOOTSTUB.BIN" \
-            --marker RAVYNOS-BOOTCHECK-STUB-OK
-          printf 'ravynOS UEFI loader probe\n' > "$stage/README.TXT"
+            --marker EDENOS-BOOTCHECK-STUB-OK
+          printf 'EdenOS UEFI loader probe\n' > "$stage/README.TXT"
           # --kernel/--shell also place the payloads inside the FAT volume that
           # wraps the El Torito UEFI entry: firmware only mounts *that* volume,
           # so a kernel left outside it would be invisible to the loader.
@@ -466,7 +466,7 @@ jobs:
           # FAT writer or in the payload.
           python3 tools/image/fat.py build "$stage" \
             -o "$TMPDIR/uefi/bare.img" --no-gpt --size-mb 16 \
-            --label RAVYNOS --timestamp 1600000000 \
+            --label EDENOS --timestamp 1600000000 \
             --print-manifest "$TMPDIR/uefi/bare.manifest.txt" \
             2>&1 | tee -a "$TMPDIR/uefi/image.log"
 
@@ -480,10 +480,10 @@ jobs:
           set -uo pipefail
           tools/bootcheck.sh "$TMPDIR/uefi/loader.iso" --uefi \
             --expect-any \
-            --expect RAVYNOS-LOADER-OK \
+            --expect EDENOS-LOADER-OK \
             --expect RAVYNOS-KERNEL-OK \
             --expect RAVYNOS-KSHELL-OK \
-            --expect RAVYNOS-SHELL-OK \
+            --expect EDENOS-SHELL-OK \
             --timeout 180 \
             --outdir "$TMPDIR/uefi/boot-iso" \
             --json "$TMPDIR/uefi/verdict-iso.json" \
@@ -499,10 +499,10 @@ jobs:
           set -uo pipefail
           tools/bootcheck.sh "$TMPDIR/uefi/loader.img" --uefi \
             --expect-any \
-            --expect RAVYNOS-LOADER-OK \
+            --expect EDENOS-LOADER-OK \
             --expect RAVYNOS-KERNEL-OK \
             --expect RAVYNOS-KSHELL-OK \
-            --expect RAVYNOS-SHELL-OK \
+            --expect EDENOS-SHELL-OK \
             --timeout 180 \
             --outdir "$TMPDIR/uefi/boot-img" \
             --json "$TMPDIR/uefi/verdict-img.json" \
@@ -518,10 +518,10 @@ jobs:
           set -uo pipefail
           tools/bootcheck.sh "$TMPDIR/uefi/bare.img" --uefi \
             --expect-any \
-            --expect RAVYNOS-LOADER-OK \
+            --expect EDENOS-LOADER-OK \
             --expect RAVYNOS-KERNEL-OK \
             --expect RAVYNOS-KSHELL-OK \
-            --expect RAVYNOS-SHELL-OK \
+            --expect EDENOS-SHELL-OK \
             --timeout 180 \
             --outdir "$TMPDIR/uefi/boot-bare" \
             --json "$TMPDIR/uefi/verdict-bare.json" \
@@ -543,10 +543,10 @@ jobs:
           tools/bootcheck.sh "$TMPDIR/uefi/bare.img" --uefi \
             --disk-interface ide \
             --expect-any \
-            --expect RAVYNOS-LOADER-OK \
+            --expect EDENOS-LOADER-OK \
             --expect RAVYNOS-KERNEL-OK \
             --expect RAVYNOS-KSHELL-OK \
-            --expect RAVYNOS-SHELL-OK \
+            --expect EDENOS-SHELL-OK \
             --timeout 180 \
             --outdir "$TMPDIR/uefi/boot-bare-ide" \
             --json "$TMPDIR/uefi/verdict-bare-ide.json" \
@@ -571,7 +571,7 @@ jobs:
           tools/bootcheck.sh "$TMPDIR/uefi/loader.iso" --uefi \
             --expect-any \
             --expect RAVYNOS-KSHELL-OK \
-            --expect RAVYNOS-SHELL-OK \
+            --expect EDENOS-SHELL-OK \
             --send "$TMPDIR/uefi/commands.txt" --send-delay 25 --send-interval 3 \
             --timeout 200 \
             --outdir "$TMPDIR/uefi/boot-shell" \
@@ -599,7 +599,7 @@ jobs:
             [ -f "$f" ] || continue
             echo "---- $f ($(wc -c < "$f") bytes) ----"
             tail -40 "$f"
-            grep -Eq 'RAVYNOS-(LOADER|KERNEL|KSHELL|SHELL)-OK' "$f" && marker=1
+            grep -Eq '(EDENOS-(LOADER|SHELL)|RAVYNOS-(KERNEL|KSHELL))-OK' "$f" && marker=1
           done
           if [ "$marker" = 0 ]; then
             echo "::error title=No OVMF boot reached the loader::none of the ISO, the ESP image or the bare FAT volume ran BOOTX64.EFI; see the serial logs above"

@@ -8,7 +8,7 @@
  * ECAM config space (bus/dev/fn, BARs sized then restored), prints every
  * function on PL011, flags AHCI class 0x010601, then brings the AHCI
  * port up (ABAR map, COMRESET, IDENTIFY, LBA0 read via DMA) and parks
- * in wfi.  A7b markers: RAVYNOS-AHCI-IDENTIFY64 / -SECTOR064 / -PROBE-OK64.
+ * in wfi.  A7b markers: EDENOS-AHCI-IDENTIFY64 / -SECTOR064 / -PROBE-OK64.
  * All MMIO through plain single-register ldr/str asm (HVF ISV rule,
  * Docs/arm64/A2c.md). The firmware identity map does not cover ECAM, so
  * map_device_range() installs Device blocks in TTBR0 before the scan.
@@ -527,7 +527,7 @@ void probe_main(u64 boot_args_phys)
         }
         if (!g_ecam) {
             puts_("PCIPROBE functions=0 ahci=0 host_ok=0\n");
-            puts_("RAVYNOS-PCIE-PROBE-FAIL64\n");
+            puts_("EDENOS-PCIE-PROBE-FAIL64\n");
             puts_("PCIPROBE-DONE64\n");
             park();
         }
@@ -624,10 +624,10 @@ void probe_main(u64 boot_args_phys)
     puts_(" host_ok="); putdec(host_ok); putc_('\n');
     if (ahci) puts_("PCIPROBE AHCI-FOUND64\n");
     if (ahci) ahci_probe();
-    if (g_ahci_ident_ok) puts_("RAVYNOS-AHCI-IDENTIFY64\n");
-    if (g_ahci_sector0_ok) puts_("RAVYNOS-AHCI-SECTOR064\n");
-    if (g_ahci_ident_ok && g_ahci_sector0_ok) puts_("RAVYNOS-AHCI-PROBE-OK64\n");
-    puts_(host_ok ? "RAVYNOS-PCIE-PROBE-OK64\n" : "RAVYNOS-PCIE-PROBE-FAIL64\n");
+    if (g_ahci_ident_ok) puts_("EDENOS-AHCI-IDENTIFY64\n");
+    if (g_ahci_sector0_ok) puts_("EDENOS-AHCI-SECTOR064\n");
+    if (g_ahci_ident_ok && g_ahci_sector0_ok) puts_("EDENOS-AHCI-PROBE-OK64\n");
+    puts_(host_ok ? "EDENOS-PCIE-PROBE-OK64\n" : "EDENOS-PCIE-PROBE-FAIL64\n");
     puts_("PCIPROBE-DONE64\n");
     park();
 }
