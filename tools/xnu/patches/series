@@ -7,3 +7,4 @@
 07-kext-exports
 08-kmem-compressor
 09-x86-boot
+10-arm64-boot
