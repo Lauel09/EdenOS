@@ -1,215 +1,284 @@
 /*
- * IOVirtIOBlockDisk.cpp - the IOBlockStorageDevice IOVirtIOBlock publishes for
- * its disk.
+ * IOVirtIOBlockDisk.cpp - the IOKit disk in front of the virtio_blk bridge.
  *
- * Copyright (c) 2026 The PureDarwin Project
- *
- * SPDX-License-Identifier: MPL-2.0 OR BSD-2-Clause
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
  */
 #include "IOVirtIOBlockDisk.h"
 
-#include <IOKit/IOLib.h>
 #include <IOKit/IOKitKeys.h>
+#include <IOKit/IOLib.h>
 #include <IOKit/storage/IOStorage.h>
-#include <IOKit/storage/IOBlockStorageDriver.h>
-#include <IOKit/storage/IOStorageProtocolCharacteristics.h>
 #include <IOKit/storage/IOStorageDeviceCharacteristics.h>
+#include <IOKit/storage/IOStorageProtocolCharacteristics.h>
 #include <libkern/OSAtomic.h>
 
 #define super IOBlockStorageDevice
 OSDefineMetaClassAndStructors(IOVirtIOBlockDisk, IOBlockStorageDevice);
 
-static SInt32 gVirtIOBlockUnit = 0;
+// Numbers disks in the order they appear, for names such as virtio-blk0.
+static SInt32 gDiskCount = 0;
+
+static void
+setString(OSDictionary *dict, const char *key, const char *value)
+{
+    OSString *string = OSString::withCString(value);
+    if (string) {
+        dict->setObject(key, string);
+        string->release();
+    }
+}
 
 bool
 IOVirtIOBlockDisk::initWithController(IOVirtIOBlock *controller)
 {
-    if (!controller) return false;
-    if (!init(NULL)) return false;
-
-    // libodaccesstoken walks the storage parents looking for this dictionary
-    // before creating a password verifier. Match the reference VirtIO disk.
-    OSDictionary *protocol = OSDictionary::withCapacity(2);
-    OSString *interconnect = OSString::withCString("Virtual Interface");
-    OSString *location = OSString::withCString(kIOPropertyInternalKey);
-    bool configured = protocol != NULL && interconnect != NULL && location != NULL &&
-        protocol->setObject(kIOPropertyPhysicalInterconnectTypeKey, interconnect) &&
-        protocol->setObject(kIOPropertyPhysicalInterconnectLocationKey, location) &&
-        setProperty(kIOPropertyProtocolCharacteristicsKey, protocol);
-    OSSafeReleaseNULL(interconnect);
-    OSSafeReleaseNULL(location);
-    OSSafeReleaseNULL(protocol);
-    if (!configured) return false;
-
-    if (OSDictionary *devChars = OSDictionary::withCapacity(1)) {
-        if (OSString *med = OSString::withCString(kIOPropertyMediumTypeSolidStateKey)) {
-            devChars->setObject(kIOPropertyMediumTypeKey, med);
-            med->release();
-        }
-        setProperty(kIOPropertyDeviceCharacteristicsKey, devChars);
-        devChars->release();
-    }
-
+    if (!controller || !super::init(NULL))
+        return false;
     fController = controller;
+    if (!publishProtocol())
+        return false;
     setProperty(kIOBlockStorageDeviceTypeKey, kIOBlockStorageDeviceTypeGeneric);
+    publishFeatures();
+    publishLimits();
 
-    // Advertise barrier support when VIRTIO_BLK_F_FLUSH was negotiated.
-    if (controller->hasFlush()) {
-        OSDictionary *features = OSDictionary::withCapacity(1);
-        if (features) {
-            features->setObject(kIOStorageFeatureBarrier, kOSBooleanTrue);
-            setProperty(kIOStorageFeaturesKey, features);
-            features->release();
-        }
-    }
-
-    // Advertise scatter-gather and DMA transfer limits to IOBlockStorageDriver / HFS+.
-    UInt64 maxSegs = controller->maxDataDesc();
-    UInt64 maxSegBytes = controller->maxSegBytes();
-    UInt64 maxXferBytes = maxSegs * 4096ULL;
-    if (maxXferBytes == 0)
-        maxXferBytes = 4096ULL;
-    UInt64 maxBlocks = (controller->blockSize() > 0) ? (maxXferBytes / controller->blockSize()) : 1;
-    if (maxBlocks == 0)
-        maxBlocks = 1;
-    setProperty(kIOMaximumSegmentCountReadKey, maxSegs, 64);
-    setProperty(kIOMaximumSegmentCountWriteKey, maxSegs, 64);
-    setProperty(kIOMaximumSegmentByteCountReadKey, maxSegBytes, 64);
-    setProperty(kIOMaximumSegmentByteCountWriteKey, maxSegBytes, 64);
-    setProperty(kIOMaximumByteCountReadKey, maxXferBytes, 64);
-    setProperty(kIOMaximumByteCountWriteKey, maxXferBytes, 64);
-    setProperty(kIOMaximumBlockCountReadKey, maxBlocks, 64);
-    setProperty(kIOMaximumBlockCountWriteKey, maxBlocks, 64);
-
-    SInt32 unit = OSIncrementAtomic(&gVirtIOBlockUnit);
-    char nameBuf[32];
-    char locBuf[16];
-    snprintf(nameBuf, sizeof(nameBuf), "virtio-blk%d", (int)unit);
-    snprintf(locBuf, sizeof(locBuf), "%d", (int)unit);
-    setName(nameBuf);
-    setLocation(locBuf);
+    int unit = (int)OSIncrementAtomic(&gDiskCount);
+    char text[24];
+    snprintf(text, sizeof(text), "virtio-blk%d", unit);
+    setName(text);
+    snprintf(text, sizeof(text), "%d", unit);
+    setLocation(text);
     return true;
 }
 
-bool IOVirtIOBlockDisk::start(IOService *provider)
+// Without protocol characteristics Disk Arbitration and password tools cannot
+// tell that this is an internal disk, so failing to publish them is fatal.
+bool
+IOVirtIOBlockDisk::publishProtocol(void)
 {
-    return super::start(provider);
+    OSDictionary *protocol = OSDictionary::withCapacity(2);
+    OSDictionary *device = OSDictionary::withCapacity(1);
+    bool published = false;
+    if (protocol && device) {
+        setString(protocol, kIOPropertyPhysicalInterconnectTypeKey,
+            "Virtual Interface");
+        setString(protocol, kIOPropertyPhysicalInterconnectLocationKey,
+            kIOPropertyInternalKey);
+        setString(device, kIOPropertyMediumTypeKey,
+            kIOPropertyMediumTypeSolidStateKey);
+        published = protocol->getCount() == 2 &&
+            setProperty(kIOPropertyProtocolCharacteristicsKey, protocol);
+        setProperty(kIOPropertyDeviceCharacteristicsKey, device);
+    }
+    OSSafeReleaseNULL(protocol);
+    OSSafeReleaseNULL(device);
+    return published;
 }
 
-void IOVirtIOBlockDisk::stop(IOService *provider)
+void
+IOVirtIOBlockDisk::publishFeatures(void)
 {
-    super::stop(provider);
+    OSDictionary *features = OSDictionary::withCapacity(2);
+    if (!features)
+        return;
+    if (fController->hasFlush())
+        features->setObject(kIOStorageFeatureBarrier, kOSBooleanTrue);
+    if (fController->hasDiscard())
+        features->setObject(kIOStorageFeatureUnmap, kOSBooleanTrue);
+    if (features->getCount())
+        setProperty(kIOStorageFeaturesKey, features);
+    features->release();
 }
 
-void IOVirtIOBlockDisk::free()
+// Transfer limits come from what the FreeBSD driver put on its disk.
+void
+IOVirtIOBlockDisk::publishLimits(void)
+{
+    UInt64 bytes = fController->maxTransferSize();
+    if (!bytes)
+        bytes = 256 * 1024;
+    UInt64 segments = fController->maxSegments();
+    if (!segments)
+        segments = 64;
+    UInt32 sector = fController->blockSize();
+    UInt64 blocks = sector && bytes >= sector ? bytes / sector : 1;
+
+    const struct {
+        const char *key;
+        UInt64 value;
+    } limits[] = {
+        { kIOMaximumByteCountReadKey, bytes },
+        { kIOMaximumByteCountWriteKey, bytes },
+        { kIOMaximumBlockCountReadKey, blocks },
+        { kIOMaximumBlockCountWriteKey, blocks },
+        { kIOMaximumSegmentCountReadKey, segments },
+        { kIOMaximumSegmentCountWriteKey, segments },
+        { kIOMaximumSegmentByteCountReadKey, bytes },
+        { kIOMaximumSegmentByteCountWriteKey, bytes },
+    };
+    for (unsigned i = 0; i < sizeof(limits) / sizeof(limits[0]); i++)
+        setProperty(limits[i].key, limits[i].value, 64);
+}
+
+void
+IOVirtIOBlockDisk::free()
 {
     fController = NULL;
     super::free();
 }
 
+// The buffer stays wired until the request completes. On an error return the
+// request never started, so it is unwired here and the caller completes it.
 IOReturn
-IOVirtIOBlockDisk::doAsyncReadWrite(IOMemoryDescriptor *buffer,
-                                    UInt64 block,
-                                    UInt64 nblks,
-                                    IOStorageAttributes *attributes,
-                                    IOStorageCompletion *completion)
+IOVirtIOBlockDisk::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
+    UInt64 nblks, IOStorageAttributes *, IOStorageCompletion *completion)
 {
-    (void)attributes;
-    // An error return means not started and IOBlockStorageDriver completes the request itself.
-    if (!fController || !buffer || nblks == 0)
+    if (!fController || !buffer || !completion || !nblks)
         return kIOReturnBadArgument;
-
-    bool write = (buffer->getDirection() & kIODirectionOut) != 0;
+    bool write = buffer->getDirection() == kIODirectionOut;
     if (write && fController->isReadOnly())
         return kIOReturnNotWritable;
 
-    IOReturn prep = buffer->prepare();
-    if (prep != kIOReturnSuccess)
-        return prep;
-
-    // asyncReadWrite takes ownership of buffer->complete() + IOStorage::complete().
-    IOReturn ret = fController->asyncReadWrite(write, block, nblks, buffer, completion);
-    if (ret != kIOReturnSuccess)
-        buffer->complete();
-    return ret;
+    IOReturn status = buffer->prepare();
+    if (status == kIOReturnSuccess) {
+        status = fController->asyncReadWrite(write, block, nblks, buffer,
+            completion);
+        if (status != kIOReturnSuccess)
+            buffer->complete();
+    }
+    return status;
 }
 
+// VirtIO can only flush the whole cache, so the range is not used.
 IOReturn
-IOVirtIOBlockDisk::doSynchronize(UInt64 block,
-                                 UInt64 nblks,
-                                 IOStorageSynchronizeOptions options)
+IOVirtIOBlockDisk::doSynchronize(UInt64, UInt64, IOStorageSynchronizeOptions)
 {
-    (void)block;
-    (void)nblks;
-    (void)options;
     return fController ? fController->flush() : kIOReturnNoDevice;
 }
 
 IOReturn
 IOVirtIOBlockDisk::doSynchronizeCache(void)
 {
-    return doSynchronize(0, 0, 0);
+    return doSynchronize(0, 0);
 }
 
-IOReturn IOVirtIOBlockDisk::doEjectMedia(void) { return kIOReturnUnsupported; }
-
-IOReturn IOVirtIOBlockDisk::doFormatMedia(UInt64 byteCapacity)
+IOReturn
+IOVirtIOBlockDisk::doUnmap(IOBlockStorageDeviceExtent *extents,
+    UInt32 extentsCount, IOStorageUnmapOptions)
 {
-    (void)byteCapacity;
-    return kIOReturnUnsupported;
+    if (!fController || !extents)
+        return kIOReturnBadArgument;
+    if (!fController->hasDiscard())
+        return kIOReturnUnsupported;
+    for (UInt32 i = 0; i < extentsCount; i++) {
+        if (!extents[i].blockCount)
+            continue;
+        IOReturn status = fController->discard(extents[i].blockStart,
+            extents[i].blockCount);
+        if (status != kIOReturnSuccess)
+            return status;
+    }
+    return kIOReturnSuccess;
 }
 
-UInt32
-IOVirtIOBlockDisk::doGetFormatCapacities(UInt64 *capacities,
-                                         UInt32 capacitiesMaxCount) const
+static IOReturn
+answer(bool *out, bool value)
 {
-    if (capacities && capacitiesMaxCount && fController)
-        capacities[0] = fController->blockCount() * fController->blockSize();
-    return 1;
+    if (!out)
+        return kIOReturnBadArgument;
+    *out = value;
+    return kIOReturnSuccess;
 }
 
-char *IOVirtIOBlockDisk::getVendorString(void)   { return (char *)"VirtIO"; }
-char *IOVirtIOBlockDisk::getProductString(void)  { return (char *)"Block Device"; }
-char *IOVirtIOBlockDisk::getRevisionString(void) { return (char *)"1.0"; }
-char *IOVirtIOBlockDisk::getAdditionalDeviceInfoString(void) { return (char *)""; }
-
-IOReturn IOVirtIOBlockDisk::reportBlockSize(UInt64 *blockSize)
+IOReturn
+IOVirtIOBlockDisk::reportBlockSize(UInt64 *blockSize)
 {
-    if (!blockSize || !fController) return kIOReturnBadArgument;
+    if (!fController || !blockSize)
+        return kIOReturnBadArgument;
     *blockSize = fController->blockSize();
     return kIOReturnSuccess;
 }
 
-IOReturn IOVirtIOBlockDisk::reportEjectability(bool *isEjectable)
+IOReturn
+IOVirtIOBlockDisk::reportMaxValidBlock(UInt64 *maxBlock)
 {
-    if (isEjectable) *isEjectable = false;
+    if (!fController || !maxBlock)
+        return kIOReturnBadArgument;
+    UInt64 count = fController->blockCount();
+    *maxBlock = count ? count - 1 : 0;
     return kIOReturnSuccess;
 }
 
-IOReturn IOVirtIOBlockDisk::reportMaxValidBlock(UInt64 *maxBlock)
+IOReturn
+IOVirtIOBlockDisk::reportMediaState(bool *mediaPresent, bool *changedState)
 {
-    if (!maxBlock || !fController) return kIOReturnBadArgument;
-    UInt64 blocks = fController->blockCount();
-    *maxBlock = blocks ? blocks - 1 : 0;
-    return kIOReturnSuccess;
+    if (changedState)
+        *changedState = false;
+    return answer(mediaPresent, fController != NULL);
 }
 
-IOReturn IOVirtIOBlockDisk::reportMediaState(bool *mediaPresent, bool *changedState)
+IOReturn
+IOVirtIOBlockDisk::reportWriteProtection(bool *isWriteProtected)
 {
-    if (mediaPresent) *mediaPresent = fController != NULL;
-    if (changedState) *changedState = false;
-    return kIOReturnSuccess;
+    if (!fController)
+        return kIOReturnBadArgument;
+    return answer(isWriteProtected, fController->isReadOnly());
 }
 
-IOReturn IOVirtIOBlockDisk::reportRemovability(bool *isRemovable)
+IOReturn
+IOVirtIOBlockDisk::reportRemovability(bool *isRemovable)
 {
-    if (isRemovable) *isRemovable = false;
-    return kIOReturnSuccess;
+    return answer(isRemovable, false);
 }
 
-IOReturn IOVirtIOBlockDisk::reportWriteProtection(bool *isWriteProtected)
+IOReturn
+IOVirtIOBlockDisk::reportEjectability(bool *isEjectable)
 {
-    if (!isWriteProtected || !fController) return kIOReturnBadArgument;
-    *isWriteProtected = fController->isReadOnly();
-    return kIOReturnSuccess;
+    return answer(isEjectable, false);
+}
+
+UInt32
+IOVirtIOBlockDisk::doGetFormatCapacities(UInt64 *capacities,
+    UInt32 capacitiesMaxCount) const
+{
+    if (fController && capacities && capacitiesMaxCount)
+        capacities[0] = fController->mediaSize();
+    return 1;
+}
+
+IOReturn
+IOVirtIOBlockDisk::doFormatMedia(UInt64)
+{
+    return kIOReturnUnsupported;
+}
+
+IOReturn
+IOVirtIOBlockDisk::doEjectMedia(void)
+{
+    return kIOReturnUnsupported;
+}
+
+char *
+IOVirtIOBlockDisk::getVendorString(void)
+{
+    return const_cast<char *>("VirtIO");
+}
+
+char *
+IOVirtIOBlockDisk::getProductString(void)
+{
+    return const_cast<char *>("Block Device");
+}
+
+char *
+IOVirtIOBlockDisk::getRevisionString(void)
+{
+    return const_cast<char *>("1.0");
+}
+
+char *
+IOVirtIOBlockDisk::getAdditionalDeviceInfoString(void)
+{
+    return const_cast<char *>("");
 }
