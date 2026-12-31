@@ -9,7 +9,7 @@
 		<string>/usr/libexec/eden-laptop-log</string>
 		<string>--daemon</string>
 		<string>--interval</string>
-		<string>30</string>
+		<string>300</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

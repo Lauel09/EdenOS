@@ -132,8 +132,8 @@ if [ "$COMPILE" = 1 ]; then
     run "$OUT/build.log" cmake --preset "$PRESET"
     # A first build has no outside libraries yet, so it is always a full one.
     [ -e "$BUILD/ninja-$PRESET/stamps/swift-appkit-overlay.stamp" ] || FULL=1
-    # WebKit is built for arm64 only.
-    [ "$ARCH" != arm64 ] || [ -e "$SYSROOT/usr/lib/libWPEWebKit-2.0.dylib" ] || FULL=1
+    # WebKit is built for both arm64 and amd64.
+    [ -e "$SYSROOT/usr/lib/libWPEWebKit-2.0.dylib" ] || FULL=1
     [ "$FULL" = 0 ] || OWN="$OWN desktop-base"
     # shellcheck disable=SC2086
     run "$OUT/build.log" cmake --build --preset "$PRESET" --target $OWN
@@ -142,10 +142,10 @@ if [ "$COMPILE" = 1 ]; then
         run "$OUT/build.log" cmake --preset "$PRESET"
         run "$OUT/build.log" cmake --build --preset "$PRESET" --target $OWN
     fi
-    # Newer macOS SDKs can break SwiftUI; nothing in the image needs it.
-    if [ "$FULL" = 1 ] &&
-        ! cmake --build --preset "$PRESET" --target eden-swiftui >> "$OUT/build.log" 2>&1; then
-        echo "build-image: warning: SwiftUI did not build and is not in the image (see $OUT/build.log)" >&2
+    if [ "$FULL" = 1 ]; then
+        run "$OUT/build.log" cmake --build --preset "$PRESET" --target eden-swiftui
+        run "$OUT/build.log" cmake --preset "$PRESET"
+        run "$OUT/build.log" cmake --build --preset "$PRESET" --target _StoreKit_SwiftUI
     fi
     make_tools
     run "$OUT/build.log" python3 "$ROOT/tools/build-harmony-theme.py" --arch "$ARCH"

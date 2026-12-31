@@ -1388,8 +1388,8 @@ fn write_gpt_stream(path: string, st: io.Output, total_sectors: u64
     if has_root && root_end > last_usable {
         return Err(fail("root partition does not fit in the disk"))
     }
-    disk_guid := det_guid_le("RAVYNUSB:disk")
-    part_guid := det_guid_le("RAVYNUSB:esp")
+    disk_guid := det_guid_le("EDENUSB:disk")
+    part_guid := det_guid_le("EDENUSB:esp")
     entries := gpt_entries_u(2048, part_end, part_guid.clone(), has_root,
         root_start, root_end)
     crc := crc32_of(entries.clone())
@@ -1432,8 +1432,8 @@ fn stage_build(esp: string, tmp: string, root_path: string
     close_out(own st)
     dev := "{tmp}@@1048576"
     _ := run_tool([..]string{"mformat", "-i", dev.clone(), "-F", "-T",
-        dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "RAVYNUSB",
-        "-N", "52564e55", "::"})?
+        dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "EDENUSB",
+        "-N", "4544454e", "::"})?
     mut names := [..]string{}
     switch fs.list(esp.clone()) {
         case Ok(v):
@@ -1592,8 +1592,8 @@ fn stage_data(tmp: string, part_sectors: u64, total_bytes: u64
     close_out(own st)
     dev := "{tmp}@@1048576"
     _ := run_tool([..]string{"mformat", "-i", dev.clone(), "-F", "-T",
-        dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "RAVYNDATA",
-        "-N", "52564e55", "::"})?
+        dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "EDENDATA",
+        "-N", "4544454e", "::"})?
     for i in 0..files.len {
         spec := files[i].clone()
         ci := colon_index(spec.clone())
