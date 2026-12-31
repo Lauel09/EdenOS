@@ -72,3 +72,25 @@
 }
 
 @end
+
+/* Swift SDK Foundation.swiftinterface emits __swift_objectForKeyedSubscript:
+ * and __swift_setObject:forKeyedSubscript: for NSDictionary/NSMutableDictionary
+ * subscripting; provide them until EdenOS Foundation exports them directly. */
+@implementation NSDictionary (DockSwiftSubscriptCompat)
+- (id)__swift_objectForKeyedSubscript:(id)key {
+    return key != nil ? [self objectForKey:key] : nil;
+}
+@end
+
+@implementation NSMutableDictionary (DockSwiftSubscriptCompat)
+- (void)__swift_setObject:(id)obj forKeyedSubscript:(id<NSCopying>)key {
+    if (key == nil) {
+        return;
+    }
+    if (obj != nil) {
+        [self setObject:obj forKey:key];
+    } else {
+        [self removeObjectForKey:key];
+    }
+}
+@end

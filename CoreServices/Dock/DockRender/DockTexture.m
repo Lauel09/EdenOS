@@ -28,7 +28,7 @@ IOSurfaceRef DockTextureCreate(size_t pixelWidth, size_t pixelHeight) {
     int bpr = (int)(pixelWidth * 4);
     int pf = (int)0x42475241; /* 'BGRA' */
     CFMutableDictionaryRef props = CFDictionaryCreateMutable(
-        kCFAllocatorDefault, 5, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        kCFAllocatorDefault, 6, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (props == NULL) {
         return NULL;
     }
@@ -44,6 +44,7 @@ IOSurfaceRef DockTextureCreate(size_t pixelWidth, size_t pixelHeight) {
         CFDictionarySetValue(props, kIOSurfaceBytesPerElement, nBPE);
         CFDictionarySetValue(props, kIOSurfaceBytesPerRow, nBPR);
         CFDictionarySetValue(props, kIOSurfacePixelFormat, nPF);
+        CFDictionarySetValue(props, kIOSurfaceIsGlobal, kCFBooleanTrue);
         surf = IOSurfaceCreate(props);
     }
     if (nW) CFRelease(nW);
