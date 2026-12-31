@@ -1510,6 +1510,11 @@ sglist_reset(struct sglist *sg)
 		sg->sg_nseg = 0;
 }
 
+/*
+ * Unlike FreeBSD's sglist(9), adjacent ranges are not joined. virtio_blk counts
+ * on the status byte keeping its own descriptor, and here it starts a page of
+ * its own, so data that ends on the previous page would swallow it.
+ */
 int
 sglist_append_phys(struct sglist *sg, vm_paddr_t addr, size_t len)
 {
@@ -1517,13 +1522,6 @@ sglist_append_phys(struct sglist *sg, vm_paddr_t addr, size_t len)
 		return EINVAL;
 	if (len == 0)
 		return 0;
-	if (sg->sg_nseg > 0) {
-		struct sglist_seg *last = &sg->sg_segs[sg->sg_nseg - 1];
-		if (last->ss_paddr + last->ss_len == addr) {
-			last->ss_len += len;
-			return 0;
-		}
-	}
 	if (sg->sg_nseg >= sg->sg_maxseg)
 		return E2BIG;
 	sg->sg_segs[sg->sg_nseg].ss_paddr = addr;
