@@ -104,6 +104,7 @@ extern void PE_slide_devicetree(vm_offset_t);
  * serial node at arm_vm_init entry (lane X2), QEMU virt fallback until
  * then. Consumed by RAVYN_LATE_PUTC (eden_early_trace.h). */
 uint64_t ravyn_pl011_alias_pa = RAVYN_PL011_FALLBACK_PA;
+uintptr_t ravyn_pl011_alias_va;
 #endif
 
 /*
@@ -1828,23 +1829,26 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 #if defined(__arm64__) && (defined(BCM2837) || defined(QEMU_VIRT))
 	/* ravyn trace alias (Docs/arm64/A1c.md, lane X2): map the DT PL011
 	 * PA (ravyn_pl011_alias_pa, resolved at arm_vm_init entry above;
-	 * QEMU virt fallback 0x09000000) at LOW_GLOBAL+PA in the new
+	 * QEMU virt fallback 0x09000000) at RAVYN_PL011_ALIAS_VA in the new
 	 * tables so RAVYN_LATE_PUTC works after TTBR0 invalidation.
 	 * Installed here, where cpu_tte/phystokv already use physmap VA
 	 * mapped by the new tables. Remove with the other traces.
-	 * The alias lives in the first L1 chunk under LOW_GLOBAL, so a
-	 * PA outside ARM_TT_L1_SIZE cannot be aliased this way. */
+	 * It is one page in the low-globals L3 table built above, so it
+	 * cannot replace a mapping of the kernelcache or the device tree. */
 	{
-		tt_entry_t *alias_l1 = cpu_tte + L1_TABLE_INDEX(LOW_GLOBAL_BASE_ADDRESS);
-		if ((*alias_l1 & ARM_TTE_TYPE_MASK) == ARM_TTE_TYPE_TABLE &&
-		    ravyn_pl011_alias_pa < ARM_TT_L1_SIZE) {
-			tt_entry_t *alias_l2 = (tt_entry_t *)phystokv((*alias_l1) & ARM_TTE_TABLE_MASK);
-			alias_l2[(ravyn_pl011_alias_pa >> ARM_TT_L2_SHIFT)] =
-			    (tt_entry_t)(ravyn_pl011_alias_pa & ARM_TTE_BLOCK_L2_MASK) |
-			    (ARM_TTE_BOOT_BLOCK & ~ARM_TTE_BLOCK_ATTRINDXMASK) |
-			    ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_DISABLE);
+		static_assert((RAVYN_PL011_ALIAS_VA & ~ARM_TT_L2_OFFMASK) == LOW_GLOBAL_BASE_ADDRESS);
+		tt_entry_t alias_tte = *arm_kva_to_tte(RAVYN_PL011_ALIAS_VA);
+		if ((alias_tte & ARM_TTE_TYPE_MASK) == ARM_TTE_TYPE_TABLE) {
+			pt_entry_t *alias_l3 = (pt_entry_t *)phystokv(alias_tte & ARM_TTE_TABLE_MASK);
+			alias_l3[(RAVYN_PL011_ALIAS_VA & ARM_TT_L3_INDEX_MASK) >> ARM_TT_L3_SHIFT] =
+			    (ravyn_pl011_alias_pa & ARM_PTE_MASK) |
+			    (ARM_PTE_BOOT_PAGE & ~ARM_PTE_ATTRINDXMASK) |
+			    ARM_PTE_ATTRINDX(CACHE_ATTRINDX_DISABLE) |
+			    ARM_PTE_NX | ARM_PTE_PNX;
+			flush_mmu_tlb();
+			ravyn_pl011_alias_va = RAVYN_PL011_ALIAS_VA +
+			    (ravyn_pl011_alias_pa & ARM_PGMASK);
 		}
-		flush_mmu_tlb();
 	}
 	RAVYN_LATE_PUTC(0x63);	/* 'c': alias live, new TTBR1 active */
 #endif /* __arm64__ && BCM2837 */
