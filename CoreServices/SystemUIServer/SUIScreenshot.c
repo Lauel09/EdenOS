@@ -25,6 +25,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurface.h>
 #include <mach/mach.h>
+#include <notify.h>
 #include <servers/bootstrap.h>
 #include "../SkyLightServer/CARenderProto.h"
 #endif
@@ -130,7 +131,7 @@ int SUIScreenshotFindUSBDir(const char *volumes_root, char *out, size_t out_sz) 
     out[0] = '\0';
     const char *root = (volumes_root && *volumes_root) ? volumes_root : "/Volumes";
 
-    static const char *const kPreferred[] = {"RAVYNUSB", "RAVYNDATA", NULL};
+    static const char *const kPreferred[] = {"EDENUSB", "EDENDATA", NULL};
     char mount_path[PATH_MAX];
     for (int i = 0; kPreferred[i] != NULL; i++) {
         int n = snprintf(mount_path, sizeof(mount_path), "%s/%s", root, kPreferred[i]);
@@ -151,7 +152,7 @@ int SUIScreenshotFindUSBDir(const char *volumes_root, char *out, size_t out_sz) 
     while ((ent = readdir(dir)) != NULL) {
         if (ent->d_name[0] == '.')
             continue;
-        if (!contains_case_insensitive(ent->d_name, "RAVYNUSB"))
+        if (!contains_case_insensitive(ent->d_name, "EDENUSB"))
             continue;
         int n = snprintf(mount_path, sizeof(mount_path), "%s/%s", root, ent->d_name);
         if (n <= 0 || (size_t)n >= sizeof(mount_path))
@@ -451,6 +452,9 @@ int SUIScreenshotSaveToDesktopAndUSB(const uint8_t *bgra, size_t bpr, uint32_t w
     }
 
     free(png);
+#ifndef SUI_SCREENSHOT_HOST_ONLY
+    (void)notify_post(SUI_SCREENSHOT_SAVED_NOTIFY_NAME);
+#endif
     return 0;
 }
 
