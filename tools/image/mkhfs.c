@@ -1035,7 +1035,7 @@ static void mkdir_parents(const char *path) {
 static int cmd_build(int argc, char **argv) {
     const char *out_path = NULL;
     const char *root_dir = NULL;
-    const char *label = "ravynOS";
+    const char *label = "EdenOS";
     const char *partition = "mbr";
     bool has_size = false;
     int64_t size_arg = 0;
@@ -1355,7 +1355,7 @@ static int cmd_build(int argc, char **argv) {
     put_be32(vh + 64, vh_next_cnid);
     put_be32(vh + 68, 1u);
     put_be64(vh + 72, 1u);
-    memcpy(vh + 80 + 24, "RAVYNOS1", 8);
+    memcpy(vh + 80 + 24, "EDENOS01", 8);
 
     Extent e_alloc = {alloc_start, bitmap_blocks};
     Extent e_ext   = {ext_start, extents_blocks};

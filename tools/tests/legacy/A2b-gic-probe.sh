@@ -5,13 +5,13 @@
 #
 # Builds BOOTAA64.EFI + the gic_timer_probe_arm64 stub kernel, boots
 # QEMU virt (GICv3, HVF) and checks PL011 serial for the probe markers
-# (RAVYNOS-GIC-TIMER-OK64 = CNTP PPI acked via ICC_IAR1/EOIR1/DIR,
-#  RAVYNOS-GIC-SGI-OK64 = self-SGI via ICC_SGI1R_EL1,
-#  RAVYNOS-GIC-TVAL-OK64 = deadline via CNTP_TVAL_EL0, kernel shape).
+# (EDENOS-GIC-TIMER-OK64 = CNTP PPI acked via ICC_IAR1/EOIR1/DIR,
+#  EDENOS-GIC-SGI-OK64 = self-SGI via ICC_SGI1R_EL1,
+#  EDENOS-GIC-TVAL-OK64 = deadline via CNTP_TVAL_EL0, kernel shape).
 # Prints PASS or a specific observed reason.
 #
 # Env: TIMEOUT_S (default 120), KEEP=1 (keep ESP/serial artifacts),
-# SMP (default 1; lane A2d: >1 also requires RAVYNOS-SMP-OK64).
+# SMP (default 1; lane A2d: >1 also requires EDENOS-SMP-OK64).
 set -u
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -84,8 +84,8 @@ eden_qemu_select arm64 --firmware
     > "$OUT/qemu.log" 2>&1 &
 QPID=$!
 
-MARKERS="RAVYNOS-GIC-TIMER-OK64 RAVYNOS-GIC-SGI-OK64 RAVYNOS-GIC-TVAL-OK64"
-[ "${SMP:-1}" != "1" ] && MARKERS="$MARKERS RAVYNOS-SMP-OK64"
+MARKERS="EDENOS-GIC-TIMER-OK64 EDENOS-GIC-SGI-OK64 EDENOS-GIC-TVAL-OK64"
+[ "${SMP:-1}" != "1" ] && MARKERS="$MARKERS EDENOS-SMP-OK64"
 deadline=$(( $(date +%s) + TIMEOUT_S ))
 ok=1
 while [ "$(date +%s)" -lt $deadline ]; do

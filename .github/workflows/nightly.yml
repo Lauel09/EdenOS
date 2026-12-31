@@ -868,11 +868,11 @@ jobs:
         with:
           name: nightly-pipeline-${{ matrix.label }}
           path: |
-            ${{ runner.temp }}/ravynos-pipeline-selftest.*/*.iso
-            ${{ runner.temp }}/ravynos-pipeline-selftest.*/*.img
-            ${{ runner.temp }}/ravynos-pipeline-selftest.*/*.json
-            ${{ runner.temp }}/ravynos-bootcheck.*/*.log
-            ${{ runner.temp }}/ravynos-bootcheck.*/*.json
+            ${{ runner.temp }}/edenos-pipeline-selftest.*/*.iso
+            ${{ runner.temp }}/edenos-pipeline-selftest.*/*.img
+            ${{ runner.temp }}/edenos-pipeline-selftest.*/*.json
+            ${{ runner.temp }}/edenos-bootcheck.*/*.log
+            ${{ runner.temp }}/edenos-bootcheck.*/*.json
           if-no-files-found: ignore
           retention-days: 7
 

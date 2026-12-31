@@ -47,7 +47,7 @@ if [ "$USE_QEMU" = 1 ] && ! ( eden_qemu_select amd64 >/dev/null 2>&1 ); then
     USE_QEMU=0
 fi
 
-WORK=$(mktempdir ravynos-pipeline-selftest)
+WORK=$(mktempdir edenos-pipeline-selftest)
 register_tmpdir "$WORK"
 if [ "$KEEP" = 1 ]; then
     # Detach from the cleanup trap so the caller can inspect the artifacts.
@@ -127,7 +127,7 @@ if [ "$USE_QEMU" = 1 ]; then
     step "5/6 boot stub ISO under QEMU"
     BOOTCHECK_TIMEOUT=${BOOTCHECK_TIMEOUT:-60} \
         "$SCRIPT_DIR/bootcheck.sh" "$WORK/stub.iso" \
-        --expect RAVYNOS-BOOTCHECK-STUB-OK \
+        --expect EDENOS-BOOTCHECK-STUB-OK \
         --outdir "$WORK/boot-stub" --json "$WORK/boot-stub.json" -q \
         || fail "stub ISO did not boot"
 

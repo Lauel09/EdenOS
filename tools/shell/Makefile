@@ -1,4 +1,4 @@
-# Build the ravynOS boot shell (SHELL.EFI).
+# Build the EdenOS boot shell (SHELL.EFI).
 #
 # A thin wrapper over build.sh, which owns the flags and the toolchain
 # detection (clang + lld-link, or a zig binary).  Keeping the flags out of the

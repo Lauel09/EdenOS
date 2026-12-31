@@ -33,7 +33,7 @@ struct Args {
 
 fn default_args() -> Args {
     return Args{cmd: 0, help_level: 0, srcdir: "", srcdir_found: false,
-        output: "", output_found: false, volume_id: "RAVYNOS",
+        output: "", output_found: false, volume_id: "EDENOS",
         boot_image: "", boot_load_size: .Pos(4), efi_image: "",
         efi_load_size: "auto", level: 2, timestamp: "", print_manifest: ""}
 }
@@ -774,7 +774,7 @@ fn manifest_text(lay: Layout, files: []FileRec, boot_idx: int
     boot_load: u64, efi_idx: int, efi_load: u64
     volume_id: string) -> string {
     mut out := strings.Builder.with_cap(1024)
-    out.write("# ravynos iso manifest\n")
+    out.write("# edenos iso manifest\n")
     out.write("volume {volume_id}\n")
     out.write("bytes {math.sat_mul(lay.total, u64(2048))}\n")
     out.write("sectors {lay.total}\n")

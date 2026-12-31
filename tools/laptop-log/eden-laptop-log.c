@@ -12,7 +12,7 @@
  *
  * Safety invariant: NEVER writes to the internal NVMe disk or any volume that
  * does not match BOTH the FAT32 BPB label "EDENUSB    " + serial 0x4544454E
- * AND the on-disk markers EFI/BOOT/BOOTX64.EFI + (ravyn/root.img or kernel).
+ * AND the on-disk markers EFI/BOOT/BOOTX64.EFI + (eden/root.img or kernel).
  *
  * All data collection happens in RAM (/tmp/eden-log-stage) BEFORE mounting
  * EDENUSB. EDENUSB is mounted only long enough to rotate (once per boot),
@@ -1363,7 +1363,8 @@ mount_edenusb_verified(const char *blk_dev, bool verbose_log)
     /* Double-check USB stick marker files before writing anything. */
     struct stat st1, st2;
     if (stat(EDEN_USB_MOUNT_POINT "/EFI/BOOT/BOOTX64.EFI", &st1) != 0 ||
-        (stat(EDEN_USB_MOUNT_POINT "/ravyn/root.img", &st2) != 0 &&
+        (stat(EDEN_USB_MOUNT_POINT "/eden/root.img", &st2) != 0 &&
+         stat(EDEN_USB_MOUNT_POINT "/ravyn/root.img", &st2) != 0 && /* older sticks */
          stat(EDEN_USB_MOUNT_POINT "/System/Library/Kernels/kernel", &st2) != 0)) {
         fprintf(stderr, "eden-laptop-log: %s missing EdenOS USB markers; aborting without write\n",
                 blk_dev);
@@ -1450,14 +1451,14 @@ take_snapshot(bool wait_for_usb, unsigned int snapshot_num, bool verbose_log)
     if (!mount_edenusb_verified(blk_dev, verbose_log))
         return false;
 
-    const char *usb_logs_dir = EDEN_USB_MOUNT_POINT "/ravyn/logs";
+    const char *usb_logs_dir = EDEN_USB_MOUNT_POINT "/eden/logs";
     mkdir(usb_logs_dir, 0755);
 
     rotate_previous_boot_log_once(usb_logs_dir);
 
-    copy_file_sync(stage_klog, EDEN_USB_MOUNT_POINT "/ravyn/logs/kernel.log");
-    copy_file_sync(stage_dlog, EDEN_USB_MOUNT_POINT "/ravyn/logs/devices.log");
-    copy_file_sync(stage_blog, EDEN_USB_MOUNT_POINT "/ravyn/logs/current_boot.log");
+    copy_file_sync(stage_klog, EDEN_USB_MOUNT_POINT "/eden/logs/kernel.log");
+    copy_file_sync(stage_dlog, EDEN_USB_MOUNT_POINT "/eden/logs/devices.log");
+    copy_file_sync(stage_blog, EDEN_USB_MOUNT_POINT "/eden/logs/current_boot.log");
     (void)sync_screenshots_to_usb(EDEN_USB_MOUNT_POINT);
     unmount_edenusb();
 

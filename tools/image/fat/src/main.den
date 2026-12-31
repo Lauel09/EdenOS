@@ -39,7 +39,7 @@ fn default_args() -> Args {
     return Args{cmd: 0, help_level: 0, srcdir: "", srcdir_found: false,
         output: "", output_found: false, fat_path: "", fat_found: false,
         size_found: false, size_mb: .Pos(0),
-        offset_sectors: .Pos(2048), label: "RAVYNOS",
+        offset_sectors: .Pos(2048), label: "EDENOS",
         partition_name: "EFI System Partition", no_gpt: false,
         spc_found: false, spc: 0, timestamp: "", print_manifest: ""}
 }

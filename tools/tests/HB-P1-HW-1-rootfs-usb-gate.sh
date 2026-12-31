@@ -4,7 +4,7 @@
 # and the --ramdisk image, then boot them in QEMU with a dummy NVMe disk.
 # Checks: login, a file written on the USB root survives a clean restart,
 # the dummy NVMe hash never changes, the --ramdisk image still mounts md0, and
-# an image without RAVYNROOT refuses to fall back with a clear message.
+# an image without EDENROOT refuses to fall back with a clear message.
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
