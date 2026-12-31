@@ -24,7 +24,7 @@
 #   EDEN_BREAK_SKYLIGHT=1 unload WindowServer so `kill -9` cannot restart it (to show the check)
 #   EDEN_BREAK_PANIC=1    make the guest panic once the desktop is up (to show the check)
 #   EDEN_PROVE_DOCK=1     also show that the Dock window check fails: take the window off screen
-#                         and restore it, and at the end kill the Dock (in the same boot)
+#                         and restore it, then kill the Dock (in the same boot)
 set -eu
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
@@ -492,6 +492,23 @@ with EdenVM(img, out) as vm:
     if PROVE_DOCK:
         rc, text = vm.run(f"{DOCK_WINDOW} --test-offscreen")
         vm.check("dock-check-fails-offscreen", rc == 0 and "rejected=1 restored=1" in text, text)
+    vm.screenshot("desktop.png")
+    shot = os.environ["EDEN_GATE_SHOT"]
+    shutil.copyfile(Path(out) / "pngs" / "desktop.png", shot)
+    print(f"screenshot: {shot}", flush=True)
+    if PROVE_DOCK:
+        # loginwindow restarts a killed Dock at once, so move its program away first.
+        try:
+            vm.run(f"mv {DOCK} {DOCK}.off && killall -9 Dock")
+            vm.wait_until(lambda: "no Dock process" in vm.run(DOCK_WINDOW)[1])
+            rc, text = vm.run(DOCK_WINDOW)
+            vm.check("dock-check-fails-killed", rc != 0 and "no Dock process" in text, text)
+            # The window matched above went away with the Dock, so it was the Dock's.
+            vm.check("dock-window-gone-with-dock", "fullscreen_windows=0" in text, text)
+        finally:
+            vm.run(f"mv {DOCK}.off {DOCK}")
+        back = vm.wait_until(lambda: vm.run(DOCK_WINDOW)[0] == 0, 60)
+        vm.check("dock-returns-after-kill", bool(back), vm.run(DOCK_WINDOW)[1])
 
     # 2. Desktop programs running.
     procs = ps_text(vm)
@@ -548,24 +565,8 @@ with EdenVM(img, out) as vm:
     vm.check("idle-cpu", rc == 0 and m is not None and 0.0 <= avg <= 2.0,
              f"avg_pct={avg} limit=2.0")
 
-    vm.screenshot("desktop.png")
-    shot = os.environ["EDEN_GATE_SHOT"]
-    shutil.copyfile(Path(out) / "pngs" / "desktop.png", shot)
-    print(f"screenshot: {shot}", flush=True)
-
-    if PROVE_DOCK:
-        # loginwindow restarts a killed Dock at once, so move its program away first.
-        rc, text = vm.run(DOCK_WINDOW)
-        print(f"Dock window before the kill: {text}", flush=True)
-        try:
-            vm.run(f"mv {DOCK} {DOCK}.off && killall -9 Dock")
-            vm.wait_until(lambda: "no Dock process" in vm.run(DOCK_WINDOW)[1])
-            rc, text = vm.run(DOCK_WINDOW)
-            vm.check("dock-check-fails-killed", rc != 0 and "no Dock process" in text, text)
-            # No other window meets the rule, so the one matched above was the Dock's.
-            vm.check("dock-window-gone-with-dock", "fullscreen_windows=0" in text)
-        finally:
-            vm.run(f"mv {DOCK}.off {DOCK}")
+    # The desktop after the window server restart, for the log. Not a check: see step 1 for the Dock.
+    print(f"Dock window after the server restart: {vm.run(DOCK_WINDOW)[1]}", flush=True)
 
     # 6. Optional negative check: panic the kernel and let serial_clean catch it.
     if BREAK_PANIC:
