@@ -27,6 +27,8 @@ limits it to a quarter of the largest free hole.
 | EdenBoot handoff, device-tree platform expert, IOPlatformUUID | high | patch 01, 03 |
 | Early-trace UART as one page in the low globals (#539) | high | patch 03; at +1 MB because this build has 2 MB L3 tables |
 | `hw.memsize` from `/chosen` dram-size | medium | patch 03 |
+| Secondary CPUs: 12377 boots each CPU, the boot CPU included, in `ml_processor_register`, then needs `ml_cpu_init_completed` | high | patch 10 |
+| Panic backtrace on the console when the loader gives no panic region | medium | patch 10 |
 | `/dev/fb`, PS/2, evdev, virtio-input, vtty | high | patch 01, 03 |
 | `/dev/fb` mmap from `mmap(2)` | high | patch 06 |
 | Virtualized lock timeouts (`vti` scaling) | medium | obsolete; boot-arg `ml-timeout-global-scale` |
