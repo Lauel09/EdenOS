@@ -16,11 +16,11 @@ for a in "$@"; do
     *) echo "unknown option: $a" >&2; exit 2 ;;
   esac
 done
-VENDOR=$BUILD/xnu-$TAG/src
-WORK=$BUILD/xnu-$TAG/work
-OBJ=$BUILD/xnu-$TAG/obj
+VENDOR=$BUILD/$TAG/src
+WORK=$BUILD/$TAG/work
+OBJ=$BUILD/$TAG/obj
 if [ ! -d "$VENDOR/.git" ]; then
-  mkdir -p "$BUILD/xnu-$TAG"
+  mkdir -p "$BUILD/$TAG"
   git clone --depth 1 --branch "$TAG" "$URL" "$VENDOR"
 fi
 SHA=$(git -C "$VENDOR" rev-parse HEAD)
@@ -62,7 +62,7 @@ if [ "$DO_BUILD" = 1 ]; then
     MIGCOM=/Library/Developer/CommandLineTools/usr/libexec/migcom MIG=/usr/bin/mig \
     IIG="$IIG" MIGCC=clang MAKE_SYMBOL_ALIASING="$ROOT/tools/xnu/symalias.sh" \
     AVAILABILITY_PL="$AVAIL" AVAILABILITY_PL_PATH="$AVAIL" \
-    SRCROOT="$WORK" OBJROOT="$OBJ" DSTROOT="$BUILD/xnu-$TAG/dst" SYMROOT="$BUILD/xnu-$TAG/sym"
+    SRCROOT="$WORK" OBJROOT="$OBJ" DSTROOT="$BUILD/$TAG/dst" SYMROOT="$BUILD/$TAG/sym"
 fi
 if [ "$FILE_REQ" = 1 ]; then
   KERNEL=$OBJ/RELEASE_ARM64_VMAPPLE/kernel.release.vmapple
