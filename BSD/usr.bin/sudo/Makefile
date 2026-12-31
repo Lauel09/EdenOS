@@ -1,23 +1,30 @@
-.include <bsd.prog.mk>
+# SPDX-License-Identifier: MPL-2.0
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
+#
+# sudo(8): EdenOS-native privilege escalation backed by /usr/libexec/eden-auth
+# and /etc/sudoers.
+SUBDIR =
+MK_WERROR = no
 
-PROG=                   sudo
+PROG=	sudo
+SRCS=	sudo_eden.c sudo_policy.c
 MAN=
-CONFIGURE_ARGS+=        --disable-root-mailer --enable-shell-sets-home
-CONFIGURE_ARGS+=        --enable-pie --disable-leaks --enable-static-sudoers
-CONFIGURE_ARGS+=        --disable-shared-libutil --disable-log-server
-CONFIGURE_ARGS+=        --disable-log-client --with-bsm-audit --with-logincap
-CONFIGURE_ARGS+=        --without-lecture --with-logging=syslog
-CONFIGURE_ARGS+=        --without-sendmail 
-CONFIGURE_ARGS+=        ${MACHINE} ravynsoft
 
+CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-std=c11 -O2 -Wall -Wextra -Wno-nullability-completeness
+.if "${TARGET_ARCH}" == "amd64" || "${TARGET_ARCH}" == "x86_64"
+CFLAGS += -march=penryn -mno-avx -mno-avx2 -mno-fma
+.endif
+LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-fuse-ld=${LD}
 
-all: ${PROG}
-${PROG}:
-	${.CURDIR}/configure --prefix=${PREFIX} --sysconfdir=/etc ${CONFIGURE_ARGS}
-	${MAKE} CFLAGS="-fblocks" LDFLAGS="-lSystem"
-	${MAKE} install DESTDIR=${DESTDIR} INSTALL="${DESTDIR}/legacy/bin/install"
+all: to-sysroot
 
-install:
-	${MAKE} install DESTDIR=${DESTDIR} INSTALL="${OBJTOP}/tmp/legacy/bin/install"
+to-sysroot: ${PROG}
+	mkdir -p ${SYSROOT_DIR}/usr/bin
+	cp -f ${PROG} ${SYSROOT_DIR}/usr/bin/
+	chmod 4755 ${SYSROOT_DIR}/usr/bin/sudo
 
-includes:
+.include <bsd.prog.mk>

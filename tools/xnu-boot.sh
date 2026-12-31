@@ -757,8 +757,8 @@ if [ "$USE_ROOT" = 1 ]; then
         fi
         # cp -RP drops the setuid bit; hfs.py keeps whatever mode is staged and
         # owns everything as root, so re-apply it for chsh/chpass (they must
-        # write /etc/master.passwd for non-root callers).
-        for f in chpass chsh; do
+        # write /etc/master.passwd for non-root callers) and su/sudo.
+        for f in chpass chsh su sudo; do
             [ -f "$ROOT_STAGE/usr/bin/$f" ] && chmod 4755 "$ROOT_STAGE/usr/bin/$f"
         done
         # Every framework the build installed (CoreFoundation, IOKit since
@@ -819,6 +819,13 @@ if [ "$USE_ROOT" = 1 ]; then
             [ -f "$ROOT/BSD/etc/$f" ] && cp -f "$ROOT/BSD/etc/$f" "$ROOT_STAGE/private/etc/$f"
         done
         chmod 600 "$ROOT_STAGE/private/etc/master.passwd" 2>/dev/null || true
+        # Stage /etc/sudoers with standard 0440 permissions (root:wheel) after
+        # $SYSROOT/private/etc copy so an existing 0440 file cannot block cp.
+        if [ -f "$ROOT/BSD/etc/sudoers" ]; then
+            rm -f "$ROOT_STAGE/private/etc/sudoers"
+            cp -f "$ROOT/BSD/etc/sudoers" "$ROOT_STAGE/private/etc/sudoers"
+            chmod 0440 "$ROOT_STAGE/private/etc/sudoers"
+        fi
         # Login-shell configuration: the BSD/etc "distribution" target is not
         # run by `bmake world`, so stage these straight from the source tree.
         for f in shells profile zprofile zshrc; do

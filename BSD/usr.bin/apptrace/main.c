@@ -73,6 +73,28 @@ static bool apptrace_dir_writable(const char *path) {
     return (path && path[0] && access(path, W_OK | X_OK) == 0);
 }
 
+static bool apptrace_dir_writable_or_creatable(const char *path) {
+    if (!path || !path[0])
+        return false;
+    if (access(path, F_OK) == 0)
+        return apptrace_dir_writable(path);
+    /* Walk up to the nearest existing ancestor directory and test writability. */
+    char cur[APPTRACE_PATH_MAX];
+    snprintf(cur, sizeof(cur), "%s", path);
+    for (;;) {
+        char *slash = strrchr(cur, '/');
+        if (!slash)
+            return apptrace_dir_writable(".");
+        if (slash == cur) {
+            cur[1] = '\0';
+            return apptrace_dir_writable(cur);
+        }
+        *slash = '\0';
+        if (access(cur, F_OK) == 0)
+            return apptrace_dir_writable(cur);
+    }
+}
+
 static void apptrace_home_logs_dir(char *out, size_t cap) {
     const char *home = getenv("HOME");
     if (!home || !home[0]) {
@@ -96,13 +118,18 @@ static void make_default_report_dir(const char *app_name, char *out, size_t cap)
     char name[256];
     snprintf(name, sizeof(name), "apptrace-%s-%s-%d", safe, ts, (int)getpid());
     /* #133: fall back to ~/Library/Logs/apptrace when cwd is read-only
-       (e.g. launching from /Applications). */
+       (e.g. launching from /Applications); #512: fall back to /tmp if that
+       directory is not writable either. */
     if (apptrace_dir_writable(".")) {
         snprintf(out, cap, "%s", name);
     } else {
         char base[APPTRACE_PATH_MAX];
         apptrace_home_logs_dir(base, sizeof(base));
-        snprintf(out, cap, "%s/%s", base, name);
+        if (apptrace_dir_writable_or_creatable(base)) {
+            snprintf(out, cap, "%s/%s", base, name);
+        } else {
+            snprintf(out, cap, "/tmp/%s", name);
+        }
     }
 }
 
@@ -502,15 +529,28 @@ static bool all_expected_ips_collected(const apptrace_session_t *sess) {
 
 static int run_session(apptrace_session_t *sess, pid_t attach_pid) {
     if (apptrace_mkdir_p(sess->report_dir, 0755) != 0) {
-        /* #133: default report location falls back under ~/Library/Logs/apptrace. */
-        if (sess->report_dir_auto && sess->report_dir[0] != '/') {
+        /* #133 / #512: default report location falls back to
+           ~/Library/Logs/apptrace, and then to /tmp if not writable. */
+        if (sess->report_dir_auto) {
+            const char *leaf = strrchr(sess->report_dir, '/');
+            leaf = leaf ? leaf + 1 : sess->report_dir;
             char base[APPTRACE_PATH_MAX];
             apptrace_home_logs_dir(base, sizeof(base));
-            (void)apptrace_mkdir_p(base, 0755);
             char fb[APPTRACE_PATH_MAX];
-            snprintf(fb, sizeof(fb), "%s/%s", base, sess->report_dir);
-            if (apptrace_mkdir_p(fb, 0755) == 0) {
-                snprintf(sess->report_dir, sizeof(sess->report_dir), "%s", fb);
+            bool placed = false;
+            if (apptrace_dir_writable_or_creatable(base) &&
+                apptrace_mkdir_p(base, 0755) == 0) {
+                snprintf(fb, sizeof(fb), "%s/%s", base, leaf);
+                if (apptrace_mkdir_p(fb, 0755) == 0) {
+                    snprintf(sess->report_dir, sizeof(sess->report_dir), "%s", fb);
+                    placed = true;
+                }
+            }
+            if (!placed) {
+                snprintf(fb, sizeof(fb), "/tmp/%s", leaf);
+                if (apptrace_mkdir_p(fb, 0755) == 0) {
+                    snprintf(sess->report_dir, sizeof(sess->report_dir), "%s", fb);
+                }
             }
         }
     }
