@@ -700,7 +700,6 @@ set(_dock_bin "${EDEN_SYSROOT}/System/Library/CoreServices/Dock.app/Contents/Mac
 set(_dock_plist "${EDEN_SYSROOT}/System/Library/LaunchAgents/com.apple.Dock.agent.plist")
 set(_dock_deps
     "${CMAKE_SOURCE_DIR}/CoreServices/Dock/Makefile"
-    "${CMAKE_SOURCE_DIR}/CoreServices/Dock/main.m"
     "${CMAKE_SOURCE_DIR}/CoreServices/Dock/Info.plist"
     "${CMAKE_SOURCE_DIR}/CoreServices/Dock/com.apple.Dock.agent.plist"
 )
