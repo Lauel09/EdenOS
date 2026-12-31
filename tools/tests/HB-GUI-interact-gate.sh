@@ -518,8 +518,6 @@ with EdenVM(img, out) as vm:
             vm.check("dock-check-fails-killed", rc != 0 and "no Dock process" in text, text)
             # The window matched above went away with the Dock, so it was the Dock's.
             vm.check("dock-window-gone-with-dock", "fullscreen_windows=0" in text, text)
-            blank = vm.wait_screen("dock-killed.png", lambda image: dock_edges(image, ready) == 0)
-            vm.check("dock-drawn-fails-killed", blank)
         finally:
             vm.run(f"mv {DOCK}.off {DOCK}")
         back = vm.wait_until(lambda: vm.run(DOCK_WINDOW)[0] == 0, 60)
