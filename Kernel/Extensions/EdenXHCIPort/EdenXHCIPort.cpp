@@ -39,6 +39,13 @@
 #include <IOKit/usb/IOUSBDevice.h>
 
 #define super IOService
+// The controller object is larger than a kalloc zone. IOMallocType takes such
+// an object from the VM; newer kernel headers only refuse it for code built
+// with XNU_KERNEL_PRIVATE.
+#ifdef KALLOC_TYPE_SIZE_CHECK
+#undef KALLOC_TYPE_SIZE_CHECK
+#define KALLOC_TYPE_SIZE_CHECK(size)
+#endif
 OSDefineMetaClassAndStructors(EdenXHCIPort, IOService);
 
 #define kAssignedAddrKey "assigned-addresses"

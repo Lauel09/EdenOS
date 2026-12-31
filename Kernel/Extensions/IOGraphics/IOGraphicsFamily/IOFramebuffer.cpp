@@ -4505,7 +4505,8 @@ void IOFramebuffer::free()
         // thisName starts off as a static string "IOFB?"; thisNameLen = 0 then.
         // Later, thisName is allocated on the heap to contain a unique value;
         // thisNameLen tracks the size of the heap allocation, if it exists.
-        IODelete((void *)thisName, char, thisNameLen);
+        char * name = (char *)thisName;
+        IODelete(name, char, thisNameLen);
         thisName = NULL;
     }
     OSSafeReleaseNULL(userAccessRanges);
