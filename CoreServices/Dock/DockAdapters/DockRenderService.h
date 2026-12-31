@@ -28,9 +28,25 @@ NS_ASSUME_NONNULL_BEGIN
  * texture becomes available (the owner re-applies the current frame). */
 @property (nonatomic, copy, nullable) void (^onIconReady)(void);
 
+/* Called on the main queue whenever a background-prepared hover label
+ * measurement and surface become available. */
+@property (nonatomic, copy, nullable) void (^onLabelReady)(void);
+
 /* Invoked on the main queue when the compositor's monitor geometry changes
  * (scale / pixel size); the owner rebuilds its layout for the new geometry. */
 @property (nonatomic, copy, nullable) void (^onGeometryChanged)(void);
+
+/* Prepare hover label sizes and surfaces in the background for the given
+ * titles at the renderer's current backing scale and theme. */
+- (void)prepareLabelsForTitles:(NSArray<NSString *> *)titles;
+
+/* Non-blocking lookup of a cached hover label cartouche size in logical
+ * points.  Returns YES when ready; returns NO and schedules background
+ * preparation when missing. */
+- (BOOL)cachedLabelSizePt:(DockSize *)outSize forTitle:(NSString *)title;
+
+/* Drop all cached label sizes and surfaces. */
+- (void)clearLabelCache;
 
 - (instancetype)initWithDisplayID:(uint32_t)displayID
                            sizePx:(DockSize)sizePx

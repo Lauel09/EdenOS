@@ -15,6 +15,8 @@
 
 #import "DockTexture.h"
 #import <CoreText/CoreText.h>
+#import <pthread.h>
+#import <math.h>
 
 /* ---- IOSurface lifecycle ------------------------------------------------- */
 
@@ -233,7 +235,35 @@ void DockDrawEllipse(CGContextRef ctx, CGRect rect, DockColor fill, DockColor st
 
 /* ---- Text ---------------------------------------------------------------- */
 
+#define DOCK_FONT_CACHE_CAP 32
+
+typedef struct {
+    int sizeQuarterPt;
+    int bold;
+    CFTypeRef font;
+} DockFontCacheEntry;
+
+static pthread_mutex_t g_dock_font_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+static DockFontCacheEntry g_dock_font_cache[DOCK_FONT_CACHE_CAP];
+static int g_dock_font_cache_count = 0;
+
 CTFontRef DockCreateUIFont(CGFloat fontSize, BOOL bold) {
+    int q = (int)llround((double)fontSize * 4.0);
+    if (q < 4) q = 4;
+    int b = bold ? 1 : 0;
+
+    pthread_mutex_lock(&g_dock_font_cache_lock);
+    for (int i = 0; i < g_dock_font_cache_count; i++) {
+        if (g_dock_font_cache[i].sizeQuarterPt == q && g_dock_font_cache[i].bold == b &&
+            g_dock_font_cache[i].font != NULL) {
+            CFTypeRef hit = g_dock_font_cache[i].font;
+            CFRetain(hit);
+            pthread_mutex_unlock(&g_dock_font_cache_lock);
+            return (__bridge CTFontRef)hit;
+        }
+    }
+    pthread_mutex_unlock(&g_dock_font_cache_lock);
+
     CTFontRef font = CTFontCreateUIFontForLanguage(bold ? kCTFontUIFontEmphasizedSystem
                                                         : kCTFontUIFontSystem,
                                                    fontSize, NULL);
@@ -241,6 +271,30 @@ CTFontRef DockCreateUIFont(CGFloat fontSize, BOOL bold) {
         font = CTFontCreateWithName(bold ? CFSTR("Helvetica-Bold") : CFSTR("Helvetica"),
                                     fontSize, NULL);
     }
+    if (font == NULL) {
+        return NULL;
+    }
+
+    CFTypeRef fontCF = (__bridge CFTypeRef)font;
+    pthread_mutex_lock(&g_dock_font_cache_lock);
+    for (int i = 0; i < g_dock_font_cache_count; i++) {
+        if (g_dock_font_cache[i].sizeQuarterPt == q && g_dock_font_cache[i].bold == b &&
+            g_dock_font_cache[i].font != NULL) {
+            CFTypeRef hit = g_dock_font_cache[i].font;
+            CFRetain(hit);
+            pthread_mutex_unlock(&g_dock_font_cache_lock);
+            CFRelease(fontCF);
+            return (__bridge CTFontRef)hit;
+        }
+    }
+    if (g_dock_font_cache_count < DOCK_FONT_CACHE_CAP) {
+        CFRetain(fontCF);
+        g_dock_font_cache[g_dock_font_cache_count].sizeQuarterPt = q;
+        g_dock_font_cache[g_dock_font_cache_count].bold = b;
+        g_dock_font_cache[g_dock_font_cache_count].font = fontCF;
+        g_dock_font_cache_count++;
+    }
+    pthread_mutex_unlock(&g_dock_font_cache_lock);
     return font;
 }
 
@@ -262,6 +316,7 @@ static CTLineRef dock_create_line(NSString *text, CGFloat fontSize, BOOL bold, D
     if (as != nil) {
         line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)as);
     }
+    CFRelease((__bridge CFTypeRef)font);
     return line;
 }
 

@@ -21,6 +21,7 @@
 #import "DockSkyLight.h"
 #import "DockHost.h"
 #import <AppKit/NSWorkspace.h>
+#import <CoreServices/LaunchServices/LaunchServices.h>
 #import <notify.h>
 #import <signal.h>
 #import <dlfcn.h>
@@ -31,18 +32,89 @@
 #import <limits.h>
 #import <string.h>
 
-extern OSStatus LSOpenCFURLRef(CFURLRef inURL, CFURLRef *outLaunchedURL);
+static NSString *dock_resolve_terminal_app_path(NSString *path) {
+    if (path.length == 0) {
+        return path;
+    }
+    const char *cpath = [path fileSystemRepresentation];
+    if (cpath != NULL && access(cpath, F_OK) == 0) {
+        return path;
+    }
+    static NSString *const kTerminalPaths[] = {
+        @"/System/Applications/Utilities/Terminal.app",
+        @"/Applications/Alacritty.app",
+        @"/Applications/Terminal.app",
+    };
+    BOOL isTerminal = NO;
+    for (size_t i = 0; i < sizeof(kTerminalPaths) / sizeof(kTerminalPaths[0]); i++) {
+        if ([path isEqualToString:kTerminalPaths[i]]) {
+            isTerminal = YES;
+            break;
+        }
+    }
+    if (!isTerminal) {
+        return path;
+    }
+    for (size_t i = 0; i < sizeof(kTerminalPaths) / sizeof(kTerminalPaths[0]); i++) {
+        const char *cand = [kTerminalPaths[i] fileSystemRepresentation];
+        if (cand != NULL && access(cand, F_OK) == 0) {
+            return kTerminalPaths[i];
+        }
+    }
+    return path;
+}
+
+static OSStatus dock_open_folder_in_atlas(const char *cpath) {
+    static const char *const kAtlasApp = "/System/Library/CoreServices/Atlas.app";
+    if (access(kAtlasApp, F_OK) != 0) {
+        return (OSStatus)-43;
+    }
+    CFURLRef appURL = CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault, (const UInt8 *)kAtlasApp, (CFIndex)strlen(kAtlasApp), true);
+    if (appURL == NULL) {
+        return (OSStatus)-50;
+    }
+    CFURLRef itemURL = CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault, (const UInt8 *)cpath, (CFIndex)strlen(cpath), true);
+    if (itemURL == NULL) {
+        CFRelease(appURL);
+        return (OSStatus)-50;
+    }
+    CFTypeRef items[1] = { itemURL };
+    CFArrayRef itemURLs = CFArrayCreate(kCFAllocatorDefault, items, 1, &kCFTypeArrayCallBacks);
+    CFRelease(itemURL);
+    if (itemURLs == NULL) {
+        CFRelease(appURL);
+        return (OSStatus)-50;
+    }
+    LSLaunchURLSpec spec;
+    memset(&spec, 0, sizeof(spec));
+    spec.appURL = appURL;
+    spec.itemURLs = itemURLs;
+    spec.launchFlags = kLSLaunchDefaults;
+    OSStatus st = LSOpenFromURLSpec(&spec, NULL);
+    CFRelease(itemURLs);
+    CFRelease(appURL);
+    return st;
+}
 
 static OSStatus dock_open_fs_path(NSString *path) {
     if (path.length == 0) {
         return (OSStatus)-50;
     }
-    const char *cpath = [path fileSystemRepresentation];
+    NSString *expanded = [path stringByExpandingTildeInPath];
+    const char *cpath = [expanded fileSystemRepresentation];
     if (cpath == NULL || cpath[0] == '\0') {
         return (OSStatus)-50;
     }
     struct stat sb;
     Boolean isDir = (stat(cpath, &sb) == 0 && S_ISDIR(sb.st_mode)) ? true : false;
+    if (isDir && ![[expanded lowercaseString] hasSuffix:@".app"]) {
+        OSStatus atlasSt = dock_open_folder_in_atlas(cpath);
+        if (atlasSt == noErr) {
+            return noErr;
+        }
+    }
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(
         kCFAllocatorDefault, (const UInt8 *)cpath, (CFIndex)strlen(cpath), isDir);
     if (url == NULL) {
@@ -499,7 +571,7 @@ static NSString *dock_bundle_name_from_path(NSString *bundlePath) {
         }
         return;
     }
-    NSString *pathCopy = [path copy];
+    NSString *pathCopy = [dock_resolve_terminal_app_path(path) copy];
     void (^done)(BOOL) = completion;
     dispatch_async(_workQueue, ^{
         OSStatus st = dock_open_fs_path(pathCopy);
@@ -558,7 +630,7 @@ static NSString *dock_bundle_name_from_path(NSString *bundlePath) {
         }
         return;
     }
-    NSString *pathCopy = [path copy];
+    NSString *pathCopy = [dock_resolve_terminal_app_path(path) copy];
     void (^done)(BOOL) = completion;
     dispatch_async(_workQueue, ^{
         OSStatus st = dock_open_fs_path(pathCopy);

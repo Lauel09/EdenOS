@@ -19,7 +19,12 @@
 @implementation DockFileService
 
 + (NSString *)trashDirectoryPath {
-    return [NSHomeDirectory() stringByAppendingPathComponent:@".Trash"];
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@".Trash"];
+    const char *cpath = [path fileSystemRepresentation];
+    if (cpath != NULL && cpath[0] != '\0') {
+        (void)mkdir(cpath, 0700);
+    }
+    return path;
 }
 
 + (NSInteger)trashItemCount {

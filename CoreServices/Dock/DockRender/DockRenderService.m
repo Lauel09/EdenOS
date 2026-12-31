@@ -29,13 +29,30 @@
 #import "DockSkyLight.h"
 #import "DockIcons.h"
 #import "DockTexture.h"
+#import "DockTextMetrics.h"
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CAContext.h>
 #import <QuartzCore/CATransaction.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <notify.h>
+#import <pthread.h>
 #import <math.h>
 #import <string.h>
+
+@interface DockCachedLabel : NSObject
+@property (nonatomic, assign) double widthPt;
+@property (nonatomic, assign) double heightPt;
+@property (nonatomic, assign) IOSurfaceRef surface;
+@end
+
+@implementation DockCachedLabel
+- (void)dealloc {
+    if (_surface != NULL) {
+        CFRelease(_surface);
+        _surface = NULL;
+    }
+}
+@end
 
 @interface DockRenderService () {
     uint32_t _displayID;
@@ -62,8 +79,11 @@
 
     /* Shared label / stack panel */
     CALayer *_labelLayer;
-    IOSurfaceRef _labelSurf;
-    NSString *_labelKey;
+    pthread_mutex_t _labelLock;
+    dispatch_queue_t _labelQueue;
+    NSMutableDictionary *_labelCache;
+    NSMutableSet *_labelInFlight;
+    uint64_t _labelCacheEpoch;
 
     CALayer *_stackPanelLayer;
     IOSurfaceRef _stackPanelSurf;
@@ -178,6 +198,7 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
 @implementation DockRenderService
 
 @synthesize onIconReady = _onIconReady;
+@synthesize onLabelReady = _onLabelReady;
 @synthesize onGeometryChanged = _onGeometryChanged;
 
 - (instancetype)initWithDisplayID:(uint32_t)displayID
@@ -223,12 +244,18 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
         _stackItemSlotKeys = [[NSMutableArray alloc] init];
         _badgeTextureCache = [[NSMutableDictionary alloc] init];
         _placeholderCache = [[NSMutableDictionary alloc] init];
+        pthread_mutex_init(&_labelLock, NULL);
+        _labelQueue = dispatch_queue_create("org.edenos.dock.label-prep", DISPATCH_QUEUE_SERIAL);
+        _labelCache = [[NSMutableDictionary alloc] init];
+        _labelInFlight = [[NSMutableSet alloc] init];
+        _labelCacheEpoch = 1;
     }
     return self;
 }
 
 - (void)dealloc {
     [self stop];
+    pthread_mutex_destroy(&_labelLock);
 }
 
 - (uint32_t)displayID {
@@ -265,9 +292,16 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
     if (_sepHorizontalSurf != NULL) { CFRelease(_sepHorizontalSurf); _sepHorizontalSurf = NULL; }
 }
 
+- (void)clearLabelCache {
+    pthread_mutex_lock(&_labelLock);
+    _labelCacheEpoch++;
+    [_labelCache removeAllObjects];
+    [_labelInFlight removeAllObjects];
+    pthread_mutex_unlock(&_labelLock);
+}
+
 - (void)clearLabelTexture {
-    if (_labelSurf != NULL) { CFRelease(_labelSurf); _labelSurf = NULL; }
-    _labelKey = nil;
+    [self clearLabelCache];
 }
 
 - (void)clearStackPanelTexture {
@@ -437,9 +471,9 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
     [self clearLabelTexture];
     [self clearStackPanelTexture];
     if (_started) {
+        [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        [CATransaction flush];
-        [CATransaction setDisableActions:NO];
+        [CATransaction commit];
     }
 }
 
@@ -526,9 +560,9 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
     _started = YES;
 
     /* First commit registers the tree with the compositor. */
+    [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    [CATransaction flush];
-    [CATransaction setDisableActions:NO];
+    [CATransaction commit];
     [DockSkyLight orderWindow:_wid front:YES];
 
     if (notify_register_dispatch(CA_DISPLAY_GEOMETRY_NOTIFY_NAME, &_geomToken,
@@ -601,10 +635,10 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
     if (!_started || _rootLayer == nil) {
         return;
     }
+    [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _rootLayer.hidden = !visible;
-    [CATransaction flush];
-    [CATransaction setDisableActions:NO];
+    [CATransaction commit];
 }
 
 - (BOOL)isTreeVisible {
@@ -735,38 +769,143 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
     return s;
 }
 
+- (NSString *)labelCacheKeyForTitle:(NSString *)title {
+    return [NSString stringWithFormat:@"%@|%.3f|%llu", title, _scale,
+                                      (unsigned long long)_themeGeneration];
+}
+
+- (void)prepareLabelsForTitles:(NSArray<NSString *> *)titles {
+    if (titles.count == 0) {
+        return;
+    }
+    DockTheme themeCopy = _theme;
+    double scale = _scale > 0.0 ? _scale : 1.0;
+    uint64_t themeGen = _themeGeneration;
+
+    for (NSString *raw in titles) {
+        if (![raw isKindOfClass:[NSString class]] || raw.length == 0) {
+            continue;
+        }
+        NSString *title = [raw copy];
+        NSString *key = [self labelCacheKeyForTitle:title];
+
+        pthread_mutex_lock(&_labelLock);
+        BOOL already = ([_labelCache objectForKey:key] != nil) ||
+                       ([_labelInFlight containsObject:key]);
+        uint64_t epoch = _labelCacheEpoch;
+        if (!already) {
+            [_labelInFlight addObject:key];
+        }
+        pthread_mutex_unlock(&_labelLock);
+
+        if (already) {
+            continue;
+        }
+
+        __weak DockRenderService *weakSelf = self;
+        dispatch_async(_labelQueue, ^{
+            CGFloat fontPt = (CGFloat)(themeCopy.bodyFontSize > 0.0 ? themeCopy.bodyFontSize : 13.0);
+            CGSize ts = DockMeasureText(title, fontPt, YES);
+            double quadW = ceil((double)ts.width + 2.0 * (double)DOCK_LABEL_PAD_X_PT);
+            double quadH = ceil((double)ts.height + 2.0 * (double)DOCK_LABEL_PAD_Y_PT);
+            if (quadW < 12.0) quadW = 12.0;
+            if (quadH < 16.0) quadH = 16.0;
+
+            size_t pw = (size_t)llround(quadW * scale);
+            size_t ph = (size_t)llround(quadH * scale);
+            if (pw < 2) pw = 2;
+            if (ph < 2) ph = 2;
+
+            IOSurfaceRef s = DockTextureCreate(pw, ph);
+            if (s != NULL) {
+                CGContextRef ctx = DockTextureBegin(s);
+                if (ctx != NULL) {
+                    CGFloat rad = (CGFloat)themeCopy.tooltipCornerRadius * (CGFloat)scale;
+                    if (rad < 3.0) rad = 3.0;
+                    if (rad > (CGFloat)ph * 0.5) rad = (CGFloat)ph * 0.5;
+                    CGRect r = CGRectMake(0.5, 0.5, (CGFloat)pw - 1.0, (CGFloat)ph - 1.0);
+                    DockDrawGradientRoundedRect(
+                        ctx, r, rad, themeCopy.labelBackground, themeCopy.labelBackground,
+                        themeCopy.labelStroke,
+                        MAX(1.0, (CGFloat)themeCopy.borderWidth * (CGFloat)scale * 0.8));
+                    CGFloat fontPx = fontPt * (CGFloat)scale;
+                    DockDrawTextCentered(ctx, title, CGRectMake(0, 0, (CGFloat)pw, (CGFloat)ph),
+                                         fontPx, themeCopy.label, YES, NULL, NULL);
+                    DockTextureEnd(s, ctx);
+                }
+            }
+
+            DockRenderService *strongSelf = weakSelf;
+            if (strongSelf == nil) {
+                if (s != NULL) CFRelease(s);
+                return;
+            }
+
+            BOOL stored = NO;
+            pthread_mutex_lock(&strongSelf->_labelLock);
+            [strongSelf->_labelInFlight removeObject:key];
+            if (strongSelf->_labelCacheEpoch == epoch &&
+                strongSelf->_themeGeneration == themeGen &&
+                fabs(strongSelf->_scale - scale) < 0.001 && s != NULL) {
+                DockCachedLabel *entry = [[DockCachedLabel alloc] init];
+                entry.widthPt = quadW;
+                entry.heightPt = quadH;
+                entry.surface = s; /* takes ownership */
+                [strongSelf->_labelCache setObject:entry forKey:key];
+                stored = YES;
+            }
+            pthread_mutex_unlock(&strongSelf->_labelLock);
+
+            if (!stored) {
+                if (s != NULL) CFRelease(s);
+                return;
+            }
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                DockRenderService *s2 = weakSelf;
+                if (s2 != nil && s2.onLabelReady != nil) {
+                    s2.onLabelReady();
+                }
+            });
+        });
+    }
+}
+
+- (BOOL)cachedLabelSizePt:(DockSize *)outSize forTitle:(NSString *)title {
+    if (title.length == 0) {
+        return NO;
+    }
+    NSString *key = [self labelCacheKeyForTitle:title];
+    pthread_mutex_lock(&_labelLock);
+    DockCachedLabel *entry = [_labelCache objectForKey:key];
+    BOOL hit = (entry != nil && entry.surface != NULL);
+    if (hit && outSize != NULL) {
+        outSize->width = entry.widthPt;
+        outSize->height = entry.heightPt;
+    }
+    pthread_mutex_unlock(&_labelLock);
+
+    if (!hit) {
+        [self prepareLabelsForTitles:@[ title ]];
+    }
+    return hit;
+}
+
 - (IOSurfaceRef)labelSurfaceForText:(NSString *)text widthPx:(CGFloat)w heightPx:(CGFloat)h {
-    if (text.length == 0 || w < 2.0 || h < 2.0) {
+    (void)w;
+    (void)h;
+    if (text.length == 0) {
         return NULL;
     }
-    NSString *key = [NSString stringWithFormat:@"%@|%.1fx%.1f", text, w, h];
-    if (_labelSurf != NULL && _labelKey != nil && [_labelKey isEqualToString:key]) {
-        return _labelSurf;
+    NSString *key = [self labelCacheKeyForTitle:text];
+    pthread_mutex_lock(&_labelLock);
+    DockCachedLabel *entry = [_labelCache objectForKey:key];
+    IOSurfaceRef surf = entry != nil ? entry.surface : NULL;
+    pthread_mutex_unlock(&_labelLock);
+    if (surf == NULL) {
+        [self prepareLabelsForTitles:@[ text ]];
     }
-    [self clearLabelTexture];
-    size_t pw = (size_t)llround(w);
-    size_t ph = (size_t)llround(h);
-    IOSurfaceRef s = DockTextureCreate(pw, ph);
-    if (s == NULL) {
-        return NULL;
-    }
-    CGContextRef ctx = DockTextureBegin(s);
-    if (ctx != NULL) {
-        CGFloat rad = (CGFloat)_theme.tooltipCornerRadius * (CGFloat)_scale;
-        if (rad < 3.0) rad = 3.0;
-        if (rad > (CGFloat)ph * 0.5) rad = (CGFloat)ph * 0.5;
-        CGRect r = CGRectMake(0.5, 0.5, (CGFloat)pw - 1.0, (CGFloat)ph - 1.0);
-        DockDrawGradientRoundedRect(ctx, r, rad, _theme.labelBackground, _theme.labelBackground,
-                                    _theme.labelStroke,
-                                    MAX(1.0, (CGFloat)_theme.borderWidth * (CGFloat)_scale * 0.8));
-        CGFloat fontPx = (CGFloat)_theme.bodyFontSize * (CGFloat)_scale;
-        DockDrawTextCentered(ctx, text, CGRectMake(0, 0, (CGFloat)pw, (CGFloat)ph), fontPx,
-                             _theme.label, YES, NULL, NULL);
-        DockTextureEnd(s, ctx);
-    }
-    _labelSurf = s;
-    _labelKey = [key copy];
-    return s;
+    return surf;
 }
 
 - (IOSurfaceRef)stackPanelSurfaceForWidth:(CGFloat)w height:(CGFloat)h cornerRadius:(CGFloat)radiusPx {
@@ -812,6 +951,7 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
     if (!_started || frame == NULL || _rootLayer == nil) {
         return;
     }
+    [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _rootLayer.hidden = !_treeVisible;
 
@@ -1087,8 +1227,7 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
         _labelLayer.hidden = YES;
     }
 
-    [CATransaction flush];
-    [CATransaction setDisableActions:NO];
+    [CATransaction commit];
 }
 
 @end

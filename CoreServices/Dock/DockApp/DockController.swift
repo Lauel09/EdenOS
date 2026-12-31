@@ -65,6 +65,7 @@ final class DockBar {
 
     // Pointer / input state (display-local logical points, top-left origin).
     var pointerPt: CGPoint? = nil
+    var pointerDirty = false
     var pointerInBar = false
     var hoveredTileID: UInt32? = nil
     var mouseIsDown = false
@@ -155,6 +156,8 @@ final class DockController: NSObject, NSApplicationDelegate {
     private var displayNameCache: [String: String] = [:]
     private var frameGeneration: UInt64 = 0
     private var shieldLocked = false
+    private var needsFrame = false
+    private var lastWakeTime: Double = 0
     /// Immutable snapshot published to the badge IPC thread; rebuilt on the
     /// main thread after every applied frame so QUERY never touches live state.
     private var ipcSnapshot = DockIPCSnapshot()
@@ -223,6 +226,7 @@ final class DockController: NSObject, NSApplicationDelegate {
         for bar in bars {
             bar.cancelPendingHide()
             bar.renderer.onIconReady = nil
+            bar.renderer.onLabelReady = nil
             bar.renderer.onGeometryChanged = nil
             bar.renderer.stop()
         }
@@ -269,6 +273,7 @@ final class DockController: NSObject, NSApplicationDelegate {
             let renderer = DockRenderService(displayID: display.displayID, sizePx: sizePx,
                                              backingScale: display.scale)
             renderer.onIconReady = { [weak self] in self?.wake() }
+            renderer.onLabelReady = { [weak self] in self?.handleLabelReady() }
             renderer.onGeometryChanged = { [weak self] in self?.handleGeometryChanged() }
             var cTheme = harmony.currentTheme()
             renderer.setThemeSnapshot(&cTheme)
@@ -288,11 +293,24 @@ final class DockController: NSObject, NSApplicationDelegate {
         guard started else { return }
         var active = false
         for bar in bars {
+            if bar.pointerDirty {
+                bar.pointerDirty = false
+                if bar.isDragging, let pt = bar.pointerPt {
+                    updateDrag(bar, pt: pt)
+                } else {
+                    refreshPointer(bar, now: now)
+                }
+            }
             if bar.animations.step(now: now, dt: dt) { active = true }
             cleanupAfterStep(bar, now: now)
-            applyFrame(bar, now: now)
         }
-        if !active {
+        if active || needsFrame {
+            needsFrame = false
+            for bar in bars {
+                applyFrame(bar, now: now)
+            }
+        }
+        if !active && !needsFrame && (now - lastWakeTime) >= 0.12 {
             clock.pause()
         }
     }
@@ -315,6 +333,8 @@ final class DockController: NSObject, NSApplicationDelegate {
     }
 
     func wake() {
+        needsFrame = true
+        lastWakeTime = clockNow()
         clock.wake()
     }
 
@@ -378,7 +398,9 @@ final class DockController: NSObject, NSApplicationDelegate {
         input.hiddenForFullscreen = bar.hiddenForFullscreen
         input.pressScales = bar.animations.pressScaleMap()
         input.bounceOffsets = bar.animations.bounceOffsets(at: now)
-        if bar.labelTileID != nil, !bar.labelText.isEmpty, bar.animations.labelBlend.value > 0.0005 {
+        if bar.labelTileID != nil, !bar.labelText.isEmpty,
+           bar.labelSize.width > 1, bar.labelSize.height > 1,
+           bar.animations.labelBlend.value > 0.0005 {
             input.labelText = bar.labelText
             input.labelSize = bar.labelSize
             input.labelOpacity = CGFloat(bar.animations.labelBlend.value)
@@ -620,6 +642,7 @@ final class DockController: NSObject, NSApplicationDelegate {
         var map: [UInt32: Tile] = [:]
         for t in ordered { map[t.id] = t }
         tileByID = map
+        prepareLabelsForTiles()
     }
 
     // MARK: Persistence
@@ -657,12 +680,13 @@ final class DockController: NSObject, NSApplicationDelegate {
         }
         let now = clockNow()
         for bar in bars {
-            if !bar.labelText.isEmpty {
-                bar.labelSize = measureLabel(bar.labelText)
-            }
             bar.renderer.setThemeSnapshot(&cTheme)
+            if !bar.labelText.isEmpty {
+                bar.labelSize = .zero
+            }
             applyFrame(bar, now: now)
         }
+        prepareLabelsForTiles()
         wake()
     }
 
@@ -675,10 +699,12 @@ final class DockController: NSObject, NSApplicationDelegate {
         for bar in oldBars {
             bar.cancelPendingHide()
             bar.renderer.onIconReady = nil
+            bar.renderer.onLabelReady = nil
             bar.renderer.onGeometryChanged = nil
             bar.renderer.stop()
         }
         buildBars()
+        prepareLabelsForTiles()
         for bar in bars {
             bar.visibility.setScreenLocked(shieldLocked)
             refreshPointer(bar, now: clockNow())
@@ -786,16 +812,49 @@ final class DockController: NSObject, NSApplicationDelegate {
 
     // MARK: Labels
 
-    /// Measured hover-label cartouche (text + DockTextMetrics padding), points.
-    func measureLabel(_ text: String) -> CGSize {
-        var w: Double = 0
-        var h: Double = 0
-        text.withCString { ptr in
-            DockMeasureLabelText(ptr, theme.bodyFontSize, 1, &w, &h)
+    /// Schedule background preparation of label sizes and surfaces for all
+    /// current tiles (and any active hovered label).
+    func prepareLabelsForTiles() {
+        var titles: [String] = []
+        var seen = Set<String>()
+        for tile in orderedTiles where tile.kind.isIconTile {
+            let t = tile.displayTitle
+            if !t.isEmpty && seen.insert(t).inserted {
+                titles.append(t)
+            }
         }
-        let quadW = ceil(CGFloat(w) + 2 * CGFloat(DOCK_LABEL_PAD_X_PT))
-        let quadH = ceil(CGFloat(h) + 2 * CGFloat(DOCK_LABEL_PAD_Y_PT))
-        return CGSize(width: max(quadW, 12), height: max(quadH, 16))
+        for bar in bars where !bar.labelText.isEmpty {
+            if seen.insert(bar.labelText).inserted {
+                titles.append(bar.labelText)
+            }
+        }
+        guard !titles.isEmpty else { return }
+        for bar in bars {
+            bar.renderer.prepareLabels(forTitles: titles)
+        }
+    }
+
+    /// Invoked on the main queue when a background-prepared label becomes
+    /// available; updates any hovered bar waiting on that label without
+    /// blocking input.
+    func handleLabelReady() {
+        guard started else { return }
+        var needsWake = false
+        for bar in bars {
+            guard bar.labelTileID != nil, !bar.labelText.isEmpty else { continue }
+            var sz = DockSize(width: 0, height: 0)
+            if bar.renderer.cachedLabelSizePt(&sz, forTitle: bar.labelText) {
+                let next = CGSize(width: CGFloat(sz.width), height: CGFloat(sz.height))
+                if abs(bar.labelSize.width - next.width) > 0.5 ||
+                   abs(bar.labelSize.height - next.height) > 0.5 {
+                    bar.labelSize = next
+                }
+                needsWake = true
+            }
+        }
+        if needsWake {
+            wake()
+        }
     }
 
     // MARK: IPC snapshot

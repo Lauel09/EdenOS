@@ -79,7 +79,7 @@ _DOCK_SWIFT_HDRS = \
 	${.CURDIR}/DockAdapters/DockIPCServer.h \
 	${.CURDIR}/DockRender/DockTextMetrics.h
 
-_DOCK_SWIFT_OBJ = ${.OBJDIR}/DockSwift.o
+_DOCK_SWIFT_OBJ = DockSwift.o
 _DOCK_SWIFT_LIBDIR = ${SYSROOT_DIR}/usr/lib/swift
 
 _DOCK_SWIFT_LIBS = \
@@ -107,13 +107,13 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-F${SYSROOT_DIR}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	${_DOCK_SWIFT_LIBS} \
-	-Wl,-U,__swift_FORCE_LOAD_$$_swiftCoreImage \
-	-Wl,-U,__swift_FORCE_LOAD_$$_swiftMetal \
-	-Wl,-U,__swift_FORCE_LOAD_$$_swiftOSLog \
-	-Wl,-U,__swift_FORCE_LOAD_$$_swiftQuartzCore \
-	-Wl,-U,__swift_FORCE_LOAD_$$_swiftSpatial \
-	-Wl,-U,__swift_FORCE_LOAD_$$_swiftUniformTypeIdentifiers \
-	-Wl,-U,__swift_FORCE_LOAD_$$_swiftsimd \
+	'-Wl,-U,__swift_FORCE_LOAD_$$_swiftCoreImage' \
+	'-Wl,-U,__swift_FORCE_LOAD_$$_swiftMetal' \
+	'-Wl,-U,__swift_FORCE_LOAD_$$_swiftOSLog' \
+	'-Wl,-U,__swift_FORCE_LOAD_$$_swiftQuartzCore' \
+	'-Wl,-U,__swift_FORCE_LOAD_$$_swiftSpatial' \
+	'-Wl,-U,__swift_FORCE_LOAD_$$_swiftUniformTypeIdentifiers' \
+	'-Wl,-U,__swift_FORCE_LOAD_$$_swiftsimd' \
 	-Wl,-rpath,/usr/lib/swift
 
 # The Swift module object is linked like any other object in the program.
@@ -125,14 +125,17 @@ LDADD = -lHarmonyShellUI -lSystem -lobjc -lpthread -framework Foundation -framew
 	-framework CoreServices -framework LaunchServices \
 	-framework QuartzCore -framework AppKit
 
+_DOCK_ROOT = ${ROOT_SOURCE_DIR:U${.CURDIR}/../..}
 ${_DOCK_SWIFT_OBJ}: ${_DOCK_SWIFT_SRCS} ${_DOCK_SWIFT_HDRS}
-	. "${ROOT_SOURCE_DIR}/tools/lib/toolchain-env.sh"; \
-	ROOT="${ROOT_SOURCE_DIR}" \
+	. "${_DOCK_ROOT}/tools/lib/toolchain-env.sh"; \
+	ROOT="${_DOCK_ROOT}" \
 	BUILD_ROOT="${ROOT_BINARY_DIR:U${BUILD_ROOT:U${SYSROOT_DIR:U:H}}}" \
 		eden_toolchain_init "${_DOCK_ARCH}"; \
 	_sdk="$$(eden_find_sdk)"; _swiftc="$$(eden_find_swiftc)"; \
 	"$$_swiftc" -O -wmo -swift-version 5 \
+		-Xfrontend -disable-objc-msgsend-selector-stubs \
 		-module-name Dock \
+		-module-cache-path "${.OBJDIR}/swift-module-cache" \
 		-import-objc-header "${.CURDIR}/DockBridge.h" \
 		-Xcc -DDOCK_SWIFT_IMPORT=1 \
 		-Xcc -I"${.CURDIR}" -Xcc -I"${.CURDIR}/DockAdapters" -Xcc -I"${.CURDIR}/DockRender" \

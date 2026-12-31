@@ -29,7 +29,7 @@ extension DockController {
             if kind == Int32(DOCK_INPUT_POINTER_MOVE) {
                 for bar in bars where bar.pointerPt != nil {
                     bar.pointerPt = nil
-                    if !bar.isDragging { refreshPointer(bar, now: now) }
+                    if !bar.isDragging { bar.pointerDirty = true }
                 }
                 wake()
             } else if kind == Int32(DOCK_INPUT_KEY_DOWN), event.keyCode == UInt32(DOCK_KEY_ESCAPE) {
@@ -41,7 +41,7 @@ extension DockController {
 
         for other in bars where other !== bar && other.pointerPt != nil {
             other.pointerPt = nil
-            if !other.isDragging { refreshPointer(other, now: now) }
+            if !other.isDragging { other.pointerDirty = true }
         }
 
         switch kind {
@@ -192,7 +192,17 @@ extension DockController {
             if bar.labelTileID != id || bar.labelText != title {
                 bar.labelTileID = id
                 bar.labelText = title
-                bar.labelSize = measureLabel(title)
+                var sz = DockSize(width: 0, height: 0)
+                if bar.renderer.cachedLabelSizePt(&sz, forTitle: title) {
+                    bar.labelSize = CGSize(width: CGFloat(sz.width), height: CGFloat(sz.height))
+                } else {
+                    bar.labelSize = .zero
+                }
+            } else if bar.labelSize.width <= 1 || bar.labelSize.height <= 1 {
+                var sz = DockSize(width: 0, height: 0)
+                if bar.renderer.cachedLabelSizePt(&sz, forTitle: title) {
+                    bar.labelSize = CGSize(width: CGFloat(sz.width), height: CGFloat(sz.height))
+                }
             }
             if bar.animations.labelBlend.target != 1 || !bar.animations.labelBlend.active {
                 bar.animations.labelBlend.animate(to: 1, now: now, duration: theme.reduceMotion ? 0 : 0.14,
@@ -314,11 +324,7 @@ extension DockController {
                 beginDrag(bar, tileID: pressed, pt: pt, now: now)
             }
         }
-        if bar.isDragging {
-            updateDrag(bar, pt: pt)
-        } else {
-            refreshPointer(bar, now: now)
-        }
+        bar.pointerDirty = true
         wake()
     }
 
