@@ -1338,6 +1338,8 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 @property (nonatomic, strong) NSArray<SSDisplayModeInfo *> *modes;
 @property (nonatomic, assign) NSInteger selectedModeIndex;
 @property (nonatomic, strong) NSSwitch *hidpiSwitch;
+@property (nonatomic, strong) NSSlider *brightnessSlider;
+@property (nonatomic, strong) SSAlignedLabelView *brightnessReadout;
 @property (nonatomic, strong) NSTextField *statusLabel;
 @property (nonatomic, copy) NSString *pendingStatusMessage;
 @property (nonatomic, strong) SSFlippedView *revertBanner;
@@ -1445,6 +1447,37 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     /* State is read when Apply Display Mode is clicked. */
 }
 
+- (void)_updateBrightnessReadout {
+    if (!self.brightnessSlider && !self.brightnessReadout)
+        return;
+    float value = [[SSBackend sharedBackend] displayBrightness];
+    int percent = (int)(value * 100.0f + 0.5f);
+    if (percent < 0)
+        percent = 0;
+    if (percent > 100)
+        percent = 100;
+    if (self.brightnessSlider)
+        [self.brightnessSlider setFloatValue:(double)percent];
+    if (self.brightnessReadout)
+        [self.brightnessReadout setStringValue:[NSString stringWithFormat:@"%d%%", percent]];
+}
+
+- (void)brightnessChanged:(NSSlider *)sender {
+    float value = [sender floatValue] / 100.0f;
+    BOOL ok = [[SSBackend sharedBackend] setDisplayBrightness:value];
+    if (!ok) {
+        [self _updateBrightnessReadout];
+        return;
+    }
+    int percent = (int)([sender floatValue] + 0.5f);
+    if (percent < 0)
+        percent = 0;
+    if (percent > 100)
+        percent = 100;
+    if (self.brightnessReadout)
+        [self.brightnessReadout setStringValue:[NSString stringWithFormat:@"%d%%", percent]];
+}
+
 - (void)applySelectedDisplaySettings:(id)sender {
     (void)sender;
     if (self.modes.count == 0)
@@ -1475,6 +1508,8 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 
 - (void)rebuildUI {
     [self clearRootSubviews];
+    self.brightnessSlider = nil;
+    self.brightnessReadout = nil;
     SSFlippedView *root = (SSFlippedView *)self.rootView;
     SSTheme *th = [SSTheme currentTheme];
     root.fillColor = th.detailBackground;
@@ -1549,6 +1584,34 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
                      (scale >= 1.5) ? @"2.0× (HiDPI Retina)" : @"1.0× (Standard)", NO);
     [root addSubview:infoCard];
     y += 96.0;
+
+    if ([be brightnessSupported]) {
+        [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Display Brightness", 13.0,
+                                     NSFontWeightSemibold, [NSColor labelColor])];
+        y += 24.0;
+
+        SSFlippedView *brightCard = SSMakeCard(NSMakeRect(24, y, cardW, 76));
+        [brightCard addSubview:SSMakeAlignedLabel(NSMakeRect(16, 14, 150, 20), @"Brightness", 13.0,
+                                                  NSFontWeightRegular, [NSColor labelColor], 0)];
+        self.brightnessReadout =
+            SSMakeAlignedLabel(NSMakeRect(170, 14, cardW - 186, 20), @"", 12.5, NSFontWeightRegular,
+                               [NSColor secondaryLabelColor], 2);
+        [self.brightnessReadout setAutoresizingMask:NSViewWidthSizable];
+        [brightCard addSubview:self.brightnessReadout];
+
+        self.brightnessSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(16, 40, cardW - 32, 24)];
+        [self.brightnessSlider setMinValue:0.0];
+        [self.brightnessSlider setMaxValue:100.0];
+        [self.brightnessSlider setContinuous:YES];
+        [self.brightnessSlider setTarget:self];
+        [self.brightnessSlider setAction:@selector(brightnessChanged:)];
+        [self.brightnessSlider setAutoresizingMask:NSViewWidthSizable];
+        [brightCard addSubview:self.brightnessSlider];
+
+        [root addSubview:brightCard];
+        [self _updateBrightnessReadout];
+        y += 96.0;
+    }
 
     [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Resolution & Scaling", 13.0,
                                  NSFontWeightSemibold, [NSColor labelColor])];

@@ -35,6 +35,8 @@
 
 class IOACPIPlatformExpert;
 
+typedef void (*IOACPIDeviceNotifyHandler)(void *context, UInt32 notifyCode);
+
 class __exported IOACPIPlatformDevice : public IOPlatformDevice
 {
     OSDeclareDefaultStructors( IOACPIPlatformDevice )
@@ -138,6 +140,10 @@ public:
                                       OSObject *       params[]   = 0,
                                       IOItemCount      paramCount = 0,
                                       IOOptionBits     options    = 0 );
+
+    // ACPI device notifications (uACPI Notify() delivery; EdenOS extension)
+    IOReturn registerNotifyHandler(IOACPIDeviceNotifyHandler handler, void *context);
+    void unregisterNotifyHandler(IOACPIDeviceNotifyHandler handler);
 
     // ACPI table access
 

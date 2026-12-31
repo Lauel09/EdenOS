@@ -29,6 +29,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "eden_hidd_coalesce.h"
+#include "eden_hidd_fnkeys.h"
 #include <sys/codesign.h>
 #include "W2HIDWire.h"
 
@@ -121,6 +122,7 @@ typedef struct {
     double  mouseAccel;          /* HIDMouseAcceleration (clamped [0.125..8.0]) */
     double  pointerResolution;   /* HIDPointerResolution */
     bool    naturalScroll;       /* com.apple.swipescrolldirection */
+    bool    fnStandardFKeys;     /* com.apple.keyboard.fnState */
     CFMutableDictionaryRef extra;
 } W2HidSettings;
 
@@ -130,7 +132,13 @@ static W2HidSettings gHidSettings = {
     .mouseAccel         = 1.0,
     .pointerResolution  = 1.0,
     .naturalScroll      = true,
+    .fnStandardFKeys    = false,
     .extra              = NULL,
+};
+
+static eden_hidd_fn_state_t gFnState = {
+    .fn_held = false,
+    .fn_standard_fkeys = false,
 };
 
 static double __clampPointerScale(double v)
@@ -170,6 +178,8 @@ static void __saveHidSettings(void)
     if (nRes)  { CFDictionarySetValue(dict, CFSTR("HIDPointerResolution"), nRes); CFRelease(nRes); }
     CFDictionarySetValue(dict, CFSTR("com.apple.swipescrolldirection"),
                          gHidSettings.naturalScroll ? kCFBooleanTrue : kCFBooleanFalse);
+    CFDictionarySetValue(dict, CFSTR("com.apple.keyboard.fnState"),
+                         gHidSettings.fnStandardFKeys ? kCFBooleanTrue : kCFBooleanFalse);
 
     CFDataRef xml = CFPropertyListCreateData(kCFAllocatorDefault, dict,
                                              kCFPropertyListXMLFormat_v1_0, 0, NULL);
@@ -239,6 +249,10 @@ static void __loadHidSettings(void)
     }
     if ((v = CFDictionaryGetValue(dict, CFSTR("com.apple.swipescrolldirection"))) && CFGetTypeID(v) == CFBooleanGetTypeID())
         gHidSettings.naturalScroll = CFBooleanGetValue((CFBooleanRef)v);
+    if ((v = CFDictionaryGetValue(dict, CFSTR("com.apple.keyboard.fnState"))) && CFGetTypeID(v) == CFBooleanGetTypeID()) {
+        gHidSettings.fnStandardFKeys = CFBooleanGetValue((CFBooleanRef)v);
+        gFnState.fn_standard_fkeys = gHidSettings.fnStandardFKeys;
+    }
     CFRelease(pl);
 }
 
@@ -328,8 +342,40 @@ static kern_return_t __sendEventToClient(mach_port_t dest, const uint8_t *bytes,
                     MACH_PORT_NULL, timeout_ms, MACH_PORT_NULL);
 }
 
+#define W2_HID_EVENT_TYPE_KEYBOARD     3u
 #define W2_HID_EVENT_TYPE_SCROLL       6u
 #define W2_HID_EVENT_TYPE_POINTER_REAL 17u
+
+static void __applyFnKeysToEvent(uint32_t vendorID, uint8_t *buf, uint32_t len)
+{
+    if (len < sizeof(W2QueueElement) + 24u)
+        return;
+    W2QueueElement *qe = (W2QueueElement *)buf;
+    uint32_t off = (uint32_t)sizeof(W2QueueElement) + qe->attributeLength;
+    uint32_t count = qe->eventCount;
+    for (uint32_t idx = 0; idx < count && off + 16u <= len; idx++) {
+        uint32_t evSize = 0, evType = 0;
+        memcpy(&evSize, buf + off + 0u, 4u);
+        memcpy(&evType, buf + off + 4u, 4u);
+        if (evSize < 16u || off + evSize > len)
+            break;
+        if (evType == W2_HID_EVENT_TYPE_KEYBOARD && evSize >= 24u && off + 24u <= len) {
+            uint16_t usagePage = 0, usage = 0, outPage = 0, outUsage = 0;
+            uint32_t down = 0;
+            memcpy(&usagePage, buf + off + 16u, 2u);
+            memcpy(&usage, buf + off + 18u, 2u);
+            memcpy(&down, buf + off + 20u, 4u);
+            gFnState.fn_standard_fkeys = gHidSettings.fnStandardFKeys;
+            eden_hidd_media_action_t act = eden_hidd_fn_process_key(
+                &gFnState, vendorID, usagePage, usage, down != 0u, &outPage, &outUsage);
+            if (act != EDEN_MEDIA_NONE && act != EDEN_MEDIA_FN_MODIFIER) {
+                memcpy(buf + off + 16u, &outPage, 2u);
+                memcpy(buf + off + 18u, &outUsage, 2u);
+            }
+        }
+        off += evSize;
+    }
+}
 
 static void __applySettingsToEvent(uint8_t *buf, uint32_t len)
 {
@@ -600,6 +646,7 @@ static void __drainAllServices(void)
             int flush_nb = 0;
             if (eden_hidd_coalesce_finish(&coal, &flushed, &flush_nb))
                 __forwardEvent(pending, pendingLen, 0);
+            __applyFnKeysToEvent(gServices[si].vendorID, batchBuf[idx], batchLen[idx]);
             __forwardEvent(batchBuf[idx], batchLen[idx], 0);
         }
 
@@ -854,6 +901,9 @@ static void __handleServerMessage(void *msgBytes, mach_msg_size_t msgSize)
             if (d > 0.0 && d <= 8.0) gHidSettings.mouseAccel = __clampPointerScale(d);
         } else if (strcmp(p->key, "com.apple.swipescrolldirection") == 0) {
             gHidSettings.naturalScroll = (p->valueType == kW2PropTypeDouble) ? (p->doubleVal != 0.0) : (p->intVal != 0);
+        } else if (strcmp(p->key, "com.apple.keyboard.fnState") == 0) {
+            gHidSettings.fnStandardFKeys = (p->valueType == kW2PropTypeDouble) ? (p->doubleVal != 0.0) : (p->intVal != 0);
+            gFnState.fn_standard_fkeys = gHidSettings.fnStandardFKeys;
         } else {
             if (!gHidSettings.extra)
                 gHidSettings.extra = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
@@ -916,6 +966,10 @@ static void __handleServerMessage(void *msgBytes, mach_msg_size_t msgSize)
                 rep.prop.status = 0;
                 rep.prop.valueType = kW2PropTypeBool;
                 rep.prop.intVal = gHidSettings.naturalScroll ? 1 : 0;
+            } else if (strcmp(req->prop.key, "com.apple.keyboard.fnState") == 0) {
+                rep.prop.status = 0;
+                rep.prop.valueType = kW2PropTypeBool;
+                rep.prop.intVal = gHidSettings.fnStandardFKeys ? 1 : 0;
             } else {
                 rep.prop.status = 1;
                 if (gHidSettings.extra) {

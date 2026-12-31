@@ -99,6 +99,9 @@
 - (BOOL)applyDisplayMode:(SSDisplayModeInfo *)mode error:(NSString **)outError;
 - (double)displayScaleFactor;
 - (BOOL)setDisplayScaleFactor:(double)scale;
+- (BOOL)brightnessSupported;
+- (float)displayBrightness;
+- (BOOL)setDisplayBrightness:(float)value;
 
 /* 4. Sound (CoreAudio HAL) */
 - (NSArray<SSAudioDeviceInfo *> *)outputAudioDevices;

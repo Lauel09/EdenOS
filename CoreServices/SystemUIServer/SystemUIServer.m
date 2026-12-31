@@ -54,6 +54,8 @@
 #include <CoreAudio/CoreAudio.h>
 #include "SUIAppState.h"
 #include "SUIMenuGrabState.h"
+#include "eden_hidd_fnkeys.h"
+#include "Popups/SUIHudOSD.h"
 #include "Popups/SUIPopoverHost.h"
 #include "Popups/SUISoundPopover.h"
 #include "Popups/SUIWiFiPopover.h"
@@ -2894,6 +2896,8 @@ void sui_set_locked_locked(int locked) {
         /* Set locked BEFORE dismissing so any reentrant open during dismissal is refused. */
         g_sui.locked = true;
         sui_dismiss_all_locked();
+        if (g_sui.hud_osd != NULL)
+            SUIHudOSDSetLocked(g_sui.hud_osd, true);
         if (g_leftbar_wid != 0 && g_sui.cid != 0)
             SLSOrderWindow(g_sui.cid, g_leftbar_wid, kCGSOrderOut, 0);
         SUIStatusStripSnapshot clean_snap;
@@ -2910,6 +2914,8 @@ void sui_set_locked_locked(int locked) {
                 (unsigned)SUIStatusStripGetWindowID(g_sui.status_strip));
     } else {
         g_sui.locked = false;
+        if (g_sui.hud_osd != NULL)
+            SUIHudOSDSetLocked(g_sui.hud_osd, false);
         sui_apply_window_materials_locked();
         SUIStatusStripSnapshot snap;
         SUIStatusStripClientItem clients[SUI_MAX_CLIENT_ITEMS];
@@ -3741,8 +3747,19 @@ static void sui_hid_cb_impl(IOHIDEventRef event) {
     if (etype == kIOHIDEventTypeKeyboard) {
         if (g_sui.dispatching_synth_key)
             return;
+        int64_t usage_page = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsagePage);
         int64_t usage = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardUsage);
         int64_t down = IOHIDEventGetIntegerValue(event, kIOHIDEventFieldKeyboardDown);
+        static eden_hidd_fn_state_t s_sui_fn_state = {.fn_held = false, .fn_standard_fkeys = false};
+        if (usage_page == EDEN_HID_PAGE_CONSUMER || usage_page == EDEN_HID_PAGE_APPLE_TOPCASE ||
+            usage_page == EDEN_HID_PAGE_APPLE_VENDOR_KBD) {
+            eden_hidd_media_action_t act = eden_hidd_fn_process_key(
+                &s_sui_fn_state, 0, (uint16_t)usage_page, (uint16_t)usage, down != 0, NULL, NULL);
+            if (act != EDEN_MEDIA_NONE) {
+                sui_handle_media_key((int)act, down != 0);
+                return;
+            }
+        }
         if (usage == 0xE1 || usage == 0xE5) {
             if (down != 0)
                 g_kbd_mods |= 1u;
@@ -4709,6 +4726,15 @@ int sui_server_bootstrap_windows(void) {
                 SUIPopoverHostRegister(g_sui.popover_host, SUI_POPOVER_POWER_CONFIRM, &pprov);
             }
         }
+        if (g_sui.hud_osd == NULL) {
+            SUIHudOSDConfig ocfg;
+            memset(&ocfg, 0, sizeof(ocfg));
+            ocfg.initialTheme = g_sui.hsui_theme_valid ? &g_sui.hsui_theme : NULL;
+            ocfg.displayWidthPt = g_sui.disp_w;
+            ocfg.displayHeightPt = g_sui.disp_h;
+            ocfg.backingScale = g_sui.scale;
+            g_sui.hud_osd = SUIHudOSDCreate(&ocfg);
+        }
         int init_locked = 0;
         if (g_sui.popover_host && SUIPopoverHostIsLocked(g_sui.popover_host))
             init_locked = 1;
@@ -4774,6 +4800,8 @@ static void sui_handle_harmony_notify(void) {
 
     if (g_sui.popover_host && got_theme)
         SUIPopoverHostApplyTheme(g_sui.popover_host, &refreshed);
+    if (g_sui.hud_osd && got_theme)
+        SUIHudOSDApplyTheme(g_sui.hud_osd, &refreshed);
     fprintf(stderr,
             "SYSTEMUISERVER: synced live Harmony state dark=%d family=%u accent=%u blur=%u\n",
             cur_dark, cur_fam, cur_acc, cur_blur);
@@ -4789,17 +4817,21 @@ static void sui_handle_display_geometry_notify(void) {
 
     int geom_changed = 0;
     int disp_w_snap = 0;
+    int disp_h_snap = 0;
     double scale_snap = 1.0;
     pthread_mutex_lock(&g_sui.lock);
     if (sui_sync_display_geometry_locked(cur_w_px, cur_h_px, cur_scale)) {
         geom_changed = 1;
         disp_w_snap = g_sui.disp_w;
+        disp_h_snap = g_sui.disp_h;
         scale_snap = g_sui.scale;
     }
     pthread_mutex_unlock(&g_sui.lock);
 
     if (geom_changed && g_sui.popover_host)
         SUIPopoverHostSetDisplayMetrics(g_sui.popover_host, disp_w_snap, scale_snap);
+    if (geom_changed && g_sui.hud_osd)
+        SUIHudOSDSetDisplayMetrics(g_sui.hud_osd, disp_w_snap, disp_h_snap, scale_snap);
 }
 
 static void sui_handle_menubar_notify(void) {
@@ -5003,6 +5035,7 @@ void sui_server_start_services(mach_port_t svc) {
     /* Wire strictly event-driven CoreAudio, Harmony theme, display geometry,
      * menubar state, window list, input-grab dismissal, server restart, minute
      * boundary clock timer, and SCNetworkReachability callbacks (zero polling). */
+    sui_start_brightness_persistence();
     sui_init_audio_listeners();
 
     (void)notify_register_dispatch("org.edenos.harmony.themeChanged", &g_sui.harmony_notify_tok,
@@ -5181,6 +5214,7 @@ void sui_server_start_services(mach_port_t svc) {
 }
 
 void sui_server_shutdown(void) {
+    sui_stop_brightness_persistence();
     SUIClockSchedulerStop(&g_sui.clock_sched);
     if (g_sui.clock_timer != NULL) {
         CFRunLoopTimerInvalidate(g_sui.clock_timer);
@@ -5307,6 +5341,10 @@ void sui_server_shutdown(void) {
     if (g_confirm_popover != NULL) {
         SUIConfirmPopoverDestroy(g_confirm_popover);
         g_confirm_popover = NULL;
+    }
+    if (g_sui.hud_osd != NULL) {
+        SUIHudOSDDestroy(g_sui.hud_osd);
+        g_sui.hud_osd = NULL;
     }
 
     pthread_mutex_lock(&g_sui.lock);

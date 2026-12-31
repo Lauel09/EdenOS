@@ -43,6 +43,7 @@
 #include <IOKit/IOMessage.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOPlatformExpert.h>
+#include <IOKit/graphics/IOGraphicsBrightness.h>
 #include <IOKit/hidsystem/IOHIDevice.h>
 #include <IOKit/hidsystem/IOHIDParameter.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
@@ -337,6 +338,9 @@ struct IOHIDSystem::ExpansionData
     IOLock                  *delayedNotificationLock;
     OSArray                 *delayedNotificationArray;
     thread_call_t           delayedNotificationThread;
+
+    // Bit 0: brightness-up pressed and taken, bit 1: brightness-down pressed and taken.
+    UInt32                  brightnessKeysPressed;
     
     UInt32                  onScreenPinMask;
     IOGBounds               onScreenBounds[EV_MAX_SCREENS];
@@ -364,6 +368,8 @@ struct IOHIDSystem::ExpansionData
 #define _delayedNotificationLock    (_privateData->delayedNotificationLock)
 #define _delayedNotificationArray   (_privateData->delayedNotificationArray)
 #define _delayedNotificationThread  (_privateData->delayedNotificationThread)
+
+#define _brightnessKeysPressed      (_privateData->brightnessKeysPressed)
 
 
 #define _onScreenBounds             (_privateData->onScreenBounds)
@@ -503,7 +509,8 @@ bool IOHIDSystem::start(IOService * provider)
     evScreen = (void *) IOMalloc(evScreenSize);
     savedParameters = OSDictionary::withCapacity(4);
     
-    require(evScreen && savedParameters && _delayedNotificationLock && _delayedNotificationArray, exit_early);
+    require(evScreen && savedParameters && _delayedNotificationLock && _delayedNotificationArray,
+            exit_early);
     
     bzero(evScreen, evScreenSize);
     firstWaitCursorFrame = EV_WAITCURSOR;
@@ -2564,6 +2571,27 @@ void IOHIDSystem::keyboardSpecialEventGated(
             PE_enter_debugger("Programmer Key");
         else if ( (flags & NORMAL_MODIFIER_MASK) == ( NX_COMMANDMASK | NX_CONTROLMASK ) )
             PEHaltRestart(kPERestartCPU);
+    }
+
+    if (flavor == NX_KEYTYPE_BRIGHTNESS_UP || flavor == NX_KEYTYPE_BRIGHTNESS_DOWN) {
+        UInt32 mask = (flavor == NX_KEYTYPE_BRIGHTNESS_UP) ? 1U : 2U;
+
+        if (eventType == NX_KEYDOWN) {
+            if (IODisplayBrightnessSupported()) {
+                _brightnessKeysPressed |= mask;
+                (void)IODisplayEnqueueBrightnessAction(
+                    (flavor == NX_KEYTYPE_BRIGHTNESS_UP)
+                        ? kIODisplayBrightnessActionStepUp
+                        : kIODisplayBrightnessActionStepDown);
+                return;
+            }
+            _brightnessKeysPressed &= ~mask;
+        } else if (eventType == NX_KEYUP) {
+            if (_brightnessKeysPressed & mask) {
+                _brightnessKeysPressed &= ~mask;
+                return;
+            }
+        }
     }
 
     if ( !eventsOpen )

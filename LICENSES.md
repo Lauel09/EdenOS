@@ -50,6 +50,9 @@ imported through its repository.
 | `CoreServices/Filer`: parts of `FilerMain.m` from the ravynOS Filer (Jack Davenport) | BSD-2-Clause | `LICENSES/BSD-2-Clause-Filer.txt` |
 | `Resources/Wallpapers/Eden Meadow.jpg` (photograph by `r.nial.bradshaw`) | CC-BY-2.0 | Attribution watermark in image; `Resources/Wallpapers/Eden Meadow.jpg` |
 | `CoreServices/Filer/filer.png` | Imported unchanged from ravynOS; upstream terms, not GPL-3.0 | ravynOS `CoreServices/Filer/filer.png` |
+| Intel PWM/VBT/PCH rules and `pciids.h` in `Kernel/Extensions/EdenBacklight` (from OpenBSD `sys/dev/pci/drm/i915/display/{intel_backlight.c,intel_backlight_regs.h,intel_bios.c,intel_vbt_defs.h,intel_opregion.c,intel_pch.c,intel_pch.h}` and `include/drm/intel/pciids.h`, commit `856edbca5f7bed896a9209757efa0ad078091b80`) | MIT (Intel) | `Kernel/Extensions/EdenBacklight/EdenBacklightLogic.h`, `EdenIntelBackend.cpp`, `EdenIntelIds.h`, `pciids.h`; `LICENSES/MIT.txt` |
+| ACPI video rules (from OpenBSD `sys/dev/acpi/acpivout.c` rev 1.26 2024/04/13, Paul Irofti) | ISC | `Kernel/Extensions/EdenBacklight/EdenBacklightLogic.h`, `EdenAcpiBackend.cpp` (ISC notice and copyright) |
+| ACPI video rules (from FreeBSD `sys/dev/acpica/acpi_video.c`, commit `23ad750008374f8906f1afb68acc1d2a2a24a5c5`, Taku Yamamoto) | BSD-2-Clause | `Kernel/Extensions/EdenBacklight/EdenBacklightLogic.h`, `EdenAcpiBackend.cpp`; `LICENSES/BSD-2-Clause.txt` |
 | Eden-original code (files written in this fork, e.g. `tools/`, new kexts, Eden frameworks and probes) | MPL-2.0 | `LICENSES/MPL-2.0.txt`; `SPDX-License-Identifier: MPL-2.0` header |
 | Other Eden-original code (files written in this fork, e.g. `tools/`, new kexts, Eden frameworks and probes) | MPL-2.0 | `LICENSES/MPL-2.0.txt`; `SPDX-License-Identifier: MPL-2.0` header |
 

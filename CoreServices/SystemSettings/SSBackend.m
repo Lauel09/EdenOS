@@ -5,6 +5,7 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreWLAN/CoreWLAN.h>
 #import <ImageIO/ImageIO.h>
+#import <IOKit/IOKitLib.h>
 #import <Security/Security.h>
 
 #import <arpa/inet.h>
@@ -37,6 +38,16 @@
 #ifndef kAudioObjectPropertyElementMain
 #define kAudioObjectPropertyElementMain 0
 #endif
+
+/* Public IOGraphics display parameter API (kIODisplayBrightnessKey == "brightness"). */
+extern IOReturn IODisplayGetFloatParameter(io_service_t service, IOOptionBits options,
+                                           CFStringRef parameterName, float *value);
+extern IOReturn IODisplaySetFloatParameter(io_service_t service, IOOptionBits options,
+                                           CFStringRef parameterName, float value);
+
+/* CGDisplayIOServicePort is absent from EdenOS CoreGraphics; resolve it only
+ * when the host/runtime actually provides it, then fall back to IOFramebuffer. */
+typedef io_service_t (*SS_CGDisplayIOServicePortFn)(CGDirectDisplayID);
 
 /* Dynamic IOKit HID client bindings (exported by EdenOS IOKit.framework). */
 typedef CFTypeRef (*SS_IOHIDCreateWithTypeFn)(CFAllocatorRef, int, CFDictionaryRef);
@@ -255,6 +266,7 @@ static OSStatus SSAudioListenerProc(AudioObjectID obj, UInt32 nAddr,
     SS_IOHIDCopyPropFn _hidCopyProp;
     BOOL _hidSymbolsResolved;
 }
+- (io_service_t)_copyBrightnessServiceWithValue:(float *)outValue;
 @end
 
 @implementation SSBackend
@@ -958,6 +970,84 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
         (void)slsSetScale((unsigned int)[self mainDisplayID], clamped);
     }
     return YES;
+}
+
+/* ========================================================================= */
+/* 3b. Display Brightness (IOGraphics brightness parameter)                  */
+/* ========================================================================= */
+
+- (io_service_t)_copyBrightnessServiceWithValue:(float *)outValue {
+    CFStringRef key = CFSTR("brightness");
+    SS_CGDisplayIOServicePortFn portFn =
+        (SS_CGDisplayIOServicePortFn)dlsym(RTLD_DEFAULT, "CGDisplayIOServicePort");
+    if (portFn) {
+        io_service_t service = portFn([self mainDisplayID]);
+        if (service != IO_OBJECT_NULL) {
+            float value = 0.0f;
+            if (IODisplayGetFloatParameter(service, 0, key, &value) == kIOReturnSuccess) {
+                if (outValue)
+                    *outValue = value;
+                return service;
+            }
+            IOObjectRelease(service);
+        }
+    }
+
+    CFMutableDictionaryRef matching = IOServiceMatching("IOFramebuffer");
+    if (!matching)
+        return IO_OBJECT_NULL;
+    io_iterator_t iter = IO_OBJECT_NULL;
+    if (IOServiceGetMatchingServices(kIOMasterPortDefault, matching, &iter) != KERN_SUCCESS ||
+        iter == IO_OBJECT_NULL)
+        return IO_OBJECT_NULL;
+
+    io_service_t service = IO_OBJECT_NULL;
+    while ((service = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
+        float value = 0.0f;
+        if (IODisplayGetFloatParameter(service, 0, key, &value) == kIOReturnSuccess) {
+            if (outValue)
+                *outValue = value;
+            IOObjectRelease(iter);
+            return service;
+        }
+        IOObjectRelease(service);
+    }
+    IOObjectRelease(iter);
+    return IO_OBJECT_NULL;
+}
+
+- (BOOL)brightnessSupported {
+    io_service_t service = [self _copyBrightnessServiceWithValue:NULL];
+    if (service == IO_OBJECT_NULL)
+        return NO;
+    IOObjectRelease(service);
+    return YES;
+}
+
+- (float)displayBrightness {
+    float value = 0.0f;
+    io_service_t service = [self _copyBrightnessServiceWithValue:&value];
+    if (service == IO_OBJECT_NULL)
+        return 0.0f;
+    IOObjectRelease(service);
+    if (value < 0.0f)
+        value = 0.0f;
+    if (value > 1.0f)
+        value = 1.0f;
+    return value;
+}
+
+- (BOOL)setDisplayBrightness:(float)value {
+    if (value < 0.0f)
+        value = 0.0f;
+    if (value > 1.0f)
+        value = 1.0f;
+    io_service_t service = [self _copyBrightnessServiceWithValue:NULL];
+    if (service == IO_OBJECT_NULL)
+        return NO;
+    IOReturn err = IODisplaySetFloatParameter(service, 0, CFSTR("brightness"), value);
+    IOObjectRelease(service);
+    return err == kIOReturnSuccess ? YES : NO;
 }
 
 /* ========================================================================= */
