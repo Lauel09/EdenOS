@@ -46,6 +46,3 @@ EdenOS-original files (MPL-2.0, Contributor: Siddharth Upadhyay, 2026):
   nvme_test_hook.h, nvme_test_hook.c - test-only completion stall/abort
       hook, compiled only when NVME_EDEN_TEST_HOOK=1; the shipped kext
       does not contain it.
-
-The old PureDarwin IONVMEController.* and IONVMEDisk.* files are deleted;
-no PureDarwin code remains in this directory.
