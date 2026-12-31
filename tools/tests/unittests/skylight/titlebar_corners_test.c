@@ -77,11 +77,13 @@ static float resolve_window_cr(int32_t material, float corner_override, int titl
                                uint32_t disp_w, uint32_t disp_h, uint32_t theme_family,
                                float scale) {
     /* Explicit overrides are already in backing pixels; when < 0 the resolver
-     * inherits the shared default titled radius from HarmonyMetrics. */
+     * inherits the theme's window_corner_radius_pt (10pt Modern, 6pt Classic). */
     float base_cr = (corner_override >= 0.0f) ? corner_override : 0.0f;
+    float theme_pt =
+        (theme_family == SL_HARMONY_THEME_CLASSIC) ? 6.0f : (float)HM_CORNER_RADIUS_WINDOW_PT;
     return ca_resolve_window_corner_radius_px(base_cr, corner_override, titled, opaque, material,
-                                              menubar_extra, level, w, h, disp_w, disp_h,
-                                              theme_family, scale);
+                                              menubar_extra, level, w, h, disp_w, disp_h, theme_pt,
+                                              scale);
 }
 
 static void composite_window_over_wallpaper(uint32_t *fb, int32_t fb_w, int32_t fb_h, int32_t wx,
@@ -140,6 +142,10 @@ static void test_corner_radius_resolution(void) {
     float r_classic = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, -1.0f, 0, 1, 0, 0, 800, 600,
                                         1280u, 800u, SL_HARMONY_THEME_CLASSIC, 1.0f);
     check_near_f32("csd_classic_1x_radius", r_classic, 6.0f, 0.01f);
+
+    float r_classic_2x = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, -1.0f, 0, 1, 0, 0, 1600, 1200,
+                                           2560u, 1600u, SL_HARMONY_THEME_CLASSIC, 2.0f);
+    check_near_f32("csd_classic_2x_radius", r_classic_2x, 12.0f, 0.01f);
 
     float r_explicit =
         resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, (float)HM_CORNER_RADIUS_WINDOW_PT, 0, 1, 0, 0,
@@ -335,6 +341,65 @@ static void test_csd_corner_compositing_over_wallpaper(void) {
                                     800u, SL_HARMONY_THEME_MODERN, 1.0f);
     composite_window_over_wallpaper(fb, fb_w, fb_h, wx, wy, ww, wh, surf, cr_bl, force_opaque);
     check_eq_u32("borderless_tl_stays_square", fb[wy * fb_w + wx], 0xff224466u);
+
+    /* 2x Retina opaque CSD window (cr = 20px, explicit backing-pixel override
+     * as published by NSWindow._updateVisualEffectBackdrop) must preserve
+     * wallpaper in all 4 outer corners with zero black triangular artifacts. */
+    for (int32_t i = 0; i < fb_w * fb_h; i++)
+        fb[i] = wallpaper;
+    float r2x = (float)(HM_CORNER_RADIUS_WINDOW_PT * 2.0);
+    for (int32_t y = 0; y < wh; y++) {
+        for (int32_t x = 0; x < ww; x++) {
+            float px = (float)x + 0.5f;
+            float py = (float)y + 0.5f;
+            int outside = 0;
+            if (py < r2x && px < r2x) {
+                float dx = px - r2x, dy = py - r2x;
+                if (sqrtf(dx * dx + dy * dy) > r2x)
+                    outside = 1;
+            } else if (py < r2x && px > (float)ww - r2x) {
+                float dx = px - ((float)ww - r2x), dy = py - r2x;
+                if (sqrtf(dx * dx + dy * dy) > r2x)
+                    outside = 1;
+            } else if (py > (float)wh - r2x && px < r2x) {
+                float dx = px - r2x, dy = py - ((float)wh - r2x);
+                if (sqrtf(dx * dx + dy * dy) > r2x)
+                    outside = 1;
+            } else if (py > (float)wh - r2x && px > (float)ww - r2x) {
+                float dx = px - ((float)ww - r2x), dy = py - ((float)wh - r2x);
+                if (sqrtf(dx * dx + dy * dy) > r2x)
+                    outside = 1;
+            }
+            if (outside)
+                surf[y * ww + x] = 0x00000000u;
+            else if (y < 56)
+                surf[y * ww + x] = titlebar;
+            else
+                surf[y * ww + x] = gl_body_a0;
+        }
+    }
+    float cr2x = resolve_window_cr(SL_BACKDROP_MATERIAL_NONE, r2x, 0, 1, 0, 0, ww, wh, 2560u, 1600u,
+                                   SL_HARMONY_THEME_MODERN, 2.0f);
+    check_near_f32("csd_2x_explicit_radius", cr2x, r2x, 0.01f);
+    composite_window_over_wallpaper(fb, fb_w, fb_h, wx, wy, ww, wh, surf, cr2x, force_opaque);
+    check_eq_u32("corner2x_tl_matches_wallpaper", fb[wy * fb_w + wx], wallpaper);
+    check_eq_u32("corner2x_tr_matches_wallpaper", fb[wy * fb_w + (wx + ww - 1)], wallpaper);
+    check_eq_u32("corner2x_bl_matches_wallpaper", fb[(wy + wh - 1) * fb_w + wx], wallpaper);
+    check_eq_u32("corner2x_br_matches_wallpaper", fb[(wy + wh - 1) * fb_w + (wx + ww - 1)],
+                 wallpaper);
+    int black_2x_px = 0;
+    for (int32_t dy = 0; dy < 20; dy++) {
+        for (int32_t dx = 0; dx < 20; dx++) {
+            uint32_t p_tl = fb[(wy + dy) * fb_w + (wx + dx)];
+            uint32_t p_tr = fb[(wy + dy) * fb_w + (wx + ww - 1 - dx)];
+            if ((((p_tl >> 16) & 0xffu) < 30u && ((p_tl >> 8) & 0xffu) < 45u &&
+                 (p_tl & 0xffu) < 70u) ||
+                (((p_tr >> 16) & 0xffu) < 30u && ((p_tr >> 8) & 0xffu) < 45u &&
+                 (p_tr & 0xffu) < 70u))
+                black_2x_px++;
+        }
+    }
+    check_true("zero_dark_halo_in_2x_top_corners", black_2x_px == 0);
 
     free(fb);
     free(surf);

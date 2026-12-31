@@ -132,7 +132,7 @@ static void test_dock_shell_shadow_cache(void) {
     float corner = sl_backdrop_resolve_corner_radius(SL_BACKDROP_MATERIAL_NONE, 24.0f, 0, 2.0f);
     float cr = ca_resolve_window_corner_radius_px(corner, corner, 0, 0, SL_BACKDROP_MATERIAL_NONE,
                                                   0, HM_WIN_LEVEL_DOCK, 884, 132, 2560, 1600,
-                                                  SL_HARMONY_THEME_MODERN, 2.0f);
+                                                  (float)HM_CORNER_RADIUS_WINDOW_PT, 2.0f);
     check("dock_shell_material_none_keeps_corner", cr > 0.5f);
     check("dock_shell_uses_rounded_shadow_not_alpha_shape",
           !sl_shadow_uses_alpha_shape(0, 0, 0, corner, cr));
