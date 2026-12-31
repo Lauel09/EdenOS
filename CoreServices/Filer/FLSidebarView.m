@@ -79,11 +79,37 @@ NSImage *_Nullable FLSystemSymbolImage(NSString *symbolName, CGFloat pointSize,
             respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)]) {
         return nil;
     }
+
+    static NSCache<NSString *, NSImage *> *sSymbolCache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sSymbolCache = [[NSCache alloc] init];
+        [sSymbolCache setCountLimit:256];
+    });
+
+    NSColor *rgb = tintColor ? [tintColor colorUsingColorSpace:[NSColorSpace sRGBColorSpace]] : nil;
+    uint32_t rgbaKey = 0;
+    if (rgb) {
+        unsigned int r = (unsigned int)llround(fmax(0.0, fmin(1.0, rgb.redComponent)) * 255.0);
+        unsigned int g = (unsigned int)llround(fmax(0.0, fmin(1.0, rgb.greenComponent)) * 255.0);
+        unsigned int b = (unsigned int)llround(fmax(0.0, fmin(1.0, rgb.blueComponent)) * 255.0);
+        unsigned int a = (unsigned int)llround(fmax(0.0, fmin(1.0, rgb.alphaComponent)) * 255.0);
+        rgbaKey = (r << 24) | (g << 16) | (b << 8) | a;
+    }
+    NSString *appName = [[NSAppearance currentAppearance] name] ?: @"";
+    BOOL isDark = ([appName rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location != NSNotFound);
+    NSString *cacheKey = [NSString stringWithFormat:@"%@|%.1f|%08x|%d", symbolName,
+                                                    (double)pointSize, rgbaKey, (int)isDark];
+    NSImage *cached = [sSymbolCache objectForKey:cacheKey];
+    if (cached)
+        return cached;
+
     NSImage *base = [NSImage imageWithSystemSymbolName:symbolName
                               accessibilityDescription:symbolName];
     if (!base)
         return nil;
 
+    NSImage *result = base;
     if ([base respondsToSelector:@selector(imageWithSymbolConfiguration:)]) {
         NSImageSymbolConfiguration *cfg =
             [NSImageSymbolConfiguration configurationWithPointSize:pointSize
@@ -112,9 +138,12 @@ NSImage *_Nullable FLSystemSymbolImage(NSString *symbolName, CGFloat pointSize,
         }
         NSImage *configured = [base imageWithSymbolConfiguration:cfg];
         if (configured)
-            return configured;
+            result = configured;
     }
-    return base;
+    if (result) {
+        [sSymbolCache setObject:result forKey:cacheKey];
+    }
+    return result;
 }
 
 NSColor *FLIconTintColor(FLIconCategory category) {

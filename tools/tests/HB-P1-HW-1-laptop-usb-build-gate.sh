@@ -121,7 +121,7 @@ command -v mtype >/dev/null 2>&1 || fail "mtools (mtype) not found in PATH"
 ESP_IMG="${USB_IMG}@@1048576"
 MINFO_OUT="$(minfo -i "$ESP_IMG")"
 printf '%s\n' "$MINFO_OUT" | grep -q 'FAT32' || fail "ESP is not FAT32"
-printf '%s\n' "$MINFO_OUT" | grep -q 'RAVYNUSB' || fail "ESP missing RAVYNUSB volume label"
+printf '%s\n' "$MINFO_OUT" | grep -q 'EDENUSB' || fail "ESP missing EDENUSB volume label"
 
 mdir -i "$ESP_IMG" ::/EFI/BOOT | grep -qi 'BOOTX64' || fail "ESP missing /EFI/BOOT/BOOTX64.EFI"
 mdir -i "$ESP_IMG" ::/System/Library/Kernels | grep -qi 'kernel' || fail "ESP missing /System/Library/Kernels/kernel"

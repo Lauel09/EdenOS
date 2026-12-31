@@ -7,16 +7,16 @@
 
 /*
  * eden-laptop-log.c - Save detailed current/previous boot logs, kernel log,
- * and IORegistry attached-device tree to the EdenOS USB stick's EFI partition
- * (FAT32 volume RAVYNUSB, serial 0x52564E55).
+ * IORegistry attached-device tree, and Desktop screenshots to the EdenOS USB
+ * stick's EFI partition (FAT32 volume EDENUSB, serial 0x4544454E).
  *
  * Safety invariant: NEVER writes to the internal NVMe disk or any volume that
- * does not match BOTH the FAT32 BPB label "RAVYNUSB   " + serial 0x52564E55
- * AND the on-disk markers EFI/BOOT/BOOTX64.EFI + ravyn/root.img.
+ * does not match BOTH the FAT32 BPB label "EDENUSB    " + serial 0x4544454E
+ * AND the on-disk markers EFI/BOOT/BOOTX64.EFI + (ravyn/root.img or kernel).
  *
  * All data collection happens in RAM (/tmp/eden-log-stage) BEFORE mounting
- * RAVYNUSB. RAVYNUSB is mounted only long enough to rotate (once per boot),
- * copy the staged files, sync(), and immediately unmount.
+ * EDENUSB. EDENUSB is mounted only long enough to rotate (once per boot),
+ * copy the staged files and Desktop screenshots, sync(), and immediately unmount.
  */
 
 #include <dirent.h>
@@ -24,6 +24,8 @@
 #include <fcntl.h>
 #include <libproc.h>
 #include <limits.h>
+#include <notify.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -43,13 +45,14 @@
 #include <IOKit/IOKitLib.h>
 #include <IOKit/kext/KextManager.h>
 
-#define EDEN_USB_LABEL          "RAVYNUSB   "
-#define EDEN_USB_SERIAL         0x52564E55U
-#define EDEN_USB_MOUNT_POINT    "/tmp/eden-usb-esp"
-#define EDEN_STAGE_DIR          "/tmp/eden-log-stage"
-#define EDEN_ROTATED_MARKER     "/var/run/eden-laptop-log.rotated"
-#define EDEN_MSDOS_MAGIC        0xe4eff301U
-#define EDEN_DAEMON_INTERVAL_S  30
+#define EDEN_USB_LABEL                  "EDENUSB    "
+#define EDEN_USB_SERIAL                 0x4544454EU
+#define EDEN_USB_MOUNT_POINT            "/tmp/eden-usb-esp"
+#define EDEN_STAGE_DIR                  "/tmp/eden-log-stage"
+#define EDEN_ROTATED_MARKER             "/var/run/eden-laptop-log.rotated"
+#define EDEN_MSDOS_MAGIC                0xe4eff301U
+#define EDEN_DAEMON_INTERVAL_S          300
+#define EDEN_SCREENSHOT_SAVED_NOTIFY    "org.edenos.screenshot.saved"
 
 #ifndef EDEN_USERS_DIR
 #define EDEN_USERS_DIR          "/Users"
@@ -77,7 +80,7 @@ struct eden_msdosfs_args {
 };
 
 static bool
-check_fat32_ravynusb(const char *raw_dev)
+check_fat32_edenusb(const char *raw_dev)
 {
     int fd = open(raw_dev, O_RDONLY);
     if (fd < 0)
@@ -113,13 +116,13 @@ check_fat32_ravynusb(const char *raw_dev)
 }
 
 static bool
-find_ravynusb_device(char *blk_dev, size_t blk_sz)
+find_edenusb_device(char *blk_dev, size_t blk_sz)
 {
     for (int d = 0; d < 16; d++) {
         for (int s = 1; s <= 8; s++) {
             char raw_path[64];
             snprintf(raw_path, sizeof(raw_path), "/dev/rdisk%ds%d", d, s);
-            if (check_fat32_ravynusb(raw_path)) {
+            if (check_fat32_edenusb(raw_path)) {
                 snprintf(blk_dev, blk_sz, "/dev/disk%ds%d", d, s);
                 return true;
             }
@@ -233,8 +236,21 @@ run_cmd_to_fp(FILE *fp, const char *path, char *const argv[],
             }
         }
 
-        usleep(20000);
-        elapsed_ms += 20;
+        struct pollfd pfd_ev;
+        pfd_ev.fd = pfd[0];
+        pfd_ev.events = POLLIN | POLLHUP;
+        pfd_ev.revents = 0;
+        int wait_ms = timeout_ms - elapsed_ms;
+        if (wait_ms > 200)
+            wait_ms = 200;
+        if (wait_ms < 10)
+            wait_ms = 10;
+        struct timeval t0, t1;
+        gettimeofday(&t0, NULL);
+        (void)poll(&pfd_ev, 1, wait_ms);
+        gettimeofday(&t1, NULL);
+        int dt_ms = (int)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_usec - t0.tv_usec) / 1000);
+        elapsed_ms += (dt_ms > 0) ? dt_ms : 1;
     }
 
     close(pfd[0]);
@@ -1057,7 +1073,7 @@ save_current_boot_log(const char *dst_path, const char *blk_dev,
     fprintf(fp, "Timestamp (UTC) : %s (epoch=%ld)\n", time_buf, (long)now.tv_sec);
     fprintf(fp, "Boot time (s)   : %ld\n", (long)boottime.tv_sec);
     fprintf(fp, "Uptime (s)      : %lld\n", uptime_s);
-    fprintf(fp, "USB log target  : %s (RAVYNUSB)\n", blk_dev);
+    fprintf(fp, "USB log target  : %s (EDENUSB)\n", blk_dev);
     fputc('\n', fp);
 
     /* Section 1: System & Kernel Info */
@@ -1171,44 +1187,113 @@ rotate_previous_boot_log_once(const char *logs_dir)
 }
 
 static bool
-take_snapshot(bool wait_for_usb, unsigned int snapshot_num, bool verbose_log)
+is_screenshot_png_name(const char *name)
 {
-    char blk_dev[64] = {0};
-    bool found = false;
-    int max_attempts = wait_for_usb ? 6 : 1;
-    for (int attempt = 0; attempt < max_attempts; attempt++) {
-        if (find_ravynusb_device(blk_dev, sizeof(blk_dev))) {
-            found = true;
-            break;
-        }
-        if (attempt + 1 < max_attempts)
-            sleep(2);
-    }
-
-    if (!found) {
-        if (verbose_log) {
-            fprintf(stderr, "eden-laptop-log: RAVYNUSB volume not found; refusing to write anywhere else\n");
-        }
+    const char prefix[] = "Screenshot ";
+    const char suffix[] = ".png";
+    size_t plen = sizeof(prefix) - 1;
+    size_t slen = sizeof(suffix) - 1;
+    size_t len = strlen(name);
+    if (len <= plen + slen)
         return false;
+    return strncmp(name, prefix, plen) == 0 &&
+           strcmp(name + len - slen, suffix) == 0;
+}
+
+static int
+sync_screenshots_from_dir(const char *desktop_dir, const char *usb_ss_dir)
+{
+    struct stat dst_dir_st;
+    if (lstat(desktop_dir, &dst_dir_st) != 0 || !S_ISDIR(dst_dir_st.st_mode))
+        return 0;
+
+    DIR *dir = opendir(desktop_dir);
+    if (!dir)
+        return 0;
+
+    int copied = 0;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (ent->d_name[0] == '.' || !is_screenshot_png_name(ent->d_name))
+            continue;
+
+        char src_path[PATH_MAX];
+        int sn = snprintf(src_path, sizeof(src_path), "%s/%s", desktop_dir, ent->d_name);
+        if (sn <= 0 || (size_t)sn >= sizeof(src_path))
+            continue;
+
+        struct stat src_st;
+        if (lstat(src_path, &src_st) != 0 || !S_ISREG(src_st.st_mode) || src_st.st_size <= 0)
+            continue;
+
+        char dst_path[PATH_MAX];
+        int dn = snprintf(dst_path, sizeof(dst_path), "%s/%s", usb_ss_dir, ent->d_name);
+        if (dn <= 0 || (size_t)dn >= sizeof(dst_path))
+            continue;
+
+        struct stat existing_st;
+        if (stat(dst_path, &existing_st) == 0 && S_ISREG(existing_st.st_mode) &&
+            existing_st.st_size == src_st.st_size) {
+            continue;
+        }
+
+        if (mkdir(usb_ss_dir, 0755) != 0 && errno != EEXIST)
+            continue;
+
+        if (copy_file_sync(src_path, dst_path))
+            copied++;
+    }
+    closedir(dir);
+    return copied;
+}
+
+static int
+sync_screenshots_to_usb(const char *usb_mount_point)
+{
+    char usb_ss_dir[PATH_MAX];
+    int un = snprintf(usb_ss_dir, sizeof(usb_ss_dir), "%s/Screenshots", usb_mount_point);
+    if (un <= 0 || (size_t)un >= sizeof(usb_ss_dir))
+        return 0;
+
+    int total_copied = 0;
+    DIR *users_dir = opendir(EDEN_USERS_DIR);
+    if (users_dir) {
+        struct dirent *ent;
+        while ((ent = readdir(users_dir)) != NULL) {
+            if (ent->d_name[0] == '.')
+                continue;
+            char user_path[PATH_MAX];
+            int pn = snprintf(user_path, sizeof(user_path), "%s/%s", EDEN_USERS_DIR, ent->d_name);
+            if (pn <= 0 || (size_t)pn >= sizeof(user_path))
+                continue;
+            struct stat ust;
+            if (lstat(user_path, &ust) != 0 || !S_ISDIR(ust.st_mode))
+                continue;
+            char desktop_dir[PATH_MAX];
+            int dn = snprintf(desktop_dir, sizeof(desktop_dir), "%s/Desktop", user_path);
+            if (dn <= 0 || (size_t)dn >= sizeof(desktop_dir))
+                continue;
+            total_copied += sync_screenshots_from_dir(desktop_dir, usb_ss_dir);
+        }
+        closedir(users_dir);
     }
 
-    /* Stage all logs in RAM first so RAVYNUSB stays mounted for milliseconds only. */
-    mkdir(EDEN_STAGE_DIR, 0700);
-    const char *stage_klog = EDEN_STAGE_DIR "/kernel.log";
-    const char *stage_dlog = EDEN_STAGE_DIR "/devices.log";
-    const char *stage_blog = EDEN_STAGE_DIR "/current_boot.log";
+    if (strcmp(EDEN_USERS_DIR, "/Users") == 0)
+        total_copied += sync_screenshots_from_dir("/var/root/Desktop", usb_ss_dir);
 
-    save_kernel_log(stage_klog);
-    save_devices_log(stage_dlog);
-    save_current_boot_log(stage_blog, blk_dev, snapshot_num, stage_klog);
+    return total_copied;
+}
 
+static bool
+mount_edenusb_verified(const char *blk_dev, bool verbose_log)
+{
     mkdir(EDEN_USB_MOUNT_POINT, 0700);
     (void)KextManagerLoadKextWithIdentifier(
         CFSTR("com.apple.filesystems.msdosfs"), NULL);
 
     struct eden_msdosfs_args margs;
     memset(&margs, 0, sizeof(margs));
-    margs.fspec = blk_dev;
+    margs.fspec = (char *)blk_dev;
     margs.uid = 0;
     margs.gid = 0;
     margs.mask = 0755;
@@ -1233,6 +1318,83 @@ take_snapshot(bool wait_for_usb, unsigned int snapshot_num, bool verbose_log)
         return false;
     }
 
+    return true;
+}
+
+static void
+unmount_edenusb(void)
+{
+    sync();
+    char *umount_argv[] = { (char *)"umount", (char *)EDEN_USB_MOUNT_POINT, NULL };
+    if (run_cmd("/sbin/umount", umount_argv, NULL) != 0)
+        unmount(EDEN_USB_MOUNT_POINT, 0);
+}
+
+static bool
+sync_screenshots_only(bool verbose_log)
+{
+    char blk_dev[64] = {0};
+    if (!find_edenusb_device(blk_dev, sizeof(blk_dev))) {
+        if (verbose_log) {
+            fprintf(stderr, "eden-laptop-log: EDENUSB volume not found for screenshot sync\n");
+        }
+        return false;
+    }
+
+    if (!mount_edenusb_verified(blk_dev, verbose_log))
+        return false;
+
+    int copied = sync_screenshots_to_usb(EDEN_USB_MOUNT_POINT);
+    unmount_edenusb();
+
+    if (verbose_log && copied > 0) {
+        fprintf(stderr, "eden-laptop-log: synced %d screenshot(s) to %s (EDENUSB/Screenshots)\n",
+                copied, blk_dev);
+    }
+    return true;
+}
+
+static bool
+take_snapshot(bool wait_for_usb, unsigned int snapshot_num, bool verbose_log)
+{
+    char blk_dev[64] = {0};
+    bool found = false;
+    int max_attempts = wait_for_usb ? 6 : 1;
+    for (int attempt = 0; attempt < max_attempts; attempt++) {
+        if (find_edenusb_device(blk_dev, sizeof(blk_dev))) {
+            found = true;
+            break;
+        }
+        if (attempt + 1 < max_attempts)
+            sleep(2);
+    }
+
+    if (!found) {
+        if (verbose_log) {
+            fprintf(stderr, "eden-laptop-log: EDENUSB volume not found; refusing to write anywhere else\n");
+        }
+        return false;
+    }
+
+    /* Stage all logs in RAM first so EDENUSB stays mounted for milliseconds only. */
+    mkdir(EDEN_STAGE_DIR, 0700);
+    const char *stage_klog = EDEN_STAGE_DIR "/kernel.log";
+    const char *stage_dlog = EDEN_STAGE_DIR "/devices.log";
+    const char *stage_blog = EDEN_STAGE_DIR "/current_boot.log";
+
+    save_kernel_log(stage_klog);
+    /* IORegistry attached-device tree is static after boot; dump once per boot
+     * instead of walking the entire registry on every periodic snapshot. */
+    static bool devices_dumped_once = false;
+    if (!devices_dumped_once || access(stage_dlog, R_OK) != 0) {
+        save_devices_log(stage_dlog);
+        devices_dumped_once = true;
+    }
+    save_current_boot_log(stage_blog, blk_dev, snapshot_num, stage_klog);
+
+    if (!mount_edenusb_verified(blk_dev, verbose_log))
+        return false;
+
     const char *usb_logs_dir = EDEN_USB_MOUNT_POINT "/ravyn/logs";
     mkdir(usb_logs_dir, 0755);
 
@@ -1241,17 +1403,23 @@ take_snapshot(bool wait_for_usb, unsigned int snapshot_num, bool verbose_log)
     copy_file_sync(stage_klog, EDEN_USB_MOUNT_POINT "/ravyn/logs/kernel.log");
     copy_file_sync(stage_dlog, EDEN_USB_MOUNT_POINT "/ravyn/logs/devices.log");
     copy_file_sync(stage_blog, EDEN_USB_MOUNT_POINT "/ravyn/logs/current_boot.log");
-    sync();
-
-    char *umount_argv[] = { (char *)"umount", (char *)EDEN_USB_MOUNT_POINT, NULL };
-    if (run_cmd("/sbin/umount", umount_argv, NULL) != 0)
-        unmount(EDEN_USB_MOUNT_POINT, 0);
+    (void)sync_screenshots_to_usb(EDEN_USB_MOUNT_POINT);
+    unmount_edenusb();
 
     if (verbose_log) {
-        fprintf(stderr, "eden-laptop-log: saved snapshot #%u (current_boot.log, kernel.log, devices.log) to %s (RAVYNUSB)\n",
+        fprintf(stderr, "eden-laptop-log: saved snapshot #%u (current_boot.log, kernel.log, devices.log) to %s (EDENUSB)\n",
                 snapshot_num, blk_dev);
     }
     return true;
+}
+
+static long long
+monotonic_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (long long)ts.tv_sec * 1000LL + (long long)(ts.tv_nsec / 1000000L);
 }
 
 int
@@ -1259,6 +1427,7 @@ main(int argc, char **argv)
 {
     bool immediate = false;
     bool daemon_mode = false;
+    bool sync_screenshots_flag = false;
     unsigned int interval_s = EDEN_DAEMON_INTERVAL_S;
 
     for (int i = 1; i < argc; i++) {
@@ -1266,12 +1435,17 @@ main(int argc, char **argv)
             immediate = true;
         } else if (strcmp(argv[i], "--daemon") == 0) {
             daemon_mode = true;
+        } else if (strcmp(argv[i], "--sync-screenshots") == 0) {
+            sync_screenshots_flag = true;
         } else if (strcmp(argv[i], "--interval") == 0 && i + 1 < argc) {
             unsigned long v = strtoul(argv[++i], NULL, 10);
             if (v >= 5 && v <= 3600)
                 interval_s = (unsigned int)v;
         }
     }
+
+    if (sync_screenshots_flag)
+        return sync_screenshots_only(true) ? 0 : 1;
 
     if (!immediate)
         sleep(8);
@@ -1282,9 +1456,50 @@ main(int argc, char **argv)
     if (!daemon_mode)
         return ok ? 0 : 1;
 
+    int notify_fd = -1;
+    int notify_tok = 0;
+    if (notify_register_file_descriptor(EDEN_SCREENSHOT_SAVED_NOTIFY, &notify_fd, 0,
+                                        &notify_tok) == NOTIFY_STATUS_OK &&
+        notify_fd >= 0) {
+        int fl = fcntl(notify_fd, F_GETFL, 0);
+        if (fl >= 0)
+            fcntl(notify_fd, F_SETFL, fl | O_NONBLOCK);
+    } else {
+        notify_fd = -1;
+    }
+
+    long long interval_ms = (long long)interval_s * 1000LL;
+    long long next_snapshot_ms = monotonic_ms() + interval_ms;
+
     while (1) {
-        sleep(interval_s);
-        snapshot_num++;
-        (void)take_snapshot(false, snapshot_num, snapshot_num <= 2);
+        if (notify_fd < 0) {
+            sleep(interval_s);
+            snapshot_num++;
+            (void)take_snapshot(false, snapshot_num, snapshot_num <= 2);
+            continue;
+        }
+
+        long long now_ms = monotonic_ms();
+        long long rem_ms = next_snapshot_ms - now_ms;
+        if (rem_ms <= 0) {
+            snapshot_num++;
+            (void)take_snapshot(false, snapshot_num, snapshot_num <= 2);
+            next_snapshot_ms = monotonic_ms() + interval_ms;
+            continue;
+        }
+
+        int wait_ms = (rem_ms > INT_MAX) ? INT_MAX : (int)rem_ms;
+        struct pollfd pfd;
+        pfd.fd = notify_fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int rc = poll(&pfd, 1, wait_ms);
+        if (rc > 0 && (pfd.revents & POLLIN)) {
+            int drain_tok = 0;
+            while (read(notify_fd, &drain_tok, sizeof(drain_tok)) > 0) {
+                /* Drain queued notifications. */
+            }
+            (void)sync_screenshots_only(true);
+        }
     }
 }
