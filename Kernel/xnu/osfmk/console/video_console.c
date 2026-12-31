@@ -2764,8 +2764,8 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
 	s = splhigh( );
 	VCPUTC_LOCK_LOCK( );
 
-    disableConsoleOutput = (pause && !console_is_serial());
-    gc_enabled           = (!pause && graphics_now);
+    disableConsoleOutput = ((pause || graphics_now) && !console_is_serial());
+    gc_enabled           = (!pause && !graphics_now);
     if (gc_enabled && gc_buffer_size == 0 && vinfo.v_columns > 0 && vinfo.v_rows > 0) {
         uint32_t cols = vinfo.v_columns;
         uint32_t rows = vinfo.v_rows;
