@@ -158,6 +158,7 @@ static double PLContrastRatio(NSColor *c1, NSColor *c2) {
     NSMutableDictionary<NSString *, NSNumber *> *_savedWidthsByTab[5];
     BOOL _userResizedTab[5];
     BOOL _suppressColumnResizeSave;
+    pl_overview_visual_key_t _lastSummaryKey;
 }
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) PLToolbarView *toolbarView;
@@ -205,6 +206,7 @@ static double PLContrastRatio(NSColor *c1, NSColor *c2) {
         _harmonyNotifyToken = -1;
         atomic_init(&_themeRefreshPending, false);
         memset(&_idleState, 0, sizeof(_idleState));
+        pl_overview_visual_key_init(&_lastSummaryKey);
         _collector = [[PLMetricsCollector alloc] init];
         _refreshInterval = 2.0;
         _activeTab = PLTabCPU;
@@ -1144,7 +1146,25 @@ static uint64_t PLProcessMemMetric(PLProcessInfo *p) {
         self.latestSnapshot = snap;
         [self.summaryView pushSampleFromSnapshot:snap];
         self.summaryView.snapshot = snap;
-        [self.summaryView setNeedsDisplay:YES];
+        pl_overview_visual_key_t curKey;
+        pl_overview_visual_key_init(&curKey);
+        curKey.valid = true;
+        curKey.cpu_total_tenths = (int32_t)llround(snap.cpuTotalPercent * 10.0);
+        curKey.cpu_user_tenths = (int32_t)llround(snap.cpuUserPercent * 10.0);
+        curKey.cpu_sys_tenths = (int32_t)llround(snap.cpuSystemPercent * 10.0);
+        curKey.mem_used_mb = snap.memUsedBytes / (1024ULL * 1024ULL);
+        curKey.mem_active_mb = snap.memActiveBytes / (1024ULL * 1024ULL);
+        curKey.mem_wired_mb = snap.memWiredBytes / (1024ULL * 1024ULL);
+        curKey.mem_compressed_mb = snap.memCompressedBytes / (1024ULL * 1024ULL);
+        curKey.disk_used_mb = snap.diskUsedBytes / (1024ULL * 1024ULL);
+        curKey.process_count = (uint32_t)snap.processes.count;
+        if (forceRefresh || pl_overview_visual_needs_redraw(&_lastSummaryKey, &curKey)) {
+            _lastSummaryKey = curKey;
+            _idleState.performed_redraws++;
+            [self.summaryView setNeedsDisplay:YES];
+        } else {
+            _idleState.skipped_unchanged_redraws++;
+        }
         if (self.cpuHistoryController) {
             [self.cpuHistoryController pushSampleFromSnapshot:snap];
         }
