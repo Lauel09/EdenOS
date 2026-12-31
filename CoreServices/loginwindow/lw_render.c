@@ -18,6 +18,13 @@
 #include <math.h>
 #include <stdbool.h>
 #include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pwd.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/wait.h>
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <eden/HarmonyMetrics.h>
@@ -1305,11 +1312,213 @@ static void bake_top_right_status_cluster(lw_render_ctx_t *r, const lw_render_fr
                  255, 255, 206);
 }
 
+/* ---- Desktop Wallpaper Loader (matches SkyLightServer / eden-wallpaper) ---- */
+#define LW_WP_HELPER_BIN "/usr/libexec/eden-wallpaper"
+#define LW_WP_REPLY_MAGIC 0x4C445057u /* "WPDL" */
+#define LW_WP_REPLY_VERSION 1u
+#define LW_WP_STATUS_OK 0u
+#define LW_WP_TIMEOUT_MS 10000
+
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t status;
+    uint32_t width;
+    uint32_t height;
+} lw_wp_reply_t;
+
+static long long lw_wp_mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + (long long)ts.tv_nsec / 1000000LL;
+}
+
+static int lw_wp_read_exact(int fd, void *buf, size_t len, long long deadline_ms) {
+    uint8_t *p = (uint8_t *)buf;
+    size_t got = 0;
+    while (got < len) {
+        long long now = lw_wp_mono_ms();
+        if (now >= deadline_ms)
+            return 0;
+        int timeout = (int)(deadline_ms - now);
+        if (timeout > 500)
+            timeout = 500;
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int pr = poll(&pfd, 1, timeout);
+        if (pr < 0) {
+            if (errno == EINTR)
+                continue;
+            return 0;
+        }
+        if (pr == 0)
+            continue;
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            ssize_t n = read(fd, p + got, len - got);
+            if (n > 0) {
+                got += (size_t)n;
+                continue;
+            }
+            return 0;
+        }
+        ssize_t n = read(fd, p + got, len - got);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            return 0;
+        }
+        if (n == 0)
+            return 0;
+        got += (size_t)n;
+    }
+    return 1;
+}
+
+static int lw_load_desktop_wallpaper(const char *username, uint32_t *dst_bgra, uint32_t w,
+                                     uint32_t h) {
+    if (!dst_bgra || w == 0 || h == 0 || access(LW_WP_HELPER_BIN, X_OK) != 0)
+        return 0;
+
+    char user[64] = "eden";
+    if (username && username[0]) {
+        snprintf(user, sizeof(user), "%s", username);
+    } else {
+        FILE *fp = fopen("/etc/eden-login-user", "r");
+        if (fp) {
+            char line[64];
+            if (fgets(line, sizeof(line), fp) != NULL) {
+                char *s = line;
+                while (*s == ' ' || *s == '\t')
+                    s++;
+                char *e = s;
+                while (*e && *e != '\r' && *e != '\n' && *e != ' ' && *e != '\t')
+                    e++;
+                *e = '\0';
+                if (*s)
+                    snprintf(user, sizeof(user), "%s", s);
+            }
+            fclose(fp);
+        }
+    }
+
+    char home[384] = "";
+    uid_t uid = 501;
+    gid_t gid = 20;
+    struct passwd pwd, *res = NULL;
+    char pwbuf[4096];
+    if (getpwnam_r(user, &pwd, pwbuf, sizeof(pwbuf), &res) == 0 && res != NULL) {
+        uid = res->pw_uid;
+        gid = res->pw_gid;
+        if (res->pw_dir && res->pw_dir[0]) {
+            snprintf(home, sizeof(home), "%s", res->pw_dir);
+            if (uid != 0 && strcmp(home, "/var/root") == 0)
+                snprintf(home, sizeof(home), "/Users/%s", user);
+        }
+    }
+    if (!home[0])
+        snprintf(home, sizeof(home), "/Users/%s", user);
+
+    char pref[512];
+    snprintf(pref, sizeof(pref), "%s/Library/Preferences/com.apple.desktop.plist", home);
+
+    int pfd[2];
+    if (pipe(pfd) != 0)
+        return 0;
+    char wstr[24], hstr[24];
+    snprintf(wstr, sizeof(wstr), "%u", w);
+    snprintf(hstr, sizeof(hstr), "%u", h);
+    char *argv[] = {(char *)LW_WP_HELPER_BIN, (char *)"--width", wstr, (char *)"--height", hstr,
+                    (char *)"--pref",         pref,              NULL};
+    char *envp[] = {(char *)"PATH=/usr/bin:/bin", NULL};
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return 0;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        if (dup2(pfd[1], STDOUT_FILENO) == -1)
+            _exit(127);
+        if (pfd[1] != STDOUT_FILENO)
+            close(pfd[1]);
+        int dn_r = open("/dev/null", O_RDONLY);
+        if (dn_r >= 0) {
+            (void)dup2(dn_r, STDIN_FILENO);
+            if (dn_r > STDERR_FILENO)
+                close(dn_r);
+        }
+        int dn_w = open("/dev/null", O_WRONLY);
+        if (dn_w >= 0) {
+            (void)dup2(dn_w, STDERR_FILENO);
+            if (dn_w > STDERR_FILENO)
+                close(dn_w);
+        }
+        if (getuid() == 0) {
+            gid_t groups[1] = {gid};
+            (void)setgroups(1, groups);
+            if (setgid(gid) != 0 || setuid(uid) != 0)
+                _exit(126);
+        }
+        execve(LW_WP_HELPER_BIN, argv, envp);
+        _exit(127);
+    }
+
+    close(pfd[1]);
+    long long deadline = lw_wp_mono_ms() + LW_WP_TIMEOUT_MS;
+    lw_wp_reply_t rep;
+    memset(&rep, 0, sizeof(rep));
+    int ok = 0;
+    if (lw_wp_read_exact(pfd[0], &rep, sizeof(rep), deadline) && rep.magic == LW_WP_REPLY_MAGIC &&
+        rep.version == LW_WP_REPLY_VERSION && rep.status == LW_WP_STATUS_OK && rep.width == w &&
+        rep.height == h &&
+        lw_wp_read_exact(pfd[0], dst_bgra, (size_t)w * (size_t)h * sizeof(uint32_t), deadline)) {
+        ok = 1;
+    }
+    close(pfd[0]);
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+    }
+    return ok;
+}
+
+static void lw_apply_lock_vignette(uint32_t *bgra, uint32_t w, uint32_t h) {
+    if (!bgra || w == 0 || h == 0)
+        return;
+    float inv_w = (w > 1) ? (1.0f / (float)(w - 1)) : 0.0f;
+    float inv_h = (h > 1) ? (1.0f / (float)(h - 1)) : 0.0f;
+    for (uint32_t y = 0; y < h; y++) {
+        float vy = ((float)y * inv_h - 0.5f) * 2.0f;
+        float vy2 = vy * vy;
+        uint32_t *row = bgra + (size_t)y * (size_t)w;
+        for (uint32_t x = 0; x < w; x++) {
+            float vx = ((float)x * inv_w - 0.5f) * 2.0f;
+            float r2 = vx * vx + vy2;
+            float dim = 0.78f - 0.14f * (r2 > 1.5f ? 1.5f : r2);
+            uint32_t px = row[x];
+            uint32_t b = (uint32_t)((float)(px & 0xFFu) * dim);
+            uint32_t g = (uint32_t)((float)((px >> 8) & 0xFFu) * dim);
+            uint32_t r = (uint32_t)((float)((px >> 16) & 0xFFu) * dim);
+            row[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+}
+
 void lw_render_bake_static(lw_render_ctx_t *r, const lw_render_frame_params_t *p) {
     if (!r || !r->static_buf || !p)
         return;
 
-    if (r->is_lock) {
+    int loaded = lw_load_desktop_wallpaper(p->username, r->static_buf, (uint32_t)r->surf_w,
+                                           (uint32_t)r->surf_h);
+    if (loaded) {
+        if (r->is_lock) {
+            lw_apply_lock_vignette(r->static_buf, (uint32_t)r->surf_w, (uint32_t)r->surf_h);
+        }
+        bake_top_right_status_cluster(r, p);
+    } else if (r->is_lock) {
         bake_lock_scrim(r->static_buf, (uint32_t)r->surf_w, (uint32_t)r->surf_h);
         bake_top_right_status_cluster(r, p);
     } else {

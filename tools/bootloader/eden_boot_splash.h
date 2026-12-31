@@ -19,6 +19,25 @@
 #include "eden_boot_logo.h"
 
 typedef struct {
+    UINT8 Blue;
+    UINT8 Green;
+    UINT8 Red;
+    UINT8 Reserved;
+} EDEN_GOP_BLT_PIXEL;
+
+typedef EFI_STATUS (EFIAPI *EDEN_GOP_BLT_FN)(
+    void *This,
+    EDEN_GOP_BLT_PIXEL *BltBuffer,
+    UINT32 BltOperation,
+    UINTN SourceX,
+    UINTN SourceY,
+    UINTN DestinationX,
+    UINTN DestinationY,
+    UINTN Width,
+    UINTN Height,
+    UINTN Delta);
+
+typedef struct {
     UINT64 fb_base;
     UINT32 fb_pitch;
     UINT32 fb_w;
@@ -29,8 +48,17 @@ typedef struct {
     UINT32 bar_y;
     UINT32 bar_w;
     UINT32 bar_h;
+    void *gop;
+    EDEN_GOP_BLT_FN gop_blt;
     int active;
 } eden_splash_t;
+
+static inline void eden_splash_set_gop(eden_splash_t *s, void *gop, EDEN_GOP_BLT_FN blt)
+{
+    if (!s) return;
+    s->gop = gop;
+    s->gop_blt = blt;
+}
 
 static inline UINT32 eden_splash_gray(UINT8 v)
 {
@@ -42,15 +70,42 @@ static void eden_splash_fill_rect(const eden_splash_t *s, UINT32 x, UINT32 y,
 {
     volatile UINT32 *fb;
     UINT32 px, row, col;
+    UINT64 px64;
     if (!s || !s->active || !s->fb_base) return;
     if (x >= s->fb_w || y >= s->fb_h) return;
     if (x + w > s->fb_w) w = s->fb_w - x;
     if (y + h > s->fb_h) h = s->fb_h - y;
+    if (w == 0 || h == 0) return;
+
+    /* Prefer UEFI GOP Blt(EfiBltVideoFill=0) for large clears: on bare-metal
+     * laptops where the linear framebuffer is mapped UC, firmware Blt is
+     * orders of magnitude faster than millions of 32-bit MMIO stores. */
+    if (s->gop && s->gop_blt && (UINT64)w * (UINT64)h >= 16384ULL) {
+        EDEN_GOP_BLT_PIXEL fill;
+        fill.Blue = gray;
+        fill.Green = gray;
+        fill.Red = gray;
+        fill.Reserved = 0;
+        if (!EFI_ERROR(s->gop_blt(s->gop, &fill, 0 /* EfiBltVideoFill */,
+                                  0, 0, x, y, w, h, 0))) {
+            return;
+        }
+    }
+
     fb = (volatile UINT32 *)(UINTN)s->fb_base;
     px = eden_splash_gray(gray);
+    px64 = ((UINT64)px << 32) | (UINT64)px;
     for (row = 0; row < h; row++) {
         volatile UINT32 *dst = fb + (UINTN)(y + row) * (UINTN)s->fb_pitch + x;
-        for (col = 0; col < w; col++) {
+        col = 0;
+        if ((((UINTN)dst) & 7u) != 0 && col < w) {
+            dst[col++] = px;
+        }
+        while (col + 2u <= w) {
+            *(volatile UINT64 *)(dst + col) = px64;
+            col += 2u;
+        }
+        if (col < w) {
             dst[col] = px;
         }
     }
