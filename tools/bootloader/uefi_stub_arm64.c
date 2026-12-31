@@ -616,6 +616,7 @@ typedef EFI_STATUS (EFIAPI *LHB_FN)(UINTN, EFI_GUID *, void *, UINTN *, EFI_HAND
 #include "eden_boot_splash.h"
 
 static edenboot_display_info_t gDisplayInfo;
+static EFI_GOP *gGopProto = 0;
 static eden_splash_t gBootSplash;
 static int gBootSplashEnabled = 0;
 static int gBootDebugMode = 0;
@@ -711,6 +712,7 @@ static void discover_gop_arm64(EFI_BOOT_SERVICES *bs)
                 continue;
             }
             gDisplayInfo.valid = 1;
+            gGopProto = g;
             gDisplayInfo.fb_base = (UINT64)g->Mode->FrameBufferBase;
             gDisplayInfo.fb_size = (UINT64)g->Mode->FrameBufferSize;
             gDisplayInfo.width = w;
@@ -3516,16 +3518,22 @@ static void init_boot_splash_arm64(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st)
     int opened = 0;
     int step;
 
-    if (!bs || !st || is_ci) return;
+    if (!bs || !st || is_ci) {
+        gMirrorConOut = 1;
+        return;
+    }
     discover_gop_arm64(bs);
     if (!gDisplayInfo.valid || !gDisplayInfo.fb_base ||
         gDisplayInfo.width < 320 || gDisplayInfo.height < 240) {
+        gMirrorConOut = 1;
         return;
     }
 
     gMirrorConOut = 0;
     gBootSplashEnabled = 1;
     gBootDebugMode = 0;
+    eden_splash_set_gop(&gBootSplash, gGopProto,
+                        gGopProto ? (EDEN_GOP_BLT_FN)gGopProto->Blt : 0);
     eden_splash_begin(&gBootSplash, gDisplayInfo.fb_base, gDisplayInfo.pitch,
                       gDisplayInfo.width, gDisplayInfo.height, 1);
 
@@ -3535,14 +3543,14 @@ static void init_boot_splash_arm64(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st)
         }
     }
 
-    for (step = 0; !opened && step < 80; step++) {
+    for (step = 0; !opened && step < 40; step++) {
         if (st->ConIn && st->ConIn->ReadKeyStroke &&
             !EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
             opened = 1;
             break;
         }
-        if ((step % 8) == 0) {
-            eden_splash_progress(&gBootSplash, (UINT32)(4 + (step * 14) / 80));
+        if ((step % 5) == 0) {
+            eden_splash_progress(&gBootSplash, (UINT32)(4 + (step * 14) / 40));
         }
         if (bs->Stall) ((EFI_STATUS (*)(UINTN))bs->Stall)(25000);
     }
@@ -3697,6 +3705,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     platform_discover(st, image_handle); /* before the first line: console address is firmware-described (lane X3) */
     pl011_init();
     if (st && st->ConOut) { gConsole = st->ConOut; }
+    gMirrorConOut = 0;
     loader_log(LOG_INFO, "BOOTAA64 entry; console at 0x%016llx (%s)",
                (UINT64)gFacts.uart_base, gFacts.uart_src);
     platform_log();
