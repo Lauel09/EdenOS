@@ -376,8 +376,16 @@ device_get_method(device_t dev, const char *what)
 const char *
 device_get_name(device_t dev)
 {
-	if (dev == NULL || dev->dev_module == NULL)
+	if (dev == NULL)
 		return (unknown_string);
+
+	/*
+	 * The root "pci" bus has a device class but no driver, and its
+	 * children are matched by its name.
+	 */
+	if (dev->dev_module == NULL)
+		return (dev->dev_fixed_class ? dev->dev_class->name :
+		    unknown_string);
 
 	return (dev->dev_module->driver->name);
 }
