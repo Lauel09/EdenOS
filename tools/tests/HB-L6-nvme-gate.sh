@@ -143,7 +143,11 @@ PY4K
     local ser_log="$adir/nvme-serial.log"
     local qemu_log="$adir/nvme-qemu.log"
     local guest_cmd="$GUEST_CMD_OVERRIDE"
-    if [ -z "$guest_cmd" ]; then
+    if [ -z "$guest_cmd" ] && [ "$PROFILE" = "recovery" ]; then
+        # With a second namespace the BSD disk numbers depend on matching order,
+        # so the recovery probe finds its raw disks itself.
+        guest_cmd="/usr/local/bin/HB-L6-nvme-probe; printf 'NVME-GATE-%s\\n' 'DONE'"
+    elif [ -z "$guest_cmd" ]; then
         guest_cmd="/sbin/newfs_hfs -v NVMeTest /dev/rdisk0s3 && mkdir -p /tmp/nvme_mnt && /sbin/mount_hfs /dev/disk0s3 /tmp/nvme_mnt && /usr/local/bin/HB-L6-nvme-probe /tmp/nvme_mnt --unmount && /sbin/fsck_hfs -n /dev/rdisk0s3; printf 'NVME-FSCK-RC=%d\n' \$?; sync; printf 'NVME-GATE-%s\n' 'DONE'"
     fi
 
