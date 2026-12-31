@@ -1,14 +1,14 @@
 diff --git a/bsd/dev/ps2.c b/bsd/dev/ps2.c
-index 937aa64..002ad21 100644
+index 937aa64..0e3b8dd 100644
 --- a/bsd/dev/ps2.c
 +++ b/bsd/dev/ps2.c
-@@ -28,6 +28,7 @@
- #include <sys/evdev.h>
- #include <kern/thread.h>
- #include <kern/sched_prim.h>
-+#include <kern/misc_protos.h>
- #include <pexpert/pexpert.h>
- #include <architecture/i386/pio.h>
+@@ -78,6 +78,7 @@ typedef void (*ps2_intr_handler_t)(void *, void *, void *, int);
+ extern void PE_install_pervector_handler(int, void *, void *,
+     ps2_intr_handler_t, void *);
+ extern void cons_cinput(char);
++extern void ravyn_klog(int level, const char *fmt, ...) __printflike(2, 3);
+ struct thread;
+ extern int kernel_thread_start_priority(void *, void *, int, struct thread **);
  
 diff --git a/iokit/Kernel/IOStartIOKit.cpp b/iokit/Kernel/IOStartIOKit.cpp
 index 5af74a5..1e58c5e 100644
