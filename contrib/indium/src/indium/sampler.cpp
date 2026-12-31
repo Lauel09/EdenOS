@@ -3,6 +3,7 @@
 #include <indium/dynamic-vk.hpp>
 
 #include <algorithm>
+#include <stdexcept>
 
 Indium::SamplerState::~SamplerState() {};
 
@@ -26,7 +27,7 @@ Indium::PrivateSamplerState::PrivateSamplerState(std::shared_ptr<PrivateDevice> 
 	auto maxAnisotropy = std::max<size_t>(1, std::min<size_t>(
 		descriptor.maxAnisotropy, _privateDevice->properties().limits.maxSamplerAnisotropy));
 
-	info.mipLodBias = 0; // not sure where to get this from
+	info.mipLodBias = std::clamp(descriptor.lodBias, -_privateDevice->properties().limits.maxSamplerLodBias, _privateDevice->properties().limits.maxSamplerLodBias);
 	info.anisotropyEnable = (maxAnisotropy > 1) ? VK_TRUE : VK_FALSE;
 	info.maxAnisotropy = maxAnisotropy;
 	// Metal applies the compare function only to comparison sampling (sample_compare and gather_compare on a depth
@@ -64,6 +65,9 @@ Indium::PrivateSamplerState::~PrivateSamplerState() {
 	if (_comparisonSampler != VK_NULL_HANDLE) {
 		DynamicVK::vkDestroySampler(_privateDevice->device(), _comparisonSampler, nullptr);
 	}
+	if (_lodQuerySampler != VK_NULL_HANDLE) {
+		DynamicVK::vkDestroySampler(_privateDevice->device(), _lodQuerySampler, nullptr);
+	}
 	DynamicVK::vkDestroySampler(_privateDevice->device(), _sampler, nullptr);
 };
 
@@ -93,3 +97,21 @@ std::shared_ptr<Indium::PrivateSamplerState> Indium::PrivateSamplerState::cloneW
 	desc2.lodMaxClamp = lodMaxClamp;
 	return std::make_shared<PrivateSamplerState>(_privateDevice, desc2);
 };
+
+VkSampler Indium::PrivateSamplerState::lodQuerySampler() {
+	std::call_once(_lodQueryOnce, [this]() {
+		VkSamplerCreateInfo info = _createInfo;
+		// MSL returns a fractional LOD with any mip filter and applies the sampler clamps without bias.
+		info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+		info.mipLodBias = 0;
+		info.anisotropyEnable = VK_FALSE;
+		info.unnormalizedCoordinates = VK_FALSE;
+		info.minLod = std::max(0.0f, _descriptor.lodMinClamp);
+		info.maxLod = std::max(0.0f, std::min(_descriptor.lodMaxClamp, float(_descriptor.maxAnisotropy)));
+		info.minLod = std::min(info.minLod, info.maxLod);
+		if (DynamicVK::vkCreateSampler(_privateDevice->device(), &info, nullptr, &_lodQuerySampler) != VK_SUCCESS) {
+			throw std::runtime_error("Vulkan rejected the Metal texture LOD query sampler");
+		}
+	});
+	return _lodQuerySampler;
+}

@@ -59,7 +59,7 @@ APPKIT_EXPORT NSString *const NSTextDidChangeNotification;
 
 @interface NSText : NSView <NSChangeSpelling, NSIgnoreMisspelledWords>
 
-- delegate;
+- (id)delegate;
 - (NSString *)string;
 - (NSData *)RTFFromRange:(NSRange)range;
 - (NSData *)RTFDFromRange:(NSRange)range;

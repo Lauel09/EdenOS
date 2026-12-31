@@ -752,7 +752,9 @@ CGFloat CTFontGetLeading(CTFontRef self) { return [self leading]; }
 CGFloat CTFontGetSlantAngle(CTFontRef self) { return [self italicAngle]; }
 CGFloat CTFontGetXHeight(CTFontRef self) { return [self xHeight]; }
 CGFloat CTFontGetCapHeight(CTFontRef self) { return [self capHeight]; }
-CGPathRef CTFontCreatePathForGlyph(CTFontRef self, CGGlyph glyph, CGAffineTransform *xform) {
+CGPathRef CTFontCreatePathForGlyph(CTFontRef self, CGGlyph glyph, const CGAffineTransform *xform) {
+    if (self == NULL)
+        return NULL;
     return (CGPathRef)[self createPathForGlyph:glyph transform:xform];
 }
 

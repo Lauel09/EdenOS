@@ -10,6 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSValue.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSFontManager.h>
 
 NSString * const NSFontNameAttribute=@"NSFontNameAttribute";
 NSString * const NSFontFamilyAttribute=@"NSFontFamilyAttribute";
@@ -29,7 +30,6 @@ NSString * const NSFontWeightTrait = @"NSCTFontWeightTrait";
 NSString * const NSFontWidthTrait = @"NSCTFontProportionTrait";
 NSString * const NSFontSlantTrait = @"NSCTFontSlantTrait";
 
-/* Exact Apple macOS AppKit NSFontWeight values (32-bit float promoted to CGFloat). */
 const NSFontWeight NSFontWeightUltraLight = (CGFloat)-0.8f;
 const NSFontWeight NSFontWeightThin       = (CGFloat)-0.6f;
 const NSFontWeight NSFontWeightLight      = (CGFloat)-0.4f;
@@ -42,7 +42,7 @@ const NSFontWeight NSFontWeightBlack      = (CGFloat)0.62f;
 
 @implementation NSFontDescriptor : NSObject
 
--initWithFontAttributes:(NSDictionary *)attributes {
+-(id)initWithFontAttributes:(NSDictionary *)attributes {
    _attributes=[attributes copy];
    return self;
 }
@@ -52,7 +52,7 @@ const NSFontWeight NSFontWeightBlack      = (CGFloat)0.62f;
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    return [self retain];
 }
 
@@ -61,11 +61,11 @@ const NSFontWeight NSFontWeightBlack      = (CGFloat)0.62f;
    return [NSString stringWithFormat:@"<%@ %@>",[self class],_attributes];
 }
 
-+fontDescriptorWithFontAttributes:(NSDictionary *)attributes {
++(id)fontDescriptorWithFontAttributes:(NSDictionary *)attributes {
    return [[[self allocWithZone:NULL] initWithFontAttributes:attributes] autorelease];
 }
 
-+fontDescriptorWithName:(NSString *)name matrix:(NSAffineTransform *)matrix {
++(id)fontDescriptorWithName:(NSString *)name matrix:(NSAffineTransform *)matrix {
    NSDictionary *attributes=[NSDictionary dictionaryWithObjectsAndKeys:
     name,NSFontNameAttribute,
     matrix,NSFontMatrixAttribute,
@@ -73,7 +73,7 @@ const NSFontWeight NSFontWeightBlack      = (CGFloat)0.62f;
    return [[[self allocWithZone:NULL] initWithFontAttributes:attributes] autorelease];
 }
 
-+fontDescriptorWithName:(NSString *)name size:(CGFloat)pointSize {
++(id)fontDescriptorWithName:(NSString *)name size:(CGFloat)pointSize {
    NSDictionary *attributes=[NSDictionary dictionaryWithObjectsAndKeys:
     name,NSFontNameAttribute,
     [[NSNumber numberWithDouble:pointSize] stringValue],NSFontSizeAttribute,
@@ -86,7 +86,7 @@ const NSFontWeight NSFontWeightBlack      = (CGFloat)0.62f;
    return _attributes;
 }
 
--objectForKey:(NSString *)attributeKey {
+-(id)objectForKey:(NSString *)attributeKey {
    return [_attributes objectForKey:attributeKey];
 }
 
@@ -154,13 +154,28 @@ const NSFontWeight NSFontWeightBlack      = (CGFloat)0.62f;
 }
 
 -(NSArray *)matchingFontDescriptorsWithMandatoryKeys:(NSSet *)keys {
-   NSUnimplementedMethod();
-   return nil;
+   NSArray *names=[[NSFontManager sharedFontManager] availableFontNamesMatchingFontDescriptor:self];
+   NSMutableArray *result=[NSMutableArray array];
+   for(NSString *name in names){
+      NSFontDescriptor *descriptor=[NSFontDescriptor fontDescriptorWithName:name size:0.0];
+      if(descriptor==nil)
+         continue;
+      BOOL matches=YES;
+      for(NSString *key in keys){
+         if([descriptor objectForKey:key]==nil){
+            matches=NO;
+            break;
+         }
+      }
+      if(matches)
+         [result addObject:descriptor];
+   }
+   return result;
 }
 
 -(NSFontDescriptor *)matchingFontDescriptorWithMandatoryKeys:(NSSet *)keys {
-   NSUnimplementedMethod();
-   return nil;
+   NSArray *matching=[self matchingFontDescriptorsWithMandatoryKeys:keys];
+   return [matching count]>0 ? [matching objectAtIndex:0] : nil;
 }
 
 @end

@@ -15,6 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSOrthography.h>
 #import <Foundation/NSSpellEngine.h>
+#import <objc/runtime.h>
 #import "NSSpellCheckerTagData.h"
 #import "NSSpellingViewController.h"
 
@@ -30,11 +31,16 @@ NSString * const NSTextCheckingDocumentURLKey=@"DocumentURL";
 NSString * const NSTextCheckingDocumentTitleKey=@"DocumentTitle";
 NSString * const NSTextCheckingDocumentAuthorKey=@"DocumentAuthor";
 
+static char kNSSpellCheckerSubstitutionsAccessoryKey;
+static char kNSSpellCheckerWordFieldKey;
+static char kNSSpellCheckerGrammarKey;
+static char kNSSpellCheckerCorrectionHistoryKey;
+
 #define SPELLCHECK_DEBUG 0
 
 @implementation NSSpellChecker
 
--init
+-(id)init
 {
 	_tagToData=[[NSMutableDictionary alloc] init];
 	_learnedWords=[[NSMutableSet alloc] init];
@@ -101,7 +107,7 @@ static NSSpellChecker *shared=nil;
 {
 	static NSMutableArray *userPreferredLanguages = nil;
 	if (userPreferredLanguages == nil) {
-		NSMutableArray* userPreferredLanguages = [[NSMutableArray alloc] init];
+		userPreferredLanguages = [[NSMutableArray alloc] init];
 		NSArray* availableLanguages = [self availableLanguages];
 		NSArray* allPreferredLanguages = [NSLocale preferredLanguages];
 
@@ -175,11 +181,20 @@ static NSSpellChecker *shared=nil;
 }
 
 -(void)updateSpellingPanelWithGrammarString:(NSString *)problemString detail:(NSDictionary *)detail {
-	NSUnimplementedMethod();
+	objc_setAssociatedObject(self,&kNSSpellCheckerGrammarKey,problemString!=nil ? problemString : @"",OBJC_ASSOCIATION_COPY_NONATOMIC);
+	(void)detail;
+	[self updatePanels];
 }
 
 -(void)updatePanels {
-	NSUnimplementedMethod();
+	if(_spellingPanel!=nil){
+		[_spellingPanel setViewsNeedDisplay:YES];
+		[[_spellingPanel contentView] setNeedsDisplay:YES];
+	}
+	if(_substitutionsPanel!=nil){
+		[_substitutionsPanel setViewsNeedDisplay:YES];
+		[[_substitutionsPanel contentView] setNeedsDisplay:YES];
+	}
 }
 
 -(NSView *)accessoryView {
@@ -190,24 +205,44 @@ static NSSpellChecker *shared=nil;
 	view=[view retain];
 	[_accessoryView release];
 	_accessoryView=view;
-	NSUnimplementedMethod();
+	[self updatePanels];
 }
 
 -(NSViewController *)substitutionsPanelAccessoryViewController {
-	NSUnimplementedMethod();
-	return 0;
+	return objc_getAssociatedObject(self,&kNSSpellCheckerSubstitutionsAccessoryKey);
 }
 
 -(void)setSubstitutionsPanelAccessoryViewController:(NSViewController *)viewController {
-	NSUnimplementedMethod();
+	objc_setAssociatedObject(self,&kNSSpellCheckerSubstitutionsAccessoryKey,viewController,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	if(_substitutionsPanel!=nil && viewController!=nil)
+		[_substitutionsPanel setContentViewController:viewController];
+	[self updatePanels];
 }
 
 #pragma mark -
 #pragma mark Checking Strings for Spelling and Grammar
 
 -(NSInteger)countWordsInString:(NSString *)string language:(NSString *)language {
-	NSUnimplementedMethod();
-	return 0;
+	(void)language;
+	if(string==nil)
+		return 0;
+	NSUInteger length=[string length];
+	NSInteger count=0;
+	BOOL inWord=NO;
+	NSCharacterSet *wordSet=[[NSCharacterSet alphanumericCharacterSet] mutableCopy];
+	[(NSMutableCharacterSet *)wordSet addCharactersInString:@"'\u2019-"];
+	for(NSUInteger i=0;i<length;i++){
+		unichar c=[string characterAtIndex:i];
+		BOOL isWord=[wordSet characterIsMember:c];
+		if(isWord && !inWord){
+			count++;
+			inWord=YES;
+		} else if(!isWord){
+			inWord=NO;
+		}
+	}
+	[wordSet release];
+	return count;
 }
 
 -(NSRange)checkSpellingOfString:(NSString *)string startingAt:(NSInteger)offset {
@@ -240,8 +275,13 @@ static NSSpellChecker *shared=nil;
 }
 
 -(NSRange)checkGrammarOfString:(NSString *)string startingAt:(NSInteger)start language:(NSString *)language wrap:(BOOL)wrap inSpellDocumentWithTag:(NSInteger)documentTag details:(NSArray **)outDetails {
-	NSUnimplementedMethod();
-	return NSMakeRange(0,0);
+	(void)string;
+	(void)wrap;
+	(void)language;
+	(void)documentTag;
+	if(outDetails!=NULL)
+		*outDetails=[NSArray array];
+	return NSMakeRange(start,0);
 }
 
 -(NSArray *)checkString:(NSString *)string range:(NSRange)range types:(NSTextCheckingTypes)types options:(NSDictionary *)options inSpellDocumentWithTag:(NSInteger)tag orthography:(NSOrthography **)orthography wordCount:(NSInteger *)wordCount {
@@ -273,8 +313,13 @@ static NSSpellChecker *shared=nil;
 
 #ifdef NS_BLOCKS
 -(NSInteger)requestCheckingOfString:(NSString *)stringToCheck range:(NSRange)range types:(NSTextCheckingTypes)checkingTypes options:(NSDictionary *)options inSpellDocumentWithTag:(NSInteger)tag completionHandler:(void (^)(NSInteger sequenceNumber, NSArray *results, NSOrthography *orthography, NSInteger wordCount))completionHandler {
-	NSUnimplementedMethod();
-	return 0;
+	NSInteger wordCount=0;
+	NSOrthography *orthography=nil;
+	NSArray *results=[self checkString:stringToCheck range:range types:checkingTypes options:options inSpellDocumentWithTag:tag orthography:&orthography wordCount:&wordCount];
+	NSInteger sequence=[NSSpellChecker uniqueSpellDocumentTag];
+	if(completionHandler!=nil)
+		completionHandler(sequence,results!=nil ? results : [NSArray array],orthography,wordCount);
+	return sequence;
 }
 #endif
 
@@ -308,8 +353,10 @@ static NSSpellChecker *shared=nil;
 	return result;
 }
 
--(void)closeSpellDocumentWithTag:(NSInteger)tag { 
-	NSUnimplementedMethod();
+-(void)closeSpellDocumentWithTag:(NSInteger)tag {
+	[_tagToData removeObjectForKey:[NSNumber numberWithInteger:tag]];
+	NSMutableDictionary *history=objc_getAssociatedObject(self,&kNSSpellCheckerCorrectionHistoryKey);
+	[history removeObjectForKey:[NSNumber numberWithInteger:tag]];
 }
 
 -(void)ignoreWord:(NSString *)word inSpellDocumentWithTag:(NSInteger)tag {
@@ -325,7 +372,9 @@ static NSSpellChecker *shared=nil;
 }
 
 -(void)setWordFieldStringValue:(NSString *)string {
-	NSUnimplementedMethod();
+	objc_setAssociatedObject(self,&kNSSpellCheckerWordFieldKey,string!=nil ? string : @"",OBJC_ASSOCIATION_COPY_NONATOMIC);
+	if(string!=nil)
+		[self updateSpellingPanelWithMisspelledWord:string];
 }
 
 -(void)updateSpellingPanelWithMisspelledWord:(NSString *)word
@@ -345,8 +394,23 @@ static NSSpellChecker *shared=nil;
 }
 
 -(NSArray *)completionsForPartialWordRange:(NSRange)partialWordRange inString:(NSString *)string language:(NSString *)language inSpellDocumentWithTag:(NSInteger)tag {
-	NSUnimplementedMethod();
-	return 0;
+	(void)tag;
+	if(string==nil || NSMaxRange(partialWordRange)>[string length])
+		return [NSArray array];
+	NSString *partial=[string substringWithRange:partialWordRange];
+	if([partial length]==0)
+		return [NSArray array];
+	NSSpellEngine *engine=[[self class] _currentSpellEngine];
+	if(engine==nil)
+		return [NSArray array];
+	NSString *lang=language!=nil ? language : [self currentLanguage];
+	NSArray *guesses=[engine suggestGuessesForWord:partial inLanguage:lang];
+	NSMutableArray *result=[NSMutableArray array];
+	for(NSString *guess in guesses){
+		if([guess length]>[partial length] && [[guess lowercaseString] hasPrefix:[partial lowercaseString]])
+			[result addObject:guess];
+	}
+	return result;
 }
 
 -(BOOL)hasLearnedWord:(NSString *)word {
@@ -379,13 +443,13 @@ static NSSpellChecker *shared=nil;
 }
 
 -(NSArray *)userQuotesArrayForLanguage:(NSString *)language {
-	NSUnimplementedMethod();
-	return 0;
+	(void)language;
+	return [NSArray arrayWithObjects:@"\u201C",@"\u201D",@"\u2018",@"\u2019",nil];
 }
 
 -(NSDictionary *)userReplacementsDictionary {
-	NSUnimplementedMethod();
-	return 0;
+	NSDictionary *replacements=[[NSUserDefaults standardUserDefaults] dictionaryForKey:@"NSAutomaticTextReplacements"];
+	return replacements!=nil ? replacements : [NSDictionary dictionary];
 }
 
 #pragma mark -
@@ -418,36 +482,72 @@ static NSSpellChecker *shared=nil;
 #pragma mark -
 #pragma mark Automatic Spelling Correction
 
-+(BOOL)isAutomaticSpellingCorrectionEnabled {
-	NSUnimplementedMethod();
-	return 0;
++ (BOOL)isAutomaticSpellingCorrectionEnabled {
+	return [[NSUserDefaults standardUserDefaults] boolForKey:@"NSAutomaticSpellingCorrectionEnabled"];
 }
 
 #ifdef NS_BLOCKS
 -(void)showCorrectionIndicatorOfType:(NSCorrectionIndicatorType)type primaryString:(NSString *)primaryString alternativeStrings:(NSArray *)alternativeStrings forStringInRect:(NSRect)rect view:(NSView *)view completionHandler:(void (^)(NSString *acceptedString))completionBlock {
-	NSUnimplementedMethod();
+	(void)type;
+	(void)rect;
+	(void)view;
+	NSString *accepted=primaryString;
+	if([alternativeStrings count]>0 && [primaryString length]==0)
+		accepted=[alternativeStrings objectAtIndex:0];
+	if(completionBlock!=nil)
+		completionBlock(accepted);
 }
 #endif
 
 -(NSString *)correctionForWordRange:(NSRange)range inString:(NSString *)string language:(NSString *)language inSpellDocumentWithTag:(NSInteger)tag {
-	NSUnimplementedMethod();
-	return 0;
+	(void)tag;
+	if(string==nil || NSMaxRange(range)>[string length])
+		return nil;
+	NSString *word=[string substringWithRange:range];
+	NSSpellEngine *engine=[[self class] _currentSpellEngine];
+	if(engine==nil)
+		return nil;
+	NSString *lang=language!=nil ? language : [self currentLanguage];
+	NSArray *guesses=[engine suggestGuessesForWord:word inLanguage:lang];
+	return [guesses count]>0 ? [guesses objectAtIndex:0] : nil;
 }
 
 -(void)recordResponse:(NSCorrectionResponse)response toCorrection:(NSString *)correction forWord:(NSString *)word language :(NSString *)language inSpellDocumentWithTag :(NSInteger)tag {
-	NSUnimplementedMethod();
+	(void)language;
+	if(word==nil)
+		return;
+	if(response==NSCorrectionResponseRejected || response==NSCorrectionResponseIgnored)
+		[self ignoreWord:word inSpellDocumentWithTag:tag];
+	if(response==NSCorrectionResponseAccepted && correction!=nil && [correction length]>0)
+		[self learnWord:correction];
+	NSMutableDictionary *history=objc_getAssociatedObject(self,&kNSSpellCheckerCorrectionHistoryKey);
+	if(history==nil){
+		history=[NSMutableDictionary dictionary];
+		objc_setAssociatedObject(self,&kNSSpellCheckerCorrectionHistoryKey,history,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	}
+	NSNumber *key=[NSNumber numberWithInteger:tag];
+	NSMutableArray *entries=[history objectForKey:key];
+	if(entries==nil){
+		entries=[NSMutableArray array];
+		[history setObject:entries forKey:key];
+	}
+	[entries addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+		[NSNumber numberWithInteger:response],@"response",
+		correction!=nil ? correction : @"",@"correction",
+		word,@"word",nil]];
 }
 
 -(void)dismissCorrectionIndicatorForView:(NSView *)view {
-	NSUnimplementedMethod();
+	if(view==nil)
+		return;
+	[view setNeedsDisplay:YES];
 }
 
 #pragma mark -
 #pragma mark Automatic Text Replacement
 
-+(BOOL)isAutomaticTextReplacementEnabled {
-   NSUnimplementedMethod();
-   return 0;
++ (BOOL)isAutomaticTextReplacementEnabled {
+   return [[NSUserDefaults standardUserDefaults] boolForKey:@"NSAutomaticTextReplacementEnabled"];
 }
 
 @end

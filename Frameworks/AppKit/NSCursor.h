@@ -51,8 +51,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 + (void)setHiddenUntilMouseMoves:(BOOL)flag;
 
-- initWithImage:(NSImage *)image foregroundColorHint:(NSColor *)foregroundHint backgroundColorHint:(NSColor *)backgroundHint hotSpot:(NSPoint)hotSpot;
-- initWithImage:(NSImage *)image hotSpot:(NSPoint)hotSpot;
+- (id)initWithImage:(NSImage *)image foregroundColorHint:(NSColor *)foregroundHint backgroundColorHint:(NSColor *)backgroundHint hotSpot:(NSPoint)hotSpot;
+- (id)initWithImage:(NSImage *)image hotSpot:(NSPoint)hotSpot;
 
 - (NSImage *)image;
 - (NSPoint)hotSpot;

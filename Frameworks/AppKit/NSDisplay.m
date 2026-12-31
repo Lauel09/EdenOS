@@ -22,6 +22,10 @@ SOFTWARE. */
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSDraggingManager.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSAlert.h>
+#import <AppKit/NSSound.h>
+#import <unistd.h>
+static NSMutableDictionary *sEdenSystemColors = nil;
 #import <AppKit/NSColorList.h>
 #import <AppKit/NSFontTypeface.h>
 #import <AppKit/NSImage.h>
@@ -49,6 +53,19 @@ SOFTWARE. */
 #include <stdlib.h>
 #include <string.h>
 
+#import <AppKit/NSPasteboard.h>
+#import <AppKit/NSApplication.h>
+
+@interface NSPasteboard (EdenDisplayPrivate)
++ (NSPasteboard *)_edenPasteboardWithName:(NSString *)name;
+@end
+
+@interface NSApplication (EdenDisplayPrivate)
+- (NSSelectInputSource *)inputSource;
+- (int)_drainPipe;
+@end
+
+
 @interface NSApplication (EdenIdleWakePrivate)
 -(int)_wakeUp;
 -(CFRunLoopSourceRef)_wakeRunLoopSource;
@@ -70,18 +87,7 @@ static int _lastCursorSent = 0;
  * itself stays outside the lock. */
 static pthread_mutex_t _eventQueueLock = PTHREAD_MUTEX_INITIALIZER;
 
-/* Apple exposes NSEvent.doubleClickInterval as a class method.  ravyn's
- * NSEvent.m does not implement it (that file is owned by another lane), so
- * provide the Apple-faithful value here, sourced from the same display
- * setting the double-click tracking in NSApplication uses. */
-@interface NSEvent (A1DoubleClickInterval)
-+ (NSTimeInterval)doubleClickInterval;
-@end
-@implementation NSEvent (A1DoubleClickInterval)
-+ (NSTimeInterval)doubleClickInterval {
-    return 0.5;
-}
-@end
+// Fixed duplicate NSEvent doubleClickInterval category to use the primary implementation in NSEvent.m because the primary class owns the method.
 
 /* Cursor bitmaps: -[NSDisplay cursorWithName:] builds a small RGBA bitmap and
  * -setCursor: sends it to SkyLightServer, which composites it at the pointer.
@@ -100,7 +106,7 @@ static void W10MaskSet(W10Mask *k, int x, int y) {
         k->m[y][x] = 1;
 }
 
-static void W10MaskLine(W10Mask *k, int x0, int y0, int x1, int y1) {
+static void __attribute__((unused)) W10MaskLine(W10Mask *k, int x0, int y0, int x1, int y1) {
     int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
     int err = dx + dy;
@@ -236,9 +242,9 @@ static void W10RenderMask(const W10Mask *k, uint8_t *rgba) {
                    (y == 0 || !k->m[y - 1][x]) || (y + 1 == k->h || !k->m[y + 1][x]);
             p = rgba + ((size_t)y * k->w + x) * 4;
             if (edge) {
-                p[0] = 16; p[1] = 20; p[2] = 28; p[3] = 255;
+                p[0] = 0xF8; p[1] = 0xF8; p[2] = 0xF6; p[3] = 255;
             } else {
-                p[0] = 255; p[1] = 255; p[2] = 255; p[3] = 255;
+                p[0] = 0x14; p[1] = 0x17; p[2] = 0x16; p[3] = 255;
             }
         }
 }
@@ -1319,7 +1325,7 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
    return NSThreadSharedInstance(@"NSDisplay");
 }
 
--init {
+-(id)init {
     _eventQueue=[NSMutableArray new];
     _screens = [NSMutableArray new];
     _depth = 32;
@@ -1345,7 +1351,7 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
     CGDirectDisplayID mainDisplay = SLMainDisplayID();
     if (mainDisplay == 0)
         mainDisplay = CGMainDisplayID();
-    CGGetActiveDisplayList(8, &cgDisplays, &count);
+    CGGetActiveDisplayList(8, cgDisplays, &count);
 
     CGDirectDisplayID ordered[9];
     uint32_t orderedCount = 0;
@@ -1399,18 +1405,15 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 }
 
 -(NSDraggingManager *)draggingManager {
-   /* Apple: NSDisplay owns one dragging manager per display, created on
-    * first use.  NSWindow's -init calls +[NSDraggingManager draggingManager]
-    * (which forwards here) unconditionally; returning nil used to make the
-    * following registerWindow: crash a real Cocoa app.  Apple: NSWindow's
-    * internal drag-registration path, public +[NSDraggingManager
-    * draggingManager] singleton behavior. */
    if(_draggingManager == nil)
       _draggingManager=[[NSDraggingManager alloc] init];
    return _draggingManager;
 }
 
 -(NSColor *)colorWithName:(NSString *)colorName {
+   NSColor *added=[sEdenSystemColors objectForKey:colorName];
+   if(added!=nil)
+      return added;
    if([colorName isEqual:@"controlColor"])
       return [NSColor lightGrayColor];
    if([colorName isEqual:@"disabledControlTextColor"])
@@ -1445,7 +1448,11 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 }
 
 -(void)_addSystemColor:(NSColor *) result forName:(NSString *)colorName {
-   NSUnimplementedMethod();
+   if(colorName==nil || result==nil)
+      return;
+   if(sEdenSystemColors==nil)
+      sEdenSystemColors=[[NSMutableDictionary alloc] init];
+   [sEdenSystemColors setObject:result forKey:colorName];
  }
 
 
@@ -1481,6 +1488,8 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
     shape=3;
    else if([name isEqualToString:@"crosshairCursor"])
     shape=4;
+   else if([name isEqualToString:@"pointingHandCursor"])
+    shape=5;
    return [[[W10Cursor alloc] initWithShape:shape] autorelease];
 }
 
@@ -1490,9 +1499,23 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
    if(![cursor isKindOfClass:[W10Cursor class]])
     return;
    c=(W10Cursor *)cursor;
-   if(_lastCursorSent && _lastCursorShape==c->_shape)
+   if(_lastCursorSent && _lastCursorShape==c->_shape && c->_shape==0)
     return;
    cid=SLSMainConnectionID();
+   int caShape = -1;
+   if(c->_shape == 0) caShape = 0;       /* CA_CURSOR_ARROW */
+   else if(c->_shape == 1) caShape = 1;  /* CA_CURSOR_IBEAM */
+   else if(c->_shape == 5) caShape = 2;  /* CA_CURSOR_POINTING_HAND */
+   else if(c->_shape == 2) caShape = 3;  /* CA_CURSOR_RESIZE_EW */
+   else if(c->_shape == 3) caShape = 4;  /* CA_CURSOR_RESIZE_NS */
+   if(caShape >= 0) {
+    static const uint8_t kShapeSentinel[4] = {0, 0, 0, 0};
+    if(SLSSetCursorBitmap(cid, kShapeSentinel, 1, 1, -(caShape + 1), -1)==kSLSErrorSuccess) {
+     _lastCursorShape=c->_shape;
+     _lastCursorSent=1;
+    }
+    return;
+   }
    if(SLSSetCursorBitmap(cid, c->_rgba, c->_width, c->_height, c->_hotX, c->_hotY)==kSLSErrorSuccess) {
     _lastCursorShape=c->_shape;
     _lastCursorSent=1;
@@ -1530,10 +1553,10 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
         addedWakeSrc = YES;
     }
 
-    [[NSRunLoop currentRunLoop] addInputSource:[NSApp inputSource] forMode:mode];
+    [[NSRunLoop currentRunLoop] addInputSource:(NSInputSource *)[NSApp inputSource] forMode:mode];
     [[NSRunLoop currentRunLoop] runMode:mode beforeDate:waitDate];
     [NSApp _drainPipe];
-    [[NSRunLoop currentRunLoop] removeInputSource:[NSApp inputSource] forMode:mode];
+    [[NSRunLoop currentRunLoop] removeInputSource:(NSInputSource *)[NSApp inputSource] forMode:mode];
 
     if(addedWakeSrc)
         CFRunLoopRemoveSource(cfRL, wakeSrc, cfMode);
@@ -1609,7 +1632,7 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
    return result;
 }
 
--(unsigned)modifierForDefault:(NSString *)key:(unsigned)standard {
+-(unsigned)modifierForDefault:(NSString *)key standard:(unsigned)standard {
    NSDictionary *modmap=[[NSUserDefaults standardUserDefaults] dictionaryForKey:@"NSModifierFlagMapping"];
    NSString     *remap=[modmap objectForKey:key];
 
@@ -1624,7 +1647,9 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 }
 
 -(void)beep {
-   NSUnimplementedMethod();
+   NSSound *sound=[NSSound soundNamed:@"Beep"];
+   if(sound==nil || ![sound play])
+      write(STDERR_FILENO,"\a",1);
 }
 
 +(NSSet *)fontFamilyNames {
@@ -1722,25 +1747,53 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 }
 
 -(float)doubleClickInterval {
-   /* Apple: NSEvent.doubleClickInterval default is 0.5 s (host probe on the
-    * MacOSX.sdk AppKit returned HOST-DOUBLECLICK=0.500000). */
    return 0.5;
 }
 
 
 -(NSInteger)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo {
-   NSUnimplementedMethod();
-	return 0;
+   NSAlert *alert=[[NSAlert alloc] init];
+   NSDictionary *printAttributes=[printInfo dictionary];
+   [alert setMessageText:@"Page Setup"];
+   [alert setInformativeText:[NSString stringWithFormat:@"Paper size: %@\nOrientation: %@",
+      [printAttributes objectForKey:NSPrintPaperSize] != nil ? [printAttributes objectForKey:NSPrintPaperSize] : @"Default",
+      [[printAttributes objectForKey:NSPrintOrientation] intValue]==NSLandscapeOrientation ? @"Landscape" : @"Portrait"]];
+   [alert addButtonWithTitle:@"OK"];
+   [alert addButtonWithTitle:@"Cancel"];
+   NSInteger result=[alert runModal];
+   [alert release];
+   return result==NSAlertFirstButtonReturn ? NSOKButton : NSCancelButton;
 }
 
 -(NSInteger)runModalPrintPanelWithPrintInfoDictionary:(NSMutableDictionary *)attributes {
-   NSUnimplementedMethod();
-   return 0;
+   NSAlert *alert=[[NSAlert alloc] init];
+   [alert setMessageText:@"Print"];
+   [alert setInformativeText:[NSString stringWithFormat:@"Print settings (%lu entries)",(unsigned long)[attributes count]]];
+   [alert addButtonWithTitle:@"Print"];
+   [alert addButtonWithTitle:@"Cancel"];
+   NSInteger result=[alert runModal];
+   [alert release];
+   return result==NSAlertFirstButtonReturn ? NSOKButton : NSCancelButton;
 }
 
--(O2Context *)graphicsPortForPrintOperationWithView:(NSView *)view printInfo:(NSPrintInfo *)printInfo pageRange:(NSRange)pageRange {
-   NSUnimplementedMethod();
-   return nil;
+-(CGContextRef)graphicsPortForPrintOperationWithView:(NSView *)view printInfo:(NSPrintInfo *)printInfo pageRange:(NSRange)pageRange {
+   (void)pageRange;
+   NSSize paper=[printInfo paperSize];
+   if(paper.width<=0.0)
+      paper.width=612.0;
+   if(paper.height<=0.0)
+      paper.height=792.0;
+   CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+   CGContextRef context=CGBitmapContextCreate(NULL,(size_t)paper.width,(size_t)paper.height,8,0,space,kCGImageAlphaPremultipliedLast);
+   CGColorSpaceRelease(space);
+   if(view!=nil && context!=NULL){
+      NSGraphicsContext *graphicsContext=[NSGraphicsContext graphicsContextWithGraphicsPort:context flipped:NO];
+      [NSGraphicsContext saveGraphicsState];
+      [NSGraphicsContext setCurrentContext:graphicsContext];
+      [view drawRect:[view bounds]];
+      [NSGraphicsContext restoreGraphicsState];
+   }
+   return context;
 }
 
 -(NSInteger)savePanel:(NSSavePanel *)savePanel runModalForDirectory:(NSString *)directory file:(NSString *)file {
@@ -1797,12 +1850,14 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 
 @end
 
+void NSColorSetCatalogColor(NSString *catalogName,NSString *colorName,NSColor *color);
 void NSColorSetCatalogColor(NSString *catalogName,NSString *colorName,NSColor *color){
     NSColorList *list = [NSColorList colorListNamed:catalogName];
     if(list)
         [list setColor:color forKey:colorName];
 }
 
+NSColor *NSColorGetCatalogColor(NSString *catalogName,NSString *colorName);
 NSColor *NSColorGetCatalogColor(NSString *catalogName,NSString *colorName){
     return [NSColor colorWithCatalogName:catalogName colorName:colorName];
 }

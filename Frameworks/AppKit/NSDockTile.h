@@ -12,7 +12,7 @@
 }
 
 - (NSSize)size;
-- owner;
+- (id)owner;
 
 - (NSString *)badgeLabel;
 - (NSView *)contentView;

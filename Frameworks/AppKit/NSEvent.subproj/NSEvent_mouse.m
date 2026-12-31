@@ -25,7 +25,7 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
 
 @implementation NSEvent_mouse
 
--initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window clickCount:(NSInteger)clickCount deltaX:(CGFloat)deltaX deltaY:(CGFloat)deltaY {
+-(id)initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window clickCount:(NSInteger)clickCount deltaX:(CGFloat)deltaX deltaY:(CGFloat)deltaY {
         self = [super initWithType:type location:location modifierFlags:modifierFlags window:window];
         if (self != nil) {
                 _clickCount = clickCount;
@@ -44,7 +44,7 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
         return _buttonNumber;
 }
 
--initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window deltaY:(CGFloat)deltaY {
+-(id)initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSEventModifierFlags)modifierFlags window:(NSWindow *)window deltaY:(CGFloat)deltaY {
         self = [super initWithType:type location:location modifierFlags:modifierFlags window:window];
         if (self != nil) {
                 _deltaY = deltaY;
@@ -53,7 +53,7 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
         return self;
 }
 
--initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSUInteger)modifierFlags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNumber context:(NSGraphicsContext*)context eventNumber:(NSInteger)eventNumber trackingNumber:(NSInteger)tracking userData:(void *)userData {
+-(id)initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSUInteger)modifierFlags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNumber context:(NSGraphicsContext*)context eventNumber:(NSInteger)eventNumber trackingNumber:(NSInteger)tracking userData:(void *)userData {
    (void)context;
    (void)eventNumber;
    self=[super initWithType:type location:location modifierFlags:modifierFlags window:nil];
@@ -67,7 +67,7 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
    return self;
 }
 
--initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSUInteger)modifierFlags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNumber context:(NSGraphicsContext*)context eventNumber:(NSInteger)eventNumber clickCount:(NSInteger)clickCount pressure:(float)pressure {
+-(id)initWithType:(NSEventType)type location:(NSPoint)location modifierFlags:(NSUInteger)modifierFlags timestamp:(NSTimeInterval)timestamp windowNumber:(NSInteger)windowNumber context:(NSGraphicsContext*)context eventNumber:(NSInteger)eventNumber clickCount:(NSInteger)clickCount pressure:(float)pressure {
    (void)context;
    (void)eventNumber;
    (void)pressure;
@@ -117,10 +117,6 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
         return NSEventPhaseNone;
 }
 
-// Apple's documentation is a bit confusing here. NSEvent exposes no API to pass a
-// NSTrackingArea object on creation, yet they expose API to get that pointer.
-// Additionally, they state -trackingArea would deliver meaningful returns only
-// if the area was created with the NSTrackingArea API.
 //
 // On the other hand, NSTrackingArea's docs explicitely state a pointer to a
 // NSTrackingArea is now substitute for NSTrackingRectTags, which are in turn
@@ -134,6 +130,12 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
 
 -(NSInteger)trackingNumber {
    return _trackingNumber;
+}
+
+-(short)subtype {
+   if(_type==NSMouseEntered || _type==NSMouseExited)
+    return [super subtype];
+   return 0; /* NSEventSubtypeMouseEvent */
 }
 
 -(void *)userData {
@@ -158,7 +160,7 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
 
 @implementation NSEvent_scroll
 
-- initWithLocation:(NSPoint)location
+- (id)initWithLocation:(NSPoint)location
      modifierFlags:(NSUInteger)flags
             window:(NSWindow *)window
             deltaX:(CGFloat)deltaX

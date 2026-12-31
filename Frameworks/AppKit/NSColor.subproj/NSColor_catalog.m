@@ -21,7 +21,7 @@ NSColor *NSColorGetCatalogColor(NSString *catalogName,NSString *colorName);
 
 @implementation NSColor_catalog
 
--initWithCatalogName:(NSString *)catalogName colorName:(NSString *)colorName color:(NSColor *)color {
+-(id)initWithCatalogName:(NSString *)catalogName colorName:(NSString *)colorName color:(NSColor *)color {
    _catalogName=[catalogName copy];
    _colorName=[colorName copy];
    _color=[color copy];

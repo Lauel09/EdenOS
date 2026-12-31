@@ -58,7 +58,7 @@ static const char kEdenNSMenuItemAXValueKey = 0;
       [coder encodeObject:identifier forKey:@"NSMenuItemIdentifier"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
     NSString          *title=[keyed decodeObjectForKey:@"NSTitle"];
@@ -93,16 +93,11 @@ static const char kEdenNSMenuItemAXValueKey = 0;
    return self;
 }
 
--initWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)keyEquivalent {
+-(id)initWithTitle:(NSString *)title action:(SEL)action keyEquivalent:(NSString *)keyEquivalent {
     _title= [title copy];
    _target=nil;
    _action=action;
    _keyEquivalent=[keyEquivalent copy];
-   /* Apple: -[NSMenuItem initWithTitle:action:keyEquivalent:] defaults
-    * keyEquivalentModifierMask to NSCommandKeyMask (host probe:
-    * HOST-KEYEQUIV-MASK=0x100000).  A 0 mask makes every key equivalent
-    * unreachable because -[NSMenu performKeyEquivalent:] compares it against
-    * the event's Command/Alternate flags. */
    _keyEquivalentModifierMask=NSCommandKeyMask;
    _mnemonic=@"";
    _mnemonicLocation=0;
@@ -119,7 +114,7 @@ static const char kEdenNSMenuItemAXValueKey = 0;
    return self;
 }
 
--init {
+-(id)init {
    return [self initWithTitle:@"NSMenuItem" action:NULL keyEquivalent:@""];
 }
 
@@ -142,28 +137,28 @@ static const char kEdenNSMenuItemAXValueKey = 0;
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
     NSMenuItem *copy=NSCopyObject(self, 0, zone);
 
-    copy->_title=[_title copyWithZone:zone];
+    copy->_title=[_title copy];
     copy->_atitle=[_atitle copyWithZone:zone];
     {
         NSString *identifier=[self identifier];
         if (identifier != nil)
             objc_setAssociatedObject(copy, &kEdenNSMenuItemIdentifierKey,
-                [identifier copyWithZone:zone], OBJC_ASSOCIATION_COPY_NONATOMIC);
+                [identifier copy], OBJC_ASSOCIATION_COPY_NONATOMIC);
     }
     copy->_submenu=[_submenu copyWithZone:zone];
     if (_target == _submenu)
         copy->_target = copy->_submenu;
-    copy->_keyEquivalent=[_keyEquivalent copyWithZone:zone];;
+    copy->_keyEquivalent=[_keyEquivalent copy];;
     copy->_image=[_image retain];
     copy->_onStateImage=[_onStateImage retain];
     copy->_mixedStateImage=[_mixedStateImage retain];
     copy->_offStateImage=[_offStateImage retain];
     copy->_representedObject=[_representedObject retain];
     copy->_view=nil;
-    copy->_toolTip=[_toolTip copyWithZone:zone];
+    copy->_toolTip=[_toolTip copy];
     return copy;
 }
 
@@ -357,11 +352,11 @@ static const char kEdenNSMenuItemAXValueKey = 0;
 
 -(NSMenuItem *)parentItem {
    NSMenu *menu=[self menu];
-   NSMenu *super=[menu supermenu];
-   if(super!=nil){
-    int i,count=[super numberOfItems];
+   NSMenu *supermenu=[menu supermenu];
+   if(supermenu!=nil){
+    int i,count=[supermenu numberOfItems];
     for(i=0;i<count;i++){
-     NSMenuItem *item=[super itemAtIndex:i];
+     NSMenuItem *item=[supermenu itemAtIndex:i];
      if([item submenu]==menu)
       return item;
     }

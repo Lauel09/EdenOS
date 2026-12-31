@@ -5,7 +5,7 @@
 
 @interface NSOpenGLDrawable : NSObject
 
-- initWithPixelFormat:(NSOpenGLPixelFormat *)pixelFormat view:(NSView *)view;
+- (id)initWithPixelFormat:(NSOpenGLPixelFormat *)pixelFormat view:(NSView *)view;
 
 - (CGLContextObj)createGLContext;
 

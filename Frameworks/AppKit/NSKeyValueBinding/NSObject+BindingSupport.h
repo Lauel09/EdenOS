@@ -87,7 +87,7 @@ enum {
     kNSBindingDebugLogLevel3
 };
 
-APPKIT_EXPORT void NSDetermineBindingDebugLoggingLevel();
+APPKIT_EXPORT void NSDetermineBindingDebugLoggingLevel(void);
 
 APPKIT_EXPORT int NSBindingDebugLogLevel; // Defaults to 0 = no logging
 

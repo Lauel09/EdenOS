@@ -8,37 +8,47 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSOpenGLPixelBuffer.h>
 #import <AppKit/NSRaise.h>
+#import <Foundation/NSNumber.h>
+#import <objc/runtime.h>
+
+static char kGLPBTextureTargetKey;
+static char kGLPBTextureFormatKey;
+static char kGLPBMaxMipMapKey;
+static char kGLPBWidthKey;
+static char kGLPBHeightKey;
 
 @implementation NSOpenGLPixelBuffer
 
--initWithTextureTarget:(GLenum)textureTarget textureInternalFormat:(GLenum)textureFormat textureMaxMipMapLevel:(GLint)mipMapLevel pixelsWide:(GLsizei)pixelsWide pixelsHigh:(GLsizei)pixelsHigh {
-   NSUnimplementedMethod();
+-(id)initWithTextureTarget:(GLenum)textureTarget textureInternalFormat:(GLenum)textureFormat textureMaxMipMapLevel:(GLint)mipMapLevel pixelsWide:(GLsizei)pixelsWide pixelsHigh:(GLsizei)pixelsHigh {
+   self=[super init];
+   if(self!=nil){
+      objc_setAssociatedObject(self,&kGLPBTextureTargetKey,[NSNumber numberWithUnsignedInt:textureTarget],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      objc_setAssociatedObject(self,&kGLPBTextureFormatKey,[NSNumber numberWithUnsignedInt:textureFormat],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      objc_setAssociatedObject(self,&kGLPBMaxMipMapKey,[NSNumber numberWithInt:mipMapLevel],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      objc_setAssociatedObject(self,&kGLPBWidthKey,[NSNumber numberWithInt:pixelsWide],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      objc_setAssociatedObject(self,&kGLPBHeightKey,[NSNumber numberWithInt:pixelsHigh],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
    return self;
 }
 
 -(GLenum)textureTarget {
-   NSUnimplementedMethod();
-   return 0;
+   return (GLenum)[objc_getAssociatedObject(self,&kGLPBTextureTargetKey) unsignedIntValue];
 }
 
 -(GLenum)textureInternalFormat {
-   NSUnimplementedMethod();
-   return 0;
+   return (GLenum)[objc_getAssociatedObject(self,&kGLPBTextureFormatKey) unsignedIntValue];
 }
 
 -(GLint)textureMaxMipMapLevel {
-   NSUnimplementedMethod();
-   return 0;
+   return (GLint)[objc_getAssociatedObject(self,&kGLPBMaxMipMapKey) intValue];
 }
 
 -(GLsizei)pixelsWide {
-   NSUnimplementedMethod();
-   return 0;
+   return (GLsizei)[objc_getAssociatedObject(self,&kGLPBWidthKey) intValue];
 }
 
 -(GLsizei)pixelsHigh {
-   NSUnimplementedMethod();
-   return 0;
+   return (GLsizei)[objc_getAssociatedObject(self,&kGLPBHeightKey) intValue];
 }
 
 @end

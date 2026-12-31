@@ -36,9 +36,13 @@ Rules for all EdenOS contributors and AI agents. `Kernel/`, `CoreServices/SkyLig
 
 ## Harmony Brand & UI
 - **Names:** desktop = **Harmony**, Finder = **Atlas**, Spotlight = **Beacon**, QuickLook = **Glance** (UI and docs only; the `QuickLook` API/framework and `quicklookd` keep their names), Activity Monitor = **Pulse**, Settings = **Settings**. **Disk Utility**, **System Information**, **Console**, **TextEdit** and **Journal** keep those names. List any other Apple name that needs a decision; do not invent one.
-- **Artwork:** no Apple logos, app icons, SF Symbols artwork, other Apple trademarks or GPL icons. The emblem is a minimal Eden leaf/prism. Round red, yellow and green window buttons are allowed in **Harmony Modern** (default, Phosphor `MIT`) and **Harmony Classic**, via shared tokens.
+- **Themes:**
+  - **Classic** = OS X 10.9 Mavericks: look, buttons, menus, Dock. It changes rarely.
+  - **Modern** = macOS Big Sur to Sequoia: translucent, blurred, rounded. It keeps getting updates. Tahoe's glass is not part of this work.
+  - Theme-varying colours, sizes, materials, shadows, options and part styles live only in `Resources/HarmonyTheme/*.json` (compiled to `HarmonyTheme.car`); `include/eden/HarmonyMetrics.h` keeps only theme-invariant geometry. See `Docs/design/themes.md`.
+- **Artwork:** our own icons and artwork in both themes. Never copy Apple bitmaps, Apple logos, app icons, SF Symbols artwork, other Apple trademarks or GPL icons. Do not commit reference photos; link them. The emblem is a minimal Eden leaf/prism. Round red, yellow and green window buttons are allowed in **Harmony Modern** (default, Phosphor `MIT`) and **Harmony Classic**, via shared tokens.
 - **Palette:** `#1F7A63`/`#34B391`, `#C88A2E`, `#4A6FA5`, `#C94A4A` on `#F6F5F1`/`#141716`.
-- **Geometry:** logical points from `include/eden/HarmonyMetrics.h`, for all UI and AppKit; no copied literals.
+- **Geometry:** theme-invariant logical points from `include/eden/HarmonyMetrics.h`, theme-varying values from the compiled theme catalog; no copied literals.
 - **Speed:** draw and mouse paths must not scan tables or block on IPC without a cache and a measured cost.
 
 ## Code Zones & Clean-Room Hygiene
@@ -65,19 +69,19 @@ One app, one milestone, one worktree from the newest `origin/main` (`sh tools/fl
 4. **Run, debug, commit.** Repeat from step 2 until the milestone works.
 5. **Finish:** merge the newest `origin/main`, run the batch checks once, open one PR, stop. No temporary stub stays in the PR.
 
-Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. Judge windows from a screenshot taken while the app runs. An error message or a mostly empty window is a failure, even if nothing crashed.
+Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. An error message or a mostly empty window is a failure, even if nothing crashed. The maintainer judges look and feel by hand.
 
 ## Build & Test
 - **Build:** always use `ccache` (`../build/ccache`), with `tools/build/eden-toolchain.mk` or CMake+Ninja (`cmake --build --preset <arm64|x86_64> --target <T>`). Stamp with `tools/build/gen-buildstamp.sh`. Build AppKit under `lockf -k ../build/appkit-build.lock`. Leave no build products in source trees.
 - **Clean clones must build:** wire every new dependency, library, framework, app or script into the dual-arch builds (`CMakeLists.txt`, `Makefile`, `tools/build-*.sh`, `tools/mkimage.sh`). Never hardcode `/Users/<user>`, `/home/<user>`, unguarded `/opt/homebrew` or `/usr/local/opt`, arches or sysroots (`python3 tools/macbuild-audit.py`).
 - **Heavy C++ (WPE WebKit, LLVM, Mesa/SwiftShader, ICU, FFmpeg, etc.)** uses the prebuilt cache; compile everything lighter locally. Source `tools/lib/prebuilt-cache.sh` (`prebuilt_try_restore`, `prebuilt_recipe_hash` over all inputs, `--from-source`, `<pkg>-<ver>-<arch>-<recipe_hash>.tar.zst` + `.sha256`) and publish with `sh tools/publish-prebuilt-cache.sh`. WPE WebKit stays `arm64`-only until `P8-WEB-2b` passes.
 - **Static checks:** `sh tools/fleet/verify-code.sh <changed-files>` (`--asan <test.c>` for host ASan/UBSan) and `sh tools/fleet/verify-bin.sh <arm64|amd64> <binary>`. Snapshot a shared sysroot when needed: `sh tools/fleet/slot-sysroot.sh create <slot> <arm64|amd64>`.
-- **Test first:** prove the test fails before the fix and passes after; keep both logs. Use the real program, no mocks, and the quickest test that proves it: host and headless CLI first, pointer scripts only for hover, drag, click or drawing.
+- **Test first:** prove the test fails before the fix and passes after; keep both logs. Use the real program, no mocks, and the quickest test that proves it: host and headless CLI first, then the VM running the real program by terminal commands.
 - **Where tests go:** `tools/tests/apitests/` must pass on macOS (no `FREEDOM` differences); `tools/tests/unittests/` holds EdenOS-only, Harmony UI and `FREEDOM` tests. New gates source `tools/tests/lib/gate-common.sh` and print `CHECK <key>: <val>`.
-- **Keep tests small:** one small test per bug, usually under 100 lines. Add to an existing test file before making a new one. For app work, the proof is the real app doing its job in the VM, not more test files. New VM tests use `gate_vm_image` and `tools/tests/lib/eden_vm.py` for start, login, commands, screenshots and shutdown, and hold only their own checks (example: `HB-APP-calayer-display-gate.sh`). Never copy that setup. Move an old gate over only when you must change it anyway.
+- **Keep tests small:** one small test per bug, usually under 100 lines. Add to an existing test file before making a new one. For app work, the proof is the real app doing its job in the VM, not more test files. New VM tests use `gate_vm_image` and `tools/tests/lib/eden_vm.py` for start, login, commands and shutdown, and hold only their own checks. Never copy that setup. Move an old gate over only when you must change it anyway.
 - **Regressions:** register them in `tools/tests/regress-manifest.txt`; run `sh tools/tests/eden-regress.sh --tier <tier0|tier1|tier2> --arch arm64`. While the nightly `arm64` run is red, fix it before new features.
 - **Crashes and panics:** `sh tools/qemu/eden-debug.sh` (LLDB, JSON `.ips`).
-- **Live GUI (`earzu-qemu-mcp`):** stage with `sh tools/qemu/eden-desktop.sh --arch <arm64|amd64> --autologin --reuse-img --prepare-img --print-mcp-args`, then `qemu_boot` (`auto_tablet: false`, `max_runtime_s: 300`) → `qemu_wait_serial` → `qemu_screenshot(wait_stable: true)` (2x Light/Dark + multi-res) → real input → `qemu_serial` (`0` panics/`SIGSEGV`) → `qemu_stop(force: true)`. Wrap boots in `timeout`; poll for markers, no blind `sleep`.
+- **Live tests:** start the VM (`tools/qemu/eden-desktop.sh` or `tools/xnu-boot.sh`), run a script in its terminal, read the result, then close the VM. Poll for serial markers; no blind `sleep`. Never leave a VM running, also after a failure.
 
 ## Work & Batches
 - **One issue or PR at a time,** the one your prompt names. Finish it, open or update its PR, then stop. Do not pick more work yourself.
@@ -88,8 +92,8 @@ Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. Judge win
 - **Finished means a real app does a real job** with it on EdenOS, not only that a test passes.
 - **New bugs you find:** fix them if they block your issue, otherwise report them in the PR so that an issue can be opened.
 - **Fix a failed review first.**
-- **Each fix:** `arm64` build, a test that fails before and passes after, comparison with macOS, and one affected app if an app needed it. Screenshot only if something looks different.
-- **Each batch (3-5 fixes, or one app milestone):** `amd64` build, `verify-bin.sh` on both architectures, the full desktop gate with `main` merged in, and all scoreboard apps with screenshots. Nothing merges to `main` before this passes.
+- **Each fix:** `arm64` build, a test that fails before and passes after, comparison with macOS, and one affected app if an app needed it.
+- **Each batch (3-5 fixes, or one app milestone):** `amd64` build, `verify-bin.sh` on both architectures, the full desktop gate with `main` merged in, and all scoreboard apps. Nothing merges to `main` before this passes.
 - **Exception:** kernel, loginwindow, SkyLightServer and disk-writing changes get the full checks on every fix.
 
 ## Pull Requests
@@ -97,15 +101,15 @@ Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. Judge win
 - **Large tracks** (Intel GPU and Wi-Fi drivers, Harmony Shell, Bluetooth, Audio, Kernel, Vulkan and similar): one long-lived PR on `track/<name>` in `../tracks/<name>/EdenOS` (`sh tools/fleet/track.sh new <name>`). Only the maintainer starts one. One commit series per issue, each reviewed separately; `--build-only` plus the issue's own test is enough per commit. Merge `origin/main` in daily; never rebase or force-push. Small side fixes go in the next batch unless they only matter to that track. Before merging, confirm a full gate pass covers the PR or the batch it was tested in with `sh tools/fleet/gui-evidence.sh covers <ref>`.
 - **Everything else, or if unsure:** one PR per batch, with a test and parity table for each fix. One urgent fix may have its own PR from a fresh branch off `origin/main`.
 - **Review:** `READY FOR REVIEW`, then `REVIEW PASSED` or `REVIEW FAILED` with reasons. Authors never review, pass or set `DONE` on their own work. The maintainer picks the reviewer, starts every review and decides every merge to `main`.
-- **Text:** title `[COMPONENT] Plain summary`, no tool signatures or `Co-Authored-By`. **At most 250 words**, with every heading of `.github/PULL_REQUEST_TEMPLATE.md`. State the result: no history, commit lists, file lists, hashes or internal rules. Put logs, tables and long evidence in one linked PR comment. When updating, shorten; do not append. Attach before/after images to visual PRs.
+- **Text:** title `[COMPONENT] Plain summary`, no tool signatures or `Co-Authored-By`. **At most 250 words**, with every heading of `.github/PULL_REQUEST_TEMPLATE.md`. State the result: no history, commit lists, file lists, hashes or internal rules. Put logs, tables and long evidence in one linked PR comment. When updating, shorten; do not append. Visual PRs say in one or two lines what the maintainer should try.
 
 ## Desktop UI Gate
-- **When paused** (`../build/gui-gate/paused` in the main checkout exists; old markers inside tracks are ignored): `--build-only` is enough to commit UI code. Record the fix as `FIXED, AWAITING USER CHECK`, never as live-verified. Never remove `paused` yourself.
-- **When not paused:** changes to SkyLightServer, Dock, SystemUIServer, SystemSettings, AppKit, CoreText or HID need `sh tools/tests/HB-GUI-interact-gate.sh --arch arm64` on the exact committed files; existing shared headers need `--build-only`. Track/* commits and pushes may still use `--build-only`; before merging run `sh tools/fleet/gui-evidence.sh covers <ref>` to require a full gate pass for the PR or the batch it was tested in. `pre-commit` and `pre-push` enforce the rest; never use `--no-verify`. `tools/fleet/gui-programs.sh` syncs tested programs into `../build/sysroot-arm64` from the track that built them after a main pull (`post-merge` hook), and names out-of-date ones.
-- The desktop gate runs at 2x by default; `--all-scales` also runs 1x for laptop images and PRs that change screen size or scaling.
-- **Known failures:** only the maintainer adds to `KNOWN` in `gui_interact_driver.py`, with an open issue. Whoever closes the issue removes it.
-- **App scores:** a PASS in `APP-SCOREBOARD.md` needs one `app-score.sh --soak-s 600` run that passes launch, job and soak (`pre-commit` checks `result.json`), no open crash or render issues, and the maintainer's own check of the screenshots.
-- **Only the maintainer judges screenshots.** `app-score.sh` reports `render=AWAITING_USER_CHECK`; run `app_scoreboard.py user-check --app <id> --result PASS|FAIL` only after the maintainer answers. No script may ask an AI model for a verdict.
+- Tests are terminal-driven: start the VM, run a script in its terminal, read the result, close the VM. No mouse, keyboard or screenshot checks.
+- Changes to SkyLightServer, Dock, SystemUIServer, SystemSettings, AppKit, CoreText or HID need `sh tools/tests/HB-GUI-interact-gate.sh --arch arm64` on the exact committed files; existing shared headers need `--build-only`. `pre-commit` and `pre-push` enforce this; never use `--no-verify`.
+- The gate builds the UI programs, boots arm64 once and checks by terminal: login reaches the desktop, no panic or crash report, the desktop programs are running, SkyLightServer returns after `kill -9`, test apps start and stay alive 20 s, and idle CPU is within limit. It always closes the VM, also after a failure, and runs under two minutes after the build.
+- The maintainer checks look and feel by hand. Visual PRs say in one or two lines what the maintainer should try.
+- `tools/fleet/gui-programs.sh` syncs tested programs into `../build/sysroot-arm64` from the track that built them after a main pull (`post-merge` hook), and names out-of-date ones.
+- **App scores:** a PASS in `APP-SCOREBOARD.md` needs one `app-score.sh --soak-s 600` run that passes the load audit, launch, stay-alive and log checks, no open crash or render issues, and the maintainer's own check of each app's main job and look.
 
 ## Git Hygiene
 - Install hooks with `sh tools/fleet/install-hooks.sh`. They block forbidden languages, missing headers, scratch logs/artifacts, `STATE.md`, static-analysis errors, hardcoded build paths and `Co-Authored-By`.

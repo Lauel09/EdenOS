@@ -1,5 +1,7 @@
 #pragma once
 
+#include <iridium/iridium.hpp>
+
 #include <algorithm>
 #include <array>
 #include <optional>
@@ -14,11 +16,39 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <indium/types.hpp>
+#include <indium/sha256.private.hpp>
 
 namespace Indium {
+	enum class StageIOFeature: uint32_t {
+		StencilExport = 1 << 0,
+		Layer = 1 << 1,
+		ViewportIndex = 1 << 2,
+		ClipDistance = 1 << 3,
+		SampleRateShading = 1 << 4,
+		PrimitiveId = 1 << 5,
+		DrawParameters = 1 << 6,
+		PostDepthCoverage = 1 << 7,
+		Barycentric = 1 << 8,
+		PixelInterlock = 1 << 9,
+		SampleInterlock = 1 << 10,
+	};
+
+	inline uint32_t stageIOFeatureBit(StageIOFeature feature) {
+		return static_cast<uint32_t>(feature);
+	}
+
+	bool spirvWithoutStageIOFeature(std::vector<uint32_t>& words, StageIOFeature feature,
+		std::unordered_set<std::string>& functions);
+	bool spirvLowerDrawParametersToPushConstants(std::vector<uint32_t>& words,
+		std::unordered_set<std::string>& functions);
+	uint32_t spirvDeclaredStageIOFeatures(const uint32_t* words, size_t wordCount);
+	bool spirvStageIOFeatureFunctions(const uint32_t* words, size_t wordCount, StageIOFeature feature,
+		std::unordered_set<std::string>& functions);
+
 	/**
 	 * A range a color output of a fragment function is clamped to before it reaches the attachment's blending, per component.
 	 * `location` is the output's Location, which is the index of the color attachment.
@@ -68,6 +98,11 @@ namespace Indium {
 
 	struct FunctionInfo {
 		FunctionType functionType;
+		PatchType patchType = PatchType::None;
+		uint32_t patchControlPointCount = 0;
+		std::optional<uint32_t> patchIDPatchLocation;
+		std::optional<uint32_t> instanceIDPatchLocation;
+		std::optional<uint32_t> baseInstancePatchLocation;
 		// note that these bindings use the same set of indices between different resource types (e.g. stage-ins, buffers, and textures)
 		// like Vulkan does whereas Metal uses per-resource-type indexing.
 		// the Metal-to-SPIR-V translator should output code that follows this indexing scheme.
@@ -78,6 +113,10 @@ namespace Indium {
 		// The image type the module declares at each texture binding, by internalIndex (see textureFitsBinding). Only
 		// known for a module whose entry points list their resources (SPIR-V 1.4 and later).
 		std::unordered_map<size_t, ImageShape> imageShapes;
+		std::unordered_set<size_t> atomic64ImageBindings;
+		std::unordered_set<size_t> lodQuerySamplerBindings;
+		bool lodQuerySamplerUnavailable = false;
+		bool usesExplicitInterpolation = false;
 		std::vector<ArgumentInfo> arguments;
 		std::vector<ArgumentBufferInfo> argumentBuffers;
 		std::vector<FunctionConstantInfo> functionConstants;
@@ -87,12 +126,21 @@ namespace Indium {
 		std::optional<std::array<uint32_t, 3>> gridSizeSpecializationIDs;
 		// see FunctionReflection::numSamplesSpecializationID
 		std::optional<uint32_t> numSamplesSpecializationID;
+		std::optional<FunctionReflection::ImageblockInfo> imageblock;
+		bool implicitImageblock = false;
+		bool fragmentImageblock = false;
+		std::vector<FunctionReflection::TileAttachmentInfo> tileAttachments;
 		// see FunctionReflection::textureFlags
 		std::optional<FunctionReflection::TextureFlags> textureFlags;
 		// see FunctionReflection::threadgroupArguments
 		std::vector<ThreadgroupArgumentInfo> threadgroupArguments;
+		size_t staticThreadgroupMemoryLength = 0;
 		// see FunctionReflection::maxTotalThreadsPerThreadgroup
 		size_t maxTotalThreadsPerThreadgroup = 0;
+		size_t maxTotalThreadgroupsPerMeshGrid = 0;
+		size_t payloadMemoryLength = 0;
+		size_t payloadMemoryAlignment = 0;
+		size_t meshSharedMemoryLength = 0;
 		// The internalIndex of each sampler binding the function samples a depth comparison through (sample_compare,
 		// gather_compare). PrivateLibrary works these out from the module; only these are bound with the sampler
 		// state's compare function enabled (PrivateSamplerState::comparisonSampler). A sampler the function also
@@ -105,8 +153,20 @@ namespace Indium {
 		// The function writes the stencil reference ([[stencil]]) and the device cannot: it has no
 		// VK_EXT_shader_stencil_export. A render pipeline with it as its fragment function is refused.
 		bool writesStencilUnsupported = false;
-		// the SpecIds of the stage-in region's origin and size (x, y, z each), for a kernel that reads them
-		std::optional<std::array<uint32_t, 6>> stageInRegionSpecializationIDs;
+		// Stage interface capabilities used by this entry point, and the subset the device cannot enable.
+		uint32_t stageIOFeatures = 0;
+		uint32_t unsupportedStageIOFeatures = 0;
+		/** Why this device cannot create a pipeline for the function's resource arrays. */
+		std::string resourceArrayUnavailableReason;
+		// the kernel reads the stage-in region through an address supplied at dispatch
+		bool readsStageInRegion = false;
+		// see Iridium::FunctionInfo::externalFunctions and callsThroughAddresses: what a pipeline of the function has to link
+		std::vector<std::string> externalFunctions;
+		bool callsThroughAddresses = false;
+		// see Iridium::FunctionInfo::usesResourceHeap: the function reads textures or samplers through their resource IDs
+		bool usesResourceHeap = false;
+		// EdenOS: DrawParameters lowered to a vertex push-constant block {baseVertex, baseInstance} on devices without shaderDrawParameters (SwiftShader)
+		bool readsDrawParameters = false;
 	};
 
 	/** How many descriptors of each class a function's descriptor set has; a texel buffer counts with the images of its access. */
@@ -136,12 +196,15 @@ namespace Indium {
 		};
 		for (const auto& binding: info.bindings) {
 			if (binding.type == BindingType::Texture || binding.type == BindingType::Sampler) {
-				add(binding, 1);
+				add(binding, static_cast<size_t>(binding.arraySize) * binding.arrayLength);
 			}
 		}
 		for (const auto& argumentBuffer: info.argumentBuffers) {
+			if (info.usesResourceHeap || !argumentBuffer.membersHaveBindings) {
+				continue;
+			}
 			for (const auto& member: argumentBuffer.members) {
-				if (member.kind != ArgumentBufferMemberKind::Pointer) {
+				if (member.kind == ArgumentBufferMemberKind::Texture || member.kind == ArgumentBufferMemberKind::Sampler) {
 					add(bindingOfMember(member), member.arrayLength);
 				}
 			}
@@ -149,11 +212,19 @@ namespace Indium {
 		return totals;
 	}
 
-	/** Whether the function has a member of an argument buffer that is an array of textures or samplers. */
+	/** Whether an argument of the function, or a member of its argument buffers, is an array of textures or samplers. */
 	inline bool hasResourceArrays(const FunctionInfo& info) {
+		for (const auto& binding: info.bindings) {
+			if (binding.resourceArray || binding.arrayLength > 1) {
+				return true;
+			}
+		}
 		for (const auto& argumentBuffer: info.argumentBuffers) {
+			if (info.usesResourceHeap || !argumentBuffer.membersHaveBindings) {
+				continue;
+			}
 			for (const auto& member: argumentBuffer.members) {
-				if (member.kind != ArgumentBufferMemberKind::Pointer && member.arrayLength > 1) {
+				if ((member.kind == ArgumentBufferMemberKind::Texture || member.kind == ArgumentBufferMemberKind::Sampler) && member.arrayLength > 1) {
 					return true;
 				}
 			}
@@ -194,8 +265,8 @@ namespace Indium {
 		}
 		for (const auto& argumentBuffer: info.argumentBuffers) {
 			for (const auto& member: argumentBuffer.members) {
-				if (member.kind == ArgumentBufferMemberKind::Pointer) {
-					size = std::max(size, member.addressBlockMember + 1);
+				if (member.kind == ArgumentBufferMemberKind::Pointer && member.addressBlockMember) {
+					size = std::max(size, *member.addressBlockMember + 1);
 				}
 			}
 		}
@@ -245,6 +316,14 @@ namespace Indium {
 	bool clampFragmentOutputs(std::vector<uint32_t>& words, const std::string& entry, const std::vector<OutputClamp>& clamps);
 
 	/**
+	 * Makes the fragment function `entry` of a SPIR-V module read its input attachments from a multisampled pass: the
+	 * subpass images become multisampled ones and each read is of the sample the function runs for (SampleId, whose use
+	 * makes the function run for each sample). The other entry points of the module are removed. Returns false for a
+	 * module this cannot rewrite.
+	 */
+	bool multisampleInputAttachments(std::vector<uint32_t>& words, const std::string& entry);
+
+	/**
 	 * Whether `texture` can be what the function reads or writes at the texture binding `binding`. Metal lets several
 	 * arguments of a function take one texture index when function constants leave at most one of them in it (such as a
 	 * texture2d and a texture3d at texture(0), only one of which a specialization has); the module has a binding for each.
@@ -273,6 +352,9 @@ namespace Indium {
 		 */
 		bool specialize(const FunctionConstantValues& values, std::string& errorMessage);
 
+		/** Gives the function the specialization constants of `other`, a translation of the same function. */
+		void copySpecialization(const PrivateFunction& other);
+
 		/**
 		 * The specialization constants to create a pipeline stage with, or nullptr when the function
 		 * declares none. Valid for the lifetime of the function.
@@ -298,19 +380,31 @@ namespace Indium {
 
 	private:
 		FunctionInfoMap _functionInfos;
+		Sha256Digest _moduleDigest {};
 
 	public:
 		/**
 		 * @param data A buffer containing the SPIR-V bytecode for the library.
 		 * @param functionInfos A map containing function information for each function in the library, keyed by function name.
 		 */
-		PrivateLibrary(std::shared_ptr<PrivateDevice> device, const char* data, size_t dataLength, FunctionInfoMap functionInfos);
+		PrivateLibrary(std::shared_ptr<PrivateDevice> device, const char* data, size_t dataLength,
+			FunctionInfoMap functionInfos,
+			std::unordered_map<std::string, std::vector<uint32_t>> entryPointWords = {}, bool metalTextureLodQueries = false);
 		~PrivateLibrary();
 
 		virtual std::shared_ptr<Function> newFunction(const std::string& name) override;
 		virtual std::shared_ptr<Function> newFunction(const std::string& name, const FunctionConstantValues& values, std::string* errorMessage = nullptr) override;
 		virtual std::shared_ptr<Device> device() override;
 		virtual std::vector<std::string> functionNames() const override;
+		virtual bool isDynamic() const override { return _metalLibraryInfo.dynamic; }
+		virtual const std::string& installName() const override { return _metalLibraryInfo.installName; }
+		virtual const std::vector<std::string>& dynamicDependencies() const override { return _metalLibraryInfo.dependencies; }
+		virtual const std::vector<std::string>& importedFunctions() const override { return _metalLibraryInfo.imports; }
+		virtual const std::vector<std::string>& exportedFunctions() const override { return _metalLibraryInfo.exports; }
+		void setMetalLibraryInfo(Iridium::LibraryInfo info) { _metalLibraryInfo = std::move(info); }
+
+		/** The hash of the module's code. */
+		const Sha256Digest& moduleDigest(const std::string& entry) const;
 
 		INDIUM_PROPERTY_READONLY_OBJECT(PrivateDevice, p, P,rivateDevice);
 
@@ -323,16 +417,57 @@ public:
 		 * already are at the Locations of the outputs with their names, and otherwise a copy of the module
 		 * in which they are. Lives as long as the library. Returns VK_NULL_HANDLE if the copy cannot be made.
 		 */
-		VkShaderModule fragmentModuleLinkedTo(const std::string& entry, const std::vector<StageInterfaceField>& vertexOutputs, const std::vector<OutputClamp>& clamps = {});
+		VkShaderModule fragmentModuleLinkedTo(const std::string& entry, const std::vector<StageInterfaceField>& vertexOutputs,
+			const std::vector<OutputClamp>& clamps = {}, bool multisampleInputs = false, uint32_t ownSet = 1,
+			uint32_t heapSet = Iridium::resourceHeapSet, std::vector<uint32_t>* linkedWords = nullptr);
+
+		/** An object or mesh module with its descriptor sets placed for a mesh render pipeline. */
+		VkShaderModule meshPipelineEntryModule(const std::string& entry, uint32_t ownSet, uint32_t heapSet);
+
+		/** The module for an entry point, or the shared module of a combined library. */
+		VkShaderModule entryPointModule(const std::string& entry);
+
+		/** A copy of a tessellation-evaluation module with this pipeline's spacing and winding modes. */
+		VkShaderModule tessellationEvaluationModule(const std::string& entry,
+			TessellationPartitionMode partitionMode, Winding winding);
+
+		/**
+		 * The AIR library (the Metal library's bytes) this library was translated from, kept when a pipeline may have to
+		 * translate one of its functions again with linked functions (see FunctionInfo::externalFunctions); otherwise null.
+		 */
+		const std::shared_ptr<const std::vector<uint8_t>>& air() const { return _air; }
+		void setAir(std::shared_ptr<const std::vector<uint8_t>> air) { _air = std::move(air); }
 
 		/** The SPIR-V OpCapability operands declared by this library's module. */
-		const std::set<uint32_t>& capabilities() const { return _capabilities; }
+		const std::set<uint32_t>& capabilities(const std::string& entry) const;
+		const std::vector<uint32_t>& words(const std::string& entry) const;
+		void requireShaderFeatures(const std::string& entry, VkShaderStageFlagBits stage) const;
 
 	private:
-		// the module's words, kept when a library has a fragment function (see fragmentModuleLinkedTo)
+		// The shared module's words, kept when a graphics pipeline may rewrite them.
 		std::vector<uint32_t> _words;
+		std::unordered_map<std::string, std::vector<uint32_t>> _entryPointWords;
+		struct EntryModuleInfo {
+			Sha256Digest digest;
+			std::set<uint32_t> capabilities;
+			std::string missingFeature;
+		};
+		std::unordered_map<std::string, EntryModuleInfo> _entryPointModuleInfo;
 		std::mutex _linkedMutex;
 		std::map<std::pair<std::string, std::vector<uint32_t>>, VkShaderModule> _linkedModules;
+		std::map<std::tuple<std::string, TessellationPartitionMode, Winding>, VkShaderModule> _tessellationModules;
 		std::set<uint32_t> _capabilities;
+		std::string _missingModuleFeature;
+		const char* missingShaderMemoryFeature(const std::string& entry) const;
+		std::map<std::pair<uint32_t, std::string>, VkSubgroupFeatureFlags> _subgroupOperations;
+		std::shared_ptr<const std::vector<uint8_t>> _air;
+		Iridium::LibraryInfo _metalLibraryInfo;
 	};
+
+	bool rewritePerspectivePullInterpolation(std::vector<uint32_t>& vertexWords, const std::string& vertexEntry,
+		std::vector<uint32_t>& fragmentWords, const std::string& fragmentEntry, uint32_t maxLocations);
+	void rewriteMetalLodQueries(std::vector<uint32_t>& words, PrivateLibrary::FunctionInfoMap& functions);
+
+	/** The functions of a library Iridium translated, as indium describes them. */
+	PrivateLibrary::FunctionInfoMap functionInfosFromTranslation(const Iridium::OutputInfo& outputInfo);
 };

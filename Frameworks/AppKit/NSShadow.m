@@ -18,7 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSShadow
 
--init {
+-(id)init {
    _offset=NSMakeSize(0,0); // what is the default?
    _color=[[NSColor colorWithCalibratedRed:0 green:0 blue:0 alpha:1.0/3.0] retain];
    _blurRadius=0;
@@ -66,16 +66,50 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return hash;
 }
 
--initWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+-(id)initWithCoder:(NSCoder *)coder {
+   self=[self init];
+   if(self!=nil){
+      if([coder allowsKeyedCoding]){
+         _offset=[coder decodeSizeForKey:@"NSOffset"];
+         _blurRadius=[coder decodeDoubleForKey:@"NSBlurRadius"];
+         NSColor *color=[coder decodeObjectForKey:@"NSColor"];
+         if(color!=nil){
+            [_color release];
+            _color=[color copy];
+         }
+      } else {
+         NSSize offset;
+         float blur=0.0f;
+         id color=nil;
+         [coder decodeValueOfObjCType:@encode(NSSize) at:&offset];
+         [coder decodeValueOfObjCType:@encode(float) at:&blur];
+         color=[coder decodeObject];
+         _offset=offset;
+         _blurRadius=blur;
+         if(color!=nil){
+            [_color release];
+            _color=[color copy];
+         }
+      }
+   }
    return self;
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   if([coder allowsKeyedCoding]){
+      [coder encodeSize:_offset forKey:@"NSOffset"];
+      [coder encodeDouble:_blurRadius forKey:@"NSBlurRadius"];
+      [coder encodeObject:_color forKey:@"NSColor"];
+   } else {
+      NSSize offset=_offset;
+      float blur=(float)_blurRadius;
+      [coder encodeValueOfObjCType:@encode(NSSize) at:&offset];
+      [coder encodeValueOfObjCType:@encode(float) at:&blur];
+      [coder encodeObject:_color];
+   }
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSShadow *copy=NSCopyObject(self,0,zone);
    
    copy->_color=[_color copy];

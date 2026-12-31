@@ -36,10 +36,7 @@ static NSMutableArray *_registeredClasses=nil;
    if(self==[NSImageRep class]){
     _registeredClasses=[NSMutableArray new];
     [_registeredClasses addObject:[NSBitmapImageRep class]];
-/*
- * // PDF is not ready for primetime
- * [_registeredClasses addObject:[NSPDFImageRep class]];
- */
+    [_registeredClasses addObject:[NSPDFImageRep class]];
 	   
    }
 }
@@ -198,7 +195,7 @@ static NSMutableArray *_registeredClasses=nil;
    return nil;
 }
 
-+imageRepWithContentsOfFile:(NSString *)path {
++(id)imageRepWithContentsOfFile:(NSString *)path {
    Class   class=self;
    NSData *data=[NSData dataWithContentsOfFile:path];
    
@@ -215,7 +212,7 @@ static NSMutableArray *_registeredClasses=nil;
    return [class imageRepWithData:data];
 }
 
-+imageRepWithContentsOfURL:(NSURL *)url {
++(id)imageRepWithContentsOfURL:(NSURL *)url {
    Class   class=self;
    NSData *data=[NSData dataWithContentsOfURL:url];
    
@@ -230,7 +227,7 @@ static NSMutableArray *_registeredClasses=nil;
    return [class imageRepWithData:data];
 }
 
-+imageRepWithPasteboard:(NSPasteboard *)pasteboard {
++(id)imageRepWithPasteboard:(NSPasteboard *)pasteboard {
    NSArray *imageTypes=[self imagePasteboardTypes];
    NSArray *pbTypes=[pasteboard types];
    
@@ -251,7 +248,7 @@ static NSMutableArray *_registeredClasses=nil;
    return nil;
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
    NSImageRep *result=NSCopyObject(self,0,zone);
    result->_colorSpaceName=[_colorSpaceName copy];
    return result;
@@ -452,7 +449,8 @@ static NSArray *_EdenParseGIFFrameDurations(NSData *data) {
 - (id)initWithSource:(CGImageSourceRef)source count:(size_t)count durations:(NSArray *)durations {
     self = [super init];
     if (self != nil) {
-        _source = (CGImageSourceRef)CFRetain(source);
+        CFRetain(source);
+        _source = source;
         _frameCount = count;
         _frameDurations = [durations copy];
     }
@@ -649,7 +647,6 @@ static NSImage *_EdenCreateTemplateImage(NSString *name) {
 
 @end
 
-__attribute__((constructor))
 static void _EdenInstallImageRepHooks(void) {
     Method origInit = class_getInstanceMethod([NSBitmapImageRep class], @selector(initWithData:));
     Method hookInit = class_getInstanceMethod([NSBitmapImageRep class], @selector(_eden_initWithData:));
@@ -666,3 +663,9 @@ static void _EdenInstallImageRepHooks(void) {
     if (origNamed != NULL && hookNamed != NULL)
         method_exchangeImplementations(origNamed, hookNamed);
 }
+
+@implementation NSImageRep (EdenHooks)
++ (void)load {
+    _EdenInstallImageRepHooks();
+}
+@end

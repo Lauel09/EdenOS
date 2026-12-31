@@ -22,7 +22,7 @@ static NSMutableDictionary *_namedColorLists = nil;
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *library = [[[NSPlatform currentPlatform] libraryDirectory] stringByAppendingPathComponent:@"Colors"];
     NSArray *places = [NSArray arrayWithObjects:@"/System/Library/Colors",@"/Library/Colors",library,nil];
-    for(int x=0; x<[places count]; ++x) {
+    for(int x=0; x<(int)[places count]; ++x) {
         NSString *place = [places objectAtIndex:x];
         /* ravyn: Foundation's shared NSFileManager starts as the abstract
          * NSFileManager base class; -fileExistsAtPath: installs the posix
@@ -31,7 +31,7 @@ static NSMutableDictionary *_namedColorLists = nil;
          * class stub and the catalogs are never found. */
         [fm fileExistsAtPath:place];
         NSArray *lists = [fm contentsOfDirectoryAtPath:place error:NULL];
-        for(int y=0; y<[lists count]; ++y) {
+        for(int y=0; y<(int)[lists count]; ++y) {
             NSString *name = [lists objectAtIndex:y];
             NSString *path = [[places objectAtIndex:x] stringByAppendingPathComponent:name];
             name = [name stringByDeletingPathExtension];
@@ -49,11 +49,11 @@ static NSMutableDictionary *_namedColorLists = nil;
     return [_namedColorLists allValues];
 }
 
--init {
+-(id)init {
     return [self initWithName:nil];
 }
 
--initWithName:(NSString *)name fromFile:(NSString *)path
+-(id)initWithName:(NSString *)name fromFile:(NSString *)path
 {
     self = [super init];
     if (self == nil)
@@ -64,7 +64,7 @@ static NSMutableDictionary *_namedColorLists = nil;
 
     if (_path != nil) {
         BOOL isDir;
-        BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:_path isDirectory:&isDir];
+        (void)[[NSFileManager defaultManager] fileExistsAtPath:_path isDirectory:&isDir];
         if(isDir)
             _path = [_path stringByAppendingPathComponent:[_path lastPathComponent]];
         NSData *data = [NSData dataWithContentsOfFile:_path];
@@ -79,7 +79,7 @@ static NSMutableDictionary *_namedColorLists = nil;
     return self;
 }
 
--initWithName:(NSString *)name
+-(id)initWithName:(NSString *)name
 {
     return [self initWithName:name fromFile:nil];
 }
@@ -116,7 +116,7 @@ static NSMutableDictionary *_namedColorLists = nil;
 
 -(NSColor *)colorWithKey:(NSString *)soughtKey indexPtr:(unsigned *)index
 {
-    for(int x=0; x<[_keys count] && x<[_colors count]; ++x) {
+    for(int x=0; x<(int)[_keys count] && x<(int)[_colors count]; ++x) {
         (*index) = x;
         NSString *thisKey = [_keys objectAtIndex:x];
         if ([thisKey isEqualToString:soughtKey]) {
@@ -184,7 +184,7 @@ static NSMutableDictionary *_namedColorLists = nil;
     } else {
 //  "If path is a directory, the receiver is saved in a file named listname.clr in that directory"
         BOOL isDir;
-        BOOL exists = [fm fileExistsAtPath:path isDirectory:&isDir];
+        (void)[fm fileExistsAtPath:path isDirectory:&isDir];
         if(isDir)
             p = [[path stringByAppendingPathComponent:[self name]] stringByAppendingPathExtension:@"clr"];
         else

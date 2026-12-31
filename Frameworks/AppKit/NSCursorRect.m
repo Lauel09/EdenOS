@@ -18,7 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[[self alloc] initWithCursor:cursor] autorelease];
 }
 
--initWithCursor:(NSCursor *)cursor {
+-(id)initWithCursor:(NSCursor *)cursor {
    self=[super init];
    if(self!=nil)
     _cursor=[cursor retain];

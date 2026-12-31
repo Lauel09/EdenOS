@@ -8,10 +8,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSLevelIndicatorCell.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
+static char kLevelIndicatorImageKey;
 
 @implementation NSLevelIndicatorCell
 
--initWithLevelIndicatorStyle:(NSLevelIndicatorStyle)style {
+-(id)initWithLevelIndicatorStyle:(NSLevelIndicatorStyle)style {
    [super init];
    _style=style;
    _minValue=0;
@@ -89,16 +91,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setImage:(NSImage *)image {
+   objc_setAssociatedObject(self,&kLevelIndicatorImageKey,image,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [[self controlView] setNeedsDisplay:YES];
 }
 
 -(double)tickMarkValueAtIndex:(NSInteger)index {
-   NSUnimplementedMethod();
-   return 0;
+   if(_numberOfTickMarks<=0)
+      return _minValue;
+   if(_numberOfTickMarks==1)
+      return _minValue;
+   if(index<0)
+      index=0;
+   if(index>=_numberOfTickMarks)
+      index=_numberOfTickMarks-1;
+   return _minValue+(_maxValue-_minValue)*((double)index/(double)(_numberOfTickMarks-1));
 }
 
 -(NSRect)rectOfTickMarkAtIndex:(NSInteger)index {
-   NSUnimplementedMethod();
-   return NSZeroRect;
+   if(index<0 || index>=_numberOfTickMarks)
+      return NSZeroRect;
+   NSRect bounds=NSMakeRect(0,0,100,20);
+   if([self controlView]!=nil)
+      bounds=[[self controlView] bounds];
+   double fraction=1.0;
+   if(_numberOfTickMarks>1)
+      fraction=(double)index/(double)(_numberOfTickMarks-1);
+   else
+      fraction=0.0;
+   CGFloat x=NSMinX(bounds)+fraction*NSWidth(bounds);
+   CGFloat tickHeight=MIN(5.0,NSHeight(bounds)/2.0);
+   CGFloat y=(_tickMarkPosition==NSTickMarkBelow) ? NSMinY(bounds) : NSMaxY(bounds)-tickHeight;
+   return NSMakeRect(x-0.5,y,1.0,tickHeight);
 }
 
 @end

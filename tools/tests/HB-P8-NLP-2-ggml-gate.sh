@@ -51,6 +51,33 @@ acquire_lock() {
 }
 release_lock() { rm -rf "$LOCK"; trap - EXIT; }
 
+# AI build/test artifacts go into a private copy-on-write sysroot slot, never
+# the shared sysroot, so running this gate cannot leak ggml into a later image.
+SLOT_ID="${GATE_SLOT_ID:-p8-nlp2}"
+SLOT_SYSROOT_ARM64=""
+SLOT_SYSROOT_AMD64=""
+
+slot_sysroot() {
+    _arch="$1"
+    case "$_arch" in
+        arm64) [ -z "$SLOT_SYSROOT_ARM64" ] || { echo "$SLOT_SYSROOT_ARM64"; return 0; } ;;
+        amd64) [ -z "$SLOT_SYSROOT_AMD64" ] || { echo "$SLOT_SYSROOT_AMD64"; return 0; } ;;
+    esac
+    sh "$ROOT/tools/fleet/slot-sysroot.sh" create "$SLOT_ID-$_arch" "$_arch" >/dev/null
+    _p=$(sh "$ROOT/tools/fleet/slot-sysroot.sh" path "$SLOT_ID-$_arch" "$_arch")
+    case "$_arch" in
+        arm64) SLOT_SYSROOT_ARM64="$_p" ;;
+        amd64) SLOT_SYSROOT_AMD64="$_p" ;;
+    esac
+    echo "$_p"
+}
+
+cleanup_slots() {
+    for _arch in arm64 amd64; do
+        sh "$ROOT/tools/fleet/slot-sysroot.sh" clean "$SLOT_ID-$_arch" "$_arch" >/dev/null 2>&1 || true
+    done
+}
+
 run_host_reference() {
     echo "=== [host] Building native macOS reference ggml (CPU + BLAS) & running probe ==="
     _hbuild="$OUT_BASE/host-ggml-build"
@@ -96,12 +123,12 @@ audit_and_compile_probe() {
     _arch="$1"
     if [ "$_arch" = "arm64" ]; then
         _ta="arm64"; _tr="arm64-apple-darwin21"; _lipo_want="arm64"
-        _sys="$BUILD/sysroot-arm64"
+        _sys="$(slot_sysroot arm64)"
         _sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
         _extra_cflags="-Wno-incompatible-sysroot"
     else
         _ta="x86_64"; _tr="x86_64-apple-darwin21"; _lipo_want="x86_64"
-        _sys="$BUILD/sysroot-amd64"
+        _sys="$(slot_sysroot amd64)"
         _sdk="$ROOT/out/amd64-sdk"
         _extra_cflags="-march=penryn -mno-sse4.2 -mno-popcnt -mno-avx -mno-avx2 -Wno-incompatible-sysroot"
     fi
@@ -113,7 +140,7 @@ audit_and_compile_probe() {
         || [ ! -f "$_sys/usr/lib/ggml/libggml-blas.dylib" ] \
         || [ ! -f "$_sys/usr/lib/ggml/libggml-vulkan.dylib" ]; then
         echo "=== [$_arch] Building & staging ggml via tools/build-ggml.sh ==="
-        bash "$ROOT/tools/build-ggml.sh" --arch "$_arch"
+        bash "$ROOT/tools/build-ggml.sh" --arch "$_arch" --sysroot "$_sys"
     fi
 
     echo "=== [$_arch] Auditing staged ggml dylibs + headers + CMake/pkg-config ==="
@@ -244,9 +271,9 @@ run_gate() {
     rm -f "$_out/serial.log" "$_out/qemu.log"
 
     if [ "$_arch" = "arm64" ]; then
-        _sys="$BUILD/sysroot-arm64"; _mka="arm64"
+        _sys="$(slot_sysroot arm64)"; _mka="arm64"
     else
-        _sys="$BUILD/sysroot-amd64"; _mka="x86_64"
+        _sys="$(slot_sysroot amd64)"; _mka="x86_64"
     fi
 
     acquire_lock
@@ -371,4 +398,5 @@ run_host_reference
 [ "$ARCH_MODE" = "amd64" ] || [ "$ARCH_MODE" = "both" ] && audit_and_compile_probe amd64
 [ "$ARCH_MODE" = "arm64" ] || [ "$ARCH_MODE" = "both" ] && run_gate arm64
 [ "$ARCH_MODE" = "amd64" ] || [ "$ARCH_MODE" = "both" ] && run_gate amd64
+cleanup_slots
 echo "HB-P8-NLP-2-GGML-GATE-ALL-PASS"

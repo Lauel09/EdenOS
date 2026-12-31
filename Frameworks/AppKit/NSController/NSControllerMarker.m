@@ -10,7 +10,7 @@
 
 
 @implementation _NSControllerMarker
--initWithString:(NSString*)identifier {
+-(id)initWithString:(NSString*)identifier {
    if((self = [super init])!=nil) {
       _backing=[identifier copy];
    }

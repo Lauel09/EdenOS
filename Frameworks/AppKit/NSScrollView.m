@@ -147,10 +147,37 @@ static Class _rulerViewClass = nil;
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+      return;
+   unsigned flags=0;
+   if(_hasVerticalScroller)
+      flags|=0x10;
+   if(_hasHorizontalScroller)
+      flags|=0x20;
+   if(_autohidesScrollers)
+      flags|=0x200;
+   flags|=(_borderType&0x03);
+   flags|=((unsigned)_verticalScrollElasticity&0x3)<<12;
+   flags|=((unsigned)_horizontalScrollElasticity&0x3)<<14;
+   if(_usesPredominantAxisScrolling)
+      flags|=0x10000;
+   if(_allowsMagnification)
+      flags|=0x80000;
+   [coder encodeInt:(int)flags forKey:@"NSsFlags"];
+   if(_clipView!=nil)
+      [coder encodeObject:_clipView forKey:@"NSContentView"];
+   if(_verticalScroller!=nil)
+      [coder encodeObject:_verticalScroller forKey:@"NSVScroller"];
+   if(_horizontalScroller!=nil)
+      [coder encodeObject:_horizontalScroller forKey:@"NSHScroller"];
+   if(_headerClipView!=nil)
+      [coder encodeObject:_headerClipView forKey:@"NSHeaderClipView"];
+   if(_cornerView!=nil)
+      [coder encodeObject:_cornerView forKey:@"NSCornerView"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -187,7 +214,7 @@ static Class _rulerViewClass = nil;
     _horizontalPageScroll = 10.0;
     id scrollAmts = [keyed decodeObjectForKey:@"NSScrollAmts"];
     if ([scrollAmts isKindOfClass:[NSData class]] && [scrollAmts length] == 4*sizeof(NSSwappedFloat)) {
-        NSSwappedFloat *amts = (NSSwappedFloat *)[scrollAmts bytes];
+        const NSSwappedFloat *amts = (const NSSwappedFloat *)[scrollAmts bytes];
         _horizontalPageScroll = NSSwapBigFloatToHost(amts[0]);
         _verticalPageScroll = NSSwapBigFloatToHost(amts[1]);
         _horizontalLineScroll = NSSwapBigFloatToHost(amts[2]);
@@ -270,7 +297,8 @@ static Class _rulerViewClass = nil;
 
     NSRect  result=[self insetBounds];
     result.size.height=[headerView bounds].size.height;
-    result.size.width-=[NSScroller scrollerWidth];
+    if ([self hasVerticalScroller] && ![_verticalScroller isHidden])
+        result.size.width-=[NSScroller scrollerWidthForControlSize:[_verticalScroller controlSize] scrollerStyle:_scrollerStyle];
 
     return result;
 }
@@ -278,7 +306,7 @@ static Class _rulerViewClass = nil;
 -(NSRect)cornerViewFrame {
     NSView *headerView = [self _headerView];
 
-    if (headerView == nil)
+    if (headerView == nil || _scrollerStyle == NSScrollerStyleOverlay)
         return NSZeroRect;
 
     NSRect bounds = [self insetBounds];
@@ -323,7 +351,7 @@ static Class _rulerViewClass = nil;
 
    result.size.width=bounds.size.width;
    if([self hasVerticalScroller] && ![_verticalScroller isHidden])
-    result.size.width-=[NSScroller scrollerWidth];
+    result.size.width-=[NSScroller scrollerWidthForControlSize:[_verticalScroller controlSize] scrollerStyle:_scrollerStyle];
    if([self rulersVisible] && [self hasVerticalRuler]) {
     result.origin.x+=[self verticalRulerFrame].size.width;
     result.size.width-=[self verticalRulerFrame].size.width;
@@ -331,7 +359,7 @@ static Class _rulerViewClass = nil;
 
    result.size.height=bounds.size.height;
    if([self hasHorizontalScroller] && ![_horizontalScroller isHidden]){
-    result.size.height-=[NSScroller scrollerWidth];
+    result.size.height-=[NSScroller scrollerWidthForControlSize:[_horizontalScroller controlSize] scrollerStyle:_scrollerStyle];
    }
    if([self rulersVisible] && [self hasHorizontalRuler]) {
     result.origin.y+=[self horizontalRulerFrame].size.height;
@@ -350,12 +378,13 @@ static Class _rulerViewClass = nil;
    NSRect bounds=[self insetBounds];
    NSRect result;
 
-   result.origin.x=bounds.origin.x+bounds.size.width-[NSScroller scrollerWidth];
+   CGFloat vW = [NSScroller scrollerWidthForControlSize:[_verticalScroller controlSize] scrollerStyle:_scrollerStyle];
+   result.origin.x=bounds.origin.x+bounds.size.width-vW;
    result.origin.y=bounds.origin.y;
-   result.size.width=[NSScroller scrollerWidth];
+   result.size.width=vW;
    result.size.height=bounds.size.height;
     if([self hasHorizontalScroller] && ![_horizontalScroller isHidden])
-        result.size.height-=[NSScroller scrollerWidth];
+        result.size.height-=[NSScroller scrollerWidthForControlSize:[_horizontalScroller controlSize] scrollerStyle:_scrollerStyle];
 
     if ([self _headerView] != nil) {
        result.origin.y+=[self headerClipViewFrame].size.height;
@@ -373,13 +402,14 @@ static Class _rulerViewClass = nil;
    NSRect bounds=[self insetBounds];
    NSRect result;
 
+   CGFloat hH = [NSScroller scrollerWidthForControlSize:[_horizontalScroller controlSize] scrollerStyle:_scrollerStyle];
    result.origin.x=bounds.origin.x;
-   result.origin.y=(bounds.origin.y+bounds.size.height)-[NSScroller scrollerWidth];
+   result.origin.y=(bounds.origin.y+bounds.size.height)-hH;
    result.size.width=bounds.size.width;
    if([self hasVerticalScroller] && ![_verticalScroller isHidden])
-    result.size.width-=[NSScroller scrollerWidth];
+    result.size.width-=[NSScroller scrollerWidthForControlSize:[_verticalScroller controlSize] scrollerStyle:_scrollerStyle];
 
-   result.size.height=[NSScroller scrollerWidth];
+   result.size.height=hH;
 
     if([self rulersVisible] && [self hasVerticalRuler]) {
        result.origin.x+=[_verticalRuler requiredThickness];
@@ -411,7 +441,7 @@ static Class _rulerViewClass = nil;
    }
 }
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
 
    _clipView=[[NSClipView alloc] initWithFrame:[self clipViewFrame]];
@@ -518,7 +548,7 @@ static Class _rulerViewClass = nil;
     }
 }
 
--documentView {
+-(id)documentView {
    return [_clipView documentView];
 }
 
@@ -666,6 +696,18 @@ static Class _rulerViewClass = nil;
    [self addSubview:_clipView];
    [_clipView setAutoresizingMask:NSViewWidthSizable|NSViewHeightSizable];
    [_clipView setAutoresizesSubviews:YES];
+   if(_hasVerticalScroller && _verticalScroller!=nil && [_verticalScroller superview]==self) {
+    [_verticalScroller retain];
+    [_verticalScroller removeFromSuperview];
+    [self addSubview:_verticalScroller];
+    [_verticalScroller release];
+   }
+   if(_hasHorizontalScroller && _horizontalScroller!=nil && [_horizontalScroller superview]==self) {
+    [_horizontalScroller retain];
+    [_horizontalScroller removeFromSuperview];
+    [self addSubview:_horizontalScroller];
+    [_horizontalScroller release];
+   }
    [self tile];
 }
 
@@ -676,6 +718,9 @@ static Class _rulerViewClass = nil;
 }
 
 -(void)setBackgroundColor:(NSColor *)color {
+   color = [color copy];
+   [_backgroundColor release];
+   _backgroundColor = color;
    [_clipView setBackgroundColor:color];
 }
 
@@ -972,6 +1017,7 @@ static Class _rulerViewClass = nil;
 
    frame=[self cornerViewFrame];
    [_cornerView setFrame:frame];
+   [_cornerView setHidden:(_scrollerStyle == NSScrollerStyleOverlay)];
 
     frame = [self verticalScrollerFrame];
    [_verticalScroller setFrame:frame];
@@ -1008,6 +1054,8 @@ static Class _rulerViewClass = nil;
    if(_clipView==clipView){
     NSView *docView=[self documentView];
     NSRect headerClipRect=[_headerClipView frame];
+    BOOL oldVHidden = [_verticalScroller isHidden];
+    BOOL oldHHidden = [_horizontalScroller isHidden];
 
     if(docView==nil){
      [_verticalScroller setEnabled:NO];
@@ -1023,7 +1071,7 @@ static Class _rulerViewClass = nil;
 
      if(heightDiff<=0){
       [_verticalScroller setEnabled:NO];
-      [_verticalScroller setHidden:_autohidesScrollers];
+      [_verticalScroller setHidden:_autohidesScrollers || (_scrollerStyle == NSScrollerStyleOverlay)];
      }
      else {
       float  value=(heightDiff<=0)?0:(clipRect.origin.y-docRect.origin.y)/heightDiff;
@@ -1038,7 +1086,7 @@ static Class _rulerViewClass = nil;
 
      if(widthDiff<=0){
       [_horizontalScroller setEnabled:NO];
-      [_horizontalScroller setHidden:_autohidesScrollers];
+      [_horizontalScroller setHidden:_autohidesScrollers || (_scrollerStyle == NSScrollerStyleOverlay)];
      }
      else {
       float value=(widthDiff<=0)?0:(clipRect.origin.x-docRect.origin.x)/widthDiff;
@@ -1049,8 +1097,12 @@ static Class _rulerViewClass = nil;
      }
     }
 
-    // Can't do sublayout in here because it messes with the tile method
-       
+    if ((oldVHidden != [_verticalScroller isHidden] || oldHHidden != [_horizontalScroller isHidden]) &&
+        objc_getAssociatedObject(self, &kNSScrollViewIsTilingKey) == nil) {
+     [self tile];
+     [self setNeedsDisplay:YES];
+    }
+
     [_horizontalRuler invalidateHashMarks];
     [_verticalRuler invalidateHashMarks];
        
@@ -1249,6 +1301,7 @@ static Class _rulerViewClass = nil;
     [self _verticalScroll:_verticalScroller];
    if([self hasHorizontalScroller])
     [self _horizontalScroll:_horizontalScroller];
+   [self setNeedsDisplay:YES];
 }
 
 @end

@@ -25,11 +25,12 @@ imported through its repository.
 | Libraries: Libsystem, libdispatch, dyld, libpthread, CommonCrypto, libplatform, libmalloc, libnotify, Libinfo | APSL-2.0 | `Libraries/_PROVENANCE` |
 | ICU (`Libraries/ICU`) | Unicode-3.0 | `Libraries/_PROVENANCE`, `Libraries/ICU/LICENSE` |
 | libxml2, zlib, libiconv (BSD variants), OpenBSM | MIT / Zlib / BSD-2/3-Clause (per file) | `Libraries/<name>/LICENSE` |
-| Developer toolchain: cctools, ld64, mig (`apple-oss-distributions/bootstrap_cmds`, tag `bootstrap_cmds-138`, commit c71d2d72f48995baaea76148f61002e5299841de) | APSL-2.0 | `Developer/Default.xctoolchain/_PROVENANCE` |
+| Developer toolchain: ld64, mig (`apple-oss-distributions/bootstrap_cmds`, tag `bootstrap_cmds-138`, commit c71d2d72f48995baaea76148f61002e5299841de) | APSL-2.0 | `Developer/Default.xctoolchain/_PROVENANCE` |
+| cctools (`cctools-1022.2`, commit `97e467d9a983e279f8a2caf107bf3a8ede52c009`) | APSL-2.0 | `Developer/Default.xctoolchain/_PROVENANCE`; `Developer/Default.xctoolchain/cctools/APPLE_LICENSE` |
 | Vendored LLVM/clang/lld (swiftlang llvm-project) | Apache-2.0 **WITH LLVM-exception** | `Developer/Default.xctoolchain/_PROVENANCE` |
 | tapi | NCSA | `Developer/Default.xctoolchain/_PROVENANCE` |
 | dtrace_ctf (`apple-oss-distributions/dtrace`, tag `dtrace-413`, commit 4e57fe5c4dcf71e455817e7f26fc1f68e6eb4fe2) | APSL-2.0 / APSL-1.1 / CDDL-1.0 / LGPL-2.1 (per file) | `Developer/Default.xctoolchain/_PROVENANCE` |
-| unifdef | BSD-2-Clause | `Developer/Default.xctoolchain/_PROVENANCE` |
+| unifdef 2.12 (`developer_cmds-89`, commit `e8d73a44a7539cfa8fdc5aa4f5634aaea020661a`) | BSD-2-Clause | `Developer/Default.xctoolchain/_PROVENANCE`; `Developer/Default.xctoolchain/unifdef/unifdef.c` |
 | xar (`apple-oss-distributions/xar`, tag `xar-503`, commit 3efbc308e3699a4ab8258fd769f5853bae91a2dc) | BSD-3-Clause | `Developer/Default.xctoolchain/_PROVENANCE` |
 | ravynOS.sdk headers (copyfile, CarbonHeaders, availability.h) | APSL-2.0 / Apache-2.0 | `Developer/ravynOS.sdk/_PROVENANCE` |
 | ISO loader / image assembly (`ISO/`) | BSD-3-Clause | `ISO/LICENSE` |
@@ -37,6 +38,8 @@ imported through its repository.
 | `GNU/bin/bash` (+ readline) | GPL-3.0 | `GNU/bin/bash/COPYING` |
 | `GNU/bin/dmidecode` | GPL-2.0 | `GNU/bin/dmidecode/LICENSE` |
 | `contrib/libarchive` | BSD-2-Clause | `contrib/libarchive/COPYING` |
+| `contrib/indium` (`darlinghq/indium`, commit `22e1a913525af3359973ad7e68d82c57799b0815`) | 0BSD | `contrib/indium/_PROVENANCE`, `contrib/indium/LICENSE` |
+| `contrib/mslc` (`darlinghq/mslc`, commit `62d7cb873abc8200fd6dec67282692e6903b3fd7`) | MIT | `contrib/mslc/_PROVENANCE`, `contrib/mslc/LICENSE` |
 | `contrib/mandoc` | ISC-style (see file) | `contrib/mandoc/LICENSE` |
 | `Frameworks/Onyx2D/freetype` (FreeType 2.14.3) | FTL | `Frameworks/Onyx2D/freetype/_PROVENANCE`, `Frameworks/Onyx2D/freetype/docs/FTL.TXT` |
 | `Libraries/HarfBuzz` (HarfBuzz 14.4.0) | MIT | `Libraries/HarfBuzz/_PROVENANCE`, `Libraries/HarfBuzz/COPYING` |
@@ -47,7 +50,11 @@ imported through its repository.
 | HID over I2C (`Kernel/Extensions/{PDI2CFamily,PDI2CHID,PDDesignWareI2C}`, `IOACPIFamily/PDACPII2C.cpp`), from the [PureDarwin](https://github.com/PureDarwin/PureDarwin) project, which this code is based on | MIT (`PDI2CFamily`, `PDI2CHID`); MPL-2.0 OR BSD-2-Clause and MPL-2.0 (the rest) | `Kernel/_PROVENANCE`, `LICENSES/MIT.txt`, `LICENSES/BSD-2-Clause.txt`, `LICENSES/MPL-2.0.txt` |
 | Eden applications: Atlas (`CoreServices/Filer`), `Applications/Pulse`, `Applications/Beacon` | GPL-3.0-only with the EdenOS app exception | `LICENSES/GPL-3.0.txt`, `LICENSES/EdenOS-app-exception.txt`; file headers |
 | `CoreServices/Filer`: parts of `FilerMain.m` from the ravynOS Filer (Jack Davenport) | BSD-2-Clause | `LICENSES/BSD-2-Clause-Filer.txt` |
+| `Resources/Wallpapers/Eden Meadow.jpg` (photograph by `r.nial.bradshaw`) | CC-BY-2.0 | Attribution watermark in image; `Resources/Wallpapers/Eden Meadow.jpg` |
 | `CoreServices/Filer/filer.png` | Imported unchanged from ravynOS; upstream terms, not GPL-3.0 | ravynOS `CoreServices/Filer/filer.png` |
+| Intel PWM/VBT/PCH rules and `pciids.h` in `Kernel/Extensions/EdenBacklight` (from OpenBSD `sys/dev/pci/drm/i915/display/{intel_backlight.c,intel_backlight_regs.h,intel_bios.c,intel_vbt_defs.h,intel_opregion.c,intel_pch.c,intel_pch.h}` and `include/drm/intel/pciids.h`, commit `856edbca5f7bed896a9209757efa0ad078091b80`) | MIT (Intel) | `Kernel/Extensions/EdenBacklight/EdenBacklightLogic.h`, `EdenIntelBackend.cpp`, `EdenIntelIds.h`, `pciids.h`; `LICENSES/MIT.txt` |
+| ACPI video rules (from OpenBSD `sys/dev/acpi/acpivout.c` rev 1.26 2024/04/13, Paul Irofti) | ISC | `Kernel/Extensions/EdenBacklight/EdenBacklightLogic.h`, `EdenAcpiBackend.cpp` (ISC notice and copyright) |
+| ACPI video rules (from FreeBSD `sys/dev/acpica/acpi_video.c`, commit `23ad750008374f8906f1afb68acc1d2a2a24a5c5`, Taku Yamamoto) | BSD-2-Clause | `Kernel/Extensions/EdenBacklight/EdenBacklightLogic.h`, `EdenAcpiBackend.cpp`; `LICENSES/BSD-2-Clause.txt` |
 | Eden-original code (files written in this fork, e.g. `tools/`, new kexts, Eden frameworks and probes) | MPL-2.0 | `LICENSES/MPL-2.0.txt`; `SPDX-License-Identifier: MPL-2.0` header |
 | Other Eden-original code (files written in this fork, e.g. `tools/`, new kexts, Eden frameworks and probes) | MPL-2.0 | `LICENSES/MPL-2.0.txt`; `SPDX-License-Identifier: MPL-2.0` header |
 

@@ -161,7 +161,7 @@ APPKIT_EXPORT NSRect NSDrawTiledRects(NSRect bounds, NSRect clip, const NSRectEd
 APPKIT_EXPORT void NSHighlightRect(NSRect rect);
 APPKIT_EXPORT void NSCopyBits(int gState, NSRect rect, NSPoint point);
 
-APPKIT_EXPORT void NSBeep();
+APPKIT_EXPORT void NSBeep(void);
 
 APPKIT_EXPORT void NSEnableScreenUpdates(void);
 APPKIT_EXPORT void NSDisableScreenUpdates(void);

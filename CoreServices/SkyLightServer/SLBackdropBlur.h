@@ -66,16 +66,48 @@ typedef struct sl_shadow_params {
 /* Query canonical material preset parameters (Harmony Modern or Classic). */
 void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out);
 
-/* Opt-in backdrop blur policy (OFF by default: EnableBackdropBlur=false). */
+/* Opt-in / theme-owned backdrop blur policy. */
 int sl_backdrop_blur_is_enabled(void);
+int sl_backdrop_theme_supports_blur(void);
 void sl_backdrop_set_blur_enabled(int enabled);
 void sl_backdrop_set_display_size(uint32_t width_px, uint32_t height_px);
 size_t sl_backdrop_cache_max_bytes(void);
 size_t sl_backdrop_blur_buffer_bytes(void);
 
-/* Configure Harmony theme family (0=Modern, 1=Classic) and high-contrast flag. */
+/* Cached theme materials and window colors loaded once per theme change. */
+typedef struct sl_harmony_theme_data {
+    char theme_id[SL_HARMONY_THEME_ID_MAX];
+    uint32_t theme_gen;
+    int high_contrast;
+    int supports_backdrop_blur;
+    int window_controls_glossy;
+    int window_style_classic;
+    float window_corner_radius_pt;
+    float bevel_strength;
+    float hud_corner_radius_pt;
+    float hud_sel_radius_pt;
+    float rim_contrast_boost;
+    float no_blur_tint_alpha[2]; /* [0]=light, [1]=dark */
+    sl_backdrop_preset_t materials[8];
+    uint8_t titlebar_top_focused[2][3];
+    uint8_t titlebar_bot_focused[2][3];
+    uint8_t titlebar_top_unfocused[2][3];
+    uint8_t titlebar_bot_unfocused[2][3];
+    uint8_t titlebar_wash_focused[4];
+    uint8_t titlebar_wash_unfocused[4];
+    uint8_t titlebar_crown_focused_a[2];
+    uint8_t titlebar_crown_unfocused_a[2];
+    uint8_t titlebar_sep[2][3];
+    uint8_t control_fill[4][3][3];   /* [app: 0=L,1=D,2=HCL,3=HCD][0=close,1=min,2=zoom] */
+    uint8_t control_stroke[4][3][3]; /* [app: 0=L,1=D,2=HCL,3=HCD][0=close,1=min,2=zoom] */
+} sl_harmony_theme_data_t;
+
+/* Load theme materials and window colors from CoreUI once per theme change. */
+void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast);
+const sl_harmony_theme_data_t *sl_backdrop_get_theme_data(void);
+
+/* Legacy shim forwarding to sl_backdrop_set_harmony_theme. */
 void sl_backdrop_set_harmony_style(int theme_family, int high_contrast);
-int sl_backdrop_get_harmony_theme_family(void);
 int sl_backdrop_get_harmony_high_contrast(void);
 
 /* Resolve effective corner radius in backing pixels for a window given

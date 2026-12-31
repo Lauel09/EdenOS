@@ -1,10 +1,3 @@
-/*
- * SPDX-License-Identifier: BSD-2-Clause
- *
- * Clean-room NIBArchive codec (decoder, encoder, bundle component selector,
- * and object-graph validator) for EdenOS UIFoundation.
- * Reference: Docs/specs/nib-archive.md.
- */
 
 #ifndef EDEN_UIFOUNDATION_NIBARCHIVE_H
 #define EDEN_UIFOUNDATION_NIBARCHIVE_H
@@ -143,7 +136,6 @@ nib_status_t nib_writer_add_class(nib_writer_t *w, const char *name,
 nib_status_t nib_writer_begin_object(nib_writer_t *w, uint32_t class_index,
                                      uint32_t *out_obj_index);
 
-/* Add values to the current object (matching Apple UINibEncoder narrowing). */
 nib_status_t nib_writer_put_int(nib_writer_t *w, const char *key, int64_t val);
 nib_status_t nib_writer_put_bool(nib_writer_t *w, const char *key, bool val);
 nib_status_t nib_writer_put_float(nib_writer_t *w, const char *key, float val);

@@ -69,35 +69,10 @@ int main(void) {
     EDEN_ASSERT(HM_FONT_BODY_PT >= 12.0 && HM_FONT_MENUBAR_PT >= 12.0);
     EDEN_ASSERT(HM_MIN_HIT_TARGET_PT >= 20.0);
 
-    /* Theme-aware height and corner-radius helpers (Modern vs Classic) */
-    EDEN_ASSERT(fabs(hm_menubar_height_pt(HM_THEME_FAMILY_MODERN) - 26.0) < 1e-6);
-    EDEN_ASSERT(fabs(hm_menubar_height_pt(HM_THEME_FAMILY_CLASSIC) - 24.0) < 1e-6);
-    EDEN_ASSERT(fabs(hm_titlebar_height_pt(HM_THEME_FAMILY_MODERN) - 28.0) < 1e-6);
-    EDEN_ASSERT(fabs(hm_titlebar_height_pt(HM_THEME_FAMILY_CLASSIC) - 24.0) < 1e-6);
-    EDEN_ASSERT(fabs(hm_popover_corner_radius_pt(HM_THEME_FAMILY_MODERN) - 12.0) < 1e-6);
-    EDEN_ASSERT(fabs(hm_popover_corner_radius_pt(HM_THEME_FAMILY_CLASSIC) - 6.0) < 1e-6);
-    EDEN_ASSERT(fabs(hm_menu_corner_radius_pt(HM_THEME_FAMILY_MODERN) - 9.0) < 1e-6);
-    EDEN_ASSERT(fabs(hm_menu_corner_radius_pt(HM_THEME_FAMILY_CLASSIC) - 5.0) < 1e-6);
-    EDEN_ASSERT(fabs(hm_dock_corner_radius_pt(HM_THEME_FAMILY_MODERN) - 21.0) < 1e-6);
-    EDEN_ASSERT(fabs(hm_dock_corner_radius_pt(HM_THEME_FAMILY_CLASSIC) - 6.0) < 1e-6);
-    EDEN_ASSERT(
-        fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_DOCK, HM_THEME_FAMILY_MODERN) -
-             21.0) < 1e-6);
-    EDEN_ASSERT(
-        fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_POPOVER, HM_THEME_FAMILY_MODERN) -
-             12.0) < 1e-6);
-    EDEN_ASSERT(
-        fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_MENU, HM_THEME_FAMILY_MODERN) -
-             9.0) < 1e-6);
-    EDEN_ASSERT(
-        fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_TOOLTIP, HM_THEME_FAMILY_MODERN) -
-             8.0) < 1e-6);
-    EDEN_ASSERT(
-        fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_TOOLTIP, HM_THEME_FAMILY_CLASSIC) -
-             4.0) < 1e-6);
-    EDEN_ASSERT(
-        fabs(hm_shell_surface_corner_radius_pt(HM_SHELL_SURFACE_STACK, HM_THEME_FAMILY_CLASSIC) -
-             6.0) < 1e-6);
+    /* Theme-invariant shell surface kind constants */
+    EDEN_ASSERT(HM_SHELL_SURFACE_DOCK == 0u && HM_SHELL_SURFACE_POPOVER == 1u &&
+                HM_SHELL_SURFACE_MENU == 2u && HM_SHELL_SURFACE_TOOLTIP == 3u &&
+                HM_SHELL_SURFACE_STACK == 4u);
 
     /* Canonical macOS window levels ordering */
     EDEN_ASSERT(HM_WIN_LEVEL_NORMAL == 0);

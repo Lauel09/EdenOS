@@ -26,7 +26,11 @@
 #import <Foundation/Foundation.h>
 
 #include <pthread.h>
+#include <stdint.h>
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-qual"
 #include "../../CoreServices/pboard/pboard_proto.h"
+#pragma clang diagnostic pop
 
 NSString *const NSPasteboardTypeString = @"public.utf8-plain-text";
 NSString *const NSPasteboardTypePDF = @"com.adobe.pdf";
@@ -264,7 +268,7 @@ static void *_edenPromiseServerMain(void *arg) {
             if (resultData != nil) {
                 rep.status = PB_OK;
                 rep.data_len = (uint32_t)[resultData length];
-                rep.ool.address = ([resultData length] > 0) ? (void *)[resultData bytes] : NULL;
+                rep.ool.address = ([resultData length] > 0) ? (void *)(uintptr_t)[resultData bytes] : NULL;
                 rep.ool.size = (mach_msg_size_t)[resultData length];
             } else {
                 rep.status = PB_ERR_PROMISE_FAILED;

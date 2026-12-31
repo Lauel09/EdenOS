@@ -111,6 +111,7 @@ static EdenTableColumnCacheEntry sEdenTableCache[EDEN_TABLE_CACHE_SLOTS];
 static NSUInteger sEdenTableCacheNext = 0;
 static uint64_t sEdenTableCacheGen = 1;
 
+void EdenTextTableInvalidateColumnCache(void);
 void EdenTextTableInvalidateColumnCache(void) {
     __atomic_add_fetch(&sEdenTableCacheGen, 1, __ATOMIC_RELAXED);
 }

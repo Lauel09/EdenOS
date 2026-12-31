@@ -14,7 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     SEL _errorAction;
 }
 
-- delegate;
+- (id)delegate;
 - (void)setDelegate:delegate;
 
 - (NSColor *)backgroundColor;
@@ -27,8 +27,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)selectText:sender;
 
-- previousText;
-- nextText;
+- (id)previousText;
+- (id)nextText;
 
 - (void)setPreviousText:text;
 - (void)setNextText:text;

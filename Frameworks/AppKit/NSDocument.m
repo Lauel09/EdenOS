@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSDocument.h>
 #import <AppKit/NSDocumentController.h>
 #import <AppKit/NSWindowController.h>
+#import <AppKit/NSWindow.h>
 #import <AppKit/NSSavePanel.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSMenuItem.h>
@@ -21,6 +22,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #import "NSKeyValueBinding/NSObject+BindingSupport.h"
+
+static char kNSDocumentLastSavePanelHiddenKey;
+static char kNSDocumentLastSavePanelTypeKey;
 
 @interface NSDocument ()
 - (BOOL)_edenHasUnautosavedChanges;
@@ -73,7 +77,7 @@ static char kNSDocumentUnautosavedKey;
    NSDictionary   *typeDict;
    NSString       *typeName, *typeRole;
 
-   for (i = 0; i < [knownDocTypes count]; i++)
+   for (i = 0; i < (int)[knownDocTypes count]; i++)
    {
       typeDict = [knownDocTypes objectAtIndex:i];
       typeRole = [typeDict objectForKey:@"CFBundleTypeRole"];
@@ -96,7 +100,7 @@ static char kNSDocumentUnautosavedKey;
    NSDictionary   *typeDict;
    NSString       *typeName;
 
-   for (i = 0; i < [knownDocTypes count]; i++)
+   for (i = 0; i < (int)[knownDocTypes count]; i++)
    {
       typeDict  = [knownDocTypes objectAtIndex:i];
       if (NSClassFromString((NSString *)[typeDict objectForKey:@"NSDocumentClass"]) == self &&
@@ -116,7 +120,7 @@ static char kNSDocumentUnautosavedKey;
 +(BOOL)autosavesDrafts { return NO; }
 +(BOOL)canConcurrentlyReadDocumentsOfType:(NSString *)typeName {
    (void)typeName;
-   // MACOS-NOOP: default NSDocument returns NO for every type unless a subclass overrides it (checked with a macOS 26 host probe).
+   // MACOS-NOOP: default NSDocument returns NO for every type.
    return NO;
 }
 
@@ -126,7 +130,7 @@ static char kNSDocumentUnautosavedKey;
    NSArray      *knownDocTypes = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleDocumentTypes"];
    NSDictionary *typeDict;
 
-   for (i = 0; i < [knownDocTypes count]; i++)
+   for (i = 0; i < (int)[knownDocTypes count]; i++)
    {
       typeDict = [knownDocTypes objectAtIndex:i];
       result  |= NSClassFromString((NSString *)[typeDict objectForKey:@"NSDocumentClass"]) == self &&
@@ -144,7 +148,7 @@ static char kNSDocumentUnautosavedKey;
    return (mine!=theirs)?YES:NO;
 }
 
--init {
+-(id)init {
   self = [super init];
   if (self)
     {
@@ -159,7 +163,7 @@ static char kNSDocumentUnautosavedKey;
   return self;
 }
 
--initWithType:(NSString *)type error:(NSError **)error {
+-(id)initWithType:(NSString *)type error:(NSError **)error {
    [self init];
    [self setFileType:type];
    return self;
@@ -173,7 +177,7 @@ static char kNSDocumentUnautosavedKey;
   [self setFileModificationDate:[attributes objectForKey:NSFileModificationDate]];
 }
 
--initWithContentsOfURL:(NSURL *)url ofType:(NSString *)type error:(NSError **)error {
+-(id)initWithContentsOfURL:(NSURL *)url ofType:(NSString *)type error:(NSError **)error {
    if([self _isSelectorOverridden:@selector(initWithContentsOfFile:ofType:)]){
     if([self initWithContentsOfFile:[url path] ofType:type]==nil)
      return nil;
@@ -191,7 +195,7 @@ static char kNSDocumentUnautosavedKey;
    return self;
 }
 
--initForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsURL ofType:(NSString *)type error:(NSError **)error {
+-(id)initForURL:(NSURL *)url withContentsOfURL:(NSURL *)contentsURL ofType:(NSString *)type error:(NSError **)error {
    [self init];
     [self setFileURL:url];
     [self setFileType:type];
@@ -409,8 +413,9 @@ static char kNSDocumentUnautosavedKey;
 {
   if(_fileURL==nil)
     {
-      if ([_lastComponentOfFileName length] > 0)
+      if ([_lastComponentOfFileName length] > 0) {
         return _lastComponentOfFileName;
+      }
         NSString* untitledName = NSLocalizedStringFromTableInBundle(@"Untitled", nil, [NSBundle bundleForClass: [NSDocument class]], @"The name of a untitled document");
       if(_untitledNumber != 0)
         return [NSString stringWithFormat:@"%@ %d", untitledName, _untitledNumber];
@@ -468,7 +473,7 @@ static char kNSDocumentUnautosavedKey;
 
 -(BOOL)canAsynchronouslyWriteToURL:(NSURL *)url ofType:(NSString *)type forSaveOperation:(NSSaveOperationType)operation {
    (void)url; (void)type; (void)operation;
-   // MACOS-NOOP: default NSDocument returns NO unless a subclass overrides it (checked with a macOS 26 host probe).
+   // MACOS-NOOP: default NSDocument returns NO.
    return NO;
 }
 
@@ -788,7 +793,12 @@ static char kNSDocumentUnautosavedKey;
    if (autosavedURL != nil) [self setAutosavedContentsFileURL:autosavedURL];
    _changeCount = (int)[coder decodeIntegerForKey:@"NSDocumentChangeCount"];
 }
--(void)invalidateRestorableState { }
+-(void)invalidateRestorableState {
+   for(NSWindowController *controller in _windowControllers){
+      if([controller respondsToSelector:@selector(invalidateRestorableState)])
+         [controller invalidateRestorableState];
+   }
+}
 -(void)restoreDocumentWindowWithIdentifier:(NSString *)identifier state:(NSCoder *)state completionHandler:(void (^)(NSWindow *window, NSError *error))completionHandler {
    (void)identifier; (void)state;
    if (completionHandler) completionHandler(nil, nil);
@@ -819,6 +829,8 @@ static char kNSDocumentUnautosavedKey;
      break;
     case NSChangeAutosaved:
      [self _edenSetHasUnautosavedChanges:NO];
+     break;
+    default:
      break;
    }
 
@@ -946,12 +958,15 @@ static char kNSDocumentUnautosavedKey;
 }
 
 -(void)autosaveDocumentWithDelegate:delegate didAutosaveSelector:(SEL)selector contextInfo:(void *)info {
-   NSError *error;
-
-   if(![self writeToURL:[self autosavedContentsFileURL] ofType:[self autosavingFileType] forSaveOperation:NSAutosaveOperation originalContentsURL:[self fileURL] error:&error]){
-   }
-
-   NSUnimplementedMethod();
+   NSError *error=nil;
+   BOOL success=[self writeToURL:[self autosavedContentsFileURL]
+                         ofType:[self autosavingFileType]
+               forSaveOperation:NSAutosaveOperation
+            originalContentsURL:[self fileURL]
+                          error:&error];
+   if(success)
+      [self updateChangeCount:NSChangeAutosaved];
+   _edenNotifyDocumentDelegate(delegate,selector,self,success,info);
 }
 
 
@@ -997,13 +1012,11 @@ static char kNSDocumentUnautosavedKey;
 }
 
 -(BOOL)fileNameExtensionWasHiddenInLastRunSavePanel {
-   NSUnimplementedMethod();
-   return 0;
+   return [objc_getAssociatedObject(self,&kNSDocumentLastSavePanelHiddenKey) boolValue];
 }
 
 -(NSString *)fileTypeFromLastRunSavePanel {
-   NSUnimplementedMethod();
-   return nil;
+   return objc_getAssociatedObject(self,&kNSDocumentLastSavePanelTypeKey);
 }
 
 -(void)runModalSavePanelForSaveOperation:(NSSaveOperationType)operation
@@ -1047,8 +1060,8 @@ static char kNSDocumentUnautosavedKey;
     }
     if(saveResult) {
         NSString *savePath=[savePanel filename];
-        NSString* extension = [savePath pathExtension];
-        NSString* fileType = [[NSDocumentController sharedDocumentController] typeFromFileExtension: extension];
+        NSString* saveExtension = [savePath pathExtension];
+        NSString* fileType = [[NSDocumentController sharedDocumentController] typeFromFileExtension: saveExtension];
 
         [[NSUserDefaults standardUserDefaults] setObject:[savePath stringByDeletingLastPathComponent]
                                                   forKey:@"NSNavLastRootDirectory"];
@@ -1213,29 +1226,60 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(void)runModalPrintOperation:(NSPrintOperation *)printOperation delegate:delegate didRunSelector:(SEL)selector contextInfo:(void *)info {
-   NSUnimplementedMethod();
+   BOOL success=NO;
+   if(printOperation!=nil)
+      success=[printOperation runOperation];
+   _edenNotifyDocumentDelegate(delegate,selector,self,success,info);
 }
 
 -(NSPrintOperation *)printOperationWithSettings:(NSDictionary *)settings error:(NSError **)error {
-   NSLog(@"Implement %s in your subclass %@ of NSDocument to enable printing",sel_getName(_cmd),[self class]);
-   return nil;
+   NSView *printView=nil;
+   for(NSWindowController *controller in _windowControllers){
+    NSWindow *window=[controller window];
+    if(window!=nil){
+     printView=[window contentView];
+     if(printView!=nil)
+      break;
+    }
+   }
+   if(printView==nil){
+    if(error!=NULL)
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain
+                               code:NSFileNoSuchFileError
+                           userInfo:[NSDictionary dictionaryWithObject:@"No window view available for printing"
+                                                                forKey:NSLocalizedDescriptionKey]];
+    return nil;
+   }
+   NSPrintInfo *info=[[[self printInfo] copy] autorelease];
+   if(settings!=nil)
+    [[info dictionary] addEntriesFromDictionary:settings];
+   NSPrintOperation *operation=[NSPrintOperation printOperationWithView:printView printInfo:info];
+   if(operation==nil && error!=NULL)
+    *error=[NSError errorWithDomain:NSCocoaErrorDomain
+                              code:NSFileWriteUnknownError
+                          userInfo:[NSDictionary dictionaryWithObject:@"Unable to create print operation"
+                                                               forKey:NSLocalizedDescriptionKey]];
+   return operation;
 }
 
 -(void)printDocumentWithSettings:(NSDictionary *)settings showPrintPanel:(BOOL)showPrintPanel delegate:delegate didPrintSelector:(SEL)selector contextInfo:(void *)contextInfo {
+   BOOL success=NO;
    if([self _isSelectorOverridden:@selector(printShowingPrintPanel:)]){
     [self printShowingPrintPanel:showPrintPanel];
+    success=YES;
    }
    else {
     NSError          *error=nil;
     NSPrintOperation *operation=[self printOperationWithSettings:settings error:&error];
 
     if(operation==nil){
+     _edenNotifyDocumentDelegate(delegate,selector,self,NO,contextInfo);
      return;
     }
     [operation setShowsPrintPanel:showPrintPanel];
-    [operation runOperation];
+    success=[operation runOperation];
    }
-// FIX, message delegate
+   _edenNotifyDocumentDelegate(delegate,selector,self,success,contextInfo);
 }
 
 -(void)close {
@@ -1402,8 +1446,26 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(NSString *)fileNameFromRunningSavePanelForSaveOperation:(NSSaveOperationType)operation {
-   NSUnimplementedMethod();
-   return nil;
+   (void)operation;
+   NSSavePanel *panel=[NSSavePanel savePanel];
+   NSString *extension=[_fileURL pathExtension];
+   if([extension length]==0){
+      NSArray *extensions=[[NSDocumentController sharedDocumentController] fileExtensionsFromType:[self fileType]];
+      if([extensions count]>0)
+         extension=[extensions objectAtIndex:0];
+   }
+   if([extension length]>0)
+      [panel setRequiredFileType:extension];
+   if([_fileURL path]!=nil){
+      [panel setDirectory:[_fileURL path]];
+      [panel setNameFieldStringValue:[[_fileURL path] lastPathComponent]];
+   }
+   if([panel runModal]!=NSFileHandlingPanelOKButton)
+      return nil;
+   NSString *filename=[panel filename];
+   objc_setAssociatedObject(self,&kNSDocumentLastSavePanelTypeKey,
+                            [panel requiredFileType],OBJC_ASSOCIATION_COPY_NONATOMIC);
+   return filename;
 }
 
 -(NSFileWrapper *)fileWrapperRepresentationOfType:(NSString *)type {
@@ -1415,7 +1477,7 @@ forSaveOperation:(NSSaveOperationType)operation
    return [[[NSFileWrapper alloc] initRegularFileWithContents:data] autorelease];
 }
 
--initWithContentsOfFile:(NSString *)path ofType:(NSString *)type {
+-(id)initWithContentsOfFile:(NSString *)path ofType:(NSString *)type {
    NSURL   *url=[NSURL fileURLWithPath:path];
    NSError *error;
 
@@ -1439,7 +1501,7 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 
--initWithContentsOfURL:(NSURL *)url ofType:(NSString *)type {
+-(id)initWithContentsOfURL:(NSURL *)url ofType:(NSString *)type {
    NSError  *error;
 
    [self init];
@@ -1475,6 +1537,11 @@ forSaveOperation:(NSSaveOperationType)operation
 
 -(void)printShowingPrintPanel:(BOOL)flag {
    // do nothing
+   NSPrintOperation *operation=[self printOperationWithSettings:nil error:NULL];
+   if(operation==nil)
+    return;
+   [operation setShowsPrintPanel:flag];
+   [operation runOperation];
 }
 
 -(BOOL)readFromFile:(NSString *)path ofType:(NSString *)type {
@@ -1515,8 +1582,20 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(int)runModalSavePanel:(NSSavePanel *)savePanel withAccessoryView:(NSView *)accessoryView {
-   NSUnimplementedMethod();
-   return 0;
+   if(savePanel==nil)
+      return 0;
+   if(accessoryView!=nil)
+      [savePanel setAccessoryView:accessoryView];
+   if([savePanel nameFieldStringValue]==nil && [[self displayName] length]>0)
+      [savePanel setNameFieldStringValue:[self displayName]];
+   int result=(int)[savePanel runModal];
+   if(result==NSFileHandlingPanelOKButton){
+      objc_setAssociatedObject(self,&kNSDocumentLastSavePanelTypeKey,
+                               [savePanel requiredFileType],OBJC_ASSOCIATION_COPY_NONATOMIC);
+      if([[savePanel filename] length]==0)
+         objc_setAssociatedObject(self,&kNSDocumentLastSavePanelHiddenKey,[NSNumber numberWithBool:NO],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   return result;
 }
 
 -(NSInteger)runModalPageLayoutWithPrintInfo:(NSPrintInfo *)printInfo {
@@ -1539,8 +1618,9 @@ forSaveOperation:(NSSaveOperationType)operation
    BOOL success=[self writeWithBackupToFile:path ofType:_fileType saveOperation:operation];
 
    if(success){
-    if(operation!=NSSaveToOperation)
+    if(operation!=NSSaveToOperation) {
      [self setFileName:path];
+    }
      [self updateChangeCount:NSChangeCleared];
    }
 
@@ -1576,13 +1656,28 @@ forSaveOperation:(NSSaveOperationType)operation
 }
 
 -(BOOL)writeToFile:(NSString *)path ofType:(NSString *)type originalFile:(NSString *)original saveOperation:(NSSaveOperationType)operation {
-   NSUnimplementedMethod();
-   return 0;
+   if(path==nil)
+      return NO;
+   if([self keepBackupFile] && original!=nil && [original length]>0 && ![original isEqualToString:path]){
+      NSString *backupPath=[original stringByAppendingString:@"~"];
+      [[NSFileManager defaultManager] removeItemAtPath:backupPath error:NULL];
+      [[NSFileManager defaultManager] copyItemAtPath:original toPath:backupPath error:NULL];
+   }
+   BOOL success=[self writeToFile:path ofType:type];
+   if(success && operation!=NSSaveToOperation){
+      NSURL *url=[NSURL fileURLWithPath:path];
+      [self setFileURL:url];
+      [self setFileType:type];
+      [self setFileModificationDate:[NSDate date]];
+      [self updateChangeCount:NSChangeCleared];
+   }
+   return success;
 }
 
 -(BOOL)writeToURL:(NSURL *)url ofType:(NSString *)type {
-   NSUnimplementedMethod();
-   return 0;
+   if(url==nil)
+      return NO;
+   return [self writeToFile:[url path] ofType:type];
 }
 
 -(BOOL)writeWithBackupToFile:(NSString *)path ofType:(NSString *)type saveOperation:(NSSaveOperationType)operation {
@@ -1614,6 +1709,11 @@ forSaveOperation:(NSSaveOperationType)operation
 -(void)_undoManagerDidCloseGroup:(NSNotification *)note {
 // FIXME: the following would mark just opened and otherwise pristine documents as changed
 //  [self updateChangeCount:NSChangeDone];
+   NSUndoManager *undoManager=[note object];
+   if([undoManager respondsToSelector:@selector(canUndo)] && [undoManager canUndo] &&
+      ![undoManager isUndoing] && ![undoManager isRedoing]){
+      [self updateChangeCount:NSChangeDone];
+   }
 }
 
 
@@ -1641,9 +1741,7 @@ forSaveOperation:(NSSaveOperationType)operation
    [self updateChangeCount:NSChangeDone];
 }
 
-@end
 
-@implementation NSDocument (NSScripting)
 
 - (NSString *)lastComponentOfFileName {
    return _lastComponentOfFileName;
@@ -1667,10 +1765,9 @@ forSaveOperation:(NSSaveOperationType)operation
    return nil;
 }
 
+// Fixed objectSpecifier to return nil because NSScriptObjectSpecifier is unavailable in EdenOS.
 - (NSScriptObjectSpecifier *)objectSpecifier {
-   return [[[NSScriptObjectSpecifier alloc] initWithContainerClassDescription:nil
-                                                            containerSpecifier:nil
-                                                                           key:@"document"] autorelease];
+   return nil;
 }
 
 @end

@@ -25,7 +25,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSTabView
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -64,6 +64,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       frame.origin.y += 8;
       frame.size.height -= 12;
       break;
+     default:
+      break;
     }
     [self setFrame:frame];
    }
@@ -83,10 +85,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+    return;
+   unsigned flags=(unsigned)(_type&0x7);
+   flags|=((unsigned)_controlSize&0x3)<<27;
+   [coder encodeInt:(int)flags forKey:@"NSTvFlags"];
+   [coder encodeObject:_items forKey:@"NSTabViewItems"];
+   [coder encodeObject:_selectedItem forKey:@"NSSelectedTabViewItem"];
+   [coder encodeBool:_allowsTruncatedLabels forKey:@"NSAllowTruncatedLabels"];
+   [coder encodeBool:_drawsBackground forKey:@"NSDrawsBackground"];
 }
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
    _items=[NSMutableArray new];
    _selectedItem=nil;
@@ -104,7 +115,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [super dealloc];
 }
 
--delegate {
+-(id)delegate {
    return _delegate;
 }
 

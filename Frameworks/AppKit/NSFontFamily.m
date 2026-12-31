@@ -110,7 +110,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return nil;
 }
 
--initWithName:(NSString *)name {
+-(id)initWithName:(NSString *)name {
    _name=[name copy];
    _typefaces=[NSMutableArray new];
    return self;

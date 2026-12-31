@@ -81,6 +81,8 @@
 - (BOOL)setDarkMode:(BOOL)dark;
 - (NSInteger)harmonyThemeFamily;
 - (BOOL)setHarmonyThemeFamily:(NSInteger)family;
+- (NSString *)harmonyThemeId;
+- (BOOL)setHarmonyThemeId:(NSString *)themeId;
 - (NSInteger)harmonyAccentColor;
 - (BOOL)setHarmonyAccentColor:(NSInteger)accent;
 - (BOOL)isBackdropBlurEnabled;
@@ -97,6 +99,9 @@
 - (BOOL)applyDisplayMode:(SSDisplayModeInfo *)mode error:(NSString **)outError;
 - (double)displayScaleFactor;
 - (BOOL)setDisplayScaleFactor:(double)scale;
+- (BOOL)brightnessSupported;
+- (float)displayBrightness;
+- (BOOL)setDisplayBrightness:(float)value;
 
 /* 4. Sound (CoreAudio HAL) */
 - (NSArray<SSAudioDeviceInfo *> *)outputAudioDevices;

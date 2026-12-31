@@ -20,10 +20,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSFormCell
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+    return;
+   [coder encodeDouble:_titleWidth forKey:@"NSTitleWidth"];
+   [coder encodeObject:_titleCell forKey:@"NSTitleCell"];
+   [coder encodeObject:_placeholder forKey:@"NSPlaceholderString"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -38,7 +43,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
     NSFormCell *copy = [super copyWithZone:zone];
 
     copy->_titleCell=[_titleCell copy];
@@ -46,9 +51,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return copy;
 }
 
--initTextCell:(NSString *)value {
-   [super initTextCell:value];
-   NSUnimplementedMethod();
+-(id)initTextCell:(NSString *)value {
+   self=[super initTextCell:value];
+   if(self!=nil){
+    _titleCell=[[NSTextFieldCell alloc] initTextCell:@""];
+    _titleWidth=0.0;
+    _placeholder=nil;
+   }
    return self;
 }
 

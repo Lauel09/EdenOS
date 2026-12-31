@@ -17,6 +17,10 @@
 - (NSToolbarView *)_view;
 @end
 
+@interface NSToolbarItem (NSTrackingSeparatorPrivate)
+- (NSSize)constrainedSize;
+@end
+
 @implementation NSTrackingSeparatorToolbarItem
 
 + (instancetype)trackingSeparatorToolbarItemWithIdentifier:(NSToolbarItemIdentifier)identifier

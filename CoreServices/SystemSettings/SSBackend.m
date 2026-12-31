@@ -5,6 +5,7 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreWLAN/CoreWLAN.h>
 #import <ImageIO/ImageIO.h>
+#import <IOKit/IOKitLib.h>
 #import <Security/Security.h>
 
 #import <arpa/inet.h>
@@ -38,6 +39,16 @@
 #define kAudioObjectPropertyElementMain 0
 #endif
 
+/* Public IOGraphics display parameter API (kIODisplayBrightnessKey == "brightness"). */
+extern IOReturn IODisplayGetFloatParameter(io_service_t service, IOOptionBits options,
+                                           CFStringRef parameterName, float *value);
+extern IOReturn IODisplaySetFloatParameter(io_service_t service, IOOptionBits options,
+                                           CFStringRef parameterName, float value);
+
+/* CGDisplayIOServicePort is absent from EdenOS CoreGraphics; resolve it only
+ * when the host/runtime actually provides it, then fall back to IOFramebuffer. */
+typedef io_service_t (*SS_CGDisplayIOServicePortFn)(CGDirectDisplayID);
+
 /* Dynamic IOKit HID client bindings (exported by EdenOS IOKit.framework). */
 typedef CFTypeRef (*SS_IOHIDCreateWithTypeFn)(CFAllocatorRef, int, CFDictionaryRef);
 typedef CFTypeRef (*SS_IOHIDCreateSimpleFn)(CFAllocatorRef);
@@ -52,6 +63,7 @@ typedef struct SS_SLHarmonyPreferences {
     uint32_t enable_backdrop_blur;
     uint32_t reduce_motion;
     uint32_t increase_contrast;
+    char theme_id[64];
 } SS_SLHarmonyPreferences;
 
 typedef int (*SS_SLSMainConnectionIDFn)(void);
@@ -254,6 +266,7 @@ static OSStatus SSAudioListenerProc(AudioObjectID obj, UInt32 nAddr,
     SS_IOHIDCopyPropFn _hidCopyProp;
     BOOL _hidSymbolsResolved;
 }
+- (io_service_t)_copyBrightnessServiceWithValue:(float *)outValue;
 @end
 
 @implementation SSBackend
@@ -411,6 +424,7 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
 /* ========================================================================= */
 
 - (void)_pushHarmonyPrefsToCompositorWithMask:(uint32_t)mask
+                                      themeId:(NSString *)themeId
                                   themeFamily:(uint32_t)family
                                   accentColor:(uint32_t)accent
                            enableBackdropBlur:(uint32_t)blur {
@@ -427,6 +441,13 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
             prefs.theme_family = family;
             prefs.accent_color = accent;
             prefs.enable_backdrop_blur = blur;
+            if (themeId && themeId.length > 0) {
+                const char *utf8 = [themeId UTF8String];
+                if (utf8) {
+                    snprintf(prefs.theme_id, sizeof(prefs.theme_id), "%s", utf8);
+                    prefs.mask |= (1u << 6); /* SLHarmonyPrefThemeId */
+                }
+            }
             (void)slsSetHarm(cid, &prefs);
         }
     }
@@ -480,18 +501,34 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     return [SSTheme harmonyThemeFamily];
 }
 
-- (BOOL)setHarmonyThemeFamily:(NSInteger)family {
-    uint32_t clamped = (family == 1) ? 1u : 0u;
-    CFStringRef val = (clamped == 1u) ? CFSTR("Classic") : CFSTR("Modern");
+- (NSString *)harmonyThemeId {
+    return [SSTheme harmonyThemeId];
+}
+
+- (BOOL)setHarmonyThemeId:(NSString *)themeId {
+    NSString *tid = (themeId && themeId.length > 0) ? themeId : @"modern";
+    uint32_t legacyFam = [[tid lowercaseString] isEqualToString:@"classic"] ? 1u : 0u;
+    CFStringRef cfId = SSCFStringCreateFromNS(tid);
+    if (cfId) {
+        CFPreferencesSetValue(CFSTR("ThemeId"), cfId, CFSTR("org.edenos.Harmony"),
+                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFRelease(cfId);
+    }
+    CFStringRef val = (legacyFam == 1u) ? CFSTR("Classic") : CFSTR("Modern");
     CFPreferencesSetValue(CFSTR("ThemeFamily"), val, CFSTR("org.edenos.Harmony"),
                           kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
-    [self _pushHarmonyPrefsToCompositorWithMask:(1u << 0)
-                                    themeFamily:clamped
+    [self _pushHarmonyPrefsToCompositorWithMask:((1u << 0) | (1u << 6))
+                                        themeId:tid
+                                    themeFamily:legacyFam
                                     accentColor:(uint32_t)[self harmonyAccentColor]
                              enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u];
     return YES;
+}
+
+- (BOOL)setHarmonyThemeFamily:(NSInteger)family {
+    return [self setHarmonyThemeId:(family == 1 ? @"classic" : @"modern")];
 }
 
 - (NSInteger)harmonyAccentColor {
@@ -508,6 +545,7 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
     [self _pushHarmonyPrefsToCompositorWithMask:(1u << 1)
+                                        themeId:[self harmonyThemeId]
                                     themeFamily:(uint32_t)[self harmonyThemeFamily]
                                     accentColor:clamped
                              enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u];
@@ -531,6 +569,7 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     CFPreferencesSynchronize(CFSTR("com.apple.universalaccess"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
     [self _pushHarmonyPrefsToCompositorWithMask:(1u << 2)
+                                        themeId:[self harmonyThemeId]
                                     themeFamily:(uint32_t)[self harmonyThemeFamily]
                                     accentColor:(uint32_t)[self harmonyAccentColor]
                              enableBackdropBlur:enabled ? 1u : 0u];
@@ -609,7 +648,10 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     }
     if (!result) {
         NSArray<NSString *> *avail = [self availableWallpaperPaths];
-        if (avail.count > 0)
+        NSString *defPath = [kSSDesktopPicturesDir stringByAppendingPathComponent:@"Eden Meadow.jpg"];
+        if ([avail containsObject:defPath])
+            result = defPath;
+        else if (avail.count > 0)
             result = avail[0];
     }
     return result;
@@ -928,6 +970,84 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
         (void)slsSetScale((unsigned int)[self mainDisplayID], clamped);
     }
     return YES;
+}
+
+/* ========================================================================= */
+/* 3b. Display Brightness (IOGraphics brightness parameter)                  */
+/* ========================================================================= */
+
+- (io_service_t)_copyBrightnessServiceWithValue:(float *)outValue {
+    CFStringRef key = CFSTR("brightness");
+    SS_CGDisplayIOServicePortFn portFn =
+        (SS_CGDisplayIOServicePortFn)dlsym(RTLD_DEFAULT, "CGDisplayIOServicePort");
+    if (portFn) {
+        io_service_t service = portFn([self mainDisplayID]);
+        if (service != IO_OBJECT_NULL) {
+            float value = 0.0f;
+            if (IODisplayGetFloatParameter(service, 0, key, &value) == kIOReturnSuccess) {
+                if (outValue)
+                    *outValue = value;
+                return service;
+            }
+            IOObjectRelease(service);
+        }
+    }
+
+    CFMutableDictionaryRef matching = IOServiceMatching("IOFramebuffer");
+    if (!matching)
+        return IO_OBJECT_NULL;
+    io_iterator_t iter = IO_OBJECT_NULL;
+    if (IOServiceGetMatchingServices(kIOMasterPortDefault, matching, &iter) != KERN_SUCCESS ||
+        iter == IO_OBJECT_NULL)
+        return IO_OBJECT_NULL;
+
+    io_service_t service = IO_OBJECT_NULL;
+    while ((service = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
+        float value = 0.0f;
+        if (IODisplayGetFloatParameter(service, 0, key, &value) == kIOReturnSuccess) {
+            if (outValue)
+                *outValue = value;
+            IOObjectRelease(iter);
+            return service;
+        }
+        IOObjectRelease(service);
+    }
+    IOObjectRelease(iter);
+    return IO_OBJECT_NULL;
+}
+
+- (BOOL)brightnessSupported {
+    io_service_t service = [self _copyBrightnessServiceWithValue:NULL];
+    if (service == IO_OBJECT_NULL)
+        return NO;
+    IOObjectRelease(service);
+    return YES;
+}
+
+- (float)displayBrightness {
+    float value = 0.0f;
+    io_service_t service = [self _copyBrightnessServiceWithValue:&value];
+    if (service == IO_OBJECT_NULL)
+        return 0.0f;
+    IOObjectRelease(service);
+    if (value < 0.0f)
+        value = 0.0f;
+    if (value > 1.0f)
+        value = 1.0f;
+    return value;
+}
+
+- (BOOL)setDisplayBrightness:(float)value {
+    if (value < 0.0f)
+        value = 0.0f;
+    if (value > 1.0f)
+        value = 1.0f;
+    io_service_t service = [self _copyBrightnessServiceWithValue:NULL];
+    if (service == IO_OBJECT_NULL)
+        return NO;
+    IOReturn err = IODisplaySetFloatParameter(service, 0, CFSTR("brightness"), value);
+    IOObjectRelease(service);
+    return err == kIOReturnSuccess ? YES : NO;
 }
 
 /* ========================================================================= */

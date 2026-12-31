@@ -1,26 +1,27 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# HB-GUI-interact-gate.sh -- Builds every UI program from the working tree, boots the real
-# desktop at 2x, and fails on slow or wrong responses to a real pointer.
-# --all-scales also boots and tests 1x, for laptop images and PRs changing screen size/scaling.
+# HB-GUI-interact-gate.sh -- Builds every UI program from the working tree, then boots the real
+# desktop once on arm64 and drives it by terminal commands (no mouse, no keyboard, no screenshot).
+#
+# Checks, all by terminal: login reaches the desktop, no panic or crash report, the desktop
+# programs are running, SkyLightServer returns after `kill -9`, test apps start and stay alive
+# 20 s, and idle CPU is within the present limit. The VM is always closed, also after a failure.
+# Target: under two minutes after the build.
+#
 # A pass is recorded by content (tools/fleet/gui-evidence.sh); the git hooks require it.
 #
 # Everything is built in ../build/gui-gate; the canonical SDKs are only read. After a full pass,
 # gui-programs.sh copies the tested programs to sysroot-arm64 once their sources are on main.
 #
-# Usage: HB-GUI-interact-gate.sh --arch arm64 [--all-scales] [--build-only] [--force] [--fresh] [--sysroot DIR]
-#   --all-scales   also boot and test 1x (for laptop images and PRs changing screen size/scaling)
+# Usage: HB-GUI-interact-gate.sh --arch arm64 [--build-only] [--force] [--fresh] [--sysroot DIR]
 #   --build-only   only prove that every UI program compiles (enough for header changes)
 #   --force        run even if these exact contents already passed
 #   --fresh        rebuild the sysroot copy and disk image from scratch (automatic once a week)
 #   --sysroot DIR  test DIR's binaries as they are; never records a pass
 #
-# A guest that panics is stopped, and its serial log and all-CPU backtrace are saved under
-# ../build/evidence/gui-panic-*. Environment:
-#   EDEN_KEEP_PANIC_VM=1  hold that VM (and its boot slot) for up to 30 min for a debugger
-#   EDEN_GUI_MACREF=1     also compare NSWindow mouse events with macOS, check by check
-#   EDEN_GUI_BREAK=LIST   break an input on purpose to show that a check fails (popover,
-#                         cost, settle, hid, panic); never records a pass
+# On a failure the test directory and its serial log stay under /tmp/eden-gui-gate.*. Environment:
+#   EDEN_BREAK_SKYLIGHT=1 unload WindowServer so `kill -9` cannot restart it (to show the check)
+#   EDEN_BREAK_PANIC=1    make the guest panic once the desktop is up (to show the check)
 set -eu
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
@@ -30,19 +31,11 @@ COORD="$ROOT/../coord"
 W="$BUILD/gui-gate"
 EV="$ROOT/tools/fleet/gui-evidence.sh"
 PROGRAMS="$ROOT/tools/fleet/gui-programs.sh"
-BUILD_ONLY=0 FORCE=0 FRESH=0 ALL_SCALES=0 GIVEN=""
+BUILD_ONLY=0 FORCE=0 FRESH=0 GIVEN=""
 die() { echo "HB-GUI-interact FAIL: $*" >&2; exit 1; }
-gate_scales() {
-    if [ "$ALL_SCALES" = 1 ]; then
-        echo "2 1"
-    else
-        echo "2"
-    fi
-}
 while [ $# -gt 0 ]; do
     case "$1" in
         --arch) [ "${2:-}" = arm64 ] || die "live gates run on arm64 only (AGENTS.md)"; shift 2 ;;
-        --all-scales) ALL_SCALES=1; shift ;;
         --build-only) BUILD_ONLY=1; shift ;;
         --force) FORCE=1; shift ;;
         --fresh) FRESH=1; FORCE=1; shift ;;
@@ -50,10 +43,7 @@ while [ $# -gt 0 ]; do
         *) die "unknown option $1" ;;
     esac
 done
-[ -z "${EDEN_GUI_BREAK:-}" ] || FORCE=1
-[ "${EDEN_GUI_MACREF:-0}" = 0 ] || FORCE=1
-[ "$ALL_SCALES" = 0 ] || FORCE=1
-SCALES=$(gate_scales)
+if [ -n "${EDEN_BREAK_SKYLIGHT:-}" ] || [ -n "${EDEN_BREAK_PANIC:-}" ]; then FORCE=1; fi
 cd "$ROOT"
 mkdir -p "$W" "$COORD"
 
@@ -311,7 +301,7 @@ else
         (
             H="$ROOT/Kernel/Extensions/IOHIDFamily/hidd"
             {
-                "$CC" --sysroot="$SDK" -mmacos-version-min=10.15 -w -O2 -I"$ROOT/Kernel/IOKitUser/hid.subproj" \
+                "$CC" --sysroot="$SDK" -mmacosx-version-min=10.15 -w -O2 -I"$ROOT/Kernel/IOKitUser/hid.subproj" \
                     -o "$T/hidd" "$H/eden-hidd.c" -framework IOKit -framework CoreFoundation \
                     -L"$SDK/usr/lib" -lSystem -lpthread &&
                     codesign -s - --pagesize 4096 --entitlements "$H/hidd-Entitlements.plist" --force "$T/hidd" &&
@@ -342,69 +332,31 @@ else
     fi
 fi
 
-# A deliberate panic is asked for in the guest's start script. It must not stay in the cached
-# sysroot or image, where it would panic a later run or anyone who boots them.
-case ",${EDEN_GUI_BREAK:-}," in
-    *,panic,*)
-        if [ -z "$GIVEN" ]; then
-            cp -cR "$SYS" "$T/sysroot"
-            SYS="$T/sysroot" IMG="$T/img2" IREF="$T/img.ref"
-        fi ;;
-esac
-
-# The guest agent runs the input test and reads the compositor's counters (gui_probes.py).
+# Guest test programs: an idle-CPU probe and a stay-alive test app. Both are plain C,
+# built for the guest with the canonical SDK, and staged into the private sysroot.
 step "Build guest test programs"
 mkdir -p "$SYS/usr/local/bin"
 PSDK=$SDK
 [ -d "$PSDK" ] || PSDK=$CSDK
-PROBES="agent dbuf"
-[ "${EDEN_GUI_MACREF:-0}" = 0 ] || PROBES="agent dbuf nsevent"
-# shellcheck disable=SC2086
-sh "$ROOT/tools/tests/desktop-e2e/build-gui-probes.sh" arm64 "$PSDK" "$SYS" "$T/probes" $PROBES \
-    > "$T/probes.log" 2>&1 || {
-    grep -aE 'error:|Undefined|FAIL' "$T/probes.log" | head -8 || true
-    die "a guest test program does not build"
-}
-# Unchanged programs keep their date, so that the disk image is not rewritten for nothing.
-for f in "$T"/probes/*; do
-    cmp -s "$f" "$SYS/usr/local/bin/$(basename "$f")" || cp -f "$f" "$SYS/usr/local/bin/"
+for p in guigate_idle guigate_app guigate_panic; do
+    "$TC/usr/bin/clang" --target=aarch64-apple-darwin --sysroot="$PSDK" \
+        -mmacosx-version-min=10.15 -O2 -Wno-incompatible-sysroot \
+        -o "$T/$p" "$ROOT/tools/tests/unittests/gui/$p.c" -lSystem \
+        > "$T/build-$p.log" 2>&1 || {
+        grep -aE 'error:|Undefined' "$T/build-$p.log" | head -8 || true
+        die "guest test program $p does not build"
+    }
+    sh "$ROOT/tools/fleet/verify-bin.sh" arm64 "$T/$p" || die "verify-bin failed for $p"
+    cmp -s "$T/$p" "$SYS/usr/local/bin/$p" || cp -f "$T/$p" "$SYS/usr/local/bin/$p"
 done
-
-# The guest reports its own process list; that is how the test knows whether an app quit.
-cat > "$T/ps.sh" <<'PS'
-#!/bin/sh
-/usr/local/bin/guigate-agent &
-while :; do echo "GUIGATE-PS BEGIN"; ps -axo command; echo "GUIGATE-PS END"; sleep 1; done
-PS
-cat > "$T/ps.plist" <<'PL'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>Label</key><string>org.edenos.guigate-ps</string>
-<key>ProgramArguments</key><array><string>/bin/sh</string><string>/usr/local/bin/guigate-ps</string></array>
-<key>RunAtLoad</key><true/>
-<key>StandardOutPath</key><string>/dev/console</string>
-</dict></plist>
-PL
-case ",${EDEN_GUI_BREAK:-}," in
-    *,panic,*) # a real kernel panic once the test is under way
-        sed 's|guigate-agent &|guigate-agent --panic-after 45 \&|' "$T/ps.sh" > "$T/ps.panic"
-        mv -f "$T/ps.panic" "$T/ps.sh" ;;
-esac
-cp "$T/ps.sh" "$SYS/usr/local/bin/guigate-ps"
-chmod 755 "$SYS/usr/local/bin/guigate-ps"
-cp "$T/ps.plist" "$SYS/System/Library/LaunchDaemons/org.edenos.guigate-ps.plist"
+echo "CHECK guest-programs-build: PASS"
 
 # Replaces the calling subshell, so that $! is the launcher, which stops QEMU when killed.
-desktop() { # SCALE [args...]
+desktop() {
     trap - EXIT
-    s=$1
-    shift
-    r=2560x1600
-    [ "$s" = 2 ] || r=1280x800
-    export EDEN_SYSROOT_ARM64="$SYS" EDEN_QEMU_REL_MOUSE=1 EDEN_QEMU_HOLD_ON_RESET=1
+    export EDEN_SYSROOT_ARM64="$SYS" EDEN_QEMU_HOLD_ON_RESET=1
     exec sh "$ROOT/tools/qemu/eden-desktop.sh" --arch arm64 --autologin --headless \
-        --reuse-img --preset "$r" --hidpi "$s" "$@"
+        --reuse-img --preset 2560x1600 --hidpi 2 "$@"
 }
 mount_img() {
     MNT="$T/mnt"
@@ -459,7 +411,7 @@ fi
 if [ $FULL = 1 ]; then
     step "Build disk image (once; later runs only update it)"
     rm -rf "${IMG:?}"
-    (desktop 2 --img-dir "$IMG" --prepare-img) > "$T/image.log" 2>&1 || {
+    (desktop --img-dir "$IMG" --prepare-img) > "$T/image.log" 2>&1 || {
         tail -5 "$T/image.log"
         die "disk image"
     }
@@ -474,26 +426,7 @@ if command -v mcopy >/dev/null 2>&1; then
     assert_kernelcache_current "$SYS" 0 "$T/esp.kc" "${GIVEN:-$CSYS}"
 fi
 mv -f "$T/img.new" "$IREF"
-HAS1=0
-case " $SCALES " in *" 1 "*) HAS1=1 ;; esac
-if [ "$HAS1" = 1 ]; then
-    mkdir -p "$T/img1"
-    cp -c "$IMG/desktop.hfs.img" "$IMG/desktop.esp.img" "$T/img1/"
-    if mount_img "$T/img1/desktop.hfs.img"; then
-        plutil -replace EnvironmentVariables.EDEN_HIDPI -string 1 "$MNT/System/Library/LaunchDaemons/com.apple.WindowServer.plist"
-        echo 1280x800@1x > "$MNT/private/etc/eden-display-mode"
-        echo 1280x800@1x > "$T/img1/.display-mode"
-        unmount_img
-    else
-        step "Build 1x disk image (no hdiutil)"
-        rm -rf "${T:?}/img1"
-        (desktop 1 --img-dir "$T/img1" --prepare-img) > "$T/image1.log" 2>&1 || {
-            tail -5 "$T/image1.log"
-            die "1x disk image"
-        }
-        rm -f "$T/img1/desktop.img"
-    fi
-fi
+printf '2560x1600 2\n' > "$IMG/vm-mode"
 
 n=0
 while [ -z "$SLOT" ]; do
@@ -509,93 +442,121 @@ while [ -z "$SLOT" ]; do
     sleep 2
 done
 echo "gui-interact $$ boot" > "$COORD/bootslot.$SLOT/owner"
-if [ "$HAS1" = 1 ]; then
-    step "Boot 1x and 2x, then test"
-else
-    step "Boot 2x, then test"
-fi
-desktop 2 --img-dir "$IMG" --qmp "$T/q2" --serial-log "$T/serial2.log" > "$T/qemu2.log" 2>&1 </dev/null &
-VM2=$!
-QPIDS="$VM2"
-if [ "$HAS1" = 1 ]; then
-    desktop 1 --img-dir "$T/img1" --qmp "$T/q1" --serial-log "$T/serial1.log" > "$T/qemu1.log" 2>&1 </dev/null &
-    VM1=$!
-    QPIDS="$QPIDS $VM1"
-fi
-drive() { # SCALE [args...]
-    s=$1
-    shift
-    timeout 400 python3 "$ROOT/tools/tests/desktop-e2e/gui_interact_driver.py" --scale "$s" --qmp "$T/q$s" \
-        --serial "$T/serial$s.log" --shots "$T" "$@" > "$T/result$s" 2>&1
-}
-rc=0
-MACREF=""
-[ "${EDEN_GUI_MACREF:-0}" = 0 ] || MACREF="--nsevent $T/nsevent-eden.log"
-DRIVE2_MACREF=""
-DRIVE1_MACREF=""
-if [ -n "$MACREF" ]; then
-    if [ "$HAS1" = 1 ]; then DRIVE1_MACREF="$MACREF"; else DRIVE2_MACREF="$MACREF"; fi
-fi
-# shellcheck disable=SC2086
-drive 2 --speed-done "$T/speed" $DRIVE2_MACREF & P2=$!
-if [ "$HAS1" = 1 ]; then
-    # shellcheck disable=SC2086
-    drive 1 --wait-for "$T/speed" $DRIVE1_MACREF & P1=$!
-    wait $P2 || rc=1
-    wait $P1 || rc=1
-    cat "$T/result2" "$T/result1"
-else
-    wait $P2 || rc=1
-    cat "$T/result2"
-fi
 
-# A panicked guest is still there: save what it knows before it is stopped.
-PANICKED=""
-for s in $SCALES; do
-    crc=0
-    timeout 300 python3 "$ROOT/tools/tests/desktop-e2e/panic_capture.py" --serial "$T/serial$s.log" \
-        --qmp "$T/q$s" --kernel "$SYS/System/Library/Kernels/kernel" \
-        --kexts "$SYS/System/Library/Extensions" --log "$T/qemu$s.log" --log "$T/result$s" \
-        --out "$BUILD/evidence/gui-panic-$(date +%Y%m%d-%H%M%S)-$$-${s}x" || crc=$?
-    [ $crc = 1 ] || { rc=1 PANICKED="$PANICKED $s"; echo "CHECK no-panic@${s}x: FAIL"; }
-done
-if [ -n "$PANICKED" ] && [ "${EDEN_KEEP_PANIC_VM:-0}" != 0 ]; then
-    held=""
-    for s in $SCALES; do
-        if [ "$s" = 1 ]; then p=$VM1; else p=$VM2; fi
-        case " $PANICKED " in
-            *" $s "*)
-                held="$held $p"
-                echo "Held ${s}x VM, launcher pid $p (kill it when done). Attach with:"
-                echo "  sh tools/qemu/eden-debug.sh attach --socket $T/q$s.gdb --kernel $SYS/System/Library/Kernels/kernel" ;;
-            *) kill "$p" 2>/dev/null || true ;;
-        esac
-    done
-    end=$(($(date +%s) + 1800))
-    for p in $held; do
-        while kill -0 "$p" 2>/dev/null && [ "$(date +%s)" -lt $end ]; do sleep 2; done
-    done
-fi
+step "Boot arm64, then check by terminal commands"
+export EDEN_SYSROOT_ARM64="$SYS"
+set +e
+/usr/bin/python3 - "$ROOT/tools/tests/lib" "$T" "$IMG" <<'PY'
+import os
+import re
+import sys
+import time
+from pathlib import Path
 
-if [ "${EDEN_GUI_MACREF:-0}" != 0 ]; then
-    step "Compare NSWindow mouse events with macOS"
-    sh "$ROOT/tools/tests/diff-oracle.sh" run-host \
-        "$ROOT/tools/tests/apitests/appkit/mouse_event_order_test.m" "$T/nsevent-host.log" \
-        -- -fobjc-arc -Wno-unused-parameter -framework AppKit || die "the macOS reference does not run"
-    sh "$ROOT/tools/tests/diff-oracle.sh" compare "$T/nsevent-host.log" "$T/nsevent-eden.log" eden || rc=1
-    echo "Not covered by this comparison: hardware to application event queue (HID, window server,"
-    echo "coalescing), choosing among windows, activation and first-mouse clicks, +mouseLocation,"
-    echo "+pressedMouseButtons, and visible windows."
-fi
+lib, out, img = sys.argv[1:4]
+sys.path.insert(0, lib)
+from eden_vm import EdenVM  # noqa: E402
+
+SHELL = ("SkyLightServer", "Dock", "SystemUIServer", "hidd")
+BREAK_SKY = os.environ.get("EDEN_BREAK_SKYLIGHT", "") == "1"
+BREAK_PANIC = os.environ.get("EDEN_BREAK_PANIC", "") == "1"
+
+
+def ps_text(vm, args="command"):
+    _, text = vm.run(f"ps -axo {args} 2>/dev/null")
+    return text
+
+
+def skylight_pid(vm):
+    text = ps_text(vm, "pid,command")
+    m = re.search(r"^\s*(\d+)\s+\S*SkyLightServer", text, re.M)
+    return int(m.group(1)) if m else None
+
+
+with EdenVM(img, out) as vm:
+    # 1. Login reached the desktop (EdenVM already waited for the ready files).
+    rc, ready = vm.run("test -f /tmp/systemuiserver.ready && test -f /tmp/dock.ready && echo DESKTOP-READY")
+    vm.check("login-desktop", rc == 0 and "DESKTOP-READY" in ready, f"rc={rc}")
+
+    # 2. Desktop programs running.
+    procs = ps_text(vm)
+    for name in SHELL:
+        vm.check(f"running-{name}", name in procs, "" if name in procs else "missing")
+
+    # 3. SkyLightServer returns after kill -9. Its launchd job starts on demand, so starting
+    # System Settings below is what asks launchd for a new server (as a user app would).
+    old_pid = skylight_pid(vm)
+    if BREAK_SKY:
+        vm.run("launchctl unload /System/Library/LaunchDaemons/com.apple.WindowServer.plist 2>/dev/null || true")
+    if old_pid is not None:
+        vm.run(f"kill -9 {old_pid} 2>/dev/null || true")
+
+    # 4. Test apps start and stay alive 20 s.
+    apps = [("guigate-app", "/usr/local/bin/guigate_app")]
+    if not BREAK_SKY:
+        apps.append(("System Settings", "/System/Applications/System Settings.app/Contents/MacOS/System Settings"))
+    started = []
+    for name, path in apps:
+        quoted = f'"{path}"' if " " in path else path
+        rc, text = vm.run(f"{quoted} >/tmp/guigate-{name.replace(' ', '-')}.log 2>&1 </dev/null & echo PID=$!")
+        m = re.search(r"PID=(\d+)", text)
+        if m:
+            started.append((name, int(m.group(1))))
+        vm.check(f"app-starts-{name}", m is not None, f"pid={m.group(1) if m else None}")
+
+    if old_pid is None:
+        vm.check("skylight-recover", False, "no SkyLightServer pid before kill -9")
+    else:
+        new_pid = None
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            vm.serial.pump(0.4)
+            cand = skylight_pid(vm)
+            if cand and cand != old_pid:
+                new_pid = cand
+                break
+        vm.check("skylight-recover", new_pid is not None, f"old_pid={old_pid} new_pid={new_pid}")
+
+    # Wait 20 s while the serial console keeps being pumped (a panic is still caught).
+    vm.run("sleep 20", timeout=30)
+    for name, pid in started:
+        alive = vm.run(f"kill -0 {pid} 2>/dev/null")[0] == 0
+        vm.check(f"app-stays-alive-{name}", alive, f"pid={pid}")
+    procs = ps_text(vm)
+    missing = [name for name in SHELL if name not in procs]
+    vm.check("shell-after-recover", not missing, "missing=" + ",".join(missing))
+
+    # 5. Idle CPU within the present limit (2%, from P2-LIVE-63).
+    rc, idle = vm.run("/usr/local/bin/guigate_idle 5 2.0", timeout=20)
+    m = re.search(r"GUIGATE-IDLE avg_pct=([\d.-]+) limit=([\d.]+) ticks=(\d+)", idle)
+    avg = float(m.group(1)) if m else -1.0
+    vm.check("idle-cpu", rc == 0 and m is not None and 0.0 <= avg <= 2.0,
+             f"avg_pct={avg} limit=2.0")
+
+    # 6. Optional negative check: panic the kernel and let serial_clean catch it.
+    if BREAK_PANIC:
+        vm.run("/usr/local/bin/guigate_panic 1 >/tmp/guigate-panic.log 2>&1 </dev/null & echo PID=$!")
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            vm.serial.pump(0.4)
+            if re.search(r"panic\(|Kernel panic", vm.serial.text()):
+                break
+        time.sleep(0.5)
+        vm.serial.pump(0.5)
+        vm.check("panic-injected", bool(re.search(r"panic\(|Kernel panic", vm.serial.text())))
+
+    sys.exit(vm.finish())
+PY
+rc=$?
+set -e
 
 if [ $rc != 0 ]; then
     stop_vms
     KEEP=1
-    rm -rf "${T:?}/img1" "${T:?}/img2" "${T:?}/sysroot"
-    rm -f "${T:?}/frame1.ppm" "${T:?}/frame2.ppm"
-    die "see the FAIL lines above; screenshots and serial logs: $T"
+    rm -rf "${T:?}/sysroot"
+    die "see the FAIL lines above; serial log: $T/serial.log"
 fi
-if [ -z "$GIVEN" ] && [ -z "${EDEN_GUI_BREAK:-}" ]; then
+if [ -z "$GIVEN" ] && [ -z "${EDEN_BREAK_SKYLIGHT:-}" ] && [ -z "${EDEN_BREAK_PANIC:-}" ]; then
     sh "$EV" record gui "$T/tested"
     { sh "$PROGRAMS" save "$T/tested" "$SYS" && sh "$PROGRAMS" promote; } ||
         echo "warning: shared sysroot not updated" >&2

@@ -1,4 +1,0 @@
-#pragma once
-#define LLVM_VERSION_MAJOR 99998
-#define LLVM_VERSION_MINOR 1
-#define LLVM_VERSION_PATCH 0

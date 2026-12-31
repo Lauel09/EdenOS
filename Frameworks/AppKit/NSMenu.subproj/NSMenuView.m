@@ -1,11 +1,3 @@
-/* NSMenuView — menu item layout, drawing and hit testing.
- *
- * Apple does not publish NSMenuView.h.  The public contract is NSMenu's:
- * its item metrics and highlight follow the menu-bar/title metrics the
- * WindowServer already draws (14 px start, 18 px gap, 13 pt menu font).
- * Drawing uses only NSColor/NSBezierPath/NSAttributedString, which reach
- * Onyx2D through the current NSGraphicsContext; no GPU path is involved.
- */
 
 #import "NSMenuView.h"
 #import <AppKit/NSAppearance.h>
@@ -53,7 +45,7 @@ static NSFont *NSMenuViewFont(void) {
 
 @implementation NSMenuView
 
-- initWithMenu:(NSMenu *)menu {
+- (id)initWithMenu:(NSMenu *)menu {
     self = [super initWithFrame:NSMakeRect(0, 0, 1, 1)];
     if (self != nil) {
         _menu = menu;
@@ -235,27 +227,31 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
     NSFont *font = NSMenuViewFont();
     NSInteger i;
 
-    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
-    double menuRadius = 9.0, ctrlRadius = 6.0, borderW = 1.0;
-    CUIHarmonyThemeGetMetric(family, "menuCornerRadius", &menuRadius);
-    CUIHarmonyThemeGetMetric(family, "controlCornerRadius", &ctrlRadius);
-    CUIHarmonyThemeGetMetric(family, "borderWidth", &borderW);
+    NSHarmonyControlTheme ct;
+    [NSAppearance _getHarmonyControlTheme:&ct forAppearance:[self effectiveAppearance]];
+    CGFloat menuRadius = ct.menuCornerRadius;
+    CGFloat borderW = ct.borderWidth;
 
     NSBezierPath *bgPath = [NSBezierPath bezierPathWithRoundedRect:bounds
-                                                           xRadius:(CGFloat)menuRadius
-                                                           yRadius:(CGFloat)menuRadius];
-    NSColor *menuBg = [NSColor menuBackgroundColor];
-    if (![NSAppearance _harmonyBackdropBlurEnabled]) {
-        menuBg = [menuBg colorWithAlphaComponent:1.0];
-    }
+                                                           xRadius:menuRadius
+                                                           yRadius:menuRadius];
+    NSColor *menuBg = [NSColor colorWithSRGBRed:ct.menuBg[0] green:ct.menuBg[1]
+                                           blue:ct.menuBg[2]
+                                          alpha:(![NSAppearance _harmonyBackdropBlurEnabled] || ct.menuClassic) ? 1.0 : ct.menuBg[3]];
     [menuBg setFill];
     [bgPath fill];
 
-    [[NSColor separatorColor] setStroke];
+    if (ct.menuClassic) {
+        [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                              blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3]] setStroke];
+    } else {
+        [[NSColor colorWithSRGBRed:ct.separator[0] green:ct.separator[1]
+                              blue:ct.separator[2] alpha:ct.separator[3]] setStroke];
+    }
     NSBezierPath *border = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, 0.5, 0.5)
-                                                           xRadius:(CGFloat)(menuRadius > 0.5 ? menuRadius - 0.5 : 0.0)
-                                                           yRadius:(CGFloat)(menuRadius > 0.5 ? menuRadius - 0.5 : 0.0)];
-    [border setLineWidth:(CGFloat)(borderW >= 0.5 ? borderW : 0.5)];
+                                                           xRadius:(menuRadius > 0.5 ? menuRadius - 0.5 : 0.0)
+                                                           yRadius:(menuRadius > 0.5 ? menuRadius - 0.5 : 0.0)];
+    [border setLineWidth:(borderW >= 0.5 ? borderW : 0.5)];
     [border stroke];
 
     for (i = 0; i < count; i++) {
@@ -278,12 +274,35 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
         NSColor *textColor;
 
         if (selected) {
-            [NSMenuViewSelectionColor() setFill];
-            NSRect selRect = NSInsetRect(row, 5.0, 0.0);
-            NSBezierPath *selPath = [NSBezierPath bezierPathWithRoundedRect:selRect
-                                                                    xRadius:6.0
-                                                                    yRadius:6.0];
-            [selPath fill];
+            if (ct.menuClassic) {
+                /* Mavericks full-width blue vertical gradient menu highlight */
+                CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+                if (ctx) {
+                    CGContextSaveGState(ctx);
+                    CGContextClipToRect(ctx, CGRectMake(row.origin.x + 1.0, row.origin.y,
+                                                        MAX(0.0, row.size.width - 2.0), row.size.height));
+                    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                    CGFloat comps[8] = {
+                        ct.menuSelTop[0], ct.menuSelTop[1], ct.menuSelTop[2], ct.menuSelTop[3],
+                        ct.menuSelBottom[0], ct.menuSelBottom[1], ct.menuSelBottom[2], ct.menuSelBottom[3]
+                    };
+                    CGFloat locs[2] = { 0.0, 1.0 };
+                    CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+                    CGContextDrawLinearGradient(ctx, grad,
+                                                CGPointMake(NSMidX(row), NSMinY(row)),
+                                                CGPointMake(NSMidX(row), NSMaxY(row)), 0);
+                    CGGradientRelease(grad);
+                    CGColorSpaceRelease(cs);
+                    CGContextRestoreGState(ctx);
+                }
+            } else {
+                [NSMenuViewSelectionColor() setFill];
+                NSRect selRect = NSInsetRect(row, 5.0, 0.0);
+                NSBezierPath *selPath = [NSBezierPath bezierPathWithRoundedRect:selRect
+                                                                        xRadius:6.0
+                                                                        yRadius:6.0];
+                [selPath fill];
+            }
             textColor = [NSColor alternateSelectedControlTextColor];
         } else if (enabled) {
             textColor = [NSColor labelColor];
@@ -329,7 +348,7 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
 
 @implementation NSMenuWindow
 
-- initWithMenu:(NSMenu *)menu {
+- (id)initWithMenu:(NSMenu *)menu {
     NSMenuView *view = [[NSMenuView alloc] initWithMenu:menu];
     NSRect frame = [view frame];
 
@@ -349,13 +368,12 @@ static NSString *NSMenuViewKeyDisplay(NSMenuItem *item) {
      * and drop shadow share one rounded shape instead of a square outline. */
     [self setOpaque:NO];
     [self setHasShadow:YES];
-    CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
-    double menuRadius = 9.0;
-    CUIHarmonyThemeGetMetric(family, "menuCornerRadius", &menuRadius);
+    NSHarmonyControlTheme ct;
+    [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
     [self _setShellBackdropMaterial:SLBackdropMaterialMenu
                          appearance:SLBackdropAppearanceAuto
                        blurRadiusPt:0.0f
-                     cornerRadiusPt:(float)menuRadius
+                     cornerRadiusPt:(float)ct.menuCornerRadius
                         tintOpacity:-1.0f];
     return self;
 }

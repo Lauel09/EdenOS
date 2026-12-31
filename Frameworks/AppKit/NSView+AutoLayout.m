@@ -32,7 +32,9 @@
 
 /* Stock macOS SDK declares `extern const CGFloat NSViewNoIntrinsicMetric;` in AppKit.
  * CoreAutoLayout.h defines it as `static const`, so export the Mach-O symbol directly. */
-APPKIT_EXPORT const CGFloat _edenNSViewNoIntrinsicMetricExport
+extern const CGFloat _edenNSViewNoIntrinsicMetricExport
+    __asm("_NSViewNoIntrinsicMetric");
+const CGFloat _edenNSViewNoIntrinsicMetricExport
     __asm("_NSViewNoIntrinsicMetric") = -1.0;
 
 /* Associated-object keys */
@@ -939,7 +941,9 @@ static void _edenSynthesizeAutoresizingForView(NSView *child, NSView *parent, NS
     state->structureDirty = NO;
 }
 
-- (void)_edenApplySolvedFramesFromEngine:(NSISEngine *)engine myAlignInRoot:(NSRect)myAlignInRoot {
+- (void)_edenApplySolvedFramesFromEngine:(NSISEngine *)engine
+                           myAlignInRoot:(NSRect)myAlignInRoot
+                        constrainedItems:(NSSet *)constrainedItems {
     NSEdgeInsets myInsets = [self alignmentRectInsets];
     BOOL myFlipped = [self isFlipped];
     CGFloat myBoundsH = [self bounds].size.height;
@@ -963,7 +967,8 @@ static void _edenSynthesizeAutoresizingForView(NSView *child, NSView *parent, NS
     for (NSUInteger i = 0, n = [subs count]; i < n; i++) {
         NSView *sub = [subs objectAtIndex:i];
         NSRect sRoot = [engine solvedFrameForItem:sub];
-        if (![sub translatesAutoresizingMaskIntoConstraints]) {
+        if (![sub translatesAutoresizingMaskIntoConstraints] &&
+            (constrainedItems == nil || [constrainedItems containsObject:[NSValue valueWithPointer:sub]])) {
             NSEdgeInsets sInsets = [sub alignmentRectInsets];
             CGFloat alignX   = (sRoot.origin.x - myAlignInRoot.origin.x) + myInsets.left;
             CGFloat alignTop = (sRoot.origin.y - myAlignInRoot.origin.y) + myInsets.top;
@@ -991,8 +996,20 @@ static void _edenSynthesizeAutoresizingForView(NSView *child, NSView *parent, NS
                 [sub setFrame:newFrame];
             }
         }
-        [sub _edenApplySolvedFramesFromEngine:engine myAlignInRoot:sRoot];
+        [sub _edenApplySolvedFramesFromEngine:engine myAlignInRoot:sRoot constrainedItems:constrainedItems];
     }
+}
+
+static NSSet *_edenConstrainedItemPointers(_EdenLayoutEngineState *state) {
+    NSMutableSet *set = [NSMutableSet setWithCapacity:[state->installedConstraints count] * 2];
+    for (NSUInteger i = 0, n = [state->installedConstraints count]; i < n; i++) {
+        NSLayoutConstraint *c = [state->installedConstraints objectAtIndex:i];
+        id a = c.firstItem;
+        id b = c.secondItem;
+        if (a != nil) [set addObject:[NSValue valueWithPointer:a]];
+        if (b != nil) [set addObject:[NSValue valueWithPointer:b]];
+    }
+    return set;
 }
 
 - (void)_edenSolvePersistentEngine {
@@ -1024,7 +1041,7 @@ static void _edenSynthesizeAutoresizingForView(NSView *child, NSView *parent, NS
 
     [state->engine optimize];
     NSRect rootSolved = [state->engine solvedFrameForItem:root];
-    [root _edenApplySolvedFramesFromEngine:state->engine myAlignInRoot:rootSolved];
+    [root _edenApplySolvedFramesFromEngine:state->engine myAlignInRoot:rootSolved constrainedItems:_edenConstrainedItemPointers(state)];
     state->solving = NO;
 }
 
@@ -1045,7 +1062,7 @@ static void _edenSynthesizeAutoresizingForView(NSView *child, NSView *parent, NS
     [root _edenEnsureRootEditVarsInState:state forSize:alignSize];
     [state->engine optimize];
     NSRect rootSolved = [state->engine solvedFrameForItem:root];
-    [root _edenApplySolvedFramesFromEngine:state->engine myAlignInRoot:rootSolved];
+    [root _edenApplySolvedFramesFromEngine:state->engine myAlignInRoot:rootSolved constrainedItems:_edenConstrainedItemPointers(state)];
     state->solving = NO;
 }
 

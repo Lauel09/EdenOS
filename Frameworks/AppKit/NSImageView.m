@@ -10,7 +10,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSImageCell.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSColor.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
+static char kImageViewAllowsCutCopyPasteKey;
+#import <objc/runtime.h>
+
+static char kImageViewContentTintColorKey;
+static char kImageViewAnimatesKey;
 
 @implementation NSImageView
 
@@ -18,7 +25,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [NSImageCell class];
 }
 
--target {
+-(id)target {
    return _target;
 }
 
@@ -40,8 +47,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)animates {
-   // Because animation isn't implemented yet ...
-   return NO;
+   return [objc_getAssociatedObject(self,&kImageViewAnimatesKey) boolValue];
 }
 
 -(NSImage *)image {
@@ -70,13 +76,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setAllowsCutCopyPaste:(BOOL)allow {
-   if(allow!=NO)
-    NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kImageViewAllowsCutCopyPasteKey,[NSNumber numberWithBool:allow],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [_cell setEditable:allow];
 }
 
 -(void)setAnimates:(BOOL)flag {
-   if(flag!=NO)
-    ;// NSUnimplementedMethod(); ignore until implemented
+   objc_setAssociatedObject(self,&kImageViewAnimatesKey,[NSNumber numberWithBool:flag],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [self setNeedsDisplay:YES];
 }
 
 -(void)setEditable:(BOOL)flag {
@@ -113,6 +119,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)setImageScaling:(NSImageScaling)scaling {
    [_cell setImageScaling:scaling];
    [self setNeedsDisplay:YES];
+}
+
+-(NSColor *)contentTintColor {
+   return objc_getAssociatedObject(self, &kImageViewContentTintColorKey);
+}
+
+-(void)setContentTintColor:(NSColor *)color {
+   objc_setAssociatedObject(self, &kImageViewContentTintColorKey, color, OBJC_ASSOCIATION_COPY_NONATOMIC);
+   [self setNeedsDisplay:YES];
+}
+
+-(void)mouseDown:(NSEvent *)event {
+   if (![self isEditable] && [self action] == NULL) {
+      [[self nextResponder] mouseDown:event];
+      return;
+   }
+   [super mouseDown:event];
 }
 
 @end

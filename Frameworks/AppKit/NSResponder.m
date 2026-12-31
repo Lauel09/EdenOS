@@ -12,21 +12,81 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSKeyboardBindingManager.h>
 #import <AppKit/NSKeyboardBinding.h>
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSRaise.h>
 #import <objc/runtime.h>
 
+@interface EdenResponderErrorPresentation : NSObject {
+	id _delegate;
+	SEL _selector;
+	void *_contextInfo;
+}
+- (id)initWithDelegate:delegate selector:(SEL)selector contextInfo:(void *)info;
+- (void)alertDidEnd:(NSAlert *)alert returnCode:(int)returnCode contextInfo:(void *)info;
+@end
+
+@implementation EdenResponderErrorPresentation
+- (id)initWithDelegate:delegate selector:(SEL)selector contextInfo:(void *)info {
+	self=[super init];
+	if(self!=nil){
+		_delegate=delegate;
+		_selector=selector;
+		_contextInfo=info;
+	}
+	return self;
+}
+
+- (void)alertDidEnd:(NSAlert *)alert returnCode:(int)returnCode contextInfo:(void *)info {
+	(void)alert;
+	(void)returnCode;
+	(void)info;
+	if(_delegate!=nil && _selector!=NULL && [_delegate respondsToSelector:_selector]){
+		void (*callback)(id,SEL,BOOL,void *)=(void (*)(id,SEL,BOOL,void *))[_delegate methodForSelector:_selector];
+		callback(_delegate,_selector,(returnCode==NSAlertFirstButtonReturn),_contextInfo);
+	}
+	[self release];
+}
+@end
+
+@protocol _EdenResponderTextReplacement
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange;
+@end
+
 @implementation NSResponder
 
 -(void)encodeWithCoder:(NSCoder *)encoder {
+   if(encoder==nil)
+    return;
+   if([encoder allowsKeyedCoding]){
+      [encoder encodeConditionalObject:_nextResponder forKey:@"NSNextResponder"];
+      if([self respondsToSelector:@selector(_existingTouchBar)]){
+         id touchBar=[self performSelector:@selector(_existingTouchBar)];
+         if(touchBar!=nil)
+            [encoder encodeObject:touchBar forKey:@"NSTouchBar"];
+      }
+   } else {
+      [encoder encodeConditionalObject:_nextResponder];
+      if([self respondsToSelector:@selector(_existingTouchBar)]){
+         id touchBar=[self performSelector:@selector(_existingTouchBar)];
+         if(touchBar!=nil)
+            [encoder encodeObject:touchBar];
+      }
+   }
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     // NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
     
     //; _nextResponder=[keyed decodeObjectForKey:@"NSNextResponder"]; 
+    _nextResponder=[coder decodeObjectForKey:@"NSNextResponder"];
+    id decodedTouchBar=[coder decodeObjectForKey:@"NSTouchBar"];
+    if(decodedTouchBar!=nil && [self respondsToSelector:@selector(setTouchBar:)])
+       [self performSelector:@selector(setTouchBar:) withObject:decodedTouchBar];
+   } else {
+    _nextResponder=[coder decodeObject];
    }
    return self;
 }
@@ -36,7 +96,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSMenu *)menu {
-   NSInvalidAbstractInvocation();
+   [NSException raise:NSGenericException format:@"Abstract method -[%@ %@] called from class %@.  Subclasses must override.", NSStringFromClass([self class]), NSStringFromSelector(_cmd), NSStringFromClass([self class])];
    return nil;
 }
 
@@ -49,10 +109,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)setMenu:(NSMenu *)menu {
-   NSInvalidAbstractInvocation();
+   [NSException raise:NSGenericException format:@"Abstract method -[%@ %@] called from class %@.  Subclasses must override.", NSStringFromClass([self class]), NSStringFromSelector(_cmd), NSStringFromClass([self class])];
 }
 
--validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType {
+-(id)validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType {
    return [_nextResponder validRequestorForSendType:sendType returnType:returnType];
 }
 
@@ -170,7 +230,7 @@ static SEL _appkit_default_command_for_event(NSEvent *event) {
      continue;
 
     if ([self respondsToSelector:@selector(insertText:replacementRange:)]) {
-     [(id)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
+     [(id<_EdenResponderTextReplacement>)self insertText:string replacementRange:NSMakeRange(NSNotFound, 0)];
     } else if ([self respondsToSelector:@selector(insertText:)]) {
      [self insertText:string];
     }
@@ -261,7 +321,29 @@ static SEL _appkit_default_command_for_event(NSEvent *event) {
 }
 
 -(void)presentError:(NSError *)error modalForWindow:(NSWindow *)window delegate:delegate didPresentSelector:(SEL)selector contextInfo:(void *)info {
-	NSUnimplementedMethod();
+	NSAlert *alert=[[NSAlert alloc] init];
+	[alert setMessageText:[error localizedDescription]];
+	NSString *suggestion=[error localizedRecoverySuggestion];
+	if(suggestion!=nil)
+		[alert setInformativeText:suggestion];
+	NSArray *options=[error localizedRecoveryOptions];
+	NSUInteger i,count=[options count];
+	for(i=0;i<count;i++)
+		[alert addButtonWithTitle:[options objectAtIndex:i]];
+	if(count==0)
+		[alert addButtonWithTitle:@"OK"];
+	if(window!=nil){
+		EdenResponderErrorPresentation *presentation=[[EdenResponderErrorPresentation alloc] initWithDelegate:delegate selector:selector contextInfo:info];
+		[alert beginSheetModalForWindow:window modalDelegate:presentation didEndSelector:@selector(alertDidEnd:returnCode:contextInfo:) contextInfo:NULL];
+		[alert release];
+		return;
+	}
+	NSInteger response=[alert runModal];
+	[alert release];
+	if(delegate!=nil && selector!=NULL && [delegate respondsToSelector:selector]){
+		void (*callback)(id,SEL,BOOL,void *)=(void (*)(id,SEL,BOOL,void *))[delegate methodForSelector:selector];
+		callback(delegate,selector,(response==NSAlertFirstButtonReturn),info);
+	}
 }
 
 -(void)flagsChanged:(NSEvent *)event {
@@ -320,6 +402,18 @@ static SEL _appkit_default_command_for_event(NSEvent *event) {
    [_nextResponder performSelector:_cmd withObject:event];
 }
 
+-(void)otherMouseDown:(NSEvent *)event {
+   [_nextResponder performSelector:_cmd withObject:event];
+}
+
+-(void)otherMouseUp:(NSEvent *)event {
+   [_nextResponder performSelector:_cmd withObject:event];
+}
+
+-(void)otherMouseDragged:(NSEvent *)event {
+   [_nextResponder performSelector:_cmd withObject:event];
+}
+
 -(void)swipeWithEvent:(NSEvent *)event {
    [_nextResponder performSelector:_cmd withObject:event];
 }
@@ -357,6 +451,8 @@ static SEL _appkit_default_command_for_event(NSEvent *event) {
 
 @end
 
+static const void *kEdenResponderRestorableStateInvalidatedKey = &kEdenResponderRestorableStateInvalidatedKey;
+
 @implementation NSResponder (NSRestorableState)
 
 +(NSArray *)restorableStateKeyPaths {
@@ -369,12 +465,20 @@ static SEL _appkit_default_command_for_event(NSEvent *event) {
 }
 
 -(void)encodeRestorableStateWithCoder:(NSCoder *)coder {
-   (void)coder;
+   if(coder==nil)
+    return;
 }
 
 -(void)encodeRestorableStateWithCoder:(NSCoder *)coder backgroundQueue:(NSOperationQueue *)queue {
-   (void)coder;
-   (void)queue;
+   if(coder==nil)
+    return;
+   if(queue!=nil){
+      [queue addOperationWithBlock:^{
+         [self encodeRestorableStateWithCoder:coder];
+      }];
+   } else {
+      [self encodeRestorableStateWithCoder:coder];
+   }
 }
 
 -(void)restoreStateWithCoder:(NSCoder *)coder {
@@ -382,6 +486,14 @@ static SEL _appkit_default_command_for_event(NSEvent *event) {
 }
 
 -(void)invalidateRestorableState {
+   objc_setAssociatedObject(self,kEdenResponderRestorableStateInvalidatedKey,
+                            [NSNumber numberWithBool:YES],
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if(![self isKindOfClass:[NSWindow class]] && [self respondsToSelector:@selector(window)]){
+      id window=[self performSelector:@selector(window)];
+      if(window!=nil && window!=self && [window respondsToSelector:@selector(invalidateRestorableState)])
+         [window invalidateRestorableState];
+   }
 }
 
 @end

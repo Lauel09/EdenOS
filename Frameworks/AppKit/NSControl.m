@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSControl.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSCell.h>
+#import <AppKit/NSActionCell.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindow.h>
@@ -44,7 +45,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
      * key); NSStringFromClass(self) is the stable class-name key. */
     NSString *key = NSStringFromClass(self);
     if ([cellClassDictionary objectForKey:key] == nil)
-        [self setCellClass:[NSCell class]];
+        [self setCellClass:[NSActionCell class]];
 
     return [cellClassDictionary objectForKey:key];
 }
@@ -64,7 +65,7 @@ static const NSEventMask kNSControlSupportedActionMask =
    }
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
    _actionMask = NSLeftMouseUpMask;
 
@@ -83,7 +84,7 @@ static const NSEventMask kNSControlSupportedActionMask =
    return self;
 }
 
--initWithFrame:(NSRect)frame {
+-(id)initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
    _actionMask = NSLeftMouseUpMask;
    Class cc = [[self class] cellClass];
@@ -97,15 +98,17 @@ static const NSEventMask kNSControlSupportedActionMask =
     // Don't do anything with the cell until we've cleared the bindings!
     [self _unbindAllBindings];
 
+   [_cell setControlView:nil];
    [_cell release];
+   _cell=nil;
    [super dealloc];
 }
 
--cell {
+-(id)cell {
    return _cell;
 }
 
--target {
+-(id)target {
    return [_cell target];
 }
 
@@ -158,7 +161,6 @@ static const NSEventMask kNSControlSupportedActionMask =
 }
 
 -(BOOL)needsPanelToBecomeKey {
-    // The Apple way
     return [_cell isSelectable];
 }
 
@@ -170,7 +172,7 @@ static const NSEventMask kNSControlSupportedActionMask =
    return [_cell formatter];
 }
 
--objectValue {
+-(id)objectValue {
    return [[self selectedCell] objectValue];
 }
 
@@ -198,7 +200,7 @@ static const NSEventMask kNSControlSupportedActionMask =
    return [[self selectedCell] integerValue];
 }
 
--selectedCell {
+-(id)selectedCell {
    return _cell;
 }
 
@@ -448,7 +450,16 @@ static const NSEventMask kNSControlSupportedActionMask =
 
 // Hmm, shouldn't this just noop?
 -(void)performClick:sender {
-//   NSUnimplementedMethod();
+   (void)sender;
+   NSCell *cell=[self cell];
+   if(cell==nil || ![self isEnabled] || ![cell isEnabled])
+      return;
+   NSRect frame=[self bounds];
+   [cell highlight:YES withFrame:frame inView:self];
+   [self setNeedsDisplay:YES];
+   [self sendAction:[self action] to:[self target]];
+   [cell highlight:NO withFrame:frame inView:self];
+   [self setNeedsDisplay:YES];
 }
 
 -(NSInteger)sendActionOn:(NSEventMask)mask {
@@ -490,8 +501,8 @@ static const NSEventMask kNSControlSupportedActionMask =
                 if ([_currentEditor isKindOfClass:[NSTextView class]]) {
                     NSTextView *textview = (NSTextView *)_currentEditor;
                     NSAttributedString *text = [textview textStorage];
-                    NSAttributedString *string = [[[NSAttributedString alloc] initWithAttributedString:text] autorelease];
-                    [[self selectedCell] setAttributedStringValue:string];
+                    NSAttributedString *attributedString = [[[NSAttributedString alloc] initWithAttributedString:text] autorelease];
+                    [[self selectedCell] setAttributedStringValue:attributedString];
                 } else {
                     [[self selectedCell] setStringValue:string];
                 }
@@ -523,7 +534,17 @@ static const NSEventMask kNSControlSupportedActionMask =
 }
 
 -(void)calcSize {
-   // do nothing
+   NSCell *cell=[self cell];
+   if(cell==nil)
+      return;
+   if([cell respondsToSelector:@selector(cellSize)]){
+      NSSize cellSize=[cell cellSize];
+      NSSize currentSize=[self bounds].size;
+      if(cellSize.width>0.0 && cellSize.height>0.0 &&
+         cellSize.width<10000.0 && cellSize.height<10000.0 &&
+         !NSEqualSizes(cellSize,currentSize))
+         [self setNeedsDisplay:YES];
+   }
 }
 
 -(NSSize)intrinsicContentSize {
@@ -635,7 +656,7 @@ static const NSEventMask kNSControlSupportedActionMask =
 
     if(getenv("W10_TRACE")!=NULL)
      NSLog(@"W10TRACE ctl-down %@ type=%d loc=%d,%d pt=%d,%d bounds=%d,%d,%d,%d in=%d",
-      [self class],[event type],
+      [self class],(int)[event type],
       (int)[event locationInWindow].x,(int)[event locationInWindow].y,
       (int)point.x,(int)point.y,(int)_bounds.origin.x,(int)_bounds.origin.y,
       (int)_bounds.size.width,(int)_bounds.size.height,

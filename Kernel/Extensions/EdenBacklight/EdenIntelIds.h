@@ -1,0 +1,191 @@
+/*
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ *
+ * Intel platform table generated from upstream's own PCI ID groups:
+ *   OpenBSD src sys/dev/pci/drm/include/drm/intel/pciids.h
+ *   commit 856edbca5f7bed896a9209757efa0ad078091b80 (MIT, Intel).
+ * The group membership follows src sys/dev/pci/drm/i915/display/
+ * intel_display_device.c in the same commit.  No device IDs are written
+ * here; only the upstream group calls and the platform each group names.
+ */
+
+#ifndef _EDEN_INTEL_IDS_H
+#define _EDEN_INTEL_IDS_H
+
+#include "pciids.h"
+
+typedef enum {
+    EB_PLAT_UNKNOWN = 0,
+    EB_PLAT_GEN2,
+    EB_PLAT_I915G,
+    EB_PLAT_I915GM,
+    EB_PLAT_I945G,
+    EB_PLAT_I945GM,
+    EB_PLAT_G33,
+    EB_PLAT_PNV,
+    EB_PLAT_I965,
+    EB_PLAT_G4X,
+    EB_PLAT_ILK,
+    EB_PLAT_SNB,
+    EB_PLAT_IVB,
+    EB_PLAT_HSW,
+    EB_PLAT_HSW_ULT,
+    EB_PLAT_HSW_ULX,
+    EB_PLAT_VLV,
+    EB_PLAT_BDW,
+    EB_PLAT_BDW_ULT,
+    EB_PLAT_BDW_ULX,
+    EB_PLAT_CHV,
+    EB_PLAT_SKL,
+    EB_PLAT_BXT,
+    EB_PLAT_GLK,
+    EB_PLAT_KBL,
+    EB_PLAT_CFL,
+    EB_PLAT_CML,
+    EB_PLAT_CNL,
+    EB_PLAT_ICL,
+    EB_PLAT_EHL,
+    EB_PLAT_JSL,
+    EB_PLAT_TGL,
+    EB_PLAT_RKL,
+    EB_PLAT_DG1,
+    EB_PLAT_ADLS,
+    EB_PLAT_ADLP,
+    EB_PLAT_DG2,
+    EB_PLAT_MTL,
+    EB_PLAT_LNL,
+    EB_PLAT_BMG,
+    EB_PLAT_PTL,
+    EB_PLAT_PVC,
+} eb_platform_t;
+
+typedef struct {
+    uint16_t device_id;
+    eb_platform_t platform;
+} eb_intel_id_entry_t;
+
+#define EB_INTEL_ID(id, platform) { (uint16_t)(id), (platform) }
+
+static const eb_intel_id_entry_t eb_intel_ids[] = {
+    /* Display ver 2 */
+    INTEL_I810_IDS(EB_INTEL_ID, EB_PLAT_GEN2),
+    INTEL_I815_IDS(EB_INTEL_ID, EB_PLAT_GEN2),
+    INTEL_I830_IDS(EB_INTEL_ID, EB_PLAT_GEN2),
+    INTEL_I845G_IDS(EB_INTEL_ID, EB_PLAT_GEN2),
+    INTEL_I85X_IDS(EB_INTEL_ID, EB_PLAT_GEN2),
+    INTEL_I865G_IDS(EB_INTEL_ID, EB_PLAT_GEN2),
+
+    /* Display ver 3 */
+    INTEL_I915G_IDS(EB_INTEL_ID, EB_PLAT_I915G),
+    INTEL_I915GM_IDS(EB_INTEL_ID, EB_PLAT_I915GM),
+    INTEL_I945G_IDS(EB_INTEL_ID, EB_PLAT_I945G),
+    INTEL_I945GM_IDS(EB_INTEL_ID, EB_PLAT_I945GM),
+    INTEL_G33_IDS(EB_INTEL_ID, EB_PLAT_G33),
+    INTEL_PNV_G_IDS(EB_INTEL_ID, EB_PLAT_PNV),
+    INTEL_PNV_M_IDS(EB_INTEL_ID, EB_PLAT_PNV),
+
+    /* Display ver 4 */
+    INTEL_I965G_IDS(EB_INTEL_ID, EB_PLAT_I965),
+    INTEL_I965GM_IDS(EB_INTEL_ID, EB_PLAT_I965),
+    INTEL_G45_IDS(EB_INTEL_ID, EB_PLAT_G4X),
+    INTEL_GM45_IDS(EB_INTEL_ID, EB_PLAT_G4X),
+
+    /* Display ver 5 */
+    INTEL_ILK_D_IDS(EB_INTEL_ID, EB_PLAT_ILK),
+    INTEL_ILK_M_IDS(EB_INTEL_ID, EB_PLAT_ILK),
+
+    /* Display ver 6 */
+    INTEL_SNB_D_GT1_IDS(EB_INTEL_ID, EB_PLAT_SNB),
+    INTEL_SNB_D_GT2_IDS(EB_INTEL_ID, EB_PLAT_SNB),
+    INTEL_SNB_M_GT1_IDS(EB_INTEL_ID, EB_PLAT_SNB),
+    INTEL_SNB_M_GT2_IDS(EB_INTEL_ID, EB_PLAT_SNB),
+
+    /* Display ver 7 */
+    INTEL_IVB_M_GT1_IDS(EB_INTEL_ID, EB_PLAT_IVB),
+    INTEL_IVB_M_GT2_IDS(EB_INTEL_ID, EB_PLAT_IVB),
+    INTEL_IVB_D_GT1_IDS(EB_INTEL_ID, EB_PLAT_IVB),
+    INTEL_IVB_D_GT2_IDS(EB_INTEL_ID, EB_PLAT_IVB),
+    INTEL_HSW_ULT_GT1_IDS(EB_INTEL_ID, EB_PLAT_HSW_ULT),
+    INTEL_HSW_ULT_GT2_IDS(EB_INTEL_ID, EB_PLAT_HSW_ULT),
+    INTEL_HSW_ULT_GT3_IDS(EB_INTEL_ID, EB_PLAT_HSW_ULT),
+    INTEL_HSW_ULX_GT1_IDS(EB_INTEL_ID, EB_PLAT_HSW_ULX),
+    INTEL_HSW_ULX_GT2_IDS(EB_INTEL_ID, EB_PLAT_HSW_ULX),
+    INTEL_HSW_GT1_IDS(EB_INTEL_ID, EB_PLAT_HSW),
+    INTEL_HSW_GT2_IDS(EB_INTEL_ID, EB_PLAT_HSW),
+    INTEL_HSW_GT3_IDS(EB_INTEL_ID, EB_PLAT_HSW),
+    INTEL_VLV_IDS(EB_INTEL_ID, EB_PLAT_VLV),
+
+    /* Display ver 8 */
+    INTEL_BDW_ULT_GT1_IDS(EB_INTEL_ID, EB_PLAT_BDW_ULT),
+    INTEL_BDW_ULT_GT2_IDS(EB_INTEL_ID, EB_PLAT_BDW_ULT),
+    INTEL_BDW_ULT_GT3_IDS(EB_INTEL_ID, EB_PLAT_BDW_ULT),
+    INTEL_BDW_ULT_RSVD_IDS(EB_INTEL_ID, EB_PLAT_BDW_ULT),
+    INTEL_BDW_ULX_GT1_IDS(EB_INTEL_ID, EB_PLAT_BDW_ULX),
+    INTEL_BDW_ULX_GT2_IDS(EB_INTEL_ID, EB_PLAT_BDW_ULX),
+    INTEL_BDW_ULX_GT3_IDS(EB_INTEL_ID, EB_PLAT_BDW_ULX),
+    INTEL_BDW_ULX_RSVD_IDS(EB_INTEL_ID, EB_PLAT_BDW_ULX),
+    INTEL_BDW_GT1_IDS(EB_INTEL_ID, EB_PLAT_BDW),
+    INTEL_BDW_GT2_IDS(EB_INTEL_ID, EB_PLAT_BDW),
+    INTEL_BDW_GT3_IDS(EB_INTEL_ID, EB_PLAT_BDW),
+    INTEL_BDW_RSVD_IDS(EB_INTEL_ID, EB_PLAT_BDW),
+    INTEL_CHV_IDS(EB_INTEL_ID, EB_PLAT_CHV),
+
+    /* Display ver 9 */
+    INTEL_SKL_IDS(EB_INTEL_ID, EB_PLAT_SKL),
+    INTEL_BXT_IDS(EB_INTEL_ID, EB_PLAT_BXT),
+    INTEL_KBL_IDS(EB_INTEL_ID, EB_PLAT_KBL),
+    INTEL_CFL_IDS(EB_INTEL_ID, EB_PLAT_CFL),
+    INTEL_WHL_IDS(EB_INTEL_ID, EB_PLAT_CFL),
+    INTEL_CML_IDS(EB_INTEL_ID, EB_PLAT_CML),
+
+    /* Display ver 10 */
+    INTEL_GLK_IDS(EB_INTEL_ID, EB_PLAT_GLK),
+    INTEL_CNL_IDS(EB_INTEL_ID, EB_PLAT_CNL),
+
+    /* Display ver 11 */
+    INTEL_ICL_IDS(EB_INTEL_ID, EB_PLAT_ICL),
+    INTEL_EHL_IDS(EB_INTEL_ID, EB_PLAT_EHL),
+    INTEL_JSL_IDS(EB_INTEL_ID, EB_PLAT_JSL),
+
+    /* Display ver 12 */
+    INTEL_TGL_IDS(EB_INTEL_ID, EB_PLAT_TGL),
+    INTEL_RKL_IDS(EB_INTEL_ID, EB_PLAT_RKL),
+    INTEL_DG1_IDS(EB_INTEL_ID, EB_PLAT_DG1),
+    INTEL_ADLS_IDS(EB_INTEL_ID, EB_PLAT_ADLS),
+    INTEL_RPLS_IDS(EB_INTEL_ID, EB_PLAT_ADLS),
+
+    /* Display ver 13 */
+    INTEL_ADLP_IDS(EB_INTEL_ID, EB_PLAT_ADLP),
+    INTEL_ADLN_IDS(EB_INTEL_ID, EB_PLAT_ADLP),
+    INTEL_RPLU_IDS(EB_INTEL_ID, EB_PLAT_ADLP),
+    INTEL_RPLP_IDS(EB_INTEL_ID, EB_PLAT_ADLP),
+    INTEL_DG2_IDS(EB_INTEL_ID, EB_PLAT_DG2),
+    INTEL_ATS_M_IDS(EB_INTEL_ID, EB_PLAT_DG2),
+
+    /* Display ver 14+ (GMD ID) */
+    INTEL_ARL_IDS(EB_INTEL_ID, EB_PLAT_MTL),
+    INTEL_MTL_IDS(EB_INTEL_ID, EB_PLAT_MTL),
+    INTEL_PVC_IDS(EB_INTEL_ID, EB_PLAT_PVC),
+    INTEL_LNL_IDS(EB_INTEL_ID, EB_PLAT_LNL),
+    INTEL_BMG_IDS(EB_INTEL_ID, EB_PLAT_BMG),
+    INTEL_PTL_IDS(EB_INTEL_ID, EB_PLAT_PTL),
+    INTEL_WCL_IDS(EB_INTEL_ID, EB_PLAT_PTL),
+};
+
+#undef EB_INTEL_ID
+
+static inline eb_platform_t eb_intel_platform_for_device(uint16_t device_id)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(eb_intel_ids) / sizeof(eb_intel_ids[0]); i++) {
+        if (eb_intel_ids[i].device_id == device_id)
+            return eb_intel_ids[i].platform;
+    }
+    return EB_PLAT_UNKNOWN;
+}
+
+#endif /* _EDEN_INTEL_IDS_H */

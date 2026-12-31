@@ -81,11 +81,47 @@ typedef NS_ENUM(NSInteger, EdenSliderAccessoryBehaviorKind) {
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
-    return [self init];
+    self = [super init];
+    if (self != nil) {
+        _kind = EdenSliderAccessoryBehaviorAutomatic;
+        if ([coder allowsKeyedCoding]) {
+            _kind = (EdenSliderAccessoryBehaviorKind)[coder decodeIntegerForKey:@"NSSliderAccessoryBehaviorKind"];
+            _target = [coder decodeObjectForKey:@"NSSliderAccessoryBehaviorTarget"];
+            NSString *actionName = [coder decodeObjectForKey:@"NSSliderAccessoryBehaviorAction"];
+            if (actionName != nil)
+                _action = NSSelectorFromString(actionName);
+        } else {
+            int kind = 0;
+            [coder decodeValueOfObjCType:@encode(int) at:&kind];
+            _kind = (EdenSliderAccessoryBehaviorKind)kind;
+            _target = [coder decodeObject];
+            NSString *actionName = [coder decodeObject];
+            if (actionName != nil)
+                _action = NSSelectorFromString(actionName);
+        }
+    }
+    return self;
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
-    (void)coder;
+    // Fixed encodeWithCoder: to archive behavior kind, target and action because all non-default behaviors were decoded as automatic.
+    if (coder == nil)
+        return;
+    NSString *actionName = _action != NULL ? NSStringFromSelector(_action) : nil;
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeInteger:(NSInteger)_kind forKey:@"NSSliderAccessoryBehaviorKind"];
+        if (_target != nil)
+            [coder encodeConditionalObject:_target forKey:@"NSSliderAccessoryBehaviorTarget"];
+        if (actionName != nil)
+            [coder encodeObject:actionName forKey:@"NSSliderAccessoryBehaviorAction"];
+    } else {
+        int kind = (int)_kind;
+        [coder encodeValueOfObjCType:@encode(int) at:&kind];
+        if (_target != nil)
+            [coder encodeConditionalObject:_target];
+        if (actionName != nil)
+            [coder encodeObject:actionName];
+    }
 }
 
 - (BOOL)repeatsOnLongPressForAccessory:(NSSliderAccessory *)accessory {

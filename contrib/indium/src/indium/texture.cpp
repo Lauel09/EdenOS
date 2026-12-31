@@ -5,6 +5,7 @@
 #include <indium/view-formats.private.hpp>
 #include <indium/dynamic-vk.hpp>
 #include <indium/dmabuf-export.private.hpp>
+#include <indium/multisample-readback-kernel.private.hpp>
 
 #include <stdexcept>
 #include <cstring>
@@ -17,8 +18,176 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+// Submits a one-time command buffer to the graphics queue and waits until it is done. Returns false if the device is lost,
+// on which nothing runs any more; any other failure has no way to be reported. The caller holds the mutex of the
+// command buffer's pool.
+static bool submitAndWait(Indium::PrivateDevice& device, VkCommandBuffer commandBuffer) {
+	VkFenceCreateInfo fenceInfo {};
+	fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+	VkFence fence = VK_NULL_HANDLE;
+	if (Indium::DynamicVK::vkCreateFence(device.device(), &fenceInfo, nullptr, &fence) != VK_SUCCESS) {
+		// TODO
+		abort();
+	}
+
+	VkSubmitInfo submitInfo {};
+	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+	submitInfo.commandBufferCount = 1;
+	submitInfo.pCommandBuffers = &commandBuffer;
+	const char* call = "vkQueueSubmit";
+	VkResult result;
+	{
+		std::lock_guard queueLock(device.graphicsQueueMutex());
+		result = Indium::DynamicVK::vkQueueSubmit(device.graphicsQueue(), 1, &submitInfo, fence);
+	}
+	if (result == VK_SUCCESS) {
+		call = "vkWaitForFences";
+		result = Indium::DynamicVK::vkWaitForFences(device.device(), 1, &fence, VK_TRUE, UINT64_MAX);
+	}
+	if (result != VK_SUCCESS) {
+		device.noteVulkanFailure(result, call);
+		if (!device.deviceLost()) {
+			abort();
+		}
+	}
+	Indium::DynamicVK::vkDestroyFence(device.device(), fence, nullptr);
+	return result == VK_SUCCESS;
+}
+
 Indium::Texture::~Texture() {};
-Indium::PrivateTexture::~PrivateTexture() {};
+Indium::PrivateTexture::~PrivateTexture() {
+	for (auto view: _storageLevelViews) {
+		if (view != VK_NULL_HANDLE) {
+			DynamicVK::vkDestroyImageView(_device->device(), view, nullptr);
+		}
+	}
+	if (_pixelSampledView != VK_NULL_HANDLE) {
+		DynamicVK::vkDestroyImageView(_device->device(), _pixelSampledView, nullptr);
+	}
+};
+
+VkImageView Indium::PrivateTexture::pixelSampledImageView() {
+	auto type = textureType();
+	bool oneDimensional = type == TextureType::e1D;
+	if ((!oneDimensional && type != TextureType::e2D && type != TextureType::e2DArray && type != TextureType::e1DArray) || (mipmapLevelCount() <= 1 && arrayLength() <= 1)) {
+		return sampledImageView();
+	}
+	std::lock_guard lock(_storageLevelMutex);
+	if (_pixelSampledView == VK_NULL_HANDLE) {
+		VkImageViewCreateInfo info {};
+		info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+		info.image = image();
+		info.viewType = (oneDimensional || type == TextureType::e1DArray) ? VK_IMAGE_VIEW_TYPE_1D : VK_IMAGE_VIEW_TYPE_2D;
+		// as the sampled view: a format stored in another Vulkan format (A8 as R8) is read through the swizzle that gives
+		// the Metal format's channels
+		bool implicitSwizzle = _device->needsImplicitSwizzle(pixelFormat());
+		info.format = implicitSwizzle ? imageFormat() : _device->textureVkFormat(pixelFormat());
+		auto swizzle = implicitSwizzle ? composeTextureSwizzle(pixelFormatImplicitSwizzle(pixelFormat()), this->swizzle()) : this->swizzle();
+		info.components.r = textureSwizzleToVkComponentSwizzle(swizzle.red);
+		info.components.g = textureSwizzleToVkComponentSwizzle(swizzle.green);
+		info.components.b = textureSwizzleToVkComponentSwizzle(swizzle.blue);
+		info.components.a = textureSwizzleToVkComponentSwizzle(swizzle.alpha);
+		// a sampler reads the depth of a combined depth/stencil texture
+		auto aspect = pixelFormatToVkImageAspectFlags(pixelFormat());
+		info.subresourceRange.aspectMask = (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? VK_IMAGE_ASPECT_DEPTH_BIT : aspect;
+		info.subresourceRange.baseMipLevel = imageBaseLevel();
+		info.subresourceRange.levelCount = 1;
+		info.subresourceRange.baseArrayLayer = imageBaseLayer();
+		info.subresourceRange.layerCount = 1;
+		VkImageViewUsageCreateInfo viewUsage {};
+		if (auto usage = viewUsageWithoutStorage(); usage != 0 && info.format != imageFormat()) {
+			viewUsage.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
+			viewUsage.usage = usage;
+			info.pNext = &viewUsage;
+		}
+		if (DynamicVK::vkCreateImageView(_device->device(), &info, nullptr, &_pixelSampledView) != VK_SUCCESS) {
+			_pixelSampledView = VK_NULL_HANDLE;
+			return sampledImageView();
+		}
+	}
+	return _pixelSampledView;
+};
+
+VkFormat Indium::PrivateTexture::storageImageFormat() {
+	return _device->textureVkFormat(pixelFormat());
+};
+
+VkFormatFeatureFlags2 Indium::PrivateTexture::storageImageFormatFeatures() {
+	auto root = this;
+	while (auto view = dynamic_cast<TextureView*>(root)) root = view->original().get();
+	auto texture = dynamic_cast<ConcreteTexture*>(root);
+	auto tiling = texture ? texture->imageTiling() : VK_IMAGE_TILING_OPTIMAL;
+	auto format = storageImageFormat();
+	auto device = _device->physicalDevice();
+
+	VkFormatProperties3 properties3 {};
+	properties3.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3;
+	VkFormatProperties2 properties {};
+	properties.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2;
+	properties.pNext = &properties3;
+	DynamicVK::vkGetPhysicalDeviceFormatProperties2(device, format, &properties);
+
+	auto features = tiling == VK_IMAGE_TILING_LINEAR ? properties3.linearTilingFeatures : properties3.optimalTilingFeatures;
+	if (tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT) {
+		VkImageDrmFormatModifierPropertiesEXT modifier {};
+		modifier.sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_PROPERTIES_EXT;
+		if (DynamicVK::vkGetImageDrmFormatModifierPropertiesEXT(_device->device(), image(), &modifier) != VK_SUCCESS) {
+			throw std::invalid_argument("Imageblock texture requires DRM modifier storage format features");
+		}
+		VkDrmFormatModifierPropertiesList2EXT list {};
+		list.sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_2_EXT;
+		properties.pNext = &list;
+		DynamicVK::vkGetPhysicalDeviceFormatProperties2(device, format, &properties);
+		std::vector<VkDrmFormatModifierProperties2EXT> formats(list.drmFormatModifierCount);
+		list.pDrmFormatModifierProperties = formats.data();
+		DynamicVK::vkGetPhysicalDeviceFormatProperties2(device, format, &properties);
+		auto found = std::find_if(formats.begin(), formats.begin() + list.drmFormatModifierCount, [&](const auto& entry) {
+			return entry.drmFormatModifier == modifier.drmFormatModifier;
+		});
+		features = found == formats.begin() + list.drmFormatModifierCount ? 0 : found->drmFormatModifierTilingFeatures;
+	}
+	return features;
+}
+
+void Indium::PrivateTexture::requireFormatlessStorageAccess(VkFormatFeatureFlags2 required) {
+	if (!(imageUsage() & VK_IMAGE_USAGE_STORAGE_BIT)) {
+		throw std::invalid_argument("Explicit imageblock texture requires VK_IMAGE_USAGE_STORAGE_BIT");
+	}
+	// Vulkan checks the formatless features of the actual view at dispatch.
+	auto missing = required & ~storageImageFormatFeatures();
+	if (missing & VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT) {
+		throw std::invalid_argument("Explicit imageblock texture requires VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT");
+	}
+	if (missing & VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT) {
+		throw std::invalid_argument("Explicit imageblock texture requires VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT");
+	}
+}
+
+VkImageView Indium::PrivateTexture::storageLevelImageView(size_t level) {
+	std::lock_guard lock(_storageLevelMutex);
+	auto levels = std::max<size_t>(mipmapLevelCount(), 1);
+	level = std::min(level, levels - 1);
+	if (_storageLevelViews.size() < levels) {
+		_storageLevelViews.resize(levels, VK_NULL_HANDLE);
+	}
+	if (_storageLevelViews[level] == VK_NULL_HANDLE) {
+		VkImageViewCreateInfo info {};
+		info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+		info.image = image();
+		info.viewType = textureTypeToVkImageViewType(textureType());
+		info.format = storageImageFormat();
+		// a storage image is not swizzled
+		info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		info.subresourceRange.baseMipLevel = imageBaseLevel() + level;
+		info.subresourceRange.levelCount = 1;
+		info.subresourceRange.baseArrayLayer = imageBaseLayer();
+		info.subresourceRange.layerCount = vulkanArrayLength();
+		if (DynamicVK::vkCreateImageView(_device->device(), &info, nullptr, &_storageLevelViews[level]) != VK_SUCCESS) {
+			return imageView();
+		}
+	}
+	return _storageLevelViews[level];
+};
 
 std::shared_ptr<Indium::Texture> Indium::Texture::parentTexture() const {
 	return nullptr;
@@ -93,19 +262,18 @@ size_t Indium::PrivateTexture::vulkanArrayLength() const {
 	return arrayLength();
 };
 
-namespace {
-	// The UNORM format with the same layout as an sRGB one, VK_FORMAT_UNDEFINED for any other format. An image of
-	// it can be a storage image where one of the sRGB format cannot.
-	VkFormat unormSiblingOfSrgb(VkFormat format) {
-		switch (format) {
-			case VK_FORMAT_R8_SRGB: return VK_FORMAT_R8_UNORM;
-			case VK_FORMAT_R8G8_SRGB: return VK_FORMAT_R8G8_UNORM;
-			case VK_FORMAT_R8G8B8A8_SRGB: return VK_FORMAT_R8G8B8A8_UNORM;
-			case VK_FORMAT_B8G8R8A8_SRGB: return VK_FORMAT_B8G8R8A8_UNORM;
-			default: return VK_FORMAT_UNDEFINED;
-		}
+// The UNORM sibling has the same texel layout and can be used as a storage image.
+VkFormat Indium::unormSiblingOfSrgb(VkFormat format) {
+	switch (format) {
+		case VK_FORMAT_R8_SRGB: return VK_FORMAT_R8_UNORM;
+		case VK_FORMAT_R8G8_SRGB: return VK_FORMAT_R8G8_UNORM;
+		case VK_FORMAT_R8G8B8A8_SRGB: return VK_FORMAT_R8G8B8A8_UNORM;
+		case VK_FORMAT_B8G8R8A8_SRGB: return VK_FORMAT_B8G8R8A8_UNORM;
+		default: return VK_FORMAT_UNDEFINED;
 	}
+}
 
+namespace {
 	// The view a shader samples through, when it has to differ from the view that is attached or stored to:
 	// - a view that names both the depth and stencil aspects is fine as an attachment, but a descriptor may
 	//   only name one aspect. Metal samples the depth of such a texture, so use a depth-only view.
@@ -214,17 +382,30 @@ Indium::TextureView::TextureView(std::shared_ptr<PrivateTexture> original, Pixel
 	info.subresourceRange.baseArrayLayer = layerStart;
 	info.subresourceRange.layerCount = layerEnd - layerStart + 1;
 
-	// a view in the sRGB format of an image that is the UNORM sibling for storage cannot be used for storage
+	// A view in an sRGB format of an image that shaders write cannot be used for storage. They write through a view in
+	// the UNORM format with the same layout and encode the values, as they do for a texture of an sRGB format (see
+	// the usage of ConcreteTexture's image).
 	VkImageViewUsageCreateInfo viewUsage {};
-	if (auto usage = _original->viewUsageWithoutStorage(); usage != 0 && info.format != _original->imageFormat()) {
+	if (auto usage = _original->imageUsage(); (usage & VK_IMAGE_USAGE_STORAGE_BIT) && _original->imageIsMutableFormat() && unormSiblingOfSrgb(info.format) != VK_FORMAT_UNDEFINED) {
+		_storageImageFormat = unormSiblingOfSrgb(info.format);
 		viewUsage.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
-		viewUsage.usage = usage;
+		viewUsage.usage = usage & ~VK_IMAGE_USAGE_STORAGE_BIT;
 		info.pNext = &viewUsage;
 	}
 
-	if (DynamicVK::vkCreateImageView(std::dynamic_pointer_cast<PrivateDevice>(_original->device())->device(), &info, nullptr, &_imageView) != VK_SUCCESS) {
+	if (DynamicVK::vkCreateImageView(privateDevice->device(), &info, nullptr, &_imageView) != VK_SUCCESS) {
 		// TODO
 		abort();
+	}
+
+	if (_storageImageFormat != VK_FORMAT_UNDEFINED) {
+		VkImageViewCreateInfo storageInfo = info;
+		storageInfo.pNext = nullptr;
+		storageInfo.format = _storageImageFormat;
+		storageInfo.components = {};
+		if (DynamicVK::vkCreateImageView(privateDevice->device(), &storageInfo, nullptr, &_storageImageView) != VK_SUCCESS) {
+			abort();
+		}
 	}
 
 	_sampledImageView = createSampledImageView(*privateDevice, info, _pixelFormat, _swizzle);
@@ -233,6 +414,9 @@ Indium::TextureView::TextureView(std::shared_ptr<PrivateTexture> original, Pixel
 
 Indium::TextureView::~TextureView() {
 	auto device = std::dynamic_pointer_cast<PrivateDevice>(_original->device())->device();
+	if (_storageImageView) {
+		DynamicVK::vkDestroyImageView(device, _storageImageView, nullptr);
+	}
 	if (_faceArrayView) {
 		DynamicVK::vkDestroyImageView(device, _faceArrayView, nullptr);
 	}
@@ -593,8 +777,18 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 	bool isColor = (imageAspect & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
 	bool isDepthStencil = (imageAspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
 
-	if (_descriptor.sampleCount > 1 && (info.imageType != VK_IMAGE_TYPE_2D || info.mipLevels != 1 || _storageMode != StorageMode::Private)) {
-		throw std::runtime_error("Multisample textures require private 2D storage with one mip level");
+	// QUIRK: a Depth32Float or Depth32Float_Stencil8 multisample texture can have shared or managed storage. A Vulkan multisample image cannot be
+	// mapped, so the image stays in device memory and getBytes reads its samples with a compute pass
+	// (MultisampleReadbackKernel). Evidence (tier 2, black-box probes P7 and P8 on macOS 26.1, Apple M1 Pro): Shared
+	// 2DMultisample Depth32Float and Depth32Float_Stencil8 textures of four samples are made, an MTKView's
+	// depthStencilStorageMode set to Shared gives one, and getBytes on it returns the raw samples (see downloadRegion).
+	// Probe P11 shows getBytes on the combined format writes the depth only, as it does for Depth32Float. Other formats
+	// are not probed and stay private.
+	// Test: depth-get-bytes in indium's tests
+	const bool multisampleDepthReadback = _descriptor.sampleCount > 1 && _storageMode != StorageMode::Private
+		&& (_descriptor.pixelFormat == PixelFormat::Depth32Float || _descriptor.pixelFormat == PixelFormat::Depth32Float_Stencil8);
+	if (_descriptor.sampleCount > 1 && (info.imageType != VK_IMAGE_TYPE_2D || info.mipLevels != 1 || (_storageMode != StorageMode::Private && !multisampleDepthReadback))) {
+		throw std::runtime_error("Multisample textures require private 2D storage with one mip level (shared or managed storage only for Depth32Float and Depth32Float_Stencil8)");
 	}
 
 	bool canBeLinear = true;
@@ -612,8 +806,14 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 		canBeLinear = false;
 	}
 
-	info.tiling = !exportPeerImage && (descriptor.allowGPUOptimizedContents || !canBeLinear) ?
-		VK_IMAGE_TILING_OPTIMAL : VK_IMAGE_TILING_LINEAR;
+	// A texture with an image of its own is optimally tiled whatever allowGPUOptimizedContents says. The CPU never
+	// reaches its memory: replaceRegion, getBytes and the copies of IOSurface-backed textures are transfer commands
+	// through a temporary buffer, so the layout of the image cannot be observed and the hint has nothing to choose.
+	// A linear image would only restrict it: drivers support fewer formats and usages with linear tiling, it cannot
+	// be read as an input attachment, and the NVIDIA driver faults the GPU channel at a draw into a linear color
+	// attachment beside a second color attachment. Only an image whose memory another party lays out (the rows of
+	// a buffer, an exported or imported DMA-BUF) is linear.
+	info.tiling = exportPeerImage ? VK_IMAGE_TILING_LINEAR : VK_IMAGE_TILING_OPTIMAL;
 
 	// A shadow texture is an optimal image of its own that is copied to and from the buffer around the encoders
 	// that use it (see BufferBacking); only a texture that shares the buffer's memory is a linear image.
@@ -673,7 +873,8 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 	// when they differ the image is given the pitch through an explicit DRM format modifier layout instead (see below).
 	bool explicitPitch = false;
 
-	constexpr auto knownUsage = TextureUsage::ShaderRead | TextureUsage::ShaderWrite | TextureUsage::RenderTarget | TextureUsage::PixelFormatView;
+	constexpr auto knownUsage = TextureUsage::ShaderRead | TextureUsage::ShaderWrite | TextureUsage::RenderTarget
+		| TextureUsage::PixelFormatView | TextureUsage::ShaderAtomic;
 	if ((static_cast<uint32_t>(descriptor.usage) & ~static_cast<uint32_t>(knownUsage)) != 0) {
 		throw std::runtime_error("Unsupported texture usage flags");
 	}
@@ -691,7 +892,7 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 	// The shader writes through a UNORM view and encodes the values itself (the sRGB write flag), and the sRGB views
 	// are restricted to the usages other than storage.
 	// Test: srgb-shader-write in indium's tests
-	if ((descriptor.usage & TextureUsage::ShaderWrite) != TextureUsage::Unknown && isColor && _descriptor.sampleCount == 1 && !extendedRange
+	if ((descriptor.usage & (TextureUsage::ShaderWrite | TextureUsage::RenderTarget)) != TextureUsage::Unknown && isColor && _descriptor.sampleCount == 1 && !extendedRange
 		&& !import && !exportPeerImage && !backing && unormSiblingOfSrgb(info.format) != VK_FORMAT_UNDEFINED) {
 		VkFormatProperties siblingProperties {};
 		DynamicVK::vkGetPhysicalDeviceFormatProperties(_device->physicalDevice(), unormSiblingOfSrgb(info.format), &siblingProperties);
@@ -708,6 +909,16 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 	if (!import && !exportPeerImage && isColor && _descriptor.sampleCount == 1 && !extendedRange
 		&& ((descriptor.usage & TextureUsage::PixelFormatView) != TextureUsage::Unknown || descriptor.usage == TextureUsage::Unknown)) {
 		info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+		_mutableFormat = true;
+	}
+	// MSL ulong atomics use the bits of both RG32Uint components as one 64-bit value.
+	bool atomic64 = descriptor.pixelFormat == PixelFormat::RG32Uint
+		&& (descriptor.usage & TextureUsage::ShaderAtomic) != TextureUsage::Unknown;
+	if (atomic64) {
+		if (import || exportPeerImage) {
+			throw std::runtime_error("R64_UINT atomic views are not supported for imported or exported textures");
+		}
+		info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
 		_mutableFormat = true;
 	}
 	// A driver that lays an image out by the formats it can be viewed as (compression, tiling) has to assume any
@@ -737,6 +948,7 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 		if (_storageImageFormat != VK_FORMAT_UNDEFINED && std::find(viewFormats.begin(), viewFormats.end(), _storageImageFormat) == viewFormats.end()) {
 			viewFormats.push_back(_storageImageFormat);
 		}
+		if (atomic64) viewFormats.push_back(VK_FORMAT_R64_UINT);
 		formatList.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO;
 		formatList.viewFormatCount = viewFormats.size();
 		formatList.pViewFormats = viewFormats.data();
@@ -750,6 +962,24 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 	auto features = info.tiling == VK_IMAGE_TILING_OPTIMAL ? formatProperties.optimalTilingFeatures : formatProperties.linearTilingFeatures;
 	bool unknownUsage = descriptor.usage == TextureUsage::Unknown;
 	info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+	if ((descriptor.usage & TextureUsage::ShaderAtomic) != TextureUsage::Unknown) {
+		if (atomic64) {
+			VkFormatProperties atomicProperties {};
+			DynamicVK::vkGetPhysicalDeviceFormatProperties(_device->physicalDevice(), VK_FORMAT_R64_UINT, &atomicProperties);
+			auto atomicFeatures = info.tiling == VK_IMAGE_TILING_OPTIMAL ? atomicProperties.optimalTilingFeatures : atomicProperties.linearTilingFeatures;
+			if (!(atomicFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) {
+				throw std::runtime_error("R64_UINT does not support VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT");
+			}
+			if (_device->shaderCapabilityFeatures().shaderImageInt64Atomics
+				&& !(atomicFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT)) {
+				throw std::runtime_error("R64_UINT does not support VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT");
+			}
+		} else if (!(features & VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT)
+			|| (descriptor.pixelFormat != PixelFormat::R32Uint && descriptor.pixelFormat != PixelFormat::R32Sint)) {
+			throw std::runtime_error("The texture format does not support VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT for Metal");
+		}
+		info.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+	}
 	if ((descriptor.usage & TextureUsage::ShaderRead) != TextureUsage::Unknown ||
 		(unknownUsage && (features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
 		info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -780,7 +1010,18 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 	// that it fails. Not observed on a Mac (no Metal device was available).
 	// Test: depth-shader-write in indium's tests
 	const bool multisample = _descriptor.sampleCount > 1;
+	if (multisampleDepthReadback) {
+		// the readback pass fetches the samples through a sampled view
+		if (!(features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
+			throw std::runtime_error("The device cannot sample a multisample depth texture, which getBytes needs");
+		}
+		info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+	}
 	if ((descriptor.usage & TextureUsage::ShaderWrite) != TextureUsage::Unknown && !compressedFormat && !multisample && !isDepthStencil) {
+		info.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+	} else if ((descriptor.usage & TextureUsage::RenderTarget) != TextureUsage::Unknown && !compressedFormat && !multisample && !isDepthStencil
+		&& (features & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) {
+		// Tile functions reach render targets as storage images between two render passes.
 		info.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
 	} else if (unknownUsage && _descriptor.sampleCount == 1 && (_descriptor.pixelFormat != PixelFormat::A8Unorm || _device->nativeA8UnormEnabled()) && (features & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) {
 		info.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
@@ -793,13 +1034,14 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 		if (isColor && (!unknownUsage || (features & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT))) {
 			info.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 			// A render target that a pass reads while it writes it (framebuffer fetch, [[color(n)]]) is an input
-			// attachment. The bit is given to the single-sample color render targets that can have it, and not to
+			// attachment. The bit is given to the color render targets that can have it (multisample ones when the
+			// device can run fragment functions for each sample), and not to
 			// every texture: a view of an image the device made without it cannot be read that way, which the
 			// render pass reports. It changes neither the size nor the alignment of the image on the drivers
 			// it was measured on (llvmpipe, NVIDIA). Extended-range targets are rounded by a compute pass
 			// after rendering and their codes are not what a function would read; images with a fixed layout
 			// (linear, imported) are left as they are.
-			if (_descriptor.sampleCount == 1 && !extendedRange && !import && !direct && info.tiling == VK_IMAGE_TILING_OPTIMAL) {
+			if ((_descriptor.sampleCount == 1 || _device->sampleRateShadingEnabled()) && !extendedRange && !import && !direct && info.tiling == VK_IMAGE_TILING_OPTIMAL) {
 				VkImageFormatProperties inputProperties {};
 				if (DynamicVK::vkGetPhysicalDeviceImageFormatProperties(_device->physicalDevice(), info.format, info.imageType, info.tiling,
 					info.usage | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT, info.flags, &inputProperties) == VK_SUCCESS) {
@@ -952,6 +1194,7 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 		info.pNext = &formatList;
 	}
 
+	_imageTiling = info.tiling;
 	if (DynamicVK::vkCreateImage(_device->device(), &info, nullptr, &_image) != VK_SUCCESS) {
 		if (import) {
 			throw std::runtime_error("The DMA-BUF image could not be created");
@@ -1043,14 +1286,13 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 		_hazardRange = HazardRange::memory(_memory, 0, reqs.size);
 	} else {
 		auto cacheMode = static_cast<CPUCacheMode>(static_cast<size_t>(_descriptor.resourceOptions) & 0xf);
-		size_t targetIndex = _device->findMemoryType(reqs.memoryTypeBits, _storageMode, cacheMode);
-
 		// The memory of an optimally tiled image is never mapped: replaceRegion and getBytes go through a
-		// temporary buffer. Some drivers (NVIDIA) allow host-visible memory for linear images only, so a
-		// shared or managed image falls back to device-local memory instead of failing.
-		if (targetIndex == SIZE_MAX && info.tiling == VK_IMAGE_TILING_OPTIMAL && _storageMode != StorageMode::Private) {
-			targetIndex = _device->findMemoryType(reqs.memoryTypeBits, StorageMode::Private, cacheMode);
-		}
+		// temporary buffer. So it is placed like private storage, in device-local memory, whatever the storage
+		// mode: host-visible memory would only put the image in system memory the GPU reads over the bus, or in
+		// the small host-visible window of a discrete GPU's memory. (Some drivers, NVIDIA among them, allow
+		// host-visible memory for linear images only.)
+		size_t targetIndex = _device->findMemoryType(reqs.memoryTypeBits,
+			info.tiling == VK_IMAGE_TILING_OPTIMAL ? StorageMode::Private : _storageMode, cacheMode);
 
 		if (targetIndex == SIZE_MAX) {
 			throw std::runtime_error("No suitable memory region found for image with requested storage mode");
@@ -1092,6 +1334,8 @@ Indium::ConcreteTexture::ConcreteTexture(std::shared_ptr<PrivateDevice> device, 
 
 void Indium::ConcreteTexture::initializeImageViews(const VkImageSubresourceRange& range)
 {
+	bool atomic64 = _descriptor.pixelFormat == PixelFormat::RG32Uint
+		&& (_descriptor.usage & TextureUsage::ShaderAtomic) != TextureUsage::Unknown;
 	VkImageViewCreateInfo info2 {};
 	info2.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
 	info2.image = _image;
@@ -1103,17 +1347,42 @@ void Indium::ConcreteTexture::initializeImageViews(const VkImageSubresourceRange
 	info2.components.a = textureSwizzleToVkComponentSwizzle(_descriptor.swizzle.alpha);
 	info2.subresourceRange = range;
 
-	// the sRGB views of an image that is the UNORM sibling for storage may not be used for storage
+	// The ordinary view may lack storage support even when its compatible view has it.
+	bool restrictStorage = _storageImageFormat != VK_FORMAT_UNDEFINED;
+	if (atomic64) {
+		VkFormatProperties properties {};
+		DynamicVK::vkGetPhysicalDeviceFormatProperties(_device->physicalDevice(), info2.format, &properties);
+		auto features = hasLinearImage() ? properties.linearTilingFeatures : properties.optimalTilingFeatures;
+		restrictStorage = !(features & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
+	}
 	VkImageViewUsageCreateInfo viewUsage {};
-	if (_storageImageFormat != VK_FORMAT_UNDEFINED) {
+	if (restrictStorage) {
 		viewUsage.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
 		viewUsage.usage = _imageUsage & ~VK_IMAGE_USAGE_STORAGE_BIT;
 		info2.pNext = &viewUsage;
 	}
 
 	if (DynamicVK::vkCreateImageView(_device->device(), &info2, nullptr, &_imageView) != VK_SUCCESS) {
-		// TODO
+		if (atomic64) {
+			releaseImage();
+			throw std::runtime_error("Vulkan rejected the RG32Uint view of an R64_UINT atomic texture");
+		}
 		abort();
+	}
+
+	if (atomic64) {
+		VkImageViewUsageCreateInfo atomicUsage {};
+		atomicUsage.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
+		atomicUsage.usage = VK_IMAGE_USAGE_STORAGE_BIT;
+		auto atomicInfo = info2;
+		atomicInfo.pNext = &atomicUsage;
+		atomicInfo.format = VK_FORMAT_R64_UINT;
+		atomicInfo.components = {};
+		atomicInfo.subresourceRange.levelCount = 1;
+		if (DynamicVK::vkCreateImageView(_device->device(), &atomicInfo, nullptr, &_atomic64ImageView) != VK_SUCCESS) {
+			releaseImage();
+			throw std::runtime_error("Vulkan rejected the R64_UINT texture atomic view");
+		}
 	}
 
 	_sampledImageView = createSampledImageView(*_device, info2, _descriptor.pixelFormat, _descriptor.swizzle);
@@ -1168,31 +1437,11 @@ void Indium::ConcreteTexture::initializeImageLayout(VkImageLayout initialLayout,
 
 	DynamicVK::vkEndCommandBuffer(cmdBuf);
 
-	VkFenceCreateInfo fenceCreateInfo {};
-	fenceCreateInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-
-	VkFence theFence = VK_NULL_HANDLE;
-
-	if (DynamicVK::vkCreateFence(_device->device(), &fenceCreateInfo, nullptr, &theFence) != VK_SUCCESS) {
-		// TODO
-		abort();
-	}
-
-	VkSubmitInfo submitInfo {};
-	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-	submitInfo.commandBufferCount = 1;
-	submitInfo.pCommandBuffers = &cmdBuf;
-
-	{
-		std::lock_guard queueLock(_device->graphicsQueueMutex());
-		DynamicVK::vkQueueSubmit(_device->graphicsQueue(), 1, &submitInfo, theFence);
-	}
-	if (DynamicVK::vkWaitForFences(_device->device(), 1, &theFence, VK_TRUE, /* 1s */ 1ull * 1000 * 1000 * 1000) != VK_SUCCESS) {
-		// TODO
-		abort();
-	}
-
-	DynamicVK::vkDestroyFence(_device->device(), theFence, nullptr);
+	// The transition runs after every command buffer already submitted on the queue, which can take seconds (a CPU
+	// driver, a long dispatch), and Metal sets no limit on how long creating a texture may wait for the GPU.
+	// On a lost device the texture is still made without its layout: no command that would use it runs any more,
+	// as command buffers complete with an error (see PrivateDevice::deviceLost()).
+	submitAndWait(*_device, cmdBuf);
 
 	DynamicVK::vkFreeCommandBuffers(_device->device(), _device->oneshotCommandPool(), 1, &cmdBuf);
 	oneshotLock.unlock();
@@ -1241,12 +1490,12 @@ bool Indium::ConcreteTexture::importMemory(const DMABufImport& import, const VkM
 	VkMemoryAllocateInfo allocateInfo {};
 	allocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
 	allocateInfo.pNext = &importInfo;
-	// The image's requirements, not the whole buffer: the Vulkan spec asks a dedicated allocation to be at least
-	// what the image requires, and older versions of it to be exactly that. A driver may report less than the
-	// image's last byte when the plane layout puts it at an offset (lavapipe does), so the allocation also covers
-	// the last row. Both are within the buffer, which the check above made sure of.
-	allocateInfo.allocationSize = std::max<VkDeviceSize>(reqs.size,
-		import.offset + import.bytesPerRow * (_descriptor.height - 1) + _descriptor.width * pixelFormatToByteCount(_descriptor.pixelFormat));
+	// The whole buffer, not only the image: GPUs work on blocks of rows and touch the rest of the last block, for
+	// which the buffer's maker leaves room after the image. A driver doesn't count those rows in the image's
+	// requirements, and if they aren't mapped, the access is a page fault that loses the device (NVIDIA's driver
+	// with a multisample resolve). The Vulkan spec asks a dedicated allocation for at least the image's
+	// requirements (VUID-VkMemoryDedicatedAllocateInfo-image-02964).
+	allocateInfo.allocationSize = static_cast<VkDeviceSize>(bufferSize);
 	allocateInfo.memoryTypeIndex = __builtin_ctz(typeBits);
 
 	if (DynamicVK::vkAllocateMemory(_device->device(), &allocateInfo, nullptr, &_memory) != VK_SUCCESS) {
@@ -1265,6 +1514,13 @@ VkImageView Indium::ConcreteTexture::fetchImageView() {
 };
 
 Indium::ConcreteTexture::~ConcreteTexture() {
+	releaseImage();
+};
+
+void Indium::ConcreteTexture::releaseImage() {
+	if (_atomic64ImageView) {
+		DynamicVK::vkDestroyImageView(_device->device(), _atomic64ImageView, nullptr);
+	}
 	if (_storageImageView) {
 		DynamicVK::vkDestroyImageView(_device->device(), _storageImageView, nullptr);
 	}
@@ -1484,6 +1740,9 @@ void Indium::ConcreteTexture::uploadRegion(Indium::Region region, size_t mipmapL
 	if (_storageMode != StorageMode::Managed && _storageMode != StorageMode::Shared) {
 		throw std::runtime_error("Invalid usage of replaceRegion on non-managed and non-shared texture");
 	}
+	if (_descriptor.sampleCount > 1) {
+		throw std::runtime_error("Invalid usage of replaceRegion on a multisample texture");
+	}
 
 	if (_backingBuffer) {
 		// the rows of the texture are the buffer's, so this is a host write to the buffer (a shadow image is
@@ -1627,6 +1886,14 @@ void Indium::ConcreteTexture::downloadRegion(Indium::Region region, size_t mipma
 	if (_storageMode != StorageMode::Managed && _storageMode != StorageMode::Shared) {
 		throw std::runtime_error("Invalid usage of getBytes on non-managed and non-shared texture");
 	}
+	if (_descriptor.sampleCount > 1) {
+		// the samples are read as depth floats; a stencil view of the texture would need its own pass
+		if (accessFormat != PixelFormat::Depth32Float && accessFormat != PixelFormat::Depth32Float_Stencil8) {
+			throw std::runtime_error("Invalid usage of getBytes on a view of a multisample texture in a format with no known texel size");
+		}
+		downloadMultisample(region, mipmapLevel, slice, bytes, bytesPerRow);
+		return;
+	}
 
 	// The unit of a buffer row: one texel, or for a block-compressed format one block, whose rows are
 	// bytesPerRow apart (a "row" of a compressed format is a row of blocks, as in replaceRegion).
@@ -1636,9 +1903,13 @@ void Indium::ConcreteTexture::downloadRegion(Indium::Region region, size_t mipma
 	// read only by their storage mode, and does not say that a depth texture is refused. Evidence (tier 5, inference):
 	// Apple's Chess sample (the Metal renderer of Chess 3.18) reads the depth under the mouse with getBytes on the
 	// depth texture of its MTKView, which is shared, to find the square that was clicked, and works on macOS. Not
-	// observed on a Mac (no Metal device was available). The combined depth/stencil formats stay refused.
+	// observed on a Mac (no Metal device was available).
+	// QUIRK: getBytes on a Depth32Float_Stencil8 texture writes the depth floats only, 4 bytes a pixel, with no stencil
+	// byte, instead of failing. Evidence (tier 2, black-box probe P11 on macOS 26.1, Apple M1 Pro): a 2x1 read of a
+	// single-sample texture cleared to 0.25 writes two floats of 0.25 at bytesPerRow 8 and 16. The stencil is read on a
+	// Mac through an X32_Stencil8 view, which is not handled here.
 	// Test: depth-get-bytes in indium's tests
-	const size_t depthTexelBytes = accessFormat == PixelFormat::Depth32Float ? 4 : accessFormat == PixelFormat::Depth16Unorm ? 2 : 0;
+	const size_t depthTexelBytes = accessFormat == PixelFormat::Depth32Float || accessFormat == PixelFormat::Depth32Float_Stencil8 ? 4 : accessFormat == PixelFormat::Depth16Unorm ? 2 : 0;
 	if (block.bytes == 0 && depthTexelBytes != 0) {
 		block = { 1, 1, depthTexelBytes };
 	}
@@ -1741,7 +2012,8 @@ void Indium::ConcreteTexture::downloadRegion(Indium::Region region, size_t mipma
 	}
 	copyInfo.bufferRowLength = pitch.rowLength;
 	copyInfo.bufferImageHeight = pitch.imageHeight;
-	copyInfo.imageSubresource.aspectMask = aspect;
+	// a copy names one aspect: the depth of a combined format (the layout change above names both)
+	copyInfo.imageSubresource.aspectMask = accessFormat == PixelFormat::Depth32Float_Stencil8 ? VK_IMAGE_ASPECT_DEPTH_BIT : aspect;
 	copyInfo.imageSubresource.mipLevel = mipmapLevel;
 	copyInfo.imageSubresource.baseArrayLayer = slice;
 	copyInfo.imageSubresource.layerCount = 1;
@@ -1762,32 +2034,11 @@ void Indium::ConcreteTexture::downloadRegion(Indium::Region region, size_t mipma
 
 	DynamicVK::vkEndCommandBuffer(cmdBuf);
 
-	VkFenceCreateInfo fenceCreateInfo {};
-	fenceCreateInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-
-	VkFence theFence = VK_NULL_HANDLE;
-
-	if (DynamicVK::vkCreateFence(_device->device(), &fenceCreateInfo, nullptr, &theFence) != VK_SUCCESS) {
-		// TODO
-		abort();
-	}
-
-	VkSubmitInfo submitInfo {};
-	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-	submitInfo.commandBufferCount = 1;
-	submitInfo.pCommandBuffers = &cmdBuf;
-
-	{
-		std::lock_guard queueLock(_device->graphicsQueueMutex());
-		DynamicVK::vkQueueSubmit(_device->graphicsQueue(), 1, &submitInfo, theFence);
-	}
 	// the copy comes after the work already submitted on the queue, which may take longer than a second
-	if (DynamicVK::vkWaitForFences(_device->device(), 1, &theFence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) {
-		// an unrecoverable failure (device loss), like the other calls that abort
-		abort();
+	if (!submitAndWait(*_device, cmdBuf)) {
+		// the texture's contents are gone; the caller gets zeros rather than what the staging memory held
+		std::memset(tmpBuf->contents(), 0, tmpBuf->length());
 	}
-
-	DynamicVK::vkDestroyFence(_device->device(), theFence, nullptr);
 
 	DynamicVK::vkFreeCommandBuffers(_device->device(), _device->oneshotCommandPool(), 1, &cmdBuf);
 	oneshotLock.unlock();
@@ -1824,6 +2075,116 @@ void Indium::ConcreteTexture::downloadRegion(Indium::Region region, size_t mipma
 		for (size_t row = 0; row < rows; ++row) {
 			std::memcpy(static_cast<uint8_t*>(bytes) + image * imageStride + row * bytesPerRow, tmpBytes + image * imageStride + row * bytesPerRow, rowBytes);
 		}
+	}
+};
+
+// QUIRK: getBytes on a shared or managed multisample Depth32Float or Depth32Float_Stencil8 texture writes every sample of every pixel of the region, the
+// samples of a pixel adjacent (pixel 0 sample 0..n-1, pixel 1 sample 0..n-1, ...), and moves to the next row of the caller's
+// bytes by bytesPerRow. A bytesPerRow of width * 4 * sampleCount gives the samples with no gap; a smaller one makes the rows
+// overlap, so the next row overwrites the end of the last one. The samples are not resolved: the pixels a primitive covers in
+// part have mixed values. Evidence (tier 2, black-box probe P8 on macOS 26.1, Apple M1 Pro, Depth32Float, four samples, 4x4):
+// a full-screen triangle at depth 0.25 over a clear of 1.0 reads back 0.25 in all 64 floats with bytesPerRow 64, and a diagonal
+// triangle reads "1 1 0.25 0.25 | 1 1 1 1 ..." in the first row; with bytesPerRow 16 every row holds the four samples of the
+// first pixel of its row. Neither raises. Probe P11 (same Mac) on Depth32Float_Stencil8, 4 samples, region 2x1: 8 floats of
+// depth, 4 bytes a sample and no stencil byte, the same as Depth32Float. Stencil is not read: a Mac reads it through an
+// X32_Stencil8 view (one byte a sample), which is not handled here.
+// Test: depth-get-bytes in indium's tests
+void Indium::ConcreteTexture::downloadMultisample(Indium::Region region, size_t mipmapLevel, size_t slice, void* bytes, size_t bytesPerRow) {
+	if (mipmapLevel != 0 || slice != 0 || region.origin.z != 0 || region.size.depth > 1
+		|| region.origin.x + region.size.width > _descriptor.width || region.origin.y + region.size.height > _descriptor.height) {
+		throw std::runtime_error("Invalid region for getBytes on a multisample texture");
+	}
+	const size_t width = region.size.width;
+	const size_t height = region.size.height;
+	if (width == 0 || height == 0) {
+		return;
+	}
+	const size_t samples = _descriptor.sampleCount;
+	const size_t rowBytes = width * samples * sizeof(float);
+	auto tmpBuf = std::dynamic_pointer_cast<PrivateBuffer>(_device->newBuffer(rowBytes * height, ResourceOptions::StorageModeShared));
+	if (!tmpBuf) {
+		throw std::runtime_error("Cannot allocate the staging buffer to read a multisample texture");
+	}
+
+	_device->textureUploader().flush();
+
+	// made for each read: getBytes on a multisample texture is rare (the depth under the mouse), and the device's
+	// pipeline cache makes the pipeline cheap to make again
+	MultisampleReadbackKernel kernel(*_device);
+	VkDevice device = _device->device();
+
+	VkDescriptorPoolSize poolSizes[2] {};
+	poolSizes[0].type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+	poolSizes[0].descriptorCount = 1;
+	poolSizes[1].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+	poolSizes[1].descriptorCount = 1;
+	VkDescriptorPoolCreateInfo poolInfo {};
+	poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+	poolInfo.maxSets = 1;
+	poolInfo.poolSizeCount = 2;
+	poolInfo.pPoolSizes = poolSizes;
+	VkDescriptorPool pool = VK_NULL_HANDLE;
+	if (DynamicVK::vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool) != VK_SUCCESS) {
+		throw std::runtime_error("Cannot create a descriptor pool to read a multisample texture");
+	}
+	VkDescriptorSetLayout setLayout = kernel.setLayout();
+	VkDescriptorSetAllocateInfo setInfo {};
+	setInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+	setInfo.descriptorPool = pool;
+	setInfo.descriptorSetCount = 1;
+	setInfo.pSetLayouts = &setLayout;
+	VkDescriptorSet set = VK_NULL_HANDLE;
+	if (DynamicVK::vkAllocateDescriptorSets(device, &setInfo, &set) != VK_SUCCESS) {
+		DynamicVK::vkDestroyDescriptorPool(device, pool, nullptr);
+		throw std::runtime_error("Cannot allocate a descriptor set to read a multisample texture");
+	}
+
+	// the one-shot command pool is shared by every thread that uploads or reads back
+	std::unique_lock oneshotLock(_device->oneshotCommandPoolMutex());
+	VkCommandBufferAllocateInfo cmdBufAllocInfo {};
+	cmdBufAllocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+	cmdBufAllocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+	cmdBufAllocInfo.commandPool = _device->oneshotCommandPool();
+	cmdBufAllocInfo.commandBufferCount = 1;
+	VkCommandBuffer cmdBuf;
+	if (DynamicVK::vkAllocateCommandBuffers(device, &cmdBufAllocInfo, &cmdBuf) != VK_SUCCESS) {
+		abort();
+	}
+
+	VkCommandBufferBeginInfo cmdBufBeginInfo {};
+	cmdBufBeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+	cmdBufBeginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+	DynamicVK::vkBeginCommandBuffer(cmdBuf, &cmdBufBeginInfo);
+
+	// what the GPU wrote to the image earlier is visible to the pass; the image stays in the general layout
+	VkMemoryBarrier toShader {};
+	toShader.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+	toShader.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+	toShader.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+	DynamicVK::vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &toShader, 0, nullptr, 0, nullptr);
+
+	kernel.record(cmdBuf, set, sampledImageView(), tmpBuf->buffer(), tmpBuf->bufferOffset(),
+		static_cast<uint32_t>(region.origin.x), static_cast<uint32_t>(region.origin.y), static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+		static_cast<uint32_t>(samples));
+
+	VkMemoryBarrier toHost {};
+	toHost.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+	toHost.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+	toHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+	DynamicVK::vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &toHost, 0, nullptr, 0, nullptr);
+	DynamicVK::vkEndCommandBuffer(cmdBuf);
+
+	// the pass comes after the work already submitted on the queue, which may take longer than a second
+	if (!submitAndWait(*_device, cmdBuf)) {
+		std::memset(tmpBuf->contents(), 0, tmpBuf->length());
+	}
+	DynamicVK::vkFreeCommandBuffers(device, _device->oneshotCommandPool(), 1, &cmdBuf);
+	oneshotLock.unlock();
+	DynamicVK::vkDestroyDescriptorPool(device, pool, nullptr);
+
+	const auto* tmpBytes = static_cast<const uint8_t*>(tmpBuf->contents());
+	for (size_t row = 0; row < height; ++row) {
+		std::memcpy(static_cast<uint8_t*>(bytes) + row * bytesPerRow, tmpBytes + row * rowBytes, rowBytes);
 	}
 };
 
@@ -1892,7 +2253,12 @@ Indium::BufferTexture::BufferTexture(std::shared_ptr<PrivateDevice> device, cons
 
 	VkFormatProperties formatProperties {};
 	DynamicVK::vkGetPhysicalDeviceFormatProperties(_device->physicalDevice(), format, &formatProperties);
-	bool write = (_descriptor.usage & TextureUsage::ShaderWrite) != TextureUsage::Unknown;
+	bool atomic = (_descriptor.usage & TextureUsage::ShaderAtomic) != TextureUsage::Unknown;
+	if (atomic && (!(formatProperties.bufferFeatures & VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_ATOMIC_BIT)
+		|| (descriptor.pixelFormat != PixelFormat::R32Uint && descriptor.pixelFormat != PixelFormat::R32Sint))) {
+		throw std::runtime_error("The texture buffer format does not support VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_ATOMIC_BIT for Metal");
+	}
+	bool write = atomic || (_descriptor.usage & TextureUsage::ShaderWrite) != TextureUsage::Unknown;
 	VkFormatFeatureFlags required = write ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT;
 	if ((_descriptor.usage & TextureUsage::ShaderRead) != TextureUsage::Unknown && write) {
 		required |= VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT;

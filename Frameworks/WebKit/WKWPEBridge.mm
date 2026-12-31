@@ -2686,21 +2686,23 @@ static WKBackForwardListItem *WKWPEWrapBackForwardItem(WebKitBackForwardListItem
     }
 
     BOOL updated = NO;
-    int fd = wpe_view_eden_get_peer_fd(_edenView);
-    if (fd >= 0) {
-        struct pollfd pfd;
-        pfd.fd = fd;
-        pfd.events = POLLIN;
-        pfd.revents = 0;
-
-        while (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
-            WPEEdenFramePacket pkt;
-            ssize_t n = recv(fd, &pkt, sizeof(pkt), MSG_DONTWAIT);
-            if (n != (ssize_t)sizeof(pkt)) {
-                break;
+    mach_port_t mport = wpe_view_eden_get_mach_port(_edenView);
+    if (mport != MACH_PORT_NULL) {
+        struct {
+            WPEEdenFrameMachMsg msg;
+            mach_msg_trailer_t trailer;
+        } rbuf;
+        while (mach_msg(&rbuf.msg.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf),
+                        mport, 0, MACH_PORT_NULL) == KERN_SUCCESS) {
+            mach_port_t sport = MACH_PORT_NULL;
+            if ((rbuf.msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
+                rbuf.msg.body.msgh_descriptor_count >= 1) {
+                sport = rbuf.msg.surface_port.name;
             }
-            if (pkt.magic == WPE_EDEN_FRAME_MAGIC && pkt.version == WPE_EDEN_FRAME_VERSION && pkt.surface_id != 0) {
-                IOSurfaceRef surf = IOSurfaceLookup((IOSurfaceID)pkt.surface_id);
+            const WPEEdenFramePacket &pkt = rbuf.msg.packet;
+            if (pkt.magic == WPE_EDEN_FRAME_MAGIC && pkt.version == WPE_EDEN_FRAME_VERSION &&
+                sport != MACH_PORT_NULL) {
+                IOSurfaceRef surf = IOSurfaceLookupFromMachPort(sport);
                 if (surf) {
                     if (_latestSurface) {
                         CFRelease(_latestSurface);
@@ -2710,6 +2712,9 @@ static WKBackForwardListItem *WKWPEWrapBackForwardItem(WebKitBackForwardListItem
                     _frameCount++;
                     updated = YES;
                 }
+            }
+            if (sport != MACH_PORT_NULL) {
+                mach_port_deallocate(mach_task_self(), sport);
             }
         }
     }

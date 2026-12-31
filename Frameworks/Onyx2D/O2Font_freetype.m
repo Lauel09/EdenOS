@@ -1,6 +1,7 @@
 #import <Onyx2D/O2Font_freetype.h>
 #ifdef FREETYPE_PRESENT
 #import <Onyx2D/O2Encoding.h>
+#import <Onyx2D/O2MutablePath.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSData.h>
@@ -17,6 +18,7 @@
 #include FT_MODULE_H
 #include FT_DRIVER_H
 #include FT_FONT_FORMATS_H
+#include FT_OUTLINE_H
 
 @implementation O2Font_freetype
 
@@ -707,6 +709,95 @@ static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *ax
    pthread_mutex_unlock(&_faceLock);
    return CGRectMake(metrics.horiBearingX,metrics.horiBearingY-metrics.height,
      metrics.width,metrics.height);
+}
+
+typedef struct {
+   O2MutablePathRef path;
+   const O2AffineTransform *xform;
+   BOOL hasContour;
+} O2FontPathOutlineCtx;
+
+static int O2FontOutlineMoveTo(const FT_Vector *to, void *user) {
+   O2FontPathOutlineCtx *ctx = (O2FontPathOutlineCtx *)user;
+   if (ctx->hasContour)
+    O2PathCloseSubpath(ctx->path);
+   O2PathMoveToPoint(ctx->path, ctx->xform, (O2Float)to->x, (O2Float)to->y);
+   ctx->hasContour = YES;
+   return 0;
+}
+
+static int O2FontOutlineLineTo(const FT_Vector *to, void *user) {
+   O2FontPathOutlineCtx *ctx = (O2FontPathOutlineCtx *)user;
+   O2PathAddLineToPoint(ctx->path, ctx->xform, (O2Float)to->x, (O2Float)to->y);
+   return 0;
+}
+
+static int O2FontOutlineConicTo(const FT_Vector *control, const FT_Vector *to, void *user) {
+   O2FontPathOutlineCtx *ctx = (O2FontPathOutlineCtx *)user;
+   O2PathAddQuadCurveToPoint(ctx->path, ctx->xform,
+     (O2Float)control->x, (O2Float)control->y,
+     (O2Float)to->x, (O2Float)to->y);
+   return 0;
+}
+
+static int O2FontOutlineCubicTo(const FT_Vector *control1, const FT_Vector *control2,
+  const FT_Vector *to, void *user) {
+   O2FontPathOutlineCtx *ctx = (O2FontPathOutlineCtx *)user;
+   O2PathAddCurveToPoint(ctx->path, ctx->xform,
+     (O2Float)control1->x, (O2Float)control1->y,
+     (O2Float)control2->x, (O2Float)control2->y,
+     (O2Float)to->x, (O2Float)to->y);
+   return 0;
+}
+
+static const FT_Outline_Funcs O2FontPathOutlineFuncs = {
+   O2FontOutlineMoveTo,
+   O2FontOutlineLineTo,
+   O2FontOutlineConicTo,
+   O2FontOutlineCubicTo,
+   0, 0
+};
+
+-(O2PathRef)createPathForGlyph:(O2Glyph)glyph transform:(const O2AffineTransform *)xform {
+   if (_face == NULL)
+    return NULL;
+
+   pthread_mutex_lock(&_faceLock);
+   if ((FT_Long)glyph >= _face->num_glyphs) {
+    pthread_mutex_unlock(&_faceLock);
+    return NULL;
+   }
+   if (FT_Load_Glyph(_face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP) != 0) {
+    pthread_mutex_unlock(&_faceLock);
+    return NULL;
+   }
+   if (_face->glyph->format != FT_GLYPH_FORMAT_OUTLINE ||
+       _face->glyph->outline.n_contours <= 0 ||
+       _face->glyph->outline.n_points <= 0) {
+    pthread_mutex_unlock(&_faceLock);
+    return NULL;
+   }
+
+   O2FontPathOutlineCtx ctx;
+   ctx.path = O2PathCreateMutable();
+   ctx.xform = xform;
+   ctx.hasContour = NO;
+   if (ctx.path == NULL) {
+    pthread_mutex_unlock(&_faceLock);
+    return NULL;
+   }
+
+   FT_Error err = FT_Outline_Decompose(&_face->glyph->outline, &O2FontPathOutlineFuncs, &ctx);
+   pthread_mutex_unlock(&_faceLock);
+
+   if (err != 0 || !ctx.hasContour) {
+    O2PathRelease(ctx.path);
+    return NULL;
+   }
+   O2PathCloseSubpath(ctx.path);
+   O2PathRef result = O2PathCreateCopy(ctx.path);
+   O2PathRelease(ctx.path);
+   return result;
 }
 
 -(void)getGlyphsForCodePoints:(uint16_t *)codes:(O2Glyph *)glyphs:(int)length {

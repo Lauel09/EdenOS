@@ -22,6 +22,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
+
+@interface NSTableView (EdenOutlineSelectionPrivate)
+- (BOOL)_usesInsetPillSelection;
+@end
+static char kOutlineDropItemKey;
+static char kOutlineDropChildIndexKey;
 
 NSString *const NSOutlineViewItemWillExpandNotification = @"NSOutlineViewItemWillExpandNotification";
 NSString *const NSOutlineViewItemDidExpandNotification = @"NSOutlineViewItemDidExpandNotification";
@@ -153,7 +160,11 @@ static inline NSInteger numberOfChildrenOfItemAndReload(NSOutlineView *self, id 
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder:coder];
+    if([coder allowsKeyedCoding]){
+        if(_outlineTableColumn!=nil)
+            [coder encodeObject:_outlineTableColumn forKey:@"NSOutlineTableColumn"];
+    }
 }
 
 - (void)invalidateRowCache {
@@ -592,8 +603,60 @@ static inline NSInteger numberOfChildrenOfItemAndReload(NSOutlineView *self, id 
 }
 
 - (void)setDropItem:(id)item dropChildIndex:(NSInteger)index {
-    (void)item;
-    (void)index;
+    objc_setAssociatedObject(self, &kOutlineDropItemKey, item, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kOutlineDropChildIndexKey, [NSNumber numberWithInteger:index], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self setNeedsDisplay:YES];
+}
+
+- (NSDragOperation)_edenValidateOutlineDrop:(id<NSDraggingInfo>)info {
+    if (![_dataSource respondsToSelector:@selector(outlineView:validateDrop:proposedItem:proposedChildIndex:)])
+        return NSDragOperationNone;
+    NSPoint point = [self convertPoint:[info draggingLocation] fromView:nil];
+    NSInteger row = [self rowAtPoint:point];
+    id proposedItem = nil;
+    NSInteger proposedChildIndex = -1;
+    if (row >= 0) {
+        proposedItem = [self itemAtRow:row];
+        proposedChildIndex = -1;
+        if (proposedItem != nil && ![self isExpandable:proposedItem]) {
+            proposedItem = [self parentForItem:proposedItem];
+            proposedChildIndex = 0;
+        }
+    } else if ([self numberOfRows] > 0 && point.y >= [self rectOfRow:[self numberOfRows] - 1].origin.y) {
+        proposedItem = nil;
+        proposedChildIndex = [self numberOfRows];
+    }
+    NSDragOperation result = [_dataSource outlineView:self validateDrop:info proposedItem:proposedItem proposedChildIndex:proposedChildIndex];
+    if (result != NSDragOperationNone)
+        [self setNeedsDisplay:YES];
+    return result;
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    return [self _edenValidateOutlineDrop:sender];
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    return [self _edenValidateOutlineDrop:sender];
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    objc_setAssociatedObject(self, &kOutlineDropItemKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kOutlineDropChildIndexKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self setNeedsDisplay:YES];
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    if (![_dataSource respondsToSelector:@selector(outlineView:acceptDrop:item:childIndex:)])
+        return NO;
+    id item = objc_getAssociatedObject(self, &kOutlineDropItemKey);
+    NSNumber *indexValue = objc_getAssociatedObject(self, &kOutlineDropChildIndexKey);
+    NSInteger childIndex = indexValue != nil ? [indexValue integerValue] : -1;
+    BOOL accepted = [_dataSource outlineView:self acceptDrop:sender item:item childIndex:childIndex];
+    objc_setAssociatedObject(self, &kOutlineDropItemKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kOutlineDropChildIndexKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return accepted;
 }
 
 - (BOOL)shouldCollapseAutoExpandedItemsForDeposited:(BOOL)collapse {
@@ -841,7 +904,16 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item, NSInteger *rowCo
 }
 
 - (void)_drawGridForItem:(id)item style:(NSGraphicsStyle *)style level:(NSInteger)level {
-    (void)item; (void)style; (void)level;
+    (void)style;
+    (void)level;
+    if (item == nil)
+        return;
+    NSInteger row = [self rowForItem:item];
+    if (row < 0)
+        return;
+    NSRect rowRect = NSIntersectionRect([self rectOfRow:row], [self visibleRect]);
+    if (!NSIsEmptyRect(rowRect))
+        [super drawGridInClipRect:rowRect];
 }
 
 - (void)drawGridInClipRect:(NSRect)clipRect {

@@ -92,9 +92,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setAccessoryView:(NSView *)view {
    view=[view retain];
+   [_accessoryView removeFromSuperview];
    [_accessoryView release];
    _accessoryView=view;
-   NSUnimplementedMethod();
+   if(view!=nil)
+      [[self contentView] addSubview:view];
+   [[self contentView] setNeedsDisplay:YES];
 }
 
 -(BOOL)worksWhenModal {
@@ -102,7 +105,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)reloadDefaultFontFamilies {
-   NSUnimplementedMethod();
+   [self buildFamilyMatrix];
+   NSString *selected;
+   NSFont *font=[self selectedFont];
+   selected=font!=nil ? [font familyName] : nil;
+   if(selected!=nil){
+      NSArray *families=[self availableFontFamilies];
+      NSUInteger row=[families indexOfObject:selected];
+      if(row!=NSNotFound)
+         [_familyMatrix selectCellAtRow:(NSInteger)row column:0];
+   }
 }
 
 -(NSString *)selectedFamilyName {

@@ -27,7 +27,7 @@ typedef NS_ENUM(NSUInteger, NSLevelIndicatorStyle) {
     NSTickMarkPosition _tickMarkPosition;
 }
 
-- initWithLevelIndicatorStyle:(NSLevelIndicatorStyle)style;
+- (id)initWithLevelIndicatorStyle:(NSLevelIndicatorStyle)style;
 
 - (NSLevelIndicatorStyle)levelIndicatorStyle;
 - (double)minValue;

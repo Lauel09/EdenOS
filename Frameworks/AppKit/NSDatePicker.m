@@ -32,7 +32,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[self _pickerCell] isBordered];
 }
 
--delegate {
+-(id)delegate {
    return [[self _pickerCell] delegate];
 }
 
@@ -187,8 +187,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(id)_replacementKeyPathForBinding:(id)binding
 {
-    if([binding isEqual:@"minValue"])
+    if([binding isEqual:@"minValue"]) {
         return @"minDate";
+    }
 	if([binding isEqual:@"maxValue"])
         return @"maxDate";
 

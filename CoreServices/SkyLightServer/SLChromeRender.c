@@ -717,40 +717,31 @@ void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride, sl_clip
                                          float backing_scale) {
     (void)theme_family;
     (void)accent_color;
-    (void)high_contrast;
     if (!base)
         return;
 
     const float s = (backing_scale >= 1.5f) ? 2.0f : 1.0f;
+    const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
+    const int glossy = td->window_controls_glossy ? 1 : 0;
+    const int app_idx = ((high_contrast || td->high_contrast) ? 2 : 0) + (dark_mode ? 1 : 0);
     uint8_t fr, fg, fb, sr, sg, sb, gr, gg, gb;
     if (focused) {
-        if (button_kind == 1) {
-            fr = 0xFF;
-            fg = 0x5F;
-            fb = 0x57; /* #FF5F57 close */
-            sr = 0xE0;
-            sg = 0x44;
-            sb = 0x3E;
+        int idx = (button_kind == 1) ? 0 : (button_kind == 2 ? 1 : 2);
+        fr = td->control_fill[app_idx][idx][0];
+        fg = td->control_fill[app_idx][idx][1];
+        fb = td->control_fill[app_idx][idx][2];
+        sr = td->control_stroke[app_idx][idx][0];
+        sg = td->control_stroke[app_idx][idx][1];
+        sb = td->control_stroke[app_idx][idx][2];
+        if (idx == 0) {
             gr = 0x4D;
             gg = 0x00;
             gb = 0x00;
-        } else if (button_kind == 2) {
-            fr = 0xFF;
-            fg = 0xBD;
-            fb = 0x2E; /* #FFBD2E minimize */
-            sr = 0xDF;
-            sg = 0x9F;
-            sb = 0x20;
+        } else if (idx == 1) {
             gr = 0x99;
             gg = 0x57;
             gb = 0x00;
         } else {
-            fr = 0x28;
-            fg = 0xC8;
-            fb = 0x40; /* #28C840 zoom */
-            sr = 0x1A;
-            sg = 0xAB;
-            sb = 0x2B;
             gr = 0x00;
             gg = 0x65;
             gb = 0x00;
@@ -842,7 +833,25 @@ void sl_chrome_draw_harmony_control_bgra(uint8_t *base, uint32_t stride, sl_clip
             }
             if (inner_cov > 0.0f) {
                 float cr = (float)fr, cg = (float)fg, cb = (float)fb;
-                if (focused && fdy < -1.2f * s) {
+                if (focused && glossy) {
+                    /* Mavericks Aqua gel orb: bright upper specular crescent + lower glass bounce. */
+                    float ny = fdy / inner_r; /* -1 top .. +1 bottom */
+                    float nx = fdx / inner_r;
+                    if (ny < -0.15f) {
+                        float sp_x = 1.0f - sl_clampf(fabsf(nx) / 0.72f, 0.0f, 1.0f);
+                        float sp_y = 1.0f - sl_clampf(fabsf(ny + 0.52f) / 0.36f, 0.0f, 1.0f);
+                        float sp = sp_x * sp_y * 0.85f;
+                        cr += (255.0f - cr) * sp;
+                        cg += (255.0f - cg) * sp;
+                        cb += (255.0f - cb) * sp;
+                    } else if (ny > 0.15f) {
+                        float bo = sl_clampf((ny - 0.15f) / 0.85f, 0.0f, 1.0f) *
+                                   (1.0f - sl_clampf(fabsf(nx) * 0.55f, 0.0f, 1.0f)) * 0.55f;
+                        cr += (255.0f - cr) * bo;
+                        cg += (255.0f - cg) * bo;
+                        cb += (255.0f - cb) * bo;
+                    }
+                } else if (focused && fdy < -1.2f * s) {
                     float hi = sl_clampf((-fdy / s - 1.2f) / 3.8f, 0.0f, 1.0f);
                     float sheen = hi * 0.12f;
                     if (fdy > -2.4f * s) { /* keep canonical orb color at center */
@@ -1063,7 +1072,7 @@ static hud_icon_style_t hud_style_for_app(const char *name, int idx) {
         return (hud_icon_style_t){232, 168, 72, 188, 116, 36, 255, 255, 255, "doc.text"};
     }
     /* Curated deep macOS icon tiles (preserve clean high contrast on both Light
-     * and Dark frosted HUD glass as well as HB-P7-wm-chrome-gate.sh telemetry) */
+     * and Dark frosted HUD glass) */
     static const hud_icon_style_t kCurated[] = {
         {54, 66, 92, 28, 36, 56, 242, 246, 255, "desktopcomputer"},
         {46, 82, 104, 24, 48, 68, 242, 248, 255, "square.grid.2x2"},
@@ -1284,8 +1293,8 @@ void sl_chrome_draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h, uin
         return;
 
     /* 1. SLBackdropMaterialHUDWindow elevated Harmony surface (blur OFF by default) */
-    int classic = (sl_backdrop_get_harmony_theme_family() == SL_HARMONY_THEME_CLASSIC) ? 1 : 0;
-    float hud_cr = (classic ? 8.0f : 16.0f) * sc;
+    const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
+    float hud_cr = td->hud_corner_radius_pt * sc;
     sl_backdrop_apply_bgra(base, w, h, stride, clip, 0xFFFF0002u, px, py, panel_w, panel_h,
                            SL_BACKDROP_MATERIAL_HUD_WINDOW, dark, 0.0f, hud_cr, -1.0f, 1.0f, sc);
 
@@ -1301,7 +1310,7 @@ void sl_chrome_draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h, uin
         return;
 
     /* 4. App tiles: Harmony-scaled selection pill + squircle + Retina CoreText label */
-    float sel_rad = (classic ? 6.0f : 13.0f) * sc;
+    float sel_rad = td->hud_sel_radius_pt * sc;
     int label_pad_x = hm_pt_to_px(4.0, (double)sc);
     for (int i = 0; i < count; i++) {
         int tx = px + pad_x + i * (tile_w + gap);

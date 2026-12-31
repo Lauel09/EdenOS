@@ -5,8 +5,8 @@
 
 ## What changes
 
-<!-- One to five short points. Say what changes for the user or developer,
-     not each commit or file. -->
+<!-- Numbered list of what was wrong and what changes (1., 2., ...).
+     Reference these numbers in the Tests table below, e.g. `my_test (1)`. -->
 
 ## Why
 
@@ -21,12 +21,13 @@
 
 ## Tests
 
-<!-- One line per result, for each architecture. A behavior claim passes
-     only when macOS and EdenOS match on the same architecture. -->
+<!-- Required: <= 250 words total for the PR body. Use exact `checks / failures`
+     counts (e.g. `16 / 0`), `not run`, or `n/a (...)` in each result column.
+     Put long logs and per-check dumps in one linked PR comment. -->
 
-- macOS (version, arch):
-- EdenOS (arch):
-- Not tested:
+| Test | macOS | EdenOS before | EdenOS after |
+| --- | --- | --- | --- |
+| `example_test` (1) | 5 / 0 | 5 / 1 | 5 / 0 |
 
 ## Known gaps
 

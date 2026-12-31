@@ -22,19 +22,26 @@ HSUI_LIB     := $(HSUI_OBJ_DIR)/libHarmonyShellUI.a
 HSUI_HEADERS := \
 	HarmonyShellUI.h \
 	HSUITheme.h \
+	HSUIStyle.h \
 	HSUICanvas.h \
 	HSUISurfaceWindow.h \
 	HSUIControls.h \
 	HSUIOverlayCoordinator.h
 
-HSUI_SRCS := \
+HSUI_M_SRCS := \
 	HSUITheme.m \
 	HSUICanvas.m \
 	HSUISurfaceWindow.m \
 	HSUIControls.m \
 	HSUIOverlayCoordinator.m
 
-HSUI_OBJS := $(patsubst %.m,$(HSUI_OBJ_DIR)/%.o,$(HSUI_SRCS))
+HSUI_C_SRCS := \
+	HSUIStyleModern.c \
+	HSUIStyleClassic.c \
+	HSUIStyleRegistry.c
+
+HSUI_OBJS := $(patsubst %.m,$(HSUI_OBJ_DIR)/%.o,$(HSUI_M_SRCS)) \
+	$(patsubst %.c,$(HSUI_OBJ_DIR)/%.o,$(HSUI_C_SRCS))
 
 HSUI_CFLAGS := \
 	-target $(EDEN_TRIPLE) \
@@ -62,6 +69,9 @@ $(HSUI_OBJ_DIR):
 	@mkdir -p $(HSUI_OBJ_DIR)
 
 $(HSUI_OBJ_DIR)/%.o: %.m $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
+	$(EDEN_CC) $(HSUI_CFLAGS) -c $< -o $@
+
+$(HSUI_OBJ_DIR)/%.o: %.c $(HSUI_HEADERS) | $(HSUI_OBJ_DIR)
 	$(EDEN_CC) $(HSUI_CFLAGS) -c $< -o $@
 
 $(HSUI_LIB): $(HSUI_OBJS)

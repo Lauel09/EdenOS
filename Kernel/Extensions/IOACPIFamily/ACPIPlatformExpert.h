@@ -135,6 +135,7 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
     OSDictionary * _acpiTables = NULL;
     uint64_t _rsdpPhys = 0;
     bool _uacpiReady = false;
+    bool _uacpiGpeFinalized = false;
     uint32_t _uacpiDeviceCount = 0;
 
     struct E5FADT {
@@ -183,8 +184,6 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
     void runGlobalLockSelfTest(void);
     bool e5CacheFADT(void);
     bool e5EnableSCI(void);
-    void e5SetEventEnable(bool isGPE, UInt32 number, bool enable);
-    void e5DispatchEvents(bool verbose);
     static void e5SCIHandler(OSObject *target, void *refCon,
                              IOService *nub, int source);
     void runGPESelfTest(void);
@@ -274,6 +273,7 @@ protected:
     virtual const char * excludeList( void );
 
 public:
+    bool enableNotifications(void);
     virtual void free(void) APPLE_KEXT_OVERRIDE;
     virtual bool init(OSDictionary *properties) APPLE_KEXT_OVERRIDE;
     virtual IOService *probe(IOService *provider, SInt32 *score) APPLE_KEXT_OVERRIDE;

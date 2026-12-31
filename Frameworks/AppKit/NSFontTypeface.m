@@ -12,7 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSFontTypeface
 
--initWithName:(NSString *)name displayName:(NSString *)displayName traitName:(NSString *)traitName traits:(NSFontTraitMask)traits {
+-(id)initWithName:(NSString *)name displayName:(NSString *)displayName traitName:(NSString *)traitName traits:(NSFontTraitMask)traits {
         _name=[name copy];
         _displayName=[displayName copy];
    _traitName=[traitName copy];
@@ -21,7 +21,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithName:(NSString *)name traitName:(NSString *)traitName traits:(NSFontTraitMask)traits {
+-(id)initWithName:(NSString *)name traitName:(NSString *)traitName traits:(NSFontTraitMask)traits {
         return [self initWithName:name displayName:name traitName:traitName traits:traits];
 }
 

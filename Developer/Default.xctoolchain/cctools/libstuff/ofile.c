@@ -37,6 +37,7 @@
 #include "shlib.h"
 #endif
 #include <libc.h>
+#include <mach/machine-cctools.h>
 #include <mach/mach.h>
 #include "stuff/openstep_mach.h"
 #include <stddef.h>
@@ -50,9 +51,16 @@
 #include <sys/mman.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
-#import <mach/i386/thread_status.h>
-#undef MACHINE_THREAD_STATE
+#import <mach/m68k/thread_status.h>
+#import <mach/ppc/thread_status.h>
+#undef MACHINE_THREAD_STATE     /* need to undef these to avoid warnings */
 #undef MACHINE_THREAD_STATE_COUNT
+#undef THREAD_STATE_NONE
+#undef VALID_THREAD_STATE_FLAVOR
+#import <mach/m88k/thread_status.h>
+#import <mach/i860/thread_status.h>
+#import <mach/i386/thread_status.h>
+#import <mach/sparc/thread_status.h>
 #import <mach/arm/thread_status.h>
 #include <mach-o/nlist.h>
 #include <mach-o/reloc.h>
@@ -78,11 +86,10 @@
 static enum bool otool_first_ofile_map = TRUE;
 #else /* !define(OTOOL) */
 
-/* cctools-port: Added    && !defined(__arm64__) && !defined(__aarch64__)  */
-#if (!defined(m68k) && !defined(__i386__) && !defined(__x86_64__) && !defined(__ppc__) && !defined(__arm__) && !defined(__arm64__) && !defined(__aarch64__))
+#if (!defined(m68k) && !defined(__i386__) && !defined(__x86_64__) && !defined(__ppc__) && !defined(__arm__)) && (!defined(__arm64__))
 #define ALIGNMENT_CHECKS_ARCHIVE_64_BIT
 static enum bool archive_64_bit_align_warning = FALSE;
-#endif /* (!defined(m68k) && !defined(__i386__) && !defined(__x86_64__) && !defined(__ppc__) && !defined(__arm__) && !defined(__arm64__) && !defined(__aarch64__)) */
+#endif /* (!defined(m68k) && !defined(__i386__) && !defined(__x86_64__) && !defined(__ppc__) && !defined(__arm__) && (!defined(__arm64__)) */
 
 #endif /* OTOOL */
 
@@ -425,7 +432,7 @@ void *cookie)
 		    if(ofile.arch_flag.cputype ==
 			    host_arch_flag.cputype &&
 		       ((ofile.arch_flag.cpusubtype & ~CPU_SUBTYPE_MASK) ==
-#ifdef __arm__
+#if defined(__arm__) || defined(__arm64__) || defined(__arm64e__)
 			(specific_arch_flag.cpusubtype & ~CPU_SUBTYPE_MASK) ||
 #else
 			(host_arch_flag.cpusubtype & ~CPU_SUBTYPE_MASK) ||
@@ -863,8 +870,10 @@ enum bool archives_with_fat_objects)
 	
 	addr = NULL;
 	if(size != 0){
-	    addr = mmap(0, size, PROT_READ|PROT_WRITE, MAP_FILE|MAP_PRIVATE, fd,
-		        0);
+	    // <rdar://29161359> try mmap() with MAP_RESILIENT_CODESIGN to allow corrupt files to be re-code signed
+	    addr = mmap(0, size, PROT_READ|PROT_WRITE, MAP_FILE|MAP_PRIVATE|MAP_RESILIENT_CODESIGN, fd,0);
+	    if (addr == MAP_FAILED)
+		addr = mmap(0, size, PROT_READ|PROT_WRITE, MAP_FILE|MAP_PRIVATE, fd,0);
 	    if((intptr_t)addr == -1){
 		system_error("can't map file: %s", file_name);
 		close(fd);
@@ -1765,6 +1774,52 @@ cleanup:
 }
 
 /*
+ * member_addr_set() sets the ofile's 'member_addr' member given a pointer to
+ * the archive file. The ofile's 'member_offset' and 'member_size' must already
+ * be set. If 'member_offset' is pointer aligned, 'member_addr' will point
+ * directly into the archive file. If not, new memory of size 'member_size'
+ * will be allocated into 'member_buffer', the member's file contents will be
+ * copied into the new memory, and this value will be used for 'member_addr'
+ * instead. As a result, all of the member_* pointers for un-aligned files are
+ * valid only while the ofile still points at this member.
+ *
+ * If a caller wants to preserve member_* pointers for unaligned objects, they
+ * must take ownership of the 'member_buffer' pointer by copying its value and
+ * setting ofile->member_buffer to NULL. Callers can then keep the buffer
+ * pointer alive as long as they wish.
+ */
+static
+enum bool
+member_addr_set(
+struct ofile *ofile,
+char* addr)
+{
+    uint64_t offset = ofile->member_offset;
+    uint32_t size = ofile->member_size;
+
+    if (addr+offset+size > ofile->file_addr+ofile->file_size){
+      error("address 0x%llx extends beyond the end of the object file %s",
+            (uint64_t)addr+offset+size, ofile->file_name);
+      return(FALSE);
+    }
+
+    if (ofile->member_buffer) {
+	free(ofile->member_buffer);
+	ofile->member_buffer = NULL;
+    }
+
+    if (offset % sizeof(char*)) {
+	ofile->member_buffer = malloc(size);
+	memcpy(ofile->member_buffer, addr + offset, size);
+	ofile->member_addr = ofile->member_buffer;
+    }
+    else {
+	ofile->member_addr = addr + offset;
+    }
+    return(TRUE);
+}
+
+/*
  * ofile_first_member() set up the ofile structure (the member_* fields and
  * the object file fields if the first member is an object file) for the first
  * member.
@@ -1783,6 +1838,10 @@ struct ofile *ofile)
     uint32_t sizeof_fat_archs;
 
 	/* These fields are to be filled in by this routine, clear them first */
+	if (ofile->member_buffer != NULL) {
+	    free(ofile->member_buffer);
+	    ofile->member_buffer = NULL;
+	}
 	ofile->member_offset = 0;
 	ofile->member_addr = NULL;
 	ofile->member_size = 0;
@@ -1863,9 +1922,13 @@ struct ofile *ofile)
 
 	/* now we know there is a first member so set it up */
 	ar_hdr = (struct ar_hdr *)(addr + offset);
+	if ((char*)ar_hdr > ofile->file_addr + ofile->file_size){
+	    archive_error(ofile, "truncated or malformed (archive header of "
+			  "member extends past the end of the file)");
+	    return(FALSE);
+	}
 	offset += sizeof(struct ar_hdr);
 	ofile->member_offset = offset;
-	ofile->member_addr = addr + offset;
 	ofile->member_size = (uint32_t)strtoul(ar_hdr->ar_size, NULL, 10);
 	if(ofile->member_size > size - sizeof(struct ar_hdr)){
 	    archive_error(ofile, "size of first archive member extends past "
@@ -1876,7 +1939,8 @@ struct ofile *ofile)
 	ofile->member_type = OFILE_UNKNOWN;
 	ofile->member_name = ar_hdr->ar_name;
 	if(strncmp(ofile->member_name, AR_EFMT1, sizeof(AR_EFMT1) - 1) == 0){
-	    ofile->member_name = ar_hdr->ar_name + sizeof(struct ar_hdr);
+	    ofile->member_name = ((char*)ar_hdr->ar_name) +
+				 sizeof(struct ar_hdr);
 	    ar_name_size = (uint32_t)
 		strtoul(ar_hdr->ar_name + sizeof(AR_EFMT1) - 1, NULL, 10);
 	    if(ar_name_size > ofile->member_size){
@@ -1886,13 +1950,15 @@ struct ofile *ofile)
 	    }
 	    ofile->member_name_size = ar_name_size;
 	    ofile->member_offset += ar_name_size;
-	    ofile->member_addr += ar_name_size;
 	    ofile->member_size -= ar_name_size;
 	}
 	else{
 	    ofile->member_name_size = size_ar_name(ar_hdr);
 	    ar_name_size = 0;
 	}
+	if(member_addr_set(ofile, addr) == FALSE)
+	  goto fatcleanup;
+
 	/* Clear these in case there is no table of contents */
 	ofile->toc_addr = NULL;
 	ofile->toc_size = 0;
@@ -2059,6 +2125,10 @@ fatcleanup:
 	ofile->fat_archs = NULL;
 	ofile->fat_archs64 = NULL;
 cleanup:
+	if (ofile->member_buffer != NULL) {
+	    free(ofile->member_buffer);
+	    ofile->member_buffer = NULL;
+	}
 	ofile->member_offset = 0;
 	ofile->member_addr = 0;
 	ofile->member_size = 0;
@@ -2164,9 +2234,13 @@ struct ofile *ofile)
 
 	/* now we know there is a next member so set it up */
 	ar_hdr = (struct ar_hdr *)(addr + offset);
+	if ((char*)ar_hdr > ofile->file_addr + ofile->file_size){
+	    archive_error(ofile, "truncated or malformed (archive header of "
+			    "member extends past the end of the file)");
+	    return(FALSE);
+	}
 	offset += sizeof(struct ar_hdr);
 	ofile->member_offset = offset;
-	ofile->member_addr = addr + offset;
 	ofile->member_size = (uint32_t)strtoul(ar_hdr->ar_size, NULL, 10);
 	if(ofile->member_size > size - sizeof(struct ar_hdr)){
 	    archive_error(ofile, "size of archive member extends past "
@@ -2199,7 +2273,8 @@ struct ofile *ofile)
 	}
 	else if(strncmp(ofile->member_name, AR_EFMT1,
 			sizeof(AR_EFMT1) - 1) == 0){
-	    ofile->member_name = ar_hdr->ar_name + sizeof(struct ar_hdr);
+	    ofile->member_name = ((char*)ar_hdr->ar_name) +
+	                         sizeof(struct ar_hdr);
 	    ar_name_size = (uint32_t)
 		strtoul(ar_hdr->ar_name + sizeof(AR_EFMT1) - 1, NULL, 10);
 	    if(ar_name_size > ofile->member_size){
@@ -2209,13 +2284,15 @@ struct ofile *ofile)
 	    }
 	    ofile->member_name_size = ar_name_size;
 	    ofile->member_offset += ar_name_size;
-	    ofile->member_addr += ar_name_size;
 	    ofile->member_size -= ar_name_size;
 	}
 	else{
 	    ofile->member_name_size = size_ar_name(ar_hdr);
 	    ar_name_size = 0;
 	}
+	if(member_addr_set(ofile, addr) == FALSE)
+	  goto cleanup;
+
 	ofile->member_type = OFILE_UNKNOWN;
 	ofile->object_addr = NULL;
 	ofile->object_size = 0;
@@ -2354,6 +2431,10 @@ cleanup:
 	    ofile->fat_archs = NULL;
 	    ofile->fat_archs64 = NULL;
 	}
+	if (ofile->member_buffer != NULL) {
+	    free(ofile->member_buffer);
+	    ofile->member_buffer = NULL;
+	}
 	ofile->member_offset = 0;
 	ofile->member_addr = NULL;
 	ofile->member_size = 0;
@@ -2397,6 +2478,10 @@ struct ofile *ofile)
     uint32_t sizeof_fat_archs;
 
 	/* These fields are to be filled in by this routine, clear them first */
+	if (ofile->member_buffer != NULL) {
+	    free(ofile->member_buffer);
+	    ofile->member_buffer = NULL;
+	}
 	ofile->member_offset = 0;
 	ofile->member_addr = NULL;
 	ofile->member_size = 0;
@@ -2524,11 +2609,12 @@ struct ofile *ofile)
 		ofile->member_name = ar_name;
 		ofile->member_name_size = i;
 		ofile->member_offset = offset + ar_name_size;
-		ofile->member_addr = addr + offset + ar_name_size;
 		ofile->member_size =
 		    (uint32_t)strtoul(ar_hdr->ar_size, NULL, 10) - ar_name_size;
 		ofile->member_ar_hdr = ar_hdr;
 		ofile->member_type = OFILE_UNKNOWN;
+		if(member_addr_set(ofile, addr) == FALSE)
+		  goto fatcleanup;
 
 		host_byte_sex = get_host_byte_sex();
 
@@ -2668,6 +2754,10 @@ fatcleanup:
 	ofile->fat_archs = NULL;
 	ofile->fat_archs64 = NULL;
 cleanup:
+	if (ofile->member_buffer != NULL) {
+	    free(ofile->member_buffer);
+	    ofile->member_buffer = NULL;
+	}
 	ofile->member_offset = 0;
 	ofile->member_addr = NULL;
 	ofile->member_size = 0;
@@ -3401,10 +3491,16 @@ enum bool archives_with_fat_objects)
 			  "first member extends past the end of the file)");
 	    return(CHECK_BAD);
 	}
+	/* Checking an archive does not require the member_addr. */
+	ofile->member_addr = NULL;
 	while(size > offset){
 	    ar_hdr = (struct ar_hdr *)(addr + offset);
+	    if ((char*)ar_hdr > ofile->file_addr + ofile->file_size){
+                archive_error(ofile, "truncated or malformed (archive header of "
+                              "member extends past the end of the file)");
+                return(CHECK_BAD);
+	    }
 	    ofile->member_offset = offset;
-	    ofile->member_addr = addr + offset;
 	    ofile->member_size = (uint32_t)strtoul(ar_hdr->ar_size, NULL, 10);
 	    ofile->member_ar_hdr = ar_hdr;
 	    ofile->member_name = ar_hdr->ar_name;
@@ -3421,11 +3517,11 @@ enum bool archives_with_fat_objects)
 					 (uint32_t)(size - offset),
 					 &ar_name_size) == CHECK_BAD)
 		    return(CHECK_BAD);
-		ofile->member_name = ar_hdr->ar_name + sizeof(struct ar_hdr);
+		ofile->member_name = ((char*)ar_hdr->ar_name) +
+				     sizeof(struct ar_hdr);
 		ofile->member_name_size = ar_name_size;
 		offset += ar_name_size;
 		ofile->member_offset += ar_name_size;
-		ofile->member_addr += ar_name_size;
 		ofile->member_size -= ar_name_size;
 	    }
 #ifndef OTOOL
@@ -3597,11 +3693,6 @@ struct ofile *ofile)
     struct ranlib_64 *ranlibs64;
     char *strings;
     enum bool toc_is_32bit;
-
-	/* cctools-port start */
-	ranlibs = NULL;
-	ranlibs64 = NULL;
-	/* cctools-port end */
 
 	/* silence clang warnings */
 	nranlibs = 0;
@@ -3904,7 +3995,7 @@ struct ofile *ofile)
     struct twolevel_hints_command *hints;
     struct linkedit_data_command *code_sig, *split_info, *func_starts,
 			     *data_in_code, *code_sign_drs, *linkedit_data,
-			     *exports_trie, *chained_fixups;
+			     *exports_trie, *chained_fixups, *atom_info;
     struct linkedit_data_command *link_opt_hint;
     struct version_min_command *vers;
     struct build_version_command *bv, *bv1, *bv2;
@@ -3919,6 +4010,7 @@ struct ofile *ofile)
     struct entry_point_command *ep;
     struct source_version_command *sv;
     struct note_command *nc;
+    struct fileset_entry_command* fsentry;
     uint32_t flavor, count, nflavor;
     char *p, *state;
     uint32_t sizeof_nlist, sizeof_dylib_module;
@@ -4016,6 +4108,7 @@ struct ofile *ofile)
 	code_sig = NULL;
 	func_starts = NULL;
 	data_in_code = NULL;
+	atom_info = NULL;
 	code_sign_drs = NULL;
 	link_opt_hint = NULL;
 	exports_trie = NULL;
@@ -4610,6 +4703,17 @@ struct ofile *ofile)
 		split_info = (struct linkedit_data_command *)lc;
 		goto check_linkedit_data_command;
 
+	    case LC_ATOM_INFO:
+		cmd_name = "LC_ATOM_INFO";
+		element_name = "atom info";
+		if(atom_info != NULL){
+		    Mach_O_error(ofile, "malformed object (more than one "
+			"%s command)", cmd_name);
+		    goto return_bad;
+		}
+		atom_info = (struct linkedit_data_command *)lc;
+		goto check_linkedit_data_command;
+
 	    case LC_CODE_SIGNATURE:
 		cmd_name = "LC_CODE_SIGNATURE";
 		element_name = "code signature data";
@@ -5125,8 +5229,6 @@ check_linkedit_data_command:
 			"dyld export info") == CHECK_BAD)
 		    goto return_bad;
 		break;
-		
-
 
 	    case LC_PREBIND_CKSUM:
 		if(l.cmdsize < sizeof(struct prebind_cksum_command)){
@@ -5430,6 +5532,522 @@ check_dylinker_command:
 		    swap_thread_command(ut, host_byte_sex);
 		state = (char *)ut + sizeof(struct thread_command);
 
+	    	if(cputype == CPU_TYPE_MC680x0){
+		    struct m68k_thread_state_regs *cpu;
+		    struct m68k_thread_state_68882 *fpu;
+		    struct m68k_thread_state_user_reg *user_reg;
+
+		    nflavor = 0;
+		    p = (char *)ut + ut->cmdsize;
+		    while(state < p){
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (flavor in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			flavor = *((uint32_t *)state);
+			if(swapped){
+			    flavor = SWAP_INT(flavor);
+			    *((uint32_t *)state) = flavor;
+			}
+			state += sizeof(uint32_t);
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (count in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			count = *((uint32_t *)state);
+			if(swapped){
+			    count = SWAP_INT(count);
+			    *((uint32_t *)state) = count;
+			}
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case M68K_THREAD_STATE_REGS:
+			    if(count != M68K_THREAD_STATE_REGS_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not M68K_THREAD_STATE_REGS_COUNT for "
+				    "flavor number %u which is a M68K_THREAD_"
+				    "STATE_REGS flavor in %s command %u)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    cpu = (struct m68k_thread_state_regs *)state;
+			    if(state + sizeof(struct m68k_thread_state_regs) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "M68K_THREAD_STATE_REGS in %s command %u "
+				    "extends past end of command)", ut->cmd ==
+				    LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_m68k_thread_state_regs(cpu, host_byte_sex);
+			    state += sizeof(struct m68k_thread_state_regs);
+			    break;
+			case M68K_THREAD_STATE_68882:
+			    if(count != M68K_THREAD_STATE_68882_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not M68K_THREAD_STATE_68882_COUNT for "
+				    "flavor number %u which is a M68K_THREAD_"
+				    "STATE_68882 flavor in %s command %u)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    fpu = (struct m68k_thread_state_68882 *)state;
+			    if(state + sizeof(struct m68k_thread_state_68882) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "M68K_THREAD_STATE_68882 in %s command %u "
+				    "extends past end of command)", ut->cmd ==
+				    LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_m68k_thread_state_68882(fpu,host_byte_sex);
+			    state += sizeof(struct m68k_thread_state_68882);
+			    break;
+			case M68K_THREAD_STATE_USER_REG:
+			    if(count != M68K_THREAD_STATE_USER_REG_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not M68K_THREAD_STATE_USER_REG_COUNT for "
+				    "flavor number %u which is a M68K_THREAD_"
+				    "STATE_USER_REG flavor in %s command %u)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    user_reg =
+				(struct m68k_thread_state_user_reg *)state;
+			    if(state+sizeof(struct m68k_thread_state_user_reg) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "M68K_THREAD_STATE_USER_REG in %s command "
+				    "%u extends past end of command)", ut->cmd==
+				    LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_m68k_thread_state_user_reg(user_reg,
+								host_byte_sex);
+			    state += sizeof(struct m68k_thread_state_user_reg);
+			    break;
+			default:
+			    if(swapped){
+				Mach_O_error(ofile, "malformed object (unknown "
+				    "flavor for flavor number %u in %s command"
+				    " %u can't byte swap it)", nflavor,
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    state += count * sizeof(uint32_t);
+			    break;
+			}
+			nflavor++;
+		    }
+		    break;
+		}
+	    	if(cputype == CPU_TYPE_POWERPC ||
+	    	   cputype == CPU_TYPE_VEO){
+		    ppc_thread_state_t *nrw_cpu;
+
+		    nflavor = 0;
+		    p = (char *)ut + ut->cmdsize;
+		    while(state < p){
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (flavor in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			flavor = *((uint32_t *)state);
+			if(swapped){
+			    flavor = SWAP_INT(flavor);
+			    *((uint32_t *)state) = flavor;
+			}
+			state += sizeof(uint32_t);
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (count in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			count = *((uint32_t *)state);
+			if(swapped){
+			    count = SWAP_INT(count);
+			    *((uint32_t *)state) = count;
+			}
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case PPC_THREAD_STATE:
+			    if(count != PPC_THREAD_STATE_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not PPC_THREAD_STATE_COUNT for "
+				    "flavor number %u which is a PPC_THREAD_"
+				    "STATE flavor in %s command %u)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    nrw_cpu = (ppc_thread_state_t *)state;
+			    if(state + sizeof(ppc_thread_state_t) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "PPC_THREAD_STATE in %s command %u extends"
+				    " past end of command)", ut->cmd ==
+				    LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_ppc_thread_state_t(nrw_cpu,
+							     host_byte_sex);
+			    state += sizeof(ppc_thread_state_t);
+			    break;
+			default:
+			    if(swapped){
+				Mach_O_error(ofile, "malformed object (unknown "
+				    "flavor for flavor number %u in %s command"
+				    " %u can't byte swap it)", nflavor,
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    state += count * sizeof(uint32_t);
+			    break;
+			}
+			nflavor++;
+		    }
+		    break;
+		}
+#ifdef PPC_THREAD_STATE64_COUNT
+	    	if(cputype == CPU_TYPE_POWERPC64){
+		    ppc_thread_state64_t *cpu;
+
+		    nflavor = 0;
+		    p = (char *)ut + ut->cmdsize;
+		    while(state < p){
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (flavor in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			flavor = *((uint32_t *)state);
+			if(swapped){
+			    flavor = SWAP_INT(flavor);
+			    *((uint32_t *)state) = flavor;
+			}
+			state += sizeof(uint32_t);
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (count in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			count = *((uint32_t *)state);
+			if(swapped){
+			    count = SWAP_INT(count);
+			    *((uint32_t *)state) = count;
+			}
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case PPC_THREAD_STATE64:
+			    if(count != PPC_THREAD_STATE64_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not PPC_THREAD_STATE64_COUNT for "
+				    "flavor number %u which is a PPC_THREAD_"
+				    "STATE64 flavor in %s command %u)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    cpu = (ppc_thread_state64_t *)state;
+			    if(state + sizeof(ppc_thread_state64_t) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "PPC_THREAD_STATE64 in %s command %u "
+				    "extends past end of command)", ut->cmd ==
+				    LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_ppc_thread_state64_t(cpu, host_byte_sex);
+			    state += sizeof(ppc_thread_state64_t);
+			    break;
+			default:
+			    if(swapped){
+				Mach_O_error(ofile, "malformed object (unknown "
+				    "flavor for flavor number %u in %s command"
+				    " %u can't byte swap it)", nflavor,
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    state += count * sizeof(uint32_t);
+			    break;
+			}
+			nflavor++;
+		    }
+		    break;
+		}
+#endif /* PPC_THREAD_STATE64_COUNT */
+	    	if(cputype == CPU_TYPE_MC88000){
+		    m88k_thread_state_grf_t *cpu;
+		    m88k_thread_state_xrf_t *fpu;
+		    m88k_thread_state_user_t *user;
+		    m88110_thread_state_impl_t *spu;
+
+		    nflavor = 0;
+		    p = (char *)ut + ut->cmdsize;
+		    while(state < p){
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (flavor in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			flavor = *((uint32_t *)state);
+			if(swapped){
+			    flavor = SWAP_INT(flavor);
+			    *((uint32_t *)state) = flavor;
+			}
+			state += sizeof(uint32_t);
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (count in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			count = *((uint32_t *)state);
+			if(swapped){
+			    count = SWAP_INT(count);
+			    *((uint32_t *)state) = count;
+			}
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case M88K_THREAD_STATE_GRF:
+			    if(count != M88K_THREAD_STATE_GRF_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not M88K_THREAD_STATE_GRF_COUNT for "
+				    "flavor number %u which is a M88K_THREAD_"
+				    "STATE_GRF flavor in %s command %u)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    cpu = (m88k_thread_state_grf_t *)state;
+			    if(state + sizeof(m88k_thread_state_grf_t) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "M88K_THREAD_STATE_GRF in %s command %u "
+				    "extends past end of command)", ut->cmd ==
+				    LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_m88k_thread_state_grf_t(cpu,
+							     host_byte_sex);
+			    state += sizeof(m88k_thread_state_grf_t);
+			    break;
+			case M88K_THREAD_STATE_XRF:
+			    if(count != M88K_THREAD_STATE_XRF_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not M88K_THREAD_STATE_XRF_COUNT for "
+				    "flavor number %u which is a M88K_THREAD_"
+				    "STATE_XRF flavor in %s command %u)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    fpu = (m88k_thread_state_xrf_t *)state;
+			    if(state + sizeof(m88k_thread_state_xrf_t) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "M88K_THREAD_STATE_XRF in %s command %u "
+				    "extends past end of command)", ut->cmd ==
+				    LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_m88k_thread_state_xrf_t(fpu,
+							     host_byte_sex);
+			    state += sizeof(m88k_thread_state_xrf_t);
+			    break;
+			case M88K_THREAD_STATE_USER:
+			    if(count != M88K_THREAD_STATE_USER_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not M88K_THREAD_STATE_USER_COUNT for "
+				    "flavor number %u which is a M88K_THREAD_"
+				    "STATE_USER flavor in %s command %u)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    user = (m88k_thread_state_user_t *)state;
+			    if(state + sizeof(m88k_thread_state_user_t) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "M88K_THREAD_STATE_USER in %s command %u "
+				    "extends past end of command)", ut->cmd ==
+				    LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_m88k_thread_state_user_t(user,
+							      host_byte_sex);
+			    state += sizeof(m88k_thread_state_user_t);
+			    break;
+			case M88110_THREAD_STATE_IMPL:
+			    if(count != M88110_THREAD_STATE_IMPL_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not M88110_THREAD_STATE_IMPL_COUNT for "
+				    "flavor number %u which is a M88110_THREAD"
+				    "_STATE_IMPL flavor in %s command %u)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    spu = (m88110_thread_state_impl_t *)state;
+			    if(state + sizeof(m88110_thread_state_impl_t) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "M88110_THREAD_STATE_IMPL in %s command %u "
+				    "extends past end of command)", ut->cmd ==
+				    LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_m88110_thread_state_impl_t(spu,
+							      host_byte_sex);
+			    state += sizeof(m88110_thread_state_impl_t);
+			    break;
+			default:
+			    if(swapped){
+				Mach_O_error(ofile, "malformed object (unknown "
+				    "flavor for flavor number %u in %s command"
+				    " %u can't byte swap it)", nflavor,
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    state += count * sizeof(uint32_t);
+			    break;
+			}
+			nflavor++;
+		    }
+		    break;
+		}
+	    	if(cputype == CPU_TYPE_I860){
+#ifdef m68k
+		    struct i860_thread_state_regs *cpu;
+#endif
+
+		    nflavor = 0;
+		    p = (char *)ut + ut->cmdsize;
+		    while(state < p){
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (flavor in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			flavor = *((uint32_t *)state);
+			if(swapped){
+			    flavor = SWAP_INT(flavor);
+			    *((uint32_t *)state) = flavor;
+			}
+			state += sizeof(uint32_t);
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (count in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    return(CHECK_BAD);
+			}
+			count = *((uint32_t *)state);
+			if(swapped){
+			    count = SWAP_INT(count);
+			    *((uint32_t *)state) = count;
+			}
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case I860_THREAD_STATE_REGS:
+#ifdef m68k
+			    if(count != I860_THREAD_STATE_REGS_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not I860_THREAD_STATE_REGS_COUNT for "
+				    "flavor number %u which is a I860_THREAD_"
+				    "STATE_REGS flavor in %s command %u)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    cpu = (struct i860_thread_state_regs *)state;
+			    if(state + sizeof(struct i860_thread_state_regs) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "I860_THREAD_STATE_REGS in %s command %u "
+				    "extends past end of command)", ut->cmd ==
+				    LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_i860_thread_state_regs(cpu, host_byte_sex);
+			    state += sizeof(struct i860_thread_state_regs);
+#else
+			    state += count * sizeof(int);
+#endif
+			    break;
+			default:
+			    if(swapped){
+				Mach_O_error(ofile, "malformed object (unknown "
+				    "flavor for flavor number %u in %s command"
+				    " %u can't byte swap it)", nflavor,
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    state += count * sizeof(uint32_t);
+			    break;
+			}
+			nflavor++;
+		    }
+		    break;
+		}
 	    	if(cputype == CPU_TYPE_I386){
 		    i386_thread_state_t *cpu;
 /* current i386 thread states */
@@ -5732,6 +6350,235 @@ check_dylinker_command:
 		    break;
 		}
 #endif /* x86_THREAD_STATE64_COUNT */
+	    	if(cputype == CPU_TYPE_HPPA){
+		    struct hp_pa_integer_thread_state *cpu;
+		    struct hp_pa_frame_thread_state *frame;
+		    struct hp_pa_fp_thread_state *fpu;
+
+		    nflavor = 0;
+		    p = (char *)ut + ut->cmdsize;
+		    while(state < p){
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (flavor in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			flavor = *((uint32_t *)state);
+			if(swapped){
+			    flavor = SWAP_INT(flavor);
+			    *((uint32_t *)state) = flavor;
+			}
+			state += sizeof(uint32_t);
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (count in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			count = *((uint32_t *)state);
+			if(swapped){
+			    count = SWAP_INT(count);
+			    *((uint32_t *)state) = count;
+			}
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case HPPA_INTEGER_THREAD_STATE:
+			    if(count != HPPA_INTEGER_THREAD_STATE_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not HPPA_INTEGER_THREAD_STATE_COUNT for "
+				    "flavor number %u which is a "
+				    "HPPA_INTEGER_THREAD_STATE "
+				    "flavor in %s command %u)", nflavor,
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    cpu = (struct hp_pa_integer_thread_state *)state;
+			    if(state+sizeof(struct hp_pa_integer_thread_state) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "HPPA_INTEGER_THREAD_STATE in %s command "
+				    "%u extends past end of command)",
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_hppa_integer_thread_state(cpu,
+							       host_byte_sex);
+			    state += sizeof(struct hp_pa_integer_thread_state);
+			    break;
+			case HPPA_FRAME_THREAD_STATE:
+			    if(count != HPPA_FRAME_THREAD_STATE_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not HPPA_FRAME_THREAD_STATE_COUNT for "
+				    "flavor number %u which is a HPPA_FRAME_"
+				    "THREAD_STATE flavor in %s command %u)",
+				    nflavor,
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    frame = (struct hp_pa_frame_thread_state *)state;
+			    if(state + sizeof(struct hp_pa_frame_thread_state) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "HPPA_FRAME_THREAD_STATE in %s command "
+				    "%u extends past end of command)",
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_hppa_frame_thread_state(frame,host_byte_sex);
+			    state += sizeof(struct hp_pa_frame_thread_state);
+			    break;
+			case HPPA_FP_THREAD_STATE:
+			    if(count != HPPA_FP_THREAD_STATE_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not HPPA_FP_THREAD_STATE_COUNT for "
+				    "flavor number %u which is a HPPA_FP_"
+				    "THREAD_STATE flavor in %s command %u)",
+				    nflavor,
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    fpu = (struct hp_pa_fp_thread_state *)state;
+			    if(state + sizeof(struct hp_pa_fp_thread_state) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "HPPA_FP_THREAD_STATE in %s command "
+				    "%u extends past end of command)",
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_hppa_fp_thread_state(fpu,host_byte_sex);
+			    state += sizeof(struct hp_pa_fp_thread_state);
+			    break;
+			default:
+			    if(swapped){
+				Mach_O_error(ofile, "malformed object (unknown "
+				    "flavor for flavor number %u in %s command"
+				    " %u can't byte swap it)", nflavor,
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    state += count * sizeof(uint32_t);
+			    break;
+			}
+			nflavor++;
+		    }
+		    break;
+		}
+	    	if(cputype == CPU_TYPE_SPARC){
+		    struct sparc_thread_state_regs *cpu;
+		    struct sparc_thread_state_fpu *fpu;
+
+		    nflavor = 0;
+		    p = (char *)ut + ut->cmdsize;
+		    while(state < p){
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (flavor in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			flavor = *((uint32_t *)state);
+			if(swapped){
+			    flavor = SWAP_INT(flavor);
+			    *((uint32_t *)state) = flavor;
+			}
+			state += sizeof(uint32_t);
+			if(state +  sizeof(uint32_t) >
+			   (char *)ut + ut->cmdsize){
+			    Mach_O_error(ofile, "malformed object (count in "
+				"%s command %u extends past end of command)",
+				ut->cmd == LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				"LC_THREAD", i);
+			    goto return_bad;
+			}
+			count = *((uint32_t *)state);
+			if(swapped){
+			    count = SWAP_INT(count);
+			    *((uint32_t *)state) = count;
+			}
+			state += sizeof(uint32_t);
+			switch(flavor){
+			case SPARC_THREAD_STATE_REGS:
+			    if(count != SPARC_THREAD_STATE_REGS_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not SPARC_THREAD_STATE_REGS_COUNT for "
+				    "flavor number %u which is a SPARC_THREAD_"
+				    "STATE_REGS flavor in %s command %u)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    cpu = (struct sparc_thread_state_regs *)state;
+			    if(state + sizeof(struct sparc_thread_state_regs) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "SPARC_THREAD_STATE_REGS in %s command %u "
+				    "extends past end of command)", ut->cmd ==
+				    LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_sparc_thread_state_regs(cpu, host_byte_sex);
+			    state += sizeof(struct sparc_thread_state_regs);
+			    break;
+			  case SPARC_THREAD_STATE_FPU:
+			    if(count != SPARC_THREAD_STATE_FPU_COUNT){
+				Mach_O_error(ofile, "malformed object (count "
+				    "not SPARC_THREAD_STATE_FPU_COUNT for "
+				    "flavor number %u which is a SPARC_THREAD_"
+				    "STATE_FPU flavor in %s command %u)",
+				    nflavor, ut->cmd == LC_UNIXTHREAD ? 
+				    "LC_UNIXTHREAD" : "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    fpu = (struct sparc_thread_state_fpu *)state;
+			    if(state + sizeof(struct sparc_thread_state_fpu) >
+			       (char *)ut + ut->cmdsize){
+				Mach_O_error(ofile, "malformed object ("
+				    "SPARC_THREAD_STATE_FPU in %s command %u "
+				    "extends past end of command)", ut->cmd ==
+				    LC_UNIXTHREAD ?  "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    if(swapped)
+				swap_sparc_thread_state_fpu(fpu, host_byte_sex);
+			    state += sizeof(struct sparc_thread_state_fpu);
+			    break;
+			default:
+			    if(swapped){
+				Mach_O_error(ofile, "malformed object (unknown "
+				    "flavor for flavor number %u in %s command"
+				    " %u can't byte swap it)", nflavor,
+				    ut->cmd == LC_UNIXTHREAD ? "LC_UNIXTHREAD" :
+				    "LC_THREAD", i);
+				goto return_bad;
+			    }
+			    state += count * sizeof(uint32_t);
+			    break;
+			}
+			nflavor++;
+		    }
+		    break;
+		}
 	    	if(cputype == CPU_TYPE_ARM){
 		    arm_thread_state_t *cpu;
 
@@ -5914,6 +6761,7 @@ check_dylinker_command:
 		sv = (struct source_version_command *)lc;
 		if(swapped)
 		    swap_source_version_command(sv, host_byte_sex);
+		break; /* MDT: 10/2011 - 8/2019 */
 	    case LC_IDENT:
 		if(l.cmdsize < sizeof(struct ident_command)){
 		    Mach_O_error(ofile, "malformed object (LC_IDENT cmdsize "
@@ -5972,6 +6820,29 @@ check_dylinker_command:
 				 "LC_NOTE command %u offset field "
 				 "plus size field extends past the end of "
 				 "the file)", i);
+		    goto return_bad;
+		}
+		break;
+	    case LC_FILESET_ENTRY:
+		if(l.cmdsize < sizeof(struct fileset_entry_command)){
+		    Mach_O_error(ofile, "malformed object (LC_FILESET_ENTRY: "
+				 "cmdsize too small) in command %u", i);
+		    goto return_bad;
+		}
+		fsentry = (struct fileset_entry_command *)lc;
+		if(swapped)
+		    swap_fileset_entry_command(fsentry, host_byte_sex);
+		if(fsentry->cmdsize < sizeof(struct fileset_entry_command)){
+		    Mach_O_error(ofile, "malformed object (LC_FILESET_ENTRY "
+				 "command %u has too small cmdsize field)",
+				 i);
+		    goto return_bad;
+		}
+		if(fsentry->entry_id.offset >= fsentry->cmdsize){
+		    Mach_O_error(ofile, "truncated or malformed object "
+				 "(entry_id.offset field of LC_FILESET_ENTRY "
+				 "command %u extends past the end of the file)",
+				 i);
 		    goto return_bad;
 		}
 		break;

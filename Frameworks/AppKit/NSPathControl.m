@@ -1,6 +1,10 @@
 #import <AppKit/NSPathControl.h>
 
 #import "AppKit/NSRaise.h"
+#import <objc/runtime.h>
+static char kNSPathControlDelegateKey;
+static char kNSPathControlDragMasksKey;
+static char kNSPathControlMenuKey;
 
 @implementation NSPathControl
 
@@ -8,25 +12,25 @@
    return YES;
 }
 
-- (NSPathStyle)pathStyle;
+- (NSPathStyle)pathStyle
 {
 	NSPathCell *cell = [self cell];
 	return [cell pathStyle];
 }
 
-- (void)setPathStyle:(NSPathStyle)style;
+- (void)setPathStyle:(NSPathStyle)style
 {
 	NSPathCell *cell = [self cell];
 	[cell setPathStyle: style];
 }
 
-- (NSColor *) backgroundColor;
+- (NSColor *) backgroundColor
 {
 	NSPathCell *cell = [self cell];
 	return [cell backgroundColor];
 }
 
-- (void)setBackgroundColor:(NSColor *)color;
+- (void)setBackgroundColor:(NSColor *)color
 {
 	NSPathCell *cell = [self cell];
 	[cell setBackgroundColor: color];
@@ -38,72 +42,80 @@
 	return [cell clickedPathComponentCell];
 }
 
-- (NSArray *)pathComponentCells;
+- (NSArray *)pathComponentCells
 {
 	NSPathCell *cell = [self cell];
 	return [cell pathComponentCells];
 }
 
-- (void)setPathComponentCells:(NSArray *)cells;
+- (void)setPathComponentCells:(NSArray *)cells
 {
 	NSPathCell *cell = [self cell];
 	[cell setPathComponentCells: cells];
 }
 
 
-- (SEL)doubleAction;
+- (SEL)doubleAction
 {
 	NSPathCell *cell = [self cell];
 	return [cell doubleAction];
 }
 
-- (void)setDoubleAction:(SEL)action;
+- (void)setDoubleAction:(SEL)action
 {
 	NSPathCell *cell = [self cell];
 	[cell setDoubleAction: action];
 }
 
-- (NSURL *)URL;
+- (NSURL *)URL
 {
 	NSPathCell *cell = [self cell];
 	return [cell URL];
 }
-- (void)setURL:(NSURL *)url;
+- (void)setURL:(NSURL *)url
 {
 	NSPathCell *cell = [self cell];
 	[cell setURL: url];
 }
 
-- (id < NSPathControlDelegate >)delegate;
+- (id < NSPathControlDelegate >)delegate
 {
-	NSUnimplementedMethod();
-	return nil;
+	return objc_getAssociatedObject(self,&kNSPathControlDelegateKey);
 }
 
-- (void)setDelegate:(id < NSPathControlDelegate >)delegate;
+- (void)setDelegate:(id < NSPathControlDelegate >)delegate
 {
-	NSUnimplementedMethod();
+	objc_setAssociatedObject(self,&kNSPathControlDelegateKey,delegate,OBJC_ASSOCIATION_ASSIGN);
 }
 
-- (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal;
+- (void)setDraggingSourceOperationMask:(NSDragOperation)mask forLocal:(BOOL)isLocal
 {
-	NSUnimplementedMethod();
+	NSMutableDictionary *masks=objc_getAssociatedObject(self,&kNSPathControlDragMasksKey);
+	if(masks==nil){
+		masks=[NSMutableDictionary dictionary];
+		objc_setAssociatedObject(self,&kNSPathControlDragMasksKey,masks,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	}
+	[masks setObject:[NSNumber numberWithUnsignedInteger:mask] forKey:[NSNumber numberWithBool:isLocal]];
 }
 
-- (NSMenu *)menu;
+- (NSDragOperation)draggingSourceOperationMaskForLocal:(BOOL)isLocal
 {
-	NSPathCell *cell = [self cell];
-//	return [cell menu];
-	return nil;
+	NSDictionary *masks=objc_getAssociatedObject(self,&kNSPathControlDragMasksKey);
+	NSNumber *mask=[masks objectForKey:[NSNumber numberWithBool:isLocal]];
+	return mask!=nil ? (NSDragOperation)[mask unsignedIntegerValue] : NSDragOperationCopy;
 }
 
-- (void)setMenu:(NSMenu *)menu;
+- (NSMenu *)menu
 {
-	NSPathCell *cell = [self cell];
-//	[cell setMenu: menu];
+	return objc_getAssociatedObject(self,&kNSPathControlMenuKey);
 }
 
-+ (void) initialize;
+- (void)setMenu:(NSMenu *)menu
+{
+	objc_setAssociatedObject(self,&kNSPathControlMenuKey,menu,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
++ (void) initialize
 {
 	if (self == [NSPathControl class]) {
 		[self setCellClass: [NSPathCell class]];

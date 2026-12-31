@@ -12,6 +12,7 @@
 #include <indium/external-image-ownership.private.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <condition_variable>
 #include <map>
 #include <unordered_set>
@@ -35,6 +36,13 @@ static void invokeHandlers(const std::vector<Indium::CommandBuffer::Handler>& ha
 
 Indium::CommandBuffer::~CommandBuffer() {};
 
+static VkDebugUtilsLabelEXT debugLabel(const std::string& string) {
+	VkDebugUtilsLabelEXT label {};
+	label.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
+	label.pLabelName = string.c_str();
+	return label;
+}
+
 std::shared_ptr<Indium::CommandQueue> Indium::PrivateCommandBuffer::commandQueue() {
 	return _privateCommandQueue;
 };
@@ -49,6 +57,12 @@ Indium::PrivateCommandBuffer::PrivateCommandBuffer(std::shared_ptr<PrivateComman
 
 	_commandPool = _privateCommandQueue->acquireCommandPool();
 	_commandBuffer = newSegment();
+	if (auto* pool = _privateDevice->commandTimestampPool()) {
+		_timestamps = pool->acquire();
+		if (_timestamps) {
+			_timestamps->recordStart(_commandBuffer);
+		}
+	}
 };
 
 VkCommandBuffer Indium::PrivateCommandBuffer::newSegment() {
@@ -57,6 +71,8 @@ VkCommandBuffer Indium::PrivateCommandBuffer::newSegment() {
 	allocInfo.commandPool = _commandPool;
 	allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
 	allocInfo.commandBufferCount = 1;
+
+	_privateDevice->noteCommandBufferBegun();
 
 	VkCommandBuffer segment = VK_NULL_HANDLE;
 	if (DynamicVK::vkAllocateCommandBuffers(_privateDevice->device(), &allocInfo, &segment) != VK_SUCCESS) {
@@ -71,8 +87,24 @@ VkCommandBuffer Indium::PrivateCommandBuffer::newSegment() {
 		// TODO: same
 		abort();
 	}
+	if (!_debugGroups.empty() && debugLabelsEnabled() && DynamicVK::vkCmdBeginDebugUtilsLabelEXT) {
+		for (const auto& group: _debugGroups) {
+			auto label = debugLabel(group);
+			DynamicVK::vkCmdBeginDebugUtilsLabelEXT(segment, &label);
+		}
+	}
 	return segment;
 };
+
+VkResult Indium::PrivateCommandBuffer::endSegment(VkCommandBuffer segment) {
+	// A logical group can span encoders and event submissions. Balance the labels in each segment.
+	if (!_debugGroups.empty() && debugLabelsEnabled() && DynamicVK::vkCmdEndDebugUtilsLabelEXT) {
+		for (size_t i = 0; i < _debugGroups.size(); ++i) {
+			DynamicVK::vkCmdEndDebugUtilsLabelEXT(segment);
+		}
+	}
+	return DynamicVK::vkEndCommandBuffer(segment);
+}
 
 void Indium::PrivateCommandBuffer::endUntrackedEncoder() {
 	_hazards.fullBarrier(_commandBuffer);
@@ -91,7 +123,7 @@ void Indium::PrivateCommandBuffer::beginEncoderSegment(bool wantsPrologue) {
 		_hazards.fullBarrier(_commandBuffer);
 	}
 	// what was recorded so far ends here, so that copies for the encoder can go in front of its commands
-	if (DynamicVK::vkEndCommandBuffer(_commandBuffer) != VK_SUCCESS) {
+	if (endSegment(_commandBuffer) != VK_SUCCESS) {
 		// an unrecoverable failure, like the other command buffer calls that abort
 		abort();
 	}
@@ -180,7 +212,7 @@ void Indium::PrivateCommandBuffer::endEncoderSegment(const std::vector<std::shar
 		}
 	}
 
-	if (DynamicVK::vkEndCommandBuffer(_commandBuffer) != VK_SUCCESS) {
+	if (endSegment(_commandBuffer) != VK_SUCCESS) {
 		// an unrecoverable failure, like the other command buffer calls that abort
 		abort();
 	}
@@ -192,7 +224,7 @@ void Indium::PrivateCommandBuffer::endEncoderSegment(const std::vector<std::shar
 		for (const auto& texture: toRead) {
 			texture->recordBufferToImage(prologue);
 		}
-		DynamicVK::vkEndCommandBuffer(prologue);
+		endSegment(prologue);
 		_finishedSegments.push_back(prologue);
 	}
 	_finishedSegments.push_back(encoderSegment);
@@ -201,7 +233,7 @@ void Indium::PrivateCommandBuffer::endEncoderSegment(const std::vector<std::shar
 		for (const auto& texture: toWrite) {
 			texture->recordImageToBuffer(epilogue);
 		}
-		DynamicVK::vkEndCommandBuffer(epilogue);
+		endSegment(epilogue);
 		_finishedSegments.push_back(epilogue);
 	}
 
@@ -219,22 +251,122 @@ Indium::PrivateCommandBuffer::~PrivateCommandBuffer() {
 	}
 };
 
-std::shared_ptr<Indium::RenderCommandEncoder> Indium::PrivateCommandBuffer::renderCommandEncoder(const RenderPassDescriptor& descriptor) {
+// The linear color attachments of a pass that renders to other attachments too, which the pass renders to optimally
+// tiled copies of instead on a device that faults otherwise (PrivateDevice::rendersLinearAttachmentsThroughCopies()).
+// A linear image that several samples are resolved into is replaced too, also in a pass without other attachments.
+// Only a whole single-sample 2D texture is replaced: that is what a linear image can be.
+static std::vector<Indium::PrivateRenderCommandEncoder::LinearAttachmentCopy> linearAttachmentCopies(
+	const std::shared_ptr<Indium::PrivateDevice>& device, const Indium::RenderPassDescriptor& descriptor)
+{
+	std::vector<Indium::PrivateRenderCommandEncoder::LinearAttachmentCopy> copies;
+	if (!device->rendersLinearAttachmentsThroughCopies()) {
+		return copies;
+	}
+	size_t attachments = (descriptor.depthAttachment && descriptor.depthAttachment->texture) ||
+		(descriptor.stencilAttachment && descriptor.stencilAttachment->texture) ? 1 : 0;
+	for (const auto& color: descriptor.colorAttachments) {
+		attachments += color.texture ? 1 : 0;
+	}
+	auto linear = [](std::shared_ptr<Indium::Texture> texture) {
+		while (auto view = std::dynamic_pointer_cast<Indium::TextureView>(texture)) {
+			texture = view->original();
+		}
+		auto concrete = std::dynamic_pointer_cast<Indium::ConcreteTexture>(texture);
+		return concrete && concrete->hasLinearImage();
+	};
+	for (size_t index = 0; index < descriptor.colorAttachments.size(); ++index) {
+		const auto& color = descriptor.colorAttachments[index];
+		const bool resolve = !!color.resolveTexture;
+		const auto& texture = resolve ? color.resolveTexture : color.texture;
+		if (!color.texture || (!resolve && attachments < 2) || !linear(texture) || texture->textureType() != Indium::TextureType::e2D ||
+			texture->sampleCount() != 1 || (resolve ? color.resolveLevel != 0 || color.resolveSlice != 0 || color.resolveDepthPlane != 0 :
+			color.level != 0 || color.slice != 0 || color.depthPlane != 0)) {
+			continue;
+		}
+		Indium::TextureDescriptor copyDescriptor = Indium::TextureDescriptor::texture2DDescriptor(texture->pixelFormat(),
+			texture->width(), texture->height(), false);
+		copyDescriptor.usage = Indium::TextureUsage::RenderTarget;
+		copyDescriptor.resourceOptions = Indium::ResourceOptions::StorageModePrivate;
+		auto copy = device->newTexture(copyDescriptor);
+		if (copy) {
+			copies.push_back({ index, texture, copy, resolve });
+		}
+	}
+	return copies;
+}
+
+static void checkSamplePositions(const Indium::RenderPassDescriptor& descriptor) {
+	if (descriptor.samplePositions.empty()) return;
+	// A pass with a raster area is drawn at the standard positions.
+	// An attachmentless request without a raster area cannot use custom positions.
+	// Test: programmable-sample-positions.
+	if ((descriptor.renderTargetWidth && descriptor.renderTargetHeight)
+		|| (descriptor.depthAttachment && descriptor.depthAttachment->texture)
+		|| (descriptor.stencilAttachment && descriptor.stencilAttachment->texture)
+		|| std::any_of(descriptor.colorAttachments.begin(), descriptor.colorAttachments.end(),
+			[](const auto& attachment) { return !!attachment.texture; })) {
+		return;
+	}
+	throw std::runtime_error("programmable sample positions require VK_EXT_sample_locations, which this device does not support");
+}
+
+std::shared_ptr<Indium::RenderCommandEncoder> Indium::PrivateCommandBuffer::renderCommandEncoder(const RenderPassDescriptor& inDescriptor) {
+	checkSamplePositions(inDescriptor);
+	RenderPassDescriptor descriptor = inDescriptor;
+	auto copies = linearAttachmentCopies(privateDevice(), descriptor);
+	std::shared_ptr<BlitCommandEncoder> load;
+	// The pass renders to an area of the size of its first color attachment. A larger texture keeps what is outside of it.
+	std::shared_ptr<Texture> first;
+	for (const auto& color: descriptor.colorAttachments) {
+		if (color.texture) {
+			first = color.texture;
+			break;
+		}
+	}
+	for (const auto& copy: copies) {
+		auto& color = descriptor.colorAttachments[copy.index];
+		const bool whole = first->width() >= copy.texture->width() && first->height() >= copy.texture->height();
+		// What the pass would load from the texture. A color load action left Default is DontCare, which leaves the
+		// contents of the texture itself in place: the copy starts with them too. A resolve loads nothing.
+		if (!whole || (!copy.resolve && (color.loadAction == LoadAction::Load || color.loadAction == LoadAction::Default))) {
+			if (!load) {
+				load = blitCommandEncoder();
+			}
+			load->copy(copy.texture, 0, 0, Origin { 0, 0, 0 }, Size { copy.texture->width(), copy.texture->height(), 1 }, copy.copy, 0, 0, Origin { 0, 0, 0 });
+		}
+		(copy.resolve ? color.resolveTexture : color.texture) = copy.copy;
+	}
+	if (load) {
+		load->endEncoding();
+	}
+
 	// the barriers for what the pass reads cannot be recorded once it has begun: they go in front of it
 	beginEncoderSegment(true);
-	auto encoder = std::make_shared<Indium::PrivateRenderCommandEncoder>(shared_from_this(), descriptor);
+	std::shared_ptr<PrivateRenderCommandEncoder> encoder;
+	try {
+		encoder = std::make_shared<PrivateRenderCommandEncoder>(shared_from_this(), descriptor);
+	} catch (...) {
+		_encoderSegmentOpen = false;
+		throw;
+	}
+	if (!copies.empty()) {
+		encoder->setLinearAttachmentCopies(std::move(copies));
+	}
 	{
 		std::scoped_lock lock(_mutex);
 		_commandEncoders.push_back(encoder);
+		_encoderSegmentPositions.push_back(_finishedSegments.size());
 		_encoderActive = true;
 	}
 	return encoder;
 };
 
 std::shared_ptr<Indium::ParallelRenderCommandEncoder> Indium::PrivateCommandBuffer::parallelRenderCommandEncoder(const RenderPassDescriptor& descriptor) {
-	// nothing is recorded until the pass ends, but it is an encoder in the meantime for what asks whether one is active
+	checkSamplePositions(descriptor);
+	auto encoder = std::make_shared<PrivateParallelRenderCommandEncoder>(shared_from_this(), descriptor);
+	// The pass is recorded at the end, but the encoder is active immediately.
 	_encoderActive = true;
-	return std::make_shared<Indium::PrivateParallelRenderCommandEncoder>(shared_from_this(), descriptor);
+	return encoder;
 };
 
 std::shared_ptr<Indium::BlitCommandEncoder> Indium::PrivateCommandBuffer::blitCommandEncoder() {
@@ -243,6 +375,7 @@ std::shared_ptr<Indium::BlitCommandEncoder> Indium::PrivateCommandBuffer::blitCo
 	{
 		std::scoped_lock lock(_mutex);
 		_commandEncoders.push_back(encoder);
+		_encoderSegmentPositions.push_back(_finishedSegments.size());
 		_encoderActive = true;
 	}
 	return encoder;
@@ -254,6 +387,7 @@ std::shared_ptr<Indium::BlitCommandEncoder> Indium::PrivateCommandBuffer::blitCo
 	{
 		std::scoped_lock lock(_mutex);
 		_commandEncoders.push_back(encoder);
+		_encoderSegmentPositions.push_back(_finishedSegments.size());
 		_encoderActive = true;
 	}
 	return encoder;
@@ -269,6 +403,7 @@ std::shared_ptr<Indium::ComputeCommandEncoder> Indium::PrivateCommandBuffer::com
 	{
 		std::scoped_lock lock(_mutex);
 		_commandEncoders.push_back(encoder);
+		_encoderSegmentPositions.push_back(_finishedSegments.size());
 		_encoderActive = true;
 	}
 	return encoder;
@@ -286,6 +421,52 @@ void Indium::PrivateCommandBuffer::encodeWaitForEvent(const std::shared_ptr<Even
 	addEventOperation(event, value, false);
 };
 
+void Indium::PrivateCommandBuffer::insertDebugSignpost(const std::string& string) {
+	encoderInsertDebugSignpost(string);
+}
+
+void Indium::PrivateCommandBuffer::pushDebugGroup(const std::string& string) {
+	if (!debugLabelsEnabled() || !_commandBuffer || !DynamicVK::vkCmdBeginDebugUtilsLabelEXT || !DynamicVK::vkCmdEndDebugUtilsLabelEXT) return;
+	_debugGroups.push_back(string);
+	auto label = debugLabel(_debugGroups.back());
+	DynamicVK::vkCmdBeginDebugUtilsLabelEXT(_commandBuffer, &label);
+}
+
+void Indium::PrivateCommandBuffer::popDebugGroup() {
+	if (_debugGroups.empty() || !debugLabelsEnabled() || !_commandBuffer) return;
+	DynamicVK::vkCmdEndDebugUtilsLabelEXT(_commandBuffer);
+	_debugGroups.pop_back();
+}
+
+void Indium::PrivateCommandBuffer::encoderInsertDebugSignpost(const std::string& string) {
+	if (debugLabelsEnabled() && _commandBuffer != VK_NULL_HANDLE && DynamicVK::vkCmdInsertDebugUtilsLabelEXT) {
+		auto label = debugLabel(string);
+		DynamicVK::vkCmdInsertDebugUtilsLabelEXT(_commandBuffer, &label);
+	}
+}
+
+void Indium::PrivateCommandBuffer::encoderPushDebugGroup(const std::string& string) {
+	if (debugLabelsEnabled() && _commandBuffer != VK_NULL_HANDLE
+		&& DynamicVK::vkCmdBeginDebugUtilsLabelEXT && DynamicVK::vkCmdEndDebugUtilsLabelEXT) {
+		auto label = debugLabel(string);
+		DynamicVK::vkCmdBeginDebugUtilsLabelEXT(_commandBuffer, &label);
+		++_encoderDebugGroupDepth;
+	}
+}
+
+void Indium::PrivateCommandBuffer::encoderPopDebugGroup() {
+	if (_encoderDebugGroupDepth != 0 && debugLabelsEnabled() && _commandBuffer != VK_NULL_HANDLE
+		&& DynamicVK::vkCmdEndDebugUtilsLabelEXT) {
+		DynamicVK::vkCmdEndDebugUtilsLabelEXT(_commandBuffer);
+		--_encoderDebugGroupDepth;
+	}
+}
+
+void Indium::PrivateCommandBuffer::endEncoderDebugGroups() {
+	if (!_commandBuffer || !debugLabelsEnabled()) return;
+	while (_encoderDebugGroupDepth != 0) encoderPopDebugGroup();
+}
+
 void Indium::PrivateCommandBuffer::addEventOperation(const std::shared_ptr<Event>& event, uint64_t value, bool signal) {
 	auto eventBase = std::dynamic_pointer_cast<PrivateEventBase>(event);
 	if (!eventBase || eventBase->core()->device() != _privateDevice) {
@@ -302,7 +483,7 @@ void Indium::PrivateCommandBuffer::addEventOperation(const std::shared_ptr<Event
 
 	// the operation takes effect between the commands recorded so far and the ones recorded next, so they end up
 	// in command buffers of their own
-	if (DynamicVK::vkEndCommandBuffer(_commandBuffer) != VK_SUCCESS) {
+	if (endSegment(_commandBuffer) != VK_SUCCESS) {
 		// an unrecoverable failure, like the other command buffer calls that abort
 		abort();
 	}
@@ -504,7 +685,11 @@ VkResult Indium::PrivateCommandBuffer::finishRecording() {
 		_hazards.fullBarrier(_commandBuffer);
 	}
 
-	return DynamicVK::vkEndCommandBuffer(_commandBuffer);
+	endEncoderDebugGroups();
+	if (_timestamps) {
+		_timestamps->recordEnd(_commandBuffer);
+	}
+	return endSegment(_commandBuffer);
 }
 
 void Indium::PrivateCommandBuffer::enqueue() {
@@ -532,8 +717,14 @@ void Indium::PrivateCommandBuffer::submitCompletionOnly()
 	submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
 	submit.signalSemaphoreInfoCount = 1;
 	submit.pSignalSemaphoreInfos = &completion;
-	if (DynamicVK::vkQueueSubmit2(_privateDevice->graphicsQueue(), 1, &submit, VK_NULL_HANDLE) != VK_SUCCESS) {
-		abort();
+	auto result = DynamicVK::vkQueueSubmit2(_privateDevice->graphicsQueue(), 1, &submit, VK_NULL_HANDLE);
+	if (result != VK_SUCCESS) {
+		// on a lost device the queue completes it anyway (see PrivateDevice::deviceLost())
+		_privateDevice->noteVulkanFailure(result, "vkQueueSubmit2");
+		if (!_privateDevice->deviceLost()) {
+			abort();
+		}
+		recordError({ Error::Code::DeviceLost, result });
 	}
 }
 
@@ -599,6 +790,61 @@ bool Indium::PrivateCommandBuffer::submitReady(std::vector<std::function<void()>
 		infos.reserve(end - submission.next);
 		for (size_t i = submission.next; i < end; ++i) {
 			auto& batch = submission.batches[i];
+
+			// Acquire per-texture timeline semaphores right when this batch is submitted, so a batch
+			// waiting on an event never holds or delays texture semaphores across event boundaries.
+			const auto handleTextureSemaphores = [&](const std::shared_ptr<PrivateTexture>& privateTexture) {
+				uint64_t waitValue;
+				std::shared_ptr<BinarySemaphore> extraWaitSema;
+				uint64_t signalValue;
+				const auto& sema = privateTexture->acquire(waitValue, extraWaitSema, signalValue);
+
+				if (extraWaitSema) {
+					_retainedSemaphores.push_back(extraWaitSema);
+					VkSemaphoreSubmitInfo extraWaitInfo {};
+					extraWaitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+					extraWaitInfo.semaphore = extraWaitSema->semaphore;
+					extraWaitInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+					batch.waits.push_back(extraWaitInfo);
+				}
+
+				VkSemaphoreSubmitInfo waitInfo {};
+				waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+				waitInfo.semaphore = sema.semaphore;
+				waitInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+				waitInfo.value = waitValue;
+				batch.waits.push_back(waitInfo);
+
+				if (signalValue != 0) {
+					VkSemaphoreSubmitInfo signalInfo {};
+					signalInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+					signalInfo.semaphore = sema.semaphore;
+					signalInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+					signalInfo.value = signalValue;
+					batch.signals.push_back(signalInfo);
+				}
+			};
+
+			for (const auto& texture: batch.readOnlyTextures) {
+				handleTextureSemaphores(std::dynamic_pointer_cast<PrivateTexture>(texture));
+			}
+			for (const auto& texture: batch.readWriteTextures) {
+				handleTextureSemaphores(std::dynamic_pointer_cast<PrivateTexture>(texture));
+			}
+			for (const auto& texture: batch.presentableWrites) {
+				auto privateTexture = std::dynamic_pointer_cast<PrivateTexture>(texture);
+				auto sema = _privateDevice->getWrappedBinarySemaphore(privateTexture->presentationSemaphoreExport());
+				privateTexture->beginUpdatingPresentationSemaphore(sema);
+				VkSemaphoreSubmitInfo signalInfo {};
+				signalInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+				signalInfo.semaphore = sema->semaphore;
+				signalInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+				batch.signals.push_back(signalInfo);
+				_retainedSemaphores.push_back(sema);
+				submission.readWriteTextures.push_back(texture);
+				submission.presentationSemaphores.push_back(std::move(sema));
+			}
+
 			// A signal that does not raise the value (another command buffer or the host got there first) is
 			// dropped; the order of the submissions decides.
 			for (const auto& [core, value]: batch.eventSignals) {
@@ -611,6 +857,20 @@ bool Indium::PrivateCommandBuffer::submitReady(std::vector<std::function<void()>
 					batch.signals.push_back(signalInfo);
 				}
 			}
+
+			if (i + 1 == submission.batches.size()) {
+				// Assigning _completionValue when the last batch is submitted is safe because
+				// PrivateCommandQueue::drain() submits one command buffer at a time in FIFO order and
+				// holds back later command buffers until submitReady() returns true; nothing reads
+				// completionValue() (or releases waitUntilScheduled()) until after submitReady() returns true.
+				VkSemaphoreSubmitInfo completionInfo {};
+				completionInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+				completionInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+				_privateCommandQueue->nextCompletion(completionInfo.semaphore, _completionValue);
+				completionInfo.value = _completionValue;
+				batch.signals.push_back(completionInfo);
+			}
+
 			VkSubmitInfo2 info {};
 			info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
 			info.commandBufferInfoCount = batch.commandBuffers.size();
@@ -626,9 +886,15 @@ bool Indium::PrivateCommandBuffer::submitReady(std::vector<std::function<void()>
 		//        the Device constructor tries to choose command queues that support as many operations as possible, but it's possible
 		//        that a particular device only supports certain operations on certain queues (e.g. maybe it only supports transfer operations
 		//        on an exclusive queue that doesn't support graphics or compute).
-		if (DynamicVK::vkQueueSubmit2(_privateDevice->graphicsQueue(), infos.size(), infos.data(), VK_NULL_HANDLE) != VK_SUCCESS) {
-			// TODO
-			abort();
+		auto result = DynamicVK::vkQueueSubmit2(_privateDevice->graphicsQueue(), infos.size(), infos.data(), VK_NULL_HANDLE);
+		if (result != VK_SUCCESS) {
+			// on a lost device the queue completes the command buffer anyway (see PrivateDevice::deviceLost())
+			_privateDevice->noteVulkanFailure(result, "vkQueueSubmit2");
+			if (!_privateDevice->deviceLost()) {
+				// any other failure has no way to be reported
+				abort();
+			}
+			recordError({ Error::Code::DeviceLost, result });
 		}
 		_submittedWork = true;
 		submission.next = end;
@@ -679,14 +945,55 @@ void Indium::PrivateCommandBuffer::prepareSubmission() {
 	auto submissionPtr = std::make_unique<Submission>();
 	auto& submission = *submissionPtr;
 
-	// to keep ourselves alive until we're done
-	auto self = shared_from_this();
+	// One batch per stretch between event operations. A signal ends its batch, so that nothing recorded after it
+	// delays it; a wait starts one, so that it only holds back what is recorded after it.
+	std::vector<VkCommandBuffer> segments = _finishedSegments;
+	segments.push_back(_commandBuffer);
 
-	std::vector<std::shared_ptr<Texture>> readOnlyTextures;
-	std::vector<std::shared_ptr<Texture>>& readWriteTextures = submission.readWriteTextures;
-	std::vector<std::shared_ptr<BinarySemaphore>>& presentationSemaphores = submission.presentationSemaphores;
+	auto& batches = submission.batches;
+	batches.emplace_back();
+	std::vector<size_t> segmentToBatch(segments.size(), 0);
+	size_t nextOperation = 0;
+	for (size_t i = 0; i < segments.size(); ++i) {
+		for (; nextOperation < _eventOperations.size() && _eventOperations[nextOperation].position <= i; ++nextOperation) {
+			const auto& operation = _eventOperations[nextOperation];
 
-	for (const auto& encoder: _commandEncoders) {
+			if (operation.signal) {
+				// whether it is submitted is decided when its batch is
+				batches.back().eventSignals.emplace_back(operation.core, operation.value);
+				batches.back().closed = true;
+			} else {
+				if (batches.back().closed || !batches.back().commandBuffers.empty() || !batches.back().signals.empty() || !batches.back().eventSignals.empty()) {
+					batches.emplace_back();
+				}
+				VkSemaphoreSubmitInfo info {};
+				info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+				info.semaphore = operation.core->semaphore();
+				info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+				info.value = operation.value;
+				batches.back().waits.push_back(info);
+				batches.back().eventWaits.emplace_back(operation.core, operation.value);
+			}
+		}
+
+		if (batches.back().closed) {
+			batches.emplace_back();
+		}
+		segmentToBatch[i] = batches.size() - 1;
+		batches.back().commandBuffers.push_back(VkCommandBufferSubmitInfo { VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, nullptr, segments[i], 0 });
+	}
+
+	// Partition each encoder's textures into the batch that executes it. Texture semaphores are
+	// acquired per batch when submitReady() actually submits that batch.
+	assert(_encoderSegmentPositions.size() == _commandEncoders.size());
+	for (size_t k = 0; k < _commandEncoders.size(); ++k) {
+		const auto& encoder = _commandEncoders[k];
+		const size_t segPos = _encoderSegmentPositions[k];
+		assert(segPos < segmentToBatch.size());
+		auto& batch = batches[segmentToBatch[segPos]];
+		auto& readOnlyTextures = batch.readOnlyTextures;
+		auto& readWriteTextures = batch.readWriteTextures;
+
 		if (auto renderEncoder = std::dynamic_pointer_cast<PrivateRenderCommandEncoder>(encoder)) {
 			for (const auto& tex : renderEncoder->readOnlyTextures()) {
 				if (std::find(readOnlyTextures.begin(), readOnlyTextures.end(), tex) == readOnlyTextures.end()) {
@@ -724,7 +1031,7 @@ void Indium::PrivateCommandBuffer::prepareSubmission() {
 
 	// A view shares its synchronization state with the texture it was made from, so acquiring a
 	// texture and a view of it separately would make this submission wait for its own signal.
-	// Synchronize each underlying texture once, and only as written if any use of it writes.
+	// Synchronize each underlying texture once per batch, and only as written if any use in the batch writes.
 	const auto toRoots = [&](std::vector<std::shared_ptr<Texture>>& textures) {
 		std::vector<std::shared_ptr<Texture>> roots;
 		for (const auto& texture: textures) {
@@ -735,139 +1042,28 @@ void Indium::PrivateCommandBuffer::prepareSubmission() {
 		}
 		textures = std::move(roots);
 	};
-	toRoots(readWriteTextures);
-	toRoots(readOnlyTextures);
-	readOnlyTextures.erase(std::remove_if(readOnlyTextures.begin(), readOnlyTextures.end(), [&](const auto& texture) {
-		return std::find(readWriteTextures.begin(), readWriteTextures.end(), texture) != readWriteTextures.end();
-	}), readOnlyTextures.end());
 
-	for (const auto& texture: readWriteTextures) {
-		auto privateTexture = std::dynamic_pointer_cast<PrivateTexture>(texture);
-		// Only textures something else presents consume the presentation semaphore. Signaling
-		// one that is never waited on would leave it signaled when it is reused.
-		std::shared_ptr<BinarySemaphore> sema;
-		if (privateTexture->isPresentable()) {
-			sema = _privateDevice->getWrappedBinarySemaphore(privateTexture->presentationSemaphoreExport());
-			privateTexture->beginUpdatingPresentationSemaphore(sema);
-		}
-		presentationSemaphores.push_back(sema);
-	}
+	std::map<std::shared_ptr<Texture>, size_t> lastPresentableBatch;
+	for (size_t b = 0; b < batches.size(); ++b) {
+		auto& batch = batches[b];
+		toRoots(batch.readWriteTextures);
+		toRoots(batch.readOnlyTextures);
+		batch.readOnlyTextures.erase(std::remove_if(batch.readOnlyTextures.begin(), batch.readOnlyTextures.end(), [&](const auto& texture) {
+			return std::find(batch.readWriteTextures.begin(), batch.readWriteTextures.end(), texture) != batch.readWriteTextures.end();
+		}), batch.readOnlyTextures.end());
 
-	std::vector<VkSemaphoreSubmitInfo> signalInfos;
-	std::vector<VkSemaphoreSubmitInfo> waitInfos;
-
-	std::vector<std::shared_ptr<BinarySemaphore>> extraWaitSemaphores;
-
-	const auto handleTextureSemaphores = [&](const std::shared_ptr<PrivateTexture>& privateTexture) {
-		uint64_t waitValue;
-		std::shared_ptr<BinarySemaphore> extraWaitSema;
-		uint64_t signalValue;
-		const auto& sema = privateTexture->acquire(waitValue, extraWaitSema, signalValue);
-
-		if (extraWaitSema) {
-			extraWaitSemaphores.push_back(extraWaitSema);
-			VkSemaphoreSubmitInfo extraWaitInfo {};
-			extraWaitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-			extraWaitInfo.semaphore = extraWaitSema->semaphore;
-			extraWaitInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-			waitInfos.push_back(extraWaitInfo);
-		}
-
-		VkSemaphoreSubmitInfo waitInfo {};
-		waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-		waitInfo.semaphore = sema.semaphore;
-		waitInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-		waitInfo.value = waitValue;
-		waitInfos.push_back(waitInfo);
-
-		if (signalValue != 0) {
-			VkSemaphoreSubmitInfo signalInfo {};
-			signalInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-			signalInfo.semaphore = sema.semaphore;
-			signalInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-			signalInfo.value = signalValue;
-			signalInfos.push_back(signalInfo);
-		}
-	};
-
-	for (const auto& texture: readOnlyTextures) {
-		handleTextureSemaphores(std::dynamic_pointer_cast<PrivateTexture>(texture));
-	}
-
-	for (size_t i = 0; i < readWriteTextures.size(); ++i) {
-		const auto& texture = readWriteTextures[i];
-		auto privateTexture = std::dynamic_pointer_cast<PrivateTexture>(texture);
-		const auto& presentSema = presentationSemaphores[i];
-
-		if (presentSema) {
-			VkSemaphoreSubmitInfo signalInfo {};
-			signalInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-			signalInfo.semaphore = presentSema->semaphore;
-			signalInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-			signalInfos.push_back(signalInfo);
-		}
-
-		handleTextureSemaphores(privateTexture);
-	}
-
-	// One batch per stretch between event operations. A signal ends its batch, so that nothing recorded after it
-	// delays it; a wait starts one, so that it only holds back what is recorded after it.
-	std::vector<VkCommandBuffer> segments = _finishedSegments;
-	segments.push_back(_commandBuffer);
-
-	auto& batches = submission.batches;
-	batches.emplace_back();
-	size_t nextOperation = 0;
-	for (size_t i = 0; i < segments.size(); ++i) {
-		for (; nextOperation < _eventOperations.size() && _eventOperations[nextOperation].position <= i; ++nextOperation) {
-			const auto& operation = _eventOperations[nextOperation];
-
-			if (operation.signal) {
-				// whether it is submitted is decided when its batch is
-				batches.back().eventSignals.emplace_back(operation.core, operation.value);
-				batches.back().closed = true;
-			} else {
-				if (batches.back().closed || !batches.back().commandBuffers.empty() || !batches.back().signals.empty() || !batches.back().eventSignals.empty()) {
-					batches.emplace_back();
-				}
-				VkSemaphoreSubmitInfo info {};
-				info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-				info.semaphore = operation.core->semaphore();
-				info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-				info.value = operation.value;
-				batches.back().waits.push_back(info);
-				batches.back().eventWaits.emplace_back(operation.core, operation.value);
+		for (const auto& texture: batch.readWriteTextures) {
+			auto privateTexture = std::dynamic_pointer_cast<PrivateTexture>(texture);
+			if (privateTexture && privateTexture->isPresentable()) {
+				lastPresentableBatch[texture] = b;
 			}
 		}
-
-		if (batches.back().closed) {
-			batches.emplace_back();
-		}
-		batches.back().commandBuffers.push_back(VkCommandBufferSubmitInfo { VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, nullptr, segments[i], 0 });
+	}
+	for (const auto& [texture, batchIdx]: lastPresentableBatch) {
+		batches[batchIdx].presentableWrites.push_back(texture);
 	}
 
-	batches.front().waits.insert(batches.front().waits.begin(), waitInfos.begin(), waitInfos.end());
-	batches.back().signals.insert(batches.back().signals.end(), signalInfos.begin(), signalInfos.end());
 	appendExternalTransfers(submission);
-
-	// the queue watches this signal of the last batch (see commit() for why it comes after the others): its
-	// timeline semaphore reaches the value once the GPU has finished the command buffer
-	VkSemaphoreSubmitInfo completionInfo {};
-	completionInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-	completionInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-	_privateCommandQueue->nextCompletion(completionInfo.semaphore, _completionValue);
-	completionInfo.value = _completionValue;
-	batches.back().signals.push_back(completionInfo);
-
-	// what the submission waits on and signals has to outlive the GPU's use of it
-	for (const auto& semaphore: extraWaitSemaphores) {
-		_retainedSemaphores.push_back(semaphore);
-	}
-	for (const auto& semaphore: presentationSemaphores) {
-		if (semaphore) {
-			_retainedSemaphores.push_back(semaphore);
-		}
-	}
 
 	_submission = std::move(submissionPtr);
 };
@@ -902,7 +1098,7 @@ void Indium::PrivateCommandBuffer::appendExternalTransfers(Submission& submissio
 		dependency.imageMemoryBarrierCount = static_cast<uint32_t>(barriers.size());
 		dependency.pImageMemoryBarriers = barriers.data();
 		DynamicVK::vkCmdPipelineBarrier2(segment, &dependency);
-		if (DynamicVK::vkEndCommandBuffer(segment) != VK_SUCCESS) {
+		if (endSegment(segment) != VK_SUCCESS) {
 			abort();
 		}
 		return VkCommandBufferSubmitInfo { VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, nullptr, segment, 0 };
@@ -934,15 +1130,25 @@ void Indium::PrivateCommandBuffer::finishSubmission(const std::vector<std::share
 	}
 };
 
+void Indium::PrivateCommandBuffer::recordDeviceLoss() {
+	std::scoped_lock lock(_mutex);
+	recordError({ Error::Code::DeviceLost, VK_ERROR_DEVICE_LOST });
+};
+
 void Indium::PrivateCommandBuffer::markCompleted() {
 	std::vector<std::shared_ptr<PrivateBuffer>> invalidated;
+	std::shared_ptr<CommandTimestamps> timestamps;
 	bool submittedWork;
 	{
 		std::unique_lock lock(_mutex);
 		submittedWork = _submittedWork;
 		invalidated.swap(_hostInvalidatedBuffers);
+		timestamps = _timestamps;
 	}
 	if (submittedWork) {
+		if (timestamps) {
+			timestamps->resolve();
+		}
 		// the caller's memory gets what the GPU wrote before anything learns that the command buffer is done
 		_privateDevice->syncShadowBuffers(false);
 		for (const auto& buffer: invalidated) {
@@ -1017,6 +1223,7 @@ void Indium::PrivateCommandBuffer::retire() {
 		_referencedTextureRoots.clear();
 		_referencedPeerRoots.clear();
 		encoders.swap(_commandEncoders);
+		_encoderSegmentPositions.clear();
 		drawables.swap(_drawablesToPresent);
 		eventOperations.swap(_eventOperations);
 		segments.swap(_allSegments);
@@ -1119,3 +1326,14 @@ void Indium::PrivateCommandBuffer::waitUntilScheduled() {
 		_scheduledCondvar.wait(lock);
 	}
 };
+
+bool Indium::PrivateCommandBuffer::gpuTimeRange(uint64_t* startNanoseconds, uint64_t* endNanoseconds) const
+{
+	return _timestamps && _timestamps->timeRange(startNanoseconds, endNanoseconds);
+}
+
+bool Indium::CommandBuffer::gpuTimeRange(uint64_t* startNanoseconds, uint64_t* endNanoseconds) const
+{
+	auto buffer = dynamic_cast<const PrivateCommandBuffer*>(this);
+	return buffer && buffer->gpuTimeRange(startNanoseconds, endNanoseconds);
+}

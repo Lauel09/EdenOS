@@ -182,6 +182,14 @@ IOVirtIOGPU::start(IOService *provider)
     fCursorQDone        = false;
     fNextFenceId        = 1;
     fCompletedFenceId   = 0;
+    fResetEpoch         = 0;
+    fRecovering         = false;
+    fDeviceFaulted      = false;
+    fConsecutiveTimeouts = 0;
+    fCursorTimeouts     = 0;
+    fTimeoutCount       = 0;
+    fRecoveryCount      = 0;
+    fRecoveryFailures   = 0;
     fResources          = NULL;
     fContexts           = NULL;
     fActiveResources    = 0;
@@ -398,6 +406,8 @@ IOVirtIOGPU::start(IOService *provider)
     setProperty("VirtIOGPUScanouts", (uint64_t)fNumScanouts, 32);
     setProperty("VirtIOGPUCapsets", (uint64_t)fNumCapsets, 32);
     setProperty("VirtIOGPUModeCount", (uint64_t)fModeCount, 32);
+    setProperty("VirtIOGPUTimeoutCount", (uint64_t)0, 32);
+    setProperty("VirtIOGPURecoveryCount", (uint64_t)0, 32);
     if (fEdidLen > 0) {
         OSData *edidObj = OSData::withBytes(fEdidData, fEdidLen);
         if (edidObj) {
@@ -771,25 +781,178 @@ IOVirtIOGPU::waitControlQCompletionLocked(uint32_t timeoutMs)
         fTransport.popUsed(&fControlQ, &usedId, &usedLen);
         return true;
     }
+    fControlQ.stalled = true;
     return false;
+}
+
+bool
+IOVirtIOGPU::rebindCursorResourceLocked()
+{
+    if (!fCursorPixelsMem || fCursorPixelsPhys == 0)
+        return false;
+
+    const uint32_t cursorBytes = kCursorDim * kCursorDim * 4;
+    uint32_t resId = fNextResourceId++;
+    if (!cmdResourceCreate2DLocked(resId, VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM,
+                                   kCursorDim, kCursorDim))
+        return false;
+    if (!cmdResourceAttachBackingLocked(resId, fCursorPixelsPhys, cursorBytes)) {
+        cmdResourceUnrefLocked(resId);
+        return false;
+    }
+    if (!cmdTransferToHost2DLocked(resId, 0, 0, kCursorDim, kCursorDim, 0)) {
+        cmdResourceDetachBackingLocked(resId);
+        cmdResourceUnrefLocked(resId);
+        return false;
+    }
+
+    fCursorResId = resId;
+    return true;
+}
+
+bool
+IOVirtIOGPU::recoverFromTimeoutLocked(const char *reason)
+{
+    if (fStopping || fRecovering || fDeviceFaulted || !fPCIDevice)
+        return false;
+
+    if (fRecoveryCount >= kMaxRecoveryAttempts) {
+        __atomic_store_n(&fDeviceFaulted, true, __ATOMIC_RELEASE);
+        if (fFenceLock) {
+            IOLockLock(fFenceLock);
+            fResetEpoch++;
+            IOLockWakeup(fFenceLock, (void *)&fCompletedFenceId, false);
+            IOLockUnlock(fFenceLock);
+        }
+        IOLog("IOVirtIOGPU: recovery cap reached (%u/%u, reason=%s), marking device faulted\n",
+              fRecoveryCount, kMaxRecoveryAttempts, reason ? reason : "unknown");
+        return false;
+    }
+
+    fRecovering = true;
+    fRecoveryCount++;
+    uint32_t attempt = fRecoveryCount;
+    IOLog("IOVirtIOGPU: starting timeout recovery #%u/%u (reason=%s timeouts=%u)\n",
+          attempt, kMaxRecoveryAttempts, reason ? reason : "unknown", fTimeoutCount);
+
+    // Unblock any concurrent waitFence() waiters immediately with aborted status.
+    if (fFenceLock) {
+        IOLockLock(fFenceLock);
+        fResetEpoch++;
+        IOLockWakeup(fFenceLock, (void *)&fCompletedFenceId, false);
+        IOLockUnlock(fFenceLock);
+    }
+
+    // Lock hierarchy: fCmdLock (held by caller) -> fCursorLock -> fFenceLock.
+    if (fCursorLock)
+        IOLockLock(fCursorLock);
+
+    teardownInterrupt();
+    if (fControlQReady) {
+        fTransport.freeQueue(&fControlQ);
+        fControlQReady = false;
+    }
+    if (fCursorQReady) {
+        fTransport.freeQueue(&fCursorQ);
+        fCursorQReady = false;
+    }
+    fTransport.detach();
+
+    bool transportOk = false;
+    if (fTransport.attach(fPCIDevice) &&
+        fTransport.negotiateFeatures(fNegotiatedFeatures) &&
+        fTransport.initQueue(&fControlQ, 0, 256)) {
+        fControlQReady = true;
+        if (fTransport.initQueue(&fCursorQ, 1, 16)) {
+            fCursorQReady = true;
+            setupInterrupt();
+            fTransport.setDriverOk();
+            transportOk = true;
+        }
+    }
+
+    fCursorTimeouts = 0;
+    if (fCursorLock)
+        IOLockUnlock(fCursorLock);
+
+    if (!transportOk) {
+        fRecoveryFailures++;
+        if (fRecoveryCount >= kMaxRecoveryAttempts)
+            __atomic_store_n(&fDeviceFaulted, true, __ATOMIC_RELEASE);
+        fRecovering = false;
+        setProperty("VirtIOGPUTimeoutCount", (uint64_t)fTimeoutCount, 32);
+        setProperty("VirtIOGPURecoveryCount", (uint64_t)fRecoveryCount, 32);
+        IOLog("IOVirtIOGPU: recovery #%u failed during transport re-init (faulted=%d)\n",
+              attempt, fDeviceFaulted ? 1 : 0);
+        return false;
+    }
+
+    // Device reset dropped all host-side 3D contexts and resources; clear local tracking.
+    if (fContexts)
+        bzero(fContexts, sizeof(VirtIOGPUCtxEntry) * kMaxTrackedContexts);
+    if (fResources) {
+        for (uint32_t i = 0; i < kMaxTrackedResources; i++) {
+            if (fResources[i].backingMem) {
+                fResources[i].backingMem->complete();
+                fResources[i].backingMem->release();
+                fResources[i].backingMem = NULL;
+            }
+            bzero(&fResources[i], sizeof(fResources[i]));
+        }
+    }
+    fActiveResources = 0;
+    fScanoutResId    = 0;
+    fCursorResId     = 0;
+
+    // Restore 2D scanout and hardware cursor; fRecovering==true prevents re-entry on timeout.
+    uint32_t restoreW = fWidth ? fWidth : 1280;
+    uint32_t restoreH = fHeight ? fHeight : 800;
+    bool scanoutOk = setupScanoutLocked(restoreW, restoreH);
+    bool cursorOk  = scanoutOk && rebindCursorResourceLocked();
+
+    fRecovering = false;
+    setProperty("VirtIOGPUTimeoutCount", (uint64_t)fTimeoutCount, 32);
+    setProperty("VirtIOGPURecoveryCount", (uint64_t)fRecoveryCount, 32);
+
+    if (!scanoutOk) {
+        fRecoveryFailures++;
+        if (fRecoveryCount >= kMaxRecoveryAttempts)
+            __atomic_store_n(&fDeviceFaulted, true, __ATOMIC_RELEASE);
+        IOLog("IOVirtIOGPU: recovery #%u failed restoring scanout (faulted=%d)\n",
+              attempt, __atomic_load_n(&fDeviceFaulted, __ATOMIC_ACQUIRE) ? 1 : 0);
+        return false;
+    }
+
+    fConsecutiveTimeouts = 0;
+    IOLog("IOVirtIOGPU: recovery #%u succeeded (scanout=%ux%u res=%u cursor=%u cursorOk=%d)\n",
+          attempt, fWidth, fHeight, fScanoutResId, fCursorResId, cursorOk ? 1 : 0);
+    return true;
 }
 
 bool
 IOVirtIOGPU::submitControlChainLocked(const VirtIOChainEntry *chain, unsigned count,
                                       uint64_t fenceId, uint32_t timeoutMs)
 {
-    if (!fControlQReady || !chain || count == 0 || count > fControlQ.queueSize)
+    if (__atomic_load_n(&fDeviceFaulted, __ATOMIC_ACQUIRE) || fStopping ||
+        !fControlQReady || !chain || count == 0 || count > fControlQ.queueSize)
         return false;
 
     fTransport.addDescChain(&fControlQ, chain, count);
     fTransport.notify(&fControlQ);
 
     if (!waitControlQCompletionLocked(timeoutMs)) {
-        IOLog("IOVirtIOGPU: controlq timeout (count=%u fence=%llu)\n",
-              count, (unsigned long long)fenceId);
+        fTimeoutCount++;
+        fConsecutiveTimeouts++;
+        bool devOk = fTransport.isDeviceOk();
+        IOLog("IOVirtIOGPU: controlq timeout (count=%u fence=%llu consec=%u devOk=%d recovering=%d)\n",
+              count, (unsigned long long)fenceId, fConsecutiveTimeouts,
+              devOk ? 1 : 0, fRecovering ? 1 : 0);
+        if (!fRecovering && (!devOk || fConsecutiveTimeouts >= kTimeoutRecoveryThreshold))
+            recoverFromTimeoutLocked(!devOk ? "device_needs_reset" : "controlq_timeout");
         return false;
     }
 
+    fConsecutiveTimeouts = 0;
     if (fenceId != 0 && fFenceLock) {
         IOLockLock(fFenceLock);
         if (fenceId > fCompletedFenceId)
@@ -886,13 +1049,15 @@ IOVirtIOGPU::waitCursorQCompletionLocked(uint32_t timeoutMs)
         fTransport.popUsed(&fCursorQ, &usedId, &usedLen);
         return true;
     }
+    fCursorQ.stalled = true;
     return false;
 }
 
 bool
 IOVirtIOGPU::sendCursorCmdLocked(const struct virtio_gpu_update_cursor *cmd)
 {
-    if (!fCursorQReady || !fCursorCmdBuf)
+    if (__atomic_load_n(&fDeviceFaulted, __ATOMIC_ACQUIRE) || fStopping ||
+        !fCursorQReady || !fCursorCmdBuf)
         return false;
 
     memcpy(fCursorCmdBuf, cmd, sizeof(*cmd));
@@ -1238,15 +1403,26 @@ IOVirtIOGPU::cmdTransferAndFlush2DLocked(uint32_t resId, uint32_t x, uint32_t y,
         { fCmdPhys + kSlot2RespOff, sizeof(*flushResp), true,  false },
     };
 
+    if (__atomic_load_n(&fDeviceFaulted, __ATOMIC_ACQUIRE) || fStopping)
+        return false;
+
     fTransport.addDescChain(&fControlQ, chain1, 2);
     fTransport.addDescChain(&fControlQ, chain2, 2);
     fTransport.notify(&fControlQ);
 
     if (!waitControlQCompletionLocked(2000) || !waitControlQCompletionLocked(2000)) {
-        IOLog("IOVirtIOGPU: batched flush timeout (fence=%llu)\n",
-              (unsigned long long)fenceId);
+        fTimeoutCount++;
+        fConsecutiveTimeouts++;
+        bool devOk = fTransport.isDeviceOk();
+        IOLog("IOVirtIOGPU: batched flush timeout (fence=%llu consec=%u devOk=%d recovering=%d)\n",
+              (unsigned long long)fenceId, fConsecutiveTimeouts,
+              devOk ? 1 : 0, fRecovering ? 1 : 0);
+        if (!fRecovering && (!devOk || fConsecutiveTimeouts >= kTimeoutRecoveryThreshold))
+            recoverFromTimeoutLocked(!devOk ? "device_needs_reset" : "batched_flush_timeout");
         return false;
     }
+
+    fConsecutiveTimeouts = 0;
 
     if (fFenceLock) {
         IOLockLock(fFenceLock);
@@ -1887,7 +2063,22 @@ IOVirtIOGPU::updateHardwareCursor(uint32_t x, uint32_t y,
     // Uses dedicated fCursorLock & fCursorQ: never touches controlq or triggers 2D flushes
     IOLockLock(fCursorLock);
     bool ok = sendCursorCmdLocked(&cmd);
+    bool needRecover = false;
+    if (ok) {
+        fCursorTimeouts = 0;
+    } else if (!fStopping && !__atomic_load_n(&fDeviceFaulted, __ATOMIC_ACQUIRE)) {
+        fCursorTimeouts++;
+        if (!fTransport.isDeviceOk() || fCursorTimeouts >= kTimeoutRecoveryThreshold) {
+            fCursorTimeouts = 0;
+            needRecover = true;
+        }
+    }
     IOLockUnlock(fCursorLock);
+    if (needRecover && fCmdLock) {
+        IOLockLock(fCmdLock);
+        recoverFromTimeoutLocked("cursorq_timeout");
+        IOLockUnlock(fCmdLock);
+    }
     return ok ? kIOReturnSuccess : kIOReturnIOError;
 }
 
@@ -1907,7 +2098,22 @@ IOVirtIOGPU::moveHardwareCursor(uint32_t x, uint32_t y)
 
     IOLockLock(fCursorLock);
     bool ok = sendCursorCmdLocked(&cmd);
+    bool needRecover = false;
+    if (ok) {
+        fCursorTimeouts = 0;
+    } else if (!fStopping && !__atomic_load_n(&fDeviceFaulted, __ATOMIC_ACQUIRE)) {
+        fCursorTimeouts++;
+        if (!fTransport.isDeviceOk() || fCursorTimeouts >= kTimeoutRecoveryThreshold) {
+            fCursorTimeouts = 0;
+            needRecover = true;
+        }
+    }
     IOLockUnlock(fCursorLock);
+    if (needRecover && fCmdLock) {
+        IOLockLock(fCmdLock);
+        recoverFromTimeoutLocked("cursorq_move_timeout");
+        IOLockUnlock(fCmdLock);
+    }
     return ok ? kIOReturnSuccess : kIOReturnIOError;
 }
 
@@ -2355,6 +2561,15 @@ IOVirtIOGPU::createBlob(void *ownerClient, uint32_t blobMem, uint32_t blobFlags,
 
     uint32_t resId = fNextResourceId++;
     uint64_t fenceId = fNextFenceId++;
+    uint32_t ctxId = 0;
+    if (fContexts && ownerClient) {
+        for (uint32_t i = 0; i < kMaxTrackedContexts; i++) {
+            if (fContexts[i].inUse && fContexts[i].ownerClient == ownerClient) {
+                ctxId = fContexts[i].ctxId;
+                break;
+            }
+        }
+    }
     bool ok = false;
 
     uint32_t entriesBytes = segCount * (uint32_t)sizeof(struct virtio_gpu_mem_entry);
@@ -2368,6 +2583,7 @@ IOVirtIOGPU::createBlob(void *ownerClient, uint32_t blobMem, uint32_t blobFlags,
         req->hdr.type     = VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB;
         req->hdr.flags    = VIRTIO_GPU_FLAG_FENCE;
         req->hdr.fence_id = fenceId;
+        req->hdr.ctx_id   = ctxId;
         req->resource_id  = resId;
         req->blob_mem     = blobMem;
         req->blob_flags   = blobFlags;
@@ -2422,6 +2638,7 @@ IOVirtIOGPU::createBlob(void *ownerClient, uint32_t blobMem, uint32_t blobFlags,
                 req->hdr.type     = VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB;
                 req->hdr.flags    = VIRTIO_GPU_FLAG_FENCE;
                 req->hdr.fence_id = fenceId;
+                req->hdr.ctx_id   = ctxId;
                 req->resource_id  = resId;
                 req->blob_mem     = blobMem;
                 req->blob_flags   = blobFlags;
@@ -2649,7 +2866,10 @@ IOVirtIOGPU::waitFence(uint64_t fenceId, uint32_t timeoutMs, uint64_t *outComple
     clock_interval_to_deadline(timeoutMs, kMillisecondScale, &deadline);
 
     IOLockLock(fFenceLock);
-    while (fenceId != 0 && fCompletedFenceId < fenceId && !fStopping) {
+    uint64_t startEpoch = fResetEpoch;
+    while (fenceId != 0 && fCompletedFenceId < fenceId &&
+           !fStopping && !__atomic_load_n(&fDeviceFaulted, __ATOMIC_ACQUIRE) &&
+           fResetEpoch == startEpoch) {
         if (mach_absolute_time() >= deadline)
             break;
         if (IOLockSleepDeadline(fFenceLock, (void *)&fCompletedFenceId,
@@ -2657,10 +2877,14 @@ IOVirtIOGPU::waitFence(uint64_t fenceId, uint32_t timeoutMs, uint64_t *outComple
             break;
     }
     uint64_t completed = fCompletedFenceId;
+    bool resetOccurred = (fResetEpoch != startEpoch) ||
+                         __atomic_load_n(&fDeviceFaulted, __ATOMIC_ACQUIRE);
     IOLockUnlock(fFenceLock);
 
     if (outCompleted)
         *outCompleted = completed;
+    if (resetOccurred)
+        return kIOReturnAborted;
     if (fenceId != 0 && completed < fenceId)
         return kIOReturnTimeout;
     return kIOReturnSuccess;
@@ -2724,6 +2948,18 @@ IOVirtIOGPU::copyResourceMemory(uint32_t resId, IOMemoryDescriptor **outMemory)
 
     IOLockLock(fCmdLock);
     VirtIOGPUResourceEntry *entry = findResourceLocked(resId);
+    if (entry && entry->mapped && fHasShm && fShmPhys != 0 &&
+        entry->size > 0 && entry->shmOffset + entry->size <= fShmSize) {
+        uint64_t phys = fShmPhys + entry->shmOffset;
+        uint64_t sz   = entry->size;
+        IOLockUnlock(fCmdLock);
+        IOMemoryDescriptor *shmDesc = IOMemoryDescriptor::withPhysicalAddress(
+            (IOPhysicalAddress)phys, (IOByteCount)sz, kIODirectionInOut);
+        if (!shmDesc)
+            return kIOReturnNoMemory;
+        *outMemory = shmDesc;
+        return kIOReturnSuccess;
+    }
     IOBufferMemoryDescriptor *mem = (entry && entry->backingMem) ? entry->backingMem : NULL;
     if (mem)
         mem->retain();
@@ -3295,7 +3531,8 @@ IOReturn
 IOVirtIOGPUAccelUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options,
                                                 IOMemoryDescriptor **memory)
 {
-    (void)options;
+    if (options)
+        *options = kIOMapCopybackCache;
     IOVirtIOGPU *gpu = fAccel ? fAccel->gpu() : NULL;
     if (!gpu || type == 0)
         return kIOReturnNotFound;

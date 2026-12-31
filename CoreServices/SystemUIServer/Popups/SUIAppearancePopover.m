@@ -7,6 +7,7 @@
 
 #include "SUIAppearancePopover.h"
 
+#include <HarmonyShellUI/HSUIStyle.h>
 #include <eden/HarmonyMetrics.h>
 #include <math.h>
 #include <pthread.h>
@@ -27,6 +28,7 @@ struct SUIAppearancePopover {
 
     bool dark;
     uint32_t family;
+    char themeId[CUI_HARMONY_THEME_ID_MAX];
     bool blur; /* Strictly false by default; opt-in only. */
 
     int hoveredTarget;
@@ -60,12 +62,16 @@ static void sui_appear_live_set_dark(bool dark) {
 #endif
 }
 
-static void sui_appear_live_set_family(uint32_t family) {
+static void sui_appear_live_set_theme_id(const char *themeId) {
 #ifndef HSUI_HOST_TEST
-    sui_apply_harmony_prefs(-1, (int)sui_appear_sanitize_family(family), -1);
+    sui_apply_harmony_theme_id(themeId);
 #else
-    (void)family;
+    (void)themeId;
 #endif
+}
+
+static void sui_appear_live_set_family(uint32_t family) {
+    sui_appear_live_set_theme_id(CUIHarmonyThemeIdFromLegacyFamily((CUIHarmonyThemeFamily)family));
 }
 
 static void sui_appear_live_set_blur(bool enabled) {
@@ -95,7 +101,7 @@ static void sui_appear_compute_layout(const HSUITheme *theme, SUIAppearanceLayou
 
     out->valid = true;
     out->widthPt = width;
-    out->cornerRadiusPt = hm_popover_corner_radius_pt((uint32_t)theme->family);
+    out->cornerRadiusPt = HSUIThemeCornerRadiusForSurface(theme, HM_SHELL_SURFACE_POPOVER);
     out->paddingXPt = padX;
     out->paddingYPt = padY;
 
@@ -119,30 +125,63 @@ static void sui_appear_compute_layout(const HSUITheme *theme, SUIAppearanceLayou
         HSUIRectMake(padX + halfW + cardGap, y, innerW - halfW - cardGap, modeCardH);
     y += modeCardH + gapS + 2.0;
 
-    /* Theme style heading + Modern / Classic side-by-side cards */
+    /* Theme style heading + dynamically listed installed themes from CoreUI registry */
     out->styleHeaderPt = HSUIRectMake(padX, y, innerW, 16.0);
     y += 16.0 + HM_SPACING_XS_PT;
+
+    uint32_t regCount = CUIHarmonyThemeGetThemeCount();
+    if (regCount > SUI_APPEAR_MAX_THEMES)
+        regCount = SUI_APPEAR_MAX_THEMES;
+    uint32_t tCount = 0;
+    for (uint32_t ti = 0; ti < regCount; ++ti) {
+        if (CUIHarmonyThemeGetThemeInfo(ti, out->themeIds[tCount], sizeof(out->themeIds[tCount]),
+                                        out->themeNames[tCount], sizeof(out->themeNames[tCount])) &&
+            out->themeIds[tCount][0] != '\0') {
+            tCount++;
+        }
+    }
+    if (tCount == 0) {
+        snprintf(out->themeIds[0], sizeof(out->themeIds[0]), "modern");
+        snprintf(out->themeNames[0], sizeof(out->themeNames[0]), "Modern");
+        snprintf(out->themeIds[1], sizeof(out->themeIds[1]), "classic");
+        snprintf(out->themeNames[1], sizeof(out->themeNames[1]), "Classic");
+        tCount = 2;
+    }
+    out->themeCount = tCount;
 
     double styleCardH = 34.0;
     if (styleCardH < HM_MIN_HIT_TARGET_PT)
         styleCardH = HM_MIN_HIT_TARGET_PT;
-    out->styleCards[0] = HSUIRectMake(padX, y, halfW, styleCardH);
-    out->styleCards[1] =
-        HSUIRectMake(padX + halfW + cardGap, y, innerW - halfW - cardGap, styleCardH);
-    y += styleCardH + gapS;
+    for (uint32_t ti = 0; ti < tCount; ++ti) {
+        uint32_t row = ti / 2u;
+        uint32_t col = ti % 2u;
+        double rx = (col == 0) ? padX : (padX + halfW + cardGap);
+        double rw = (col == 0) ? halfW : (innerW - halfW - cardGap);
+        double ry = y + (double)row * (styleCardH + HM_SPACING_XS_PT);
+        out->themeCards[ti] = HSUIRectMake(rx, ry, rw, styleCardH);
+    }
+    out->styleCards[0] = out->themeCards[0];
+    out->styleCards[1] = (tCount > 1) ? out->themeCards[1] : out->themeCards[0];
+    uint32_t rows = (tCount + 1u) / 2u;
+    y += (double)rows * styleCardH + (double)(rows > 1 ? rows - 1 : 0) * HM_SPACING_XS_PT + gapS;
 
-    /* Divider before opt-in Backdrop Blur switch */
-    out->blurSepYPt = y;
-    y += 1.0 + HM_SPACING_XS_PT;
+    /* Divider before opt-in Backdrop Blur switch (shown if active theme supports it) */
+    const char *activeId = theme->themeId[0] ? theme->themeId : "modern";
+    out->showBlurOption = CUIHarmonyThemeSupportsOptionForId(activeId, "backdropBlur");
+    if (out->showBlurOption) {
+        out->blurSepYPt = y;
+        y += 1.0 + HM_SPACING_XS_PT;
 
-    double blurRowH = 34.0;
-    if (blurRowH < HM_MIN_HIT_TARGET_PT)
-        blurRowH = HM_MIN_HIT_TARGET_PT;
-    out->blurRowRectPt = HSUIRectMake(padX - 4.0, y, innerW + 8.0, blurRowH);
-    double swW = 36.0;
-    double swH = 20.0;
-    out->blurSwitchRectPt = HSUIRectMake(padX + innerW - swW, y + (blurRowH - swH) * 0.5, swW, swH);
-    y += blurRowH + HM_SPACING_XS_PT;
+        double blurRowH = 34.0;
+        if (blurRowH < HM_MIN_HIT_TARGET_PT)
+            blurRowH = HM_MIN_HIT_TARGET_PT;
+        out->blurRowRectPt = HSUIRectMake(padX - 4.0, y, innerW + 8.0, blurRowH);
+        double swW = 36.0;
+        double swH = 20.0;
+        out->blurSwitchRectPt =
+            HSUIRectMake(padX + innerW - swW, y + (blurRowH - swH) * 0.5, swW, swH);
+        y += blurRowH + HM_SPACING_XS_PT;
+    }
 
     /* Divider before Settings footer row */
     out->footerSepYPt = y;
@@ -169,53 +208,100 @@ static int sui_appear_hit_test(const SUIAppearanceLayout *layout, double lx, dou
     if (!layout || !layout->valid)
         return SUI_APPEAR_TARGET_NONE;
     HSUIPointPt pt = {lx, ly};
-    for (int i = 0; i < SUI_APPEAR_TARGET_COUNT; i++) {
-        if (HSUIRectContainsPoint(layout->targetRectsPt[i], pt))
-            return i;
+    if (HSUIRectContainsPoint(layout->modeCards[0], pt))
+        return SUI_APPEAR_TARGET_LIGHT;
+    if (HSUIRectContainsPoint(layout->modeCards[1], pt))
+        return SUI_APPEAR_TARGET_DARK;
+    for (uint32_t ti = 0; ti < layout->themeCount; ++ti) {
+        if (HSUIRectContainsPoint(layout->themeCards[ti], pt)) {
+            if (ti == 0)
+                return SUI_APPEAR_TARGET_MODERN;
+            if (ti == 1)
+                return SUI_APPEAR_TARGET_CLASSIC;
+            return SUI_APPEAR_TARGET_THEME_BASE + (int)ti;
+        }
     }
+    if (layout->showBlurOption && HSUIRectContainsPoint(layout->blurRowRectPt, pt))
+        return SUI_APPEAR_TARGET_BLUR;
+    if (HSUIRectContainsPoint(layout->settingsRowRectPt, pt))
+        return SUI_APPEAR_TARGET_SETTINGS;
     return SUI_APPEAR_TARGET_NONE;
 }
 
 static void sui_appear_activate_target(SUIAppearancePopover *pop, int target) {
-    if (!pop || target < 0 || target >= SUI_APPEAR_TARGET_COUNT)
+    if (!pop)
+        return;
+    bool isExtraTheme = (target >= SUI_APPEAR_TARGET_THEME_BASE);
+    if (!isExtraTheme && (target < 0 || target >= SUI_APPEAR_TARGET_COUNT))
         return;
 
     SUIPopoverHost *host = NULL;
     SUIAppearanceBackendOps ops;
     bool newBlur = false;
     bool changed = false;
+    char chosenId[CUI_HARMONY_THEME_ID_MAX] = {0};
 
     pthread_mutex_lock(&pop->lock);
     host = pop->host;
     ops = pop->backend;
-    switch (target) {
-    case SUI_APPEAR_TARGET_LIGHT:
-        changed = pop->dark;
-        pop->dark = false;
-        break;
-    case SUI_APPEAR_TARGET_DARK:
-        changed = !pop->dark;
-        pop->dark = true;
-        break;
-    case SUI_APPEAR_TARGET_MODERN:
-        changed = (pop->family != (uint32_t)CUIHarmonyThemeFamilyModern);
-        pop->family = (uint32_t)CUIHarmonyThemeFamilyModern;
-        break;
-    case SUI_APPEAR_TARGET_CLASSIC:
-        changed = (pop->family != (uint32_t)CUIHarmonyThemeFamilyClassic);
-        pop->family = (uint32_t)CUIHarmonyThemeFamilyClassic;
-        break;
-    case SUI_APPEAR_TARGET_BLUR:
-        pop->blur = !pop->blur;
-        newBlur = pop->blur;
-        changed = true;
-        break;
-    case SUI_APPEAR_TARGET_SETTINGS:
-        break;
-    default:
-        break;
+    if (isExtraTheme) {
+        uint32_t ti = (uint32_t)(target - SUI_APPEAR_TARGET_THEME_BASE);
+        if (ti < pop->lastLayout.themeCount) {
+            snprintf(chosenId, sizeof(chosenId), "%s", pop->lastLayout.themeIds[ti]);
+            changed = (strcmp(pop->themeId, chosenId) != 0);
+            snprintf(pop->themeId, sizeof(pop->themeId), "%s", chosenId);
+            pop->family = (uint32_t)CUIHarmonyThemeLegacyFamilyFromId(chosenId);
+        }
+    } else {
+        switch (target) {
+        case SUI_APPEAR_TARGET_LIGHT:
+            changed = pop->dark;
+            pop->dark = false;
+            break;
+        case SUI_APPEAR_TARGET_DARK:
+            changed = !pop->dark;
+            pop->dark = true;
+            break;
+        case SUI_APPEAR_TARGET_MODERN:
+            snprintf(chosenId, sizeof(chosenId), "%s",
+                     pop->lastLayout.themeCount > 0 ? pop->lastLayout.themeIds[0] : "modern");
+            changed = (strcmp(pop->themeId, chosenId) != 0 ||
+                       pop->family != (uint32_t)CUIHarmonyThemeFamilyModern);
+            snprintf(pop->themeId, sizeof(pop->themeId), "%s", chosenId);
+            pop->family = (uint32_t)CUIHarmonyThemeLegacyFamilyFromId(chosenId);
+            break;
+        case SUI_APPEAR_TARGET_CLASSIC:
+            snprintf(chosenId, sizeof(chosenId), "%s",
+                     pop->lastLayout.themeCount > 1 ? pop->lastLayout.themeIds[1] : "classic");
+            changed = (strcmp(pop->themeId, chosenId) != 0 ||
+                       pop->family != (uint32_t)CUIHarmonyThemeFamilyClassic);
+            snprintf(pop->themeId, sizeof(pop->themeId), "%s", chosenId);
+            pop->family = (uint32_t)CUIHarmonyThemeLegacyFamilyFromId(chosenId);
+            break;
+        case SUI_APPEAR_TARGET_BLUR:
+            pop->blur = !pop->blur;
+            newBlur = pop->blur;
+            changed = true;
+            break;
+        case SUI_APPEAR_TARGET_SETTINGS:
+            break;
+        default:
+            break;
+        }
     }
     pthread_mutex_unlock(&pop->lock);
+
+    if (isExtraTheme || target == SUI_APPEAR_TARGET_MODERN || target == SUI_APPEAR_TARGET_CLASSIC) {
+        if (changed && chosenId[0] != '\0') {
+            if (ops.setThemeId)
+                ops.setThemeId(ops.ctx, chosenId);
+            else if (ops.setThemeFamily)
+                ops.setThemeFamily(ops.ctx, (uint32_t)CUIHarmonyThemeLegacyFamilyFromId(chosenId));
+            else
+                sui_appear_live_set_theme_id(chosenId);
+        }
+        return;
+    }
 
     switch (target) {
     case SUI_APPEAR_TARGET_LIGHT:
@@ -232,22 +318,6 @@ static void sui_appear_activate_target(SUIAppearancePopover *pop, int target) {
                 ops.setDarkMode(ops.ctx, true);
             else
                 sui_appear_live_set_dark(true);
-        }
-        break;
-    case SUI_APPEAR_TARGET_MODERN:
-        if (changed) {
-            if (ops.setThemeFamily)
-                ops.setThemeFamily(ops.ctx, (uint32_t)CUIHarmonyThemeFamilyModern);
-            else
-                sui_appear_live_set_family((uint32_t)CUIHarmonyThemeFamilyModern);
-        }
-        break;
-    case SUI_APPEAR_TARGET_CLASSIC:
-        if (changed) {
-            if (ops.setThemeFamily)
-                ops.setThemeFamily(ops.ctx, (uint32_t)CUIHarmonyThemeFamilyClassic);
-            else
-                sui_appear_live_set_family((uint32_t)CUIHarmonyThemeFamilyClassic);
         }
         break;
     case SUI_APPEAR_TARGET_BLUR:
@@ -349,11 +419,8 @@ static void sui_appear_draw_card(HSUICanvas *canvas, const HSUITheme *theme, HSU
         fill = HSUIColorWithAlpha(theme->palette.selectedContentBackground, 0.28);
     HSUICanvasFillRoundedRectPt(canvas, rect, rad, fill);
 
-    if (!active && theme->classicBevel && theme->metrics.classicBevelStrength > 0.0) {
-        HSUIColor topHi, botSh;
-        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
-        HSUICanvasDrawClassicBevelPt(canvas, rect, rad, topHi, botSh);
-    }
+    HSUIStyleResolve(theme->styles.buttonStyle)
+        ->drawButtonAccent(canvas, theme, rect, rad, active);
 
     HSUIColor border = active ? theme->palette.accent : theme->palette.separator;
     HSUICanvasStrokeRoundedRectPt(canvas, rect, rad, active ? 1.5 : 1.0, border);
@@ -417,11 +484,8 @@ static void sui_appear_draw(void *ctx, HSUICanvas *canvas, const HSUITheme *them
         bg = HSUIColorWithAlpha(bg, 0.96);
     HSUICanvasFillRoundedRectPt(canvas, bounds, layout.cornerRadiusPt, bg);
 
-    if (theme->classicBevel && theme->metrics.classicBevelStrength > 0.0) {
-        HSUIColor topHi, botSh;
-        HSUIThemeGetClassicBevelColors(theme, &topHi, &botSh);
-        HSUICanvasDrawClassicBevelPt(canvas, bounds, layout.cornerRadiusPt, topHi, botSh);
-    }
+    HSUIStyleResolve(theme->styles.popoverStyle)
+        ->drawSurfaceAccent(canvas, theme, bounds, layout.cornerRadiusPt);
 
     double borderW = theme->metrics.borderWidth > 0.0 ? theme->metrics.borderWidth : 1.0;
     HSUICanvasStrokeRoundedRectPt(canvas, bounds, layout.cornerRadiusPt, borderW,
@@ -459,58 +523,65 @@ static void sui_appear_draw(void *ctx, HSUICanvas *canvas, const HSUITheme *them
     HSUICanvasDrawText(canvas, layout.styleHeaderPt, "Theme Style", HM_FONT_CAPTION_PT,
                        HSUIFontStyleSemibold, HSUITextAlignLeft, theme->palette.secondaryLabel,
                        true, NULL, NULL);
-    bool isClassic = (family == (uint32_t)CUIHarmonyThemeFamilyClassic);
-    sui_appear_draw_card(canvas, theme, layout.styleCards[0], "sparkles", "Modern", !isClassic,
-                         hovered == SUI_APPEAR_TARGET_MODERN, focused == SUI_APPEAR_TARGET_MODERN,
-                         true);
-    sui_appear_draw_card(canvas, theme, layout.styleCards[1], "paintbrush.fill", "Classic",
-                         isClassic, hovered == SUI_APPEAR_TARGET_CLASSIC,
-                         focused == SUI_APPEAR_TARGET_CLASSIC, true);
+    const char *activeId = (theme->themeId[0] != '\0')
+                               ? theme->themeId
+                               : CUIHarmonyThemeIdFromLegacyFamily((CUIHarmonyThemeFamily)family);
+    for (uint32_t ti = 0; ti < layout.themeCount; ++ti) {
+        int tidTarget = (ti == 0) ? SUI_APPEAR_TARGET_MODERN
+                        : (ti == 1) ? SUI_APPEAR_TARGET_CLASSIC
+                                    : (SUI_APPEAR_TARGET_THEME_BASE + (int)ti);
+        bool activeCard = (strcmp(layout.themeIds[ti], activeId) == 0);
+        const char *sym = (ti == 0) ? "sparkles" : "paintbrush.fill";
+        sui_appear_draw_card(canvas, theme, layout.themeCards[ti], sym, layout.themeNames[ti],
+                             activeCard, hovered == tidTarget, focused == tidTarget, true);
+    }
 
-    /* Opt-in Backdrop Blur switch row (OFF by default) */
-    HSUICanvasDrawHairlineH(canvas, layout.paddingXPt, layout.blurSepYPt,
-                            layout.widthPt - 2.0 * layout.paddingXPt, theme->palette.separator);
-
+    /* Opt-in Backdrop Blur switch row (shown if active theme declares backdropBlur) */
     double rowRad = theme->metrics.controlCornerRadius > 0.0 ? theme->metrics.controlCornerRadius
                                                              : HM_CORNER_RADIUS_CONTROL_PT;
-    if (hovered == SUI_APPEAR_TARGET_BLUR) {
-        HSUICanvasFillRoundedRectPt(
-            canvas, layout.blurRowRectPt, rowRad,
-            HSUIColorWithAlpha(theme->palette.selectedContentBackground, 0.16));
-    }
-    if (focused == SUI_APPEAR_TARGET_BLUR) {
-        HSUICanvasStrokeRoundedRectPt(canvas, layout.blurRowRectPt, rowRad, 1.5,
-                                      theme->palette.keyboardFocusIndicator);
-    }
+    if (layout.showBlurOption) {
+        HSUICanvasDrawHairlineH(canvas, layout.paddingXPt, layout.blurSepYPt,
+                                layout.widthPt - 2.0 * layout.paddingXPt, theme->palette.separator);
 
-    double blurLabelW = layout.blurSwitchRectPt.x - (layout.paddingXPt + 6.0);
-    HSUIRectPt blurTitleBox =
-        HSUIRectMake(layout.paddingXPt, layout.blurRowRectPt.y + 3.0, blurLabelW, 15.0);
-    HSUIRectPt blurSubBox =
-        HSUIRectMake(layout.paddingXPt, layout.blurRowRectPt.y + 18.0, blurLabelW, 13.0);
-    HSUICanvasDrawText(canvas, blurTitleBox, "Backdrop Blur", HM_FONT_BODY_PT - 0.5,
-                       HSUIFontStyleMedium, HSUITextAlignLeft, theme->palette.label, true, NULL,
-                       NULL);
-    HSUICanvasDrawText(canvas, blurSubBox, blur ? "Enabled (opt-in)" : "Off by default",
-                       HM_FONT_CAPTION_PT - 0.5, HSUIFontStyleRegular, HSUITextAlignLeft,
-                       theme->palette.secondaryLabel, true, NULL, NULL);
+        if (hovered == SUI_APPEAR_TARGET_BLUR) {
+            HSUICanvasFillRoundedRectPt(
+                canvas, layout.blurRowRectPt, rowRad,
+                HSUIColorWithAlpha(theme->palette.selectedContentBackground, 0.16));
+        }
+        if (focused == SUI_APPEAR_TARGET_BLUR) {
+            HSUICanvasStrokeRoundedRectPt(canvas, layout.blurRowRectPt, rowRad, 1.5,
+                                          theme->palette.keyboardFocusIndicator);
+        }
 
-    /* Pill switch drawn strictly from live theme tokens (matches HSUIControls switch) */
-    HSUIRectPt sw = layout.blurSwitchRectPt;
-    double swRad = sw.height * 0.5;
-    HSUIColor trackFill =
-        blur ? theme->palette.accent
-             : HSUIColorScaleAlpha(theme->palette.separator, theme->dark ? 0.90 : 0.78);
-    HSUICanvasFillRoundedRectPt(canvas, sw, swRad, trackFill);
-    HSUICanvasStrokeRoundedRectPt(
-        canvas, sw, swRad, 1.0,
-        blur ? theme->palette.accent
-             : HSUIColorScaleAlpha(theme->palette.secondaryLabel, theme->dark ? 0.55 : 0.45));
-    double knobR = (sw.height - 4.0) * 0.5;
-    double knobCx = blur ? (sw.x + sw.width - 2.0 - knobR) : (sw.x + 2.0 + knobR);
-    double knobCy = sw.y + sw.height * 0.5;
-    HSUIColor knobFill = theme->dark ? theme->palette.label : theme->palette.controlBackground;
-    HSUICanvasFillCirclePt(canvas, knobCx, knobCy, knobR, knobFill);
+        double blurLabelW = layout.blurSwitchRectPt.x - (layout.paddingXPt + 6.0);
+        HSUIRectPt blurTitleBox =
+            HSUIRectMake(layout.paddingXPt, layout.blurRowRectPt.y + 3.0, blurLabelW, 15.0);
+        HSUIRectPt blurSubBox =
+            HSUIRectMake(layout.paddingXPt, layout.blurRowRectPt.y + 18.0, blurLabelW, 13.0);
+        HSUICanvasDrawText(canvas, blurTitleBox, "Backdrop Blur", HM_FONT_BODY_PT - 0.5,
+                           HSUIFontStyleMedium, HSUITextAlignLeft, theme->palette.label, true, NULL,
+                           NULL);
+        HSUICanvasDrawText(canvas, blurSubBox, blur ? "Enabled (opt-in)" : "Off by default",
+                           HM_FONT_CAPTION_PT - 0.5, HSUIFontStyleRegular, HSUITextAlignLeft,
+                           theme->palette.secondaryLabel, true, NULL, NULL);
+
+        /* Pill switch drawn strictly from live theme tokens (matches HSUIControls switch) */
+        HSUIRectPt sw = layout.blurSwitchRectPt;
+        double swRad = sw.height * 0.5;
+        HSUIColor trackFill =
+            blur ? theme->palette.accent
+                 : HSUIColorScaleAlpha(theme->palette.separator, theme->dark ? 0.90 : 0.78);
+        HSUICanvasFillRoundedRectPt(canvas, sw, swRad, trackFill);
+        HSUICanvasStrokeRoundedRectPt(
+            canvas, sw, swRad, 1.0,
+            blur ? theme->palette.accent
+                 : HSUIColorScaleAlpha(theme->palette.secondaryLabel, theme->dark ? 0.55 : 0.45));
+        double knobR = (sw.height - 4.0) * 0.5;
+        double knobCx = blur ? (sw.x + sw.width - 2.0 - knobR) : (sw.x + 2.0 + knobR);
+        double knobCy = sw.y + sw.height * 0.5;
+        HSUIColor knobFill = theme->dark ? theme->palette.label : theme->palette.controlBackground;
+        HSUICanvasFillCirclePt(canvas, knobCx, knobCy, knobR, knobFill);
+    }
 
     /* Footer separator + Settings row */
     HSUICanvasDrawHairlineH(canvas, layout.paddingXPt, layout.footerSepYPt,

@@ -12,7 +12,7 @@
 - **Vulkan, OpenGL, and `IOSurface`:** Mesa `24.3.4` builds `libvulkan_virtio.dylib` (`vn_renderer_eden.c`) alongside `SwiftShader`, `Zink`, and `softpipe`, but `libvulkan.1.dylib`, `SkyLightServer`, and `OpenGL.c` only recognize `"venus"` as a hardware driver. `IOSurface`↔Vulkan sharing is not wired: `vn_renderer_eden.c` disables external memory/sync, `eden_vk_iosurface.c` allocates private memory, and `OpenGL.c` uses a mismatched symbol name. Stock Homebrew QEMU on macOS lacks `virtio-gpu-gl-pci` and `virglrenderer`.
 - **Metal:** `Metal.framework` already runs on `darlinghq/indium` (`894df8d`) + Iridium (`.metallib` AIR), with a 3-slot `CAMetalLayer` ring, but `origin/main` still uses text rewriters for runtime MSL, drops several render/stencil/blit states, retires `CAMetalLayer` slots prematurely, and leaves `encodeWaitForEvent:value:` empty (#364). Branch `track/metal` holds an Indium `08a9a88` update, MRT/function-constant fixes, and WIP `darlinghq/mslc` (`37d93724`).
 - **Video:** `AVSampleBufferDisplayLayer` ignores timestamps (#362) and drops non-IOSurface or compressed samples (#363). `VideoToolbox` defaults to `'420v'` (NV12) with single-threaded FFmpeg decode, while `CALayer` and `SkyLightServer` expect 32-bit BGRA (`bytesPerRow >= width * 4`) and skip NV12 frames.
-- **Intel laptop:** PR #437 (`EdenIntelBacklight` for `8086:8A56`) is open and goes first after physical hardware verification. No kernel DRM or Intel Vulkan driver is in-tree yet.
+- **Intel laptop:** PR #437 (`EdenBacklight` for `8086:8A56`) is open and goes first after physical hardware verification. No kernel DRM or Intel Vulkan driver is in-tree yet.
 
 ## 2. Architecture and Ownership
 
@@ -102,7 +102,7 @@ EdenGPUCore: IOSurfaceRoot + EdenGPUBuffer | EdenSyncObj | EdenDisplay
    - Scope: Route `SkyLightServer` display calls through `SLDisplayBackend`; enable `SET_SCANOUT_BLOB` page-flip; drop CPU readback & per-frame window copies; fix `#31` (corner rims, resize anchoring, fenced titlebar cache, disjoint-clip scissor).
    - Test: `HB-P8-skylight-gpu-compositor-gate` passes on Venus (`<= 2` channel diff vs CPU on corners) and passes forced `VK_ERROR_DEVICE_LOST` CPU fallback.
 
-10. **Prereq (already open) — PR #437 (`EdenIntelBacklight`) (#451)** *(Goes first for the laptop after hardware test)*
+10. **Prereq (already open) — PR #437 (`EdenBacklight`) (#451)** *(Goes first for the laptop after hardware test)*
     - Result: Working Aspire 5 brightness control + `eden_gpu=off` guard + BAR0/VBT/PCH log on `RAVYNUSB`.
 
 11. **PR 10 — License-audited `drm-kmod` + FreeBSD LinuxKPI + WTL BSD-2/MIT shim (#451, PR #8)** *(Depends on PR 7; parallel with PR 8–9; no `SkyLightServer`)*

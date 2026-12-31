@@ -68,7 +68,7 @@ APPKIT_EXPORT NSString *const NSToolbarSpaceItemIdentifier;
     id _badge;
 }
 
-- initWithItemIdentifier:(NSString *)identifier;
+- (id)initWithItemIdentifier:(NSString *)identifier;
 
 - (NSString *)itemIdentifier;
 - (NSToolbar *)toolbar;
@@ -101,7 +101,7 @@ APPKIT_EXPORT NSString *const NSToolbarSpaceItemIdentifier;
 - (void)setPossibleLabels:(NSSet *)possibleLabels;
 
 - (NSImage *)image;
-- target;
+- (id)target;
 - (SEL)action;
 - (NSInteger)tag;
 - (BOOL)isEnabled;

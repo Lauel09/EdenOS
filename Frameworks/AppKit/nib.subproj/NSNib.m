@@ -20,18 +20,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSCustomObject.h"
 #import "NSNibArchiveDecoder.h"
 #import <UIFoundation/UIFoundation.h>
+#import <AppKit/NSMenuItem.h>
 
 NSString * const NSNibOwner=@"NSOwner";
 NSString * const NSNibTopLevelObjects=@"NSTopLevelObjects";
 
 @implementation NSNib
 
-/* Docs/specs/nib-archive.md 2: a nib directory holds version-tagged
- * `keyedobjects-<tag>.nib` components; the highest accepted tag is opened.
- * The unversioned `keyedobjects.nib` is used only when no accepted tag is
- * present.  `runtime.nib` is never selected when a keyedobjects file exists.
- * Accepted tags were pinned by host `open` probes (six tags).
- */
 +(NSString *)componentPathForNibPath:(NSString *)path {
     NSFileManager *fm = [NSFileManager defaultManager];
     BOOL isDirectory = NO;
@@ -56,7 +51,7 @@ NSString * const NSNibTopLevelObjects=@"NSTopLevelObjects";
     return path;
 }
 
--initWithContentsOfFile:(NSString *)path {
+-(id)initWithContentsOfFile:(NSString *)path {
 
     NIBDEBUG(@"initWithContentsOfFile: %@", path);
     
@@ -72,7 +67,7 @@ NSString * const NSNibTopLevelObjects=@"NSTopLevelObjects";
    return self;
 }
 
--initWithContentsOfURL:(NSURL *)url {
+-(id)initWithContentsOfURL:(NSURL *)url {
 
     NIBDEBUG(@"initWithContentsOfURL: %@", url);
 
@@ -84,7 +79,7 @@ NSString * const NSNibTopLevelObjects=@"NSTopLevelObjects";
    return [self initWithContentsOfFile:[url path]];
 }
 
--initWithNibNamed:(NSString *)name bundle:(NSBundle *)bundle {
+-(id)initWithNibNamed:(NSString *)name bundle:(NSBundle *)bundle {
 
     NIBDEBUG(@"initWithNibNamed: %@ bundle: %@", name, bundle);
 
@@ -130,7 +125,7 @@ NSString * const NSNibTopLevelObjects=@"NSTopLevelObjects";
    [super dealloc];
 }
 
--unarchiver:(NSKeyedUnarchiver *)unarchiver didDecodeObject:object {
+-(id)unarchiver:(NSKeyedUnarchiver *)unarchiver didDecodeObject:object {
    if(object!=nil)
     [_allObjects addObject:object];
    return object;

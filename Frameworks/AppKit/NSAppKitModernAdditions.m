@@ -17,9 +17,6 @@
 #import <string.h>
 #import <unistd.h>
 
-/* --------------------------------------------------------------------------
- * Exported AppKit string constants (values verified against host macOS AppKit)
- * -------------------------------------------------------------------------- */
 NSString *const NSAccessibilityLayoutChangedNotification = @"AXLayoutChanged";
 NSString *const NSAccessibilityRequiredAttribute = @"AXRequired";
 NSString *const NSImageHintCTM = @"NSImageHintCTM";
@@ -39,9 +36,6 @@ NSArray *NSAccessibilityUnignoredChildren(NSArray *originalChildren) {
     NSMutableArray *result = [NSMutableArray arrayWithCapacity:[originalChildren count]];
     for (id child in originalChildren) {
         BOOL ignored = YES;
-        /* Eden's NSObject(NSAccessibility) supplies a default implementation to
-         * every NSObject, while host macOS leaves plain NSObject without any
-         * accessibility methods. Match host behavior for a bare NSObject. */
         if ([child class] != [NSObject class] &&
             [child respondsToSelector:@selector(accessibilityIsIgnored)]) {
             ignored = [child accessibilityIsIgnored];
@@ -335,7 +329,6 @@ static uint64_t gRemoteUITokenCounter = 1;
 @implementation NSWritingToolsCoordinator
 
 + (BOOL)isWritingToolsAvailable {
-    /* Opt-in privacy policy: Apple Intelligence / Writing Tools off by default. */
     return NO;
 }
 

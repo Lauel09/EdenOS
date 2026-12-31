@@ -42,7 +42,7 @@ typedef NS_ENUM(NSUInteger, NSBoxType) {
 - (NSBorderType)borderType;
 - (NSString *)title;
 - (NSFont *)titleFont;
-- contentView;
+- (id)contentView;
 - (NSSize)contentViewMargins;
 - (NSTitlePosition)titlePosition;
 - (BOOL)isTransparent;
@@ -59,7 +59,7 @@ typedef NS_ENUM(NSUInteger, NSBoxType) {
 
 - (NSRect)titleRect;
 - (NSRect)borderRect;
-- titleCell;
+- (id)titleCell;
 
 - (void)setFrameFromContentFrame:(NSRect)content;
 - (void)sizeToFit;

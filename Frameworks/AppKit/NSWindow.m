@@ -47,6 +47,7 @@
 #import <AppKit/NSColorSpace.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <AppKit/NSGraphics.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPanel.h>
@@ -54,6 +55,7 @@
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSView+AutoLayout.h>
+#import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSImage.h>
 #import <objc/runtime.h>
 
@@ -70,6 +72,9 @@ extern uint64_t _edenWindowAppearanceSignature(NSWindow *window);
 #import <AppKit/NSControl.h>
 #import <AppKit/NSOpenGLView.h>
 #import <AppKit/NSDocument.h>
+#import <AppKit/NSDockTile.h>
+#import <AppKit/NSPasteboard.h>
+#import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSVisualEffectView.h>
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSButton.h>
@@ -78,12 +83,18 @@ extern uint64_t _edenWindowAppearanceSignature(NSWindow *window);
 #import <SkyLight/SkyLight.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Onyx2D/O2Context_builtin.h>
+#import <AppKit/NSDrawer.h>
+#import <AppKit/NSWindowController.h>
 #include <eden/HarmonyMetrics.h>
 #include <math.h>
 #include <eden/WindowShadowPolicy.h>
 
 @interface NSPopover (EdenFocusTracking)
 + (void)_edenNoteFocusedWindow:(NSWindow *)window;
+@end
+
+@interface NSView (EdenCursorRectHit)
+-(NSCursor *)_edenCursorForWindowPoint:(NSPoint)windowPoint;
 @end
 
 @interface NSWindow (P1Live72SizeLimits)
@@ -135,12 +146,28 @@ static char kEdenSheetListKey;
 static char kEdenSheetUnderlyingContextsKey;
 static char kEdenTabbingModeKey;
 static char kEdenTabbingIdentifierKey;
-static char kEdenTabGroupKey;
+static char kEdenWindowPreferredBackingLocationKey;
+static char kEdenWindowRepresentedURLKey;
+static char kEdenWindowPreventsTerminationKey;
+static char kEdenWindowDockTileKey;
+static char kEdenWindowMovableKey;
+static char kEdenWindowCanBecomeVisibleWithoutLoginKey;
+static char kEdenWindowDepthLimitKey;
+static char kEdenWindowBorderThicknessKey;
+static char kEdenWindowAutoBorderThicknessKey;
+static char kEdenWindowSharingTypeKey;
+static char kEdenWindowConcurrentDrawingKey;
+static char kEdenWindowCachedImageKey;
+static char kEdenWindowPropertiesKey;
+static char kEdenWindowParentFrameKey;
+static char kEdenWindowAppearanceKey;
 extern NSWindowTabGroup *_edenWindowGetTabGroup(NSWindow *window);
 extern void _edenWindowSetTabGroup(NSWindow *window, NSWindowTabGroup *group);
 
 // All measurements in logical points. Keep in sync with HarmonyMetrics.h and SkyLightServer.
+extern const float WSWindowTitleHeight;
 const float WSWindowTitleHeight = HM_CSD_TITLEBAR_HEIGHT_PT;
+extern const float WSWindowEdgePad;
 const float WSWindowEdgePad = 2;
 
 @interface NSToolbar (NSToolbar_privateForWindow)
@@ -174,7 +201,7 @@ static BOOL EdenContentLayoutUsesFullFrame(NSUInteger styleMask) {
 
 +(NSArray *)sortedKeyViewPositionsWithView:(NSView *)view;
 
--initWithView:(NSView *)view;
+-(id)initWithView:(NSView *)view;
 
 -(NSView *)view;
 
@@ -200,7 +227,7 @@ static BOOL EdenContentLayoutUsesFullFrame(NSUInteger styleMask) {
     return result;
 }
 
--initWithView:(NSView *)view {
+-(id)initWithView:(NSView *)view {
     _view=view;
     _rect=[[_view superview] convertRect:[_view frame] toView:nil];
     return self;
@@ -246,6 +273,14 @@ static char kWindowContentViewControllerKey;
 
 @interface NSApplication (EdenOcclusionState)
 - (void)_edenPostOcclusionStateIfChanged;
+@end
+
+@interface NSApplication (EdenWindowPrivate)
+- (void)_removeWindow:(NSWindow *)window;
+@end
+
+@interface NSView (EdenWindowAppearancePrivate)
+- (void)_propagateEffectiveAppearanceChange;
 @end
 
 @interface NSWindow (EdenDoubleBufferTimer)
@@ -359,7 +394,7 @@ static char kWindowContentViewControllerKey;
 }
 
 +(NSWindowDepth)defaultDepthLimit {
-   return 0;
+   return NSWindowDepthTwentyfourBitRGB;
 }
 
 +(NSRect)frameRectForContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask {
@@ -376,23 +411,57 @@ static char kWindowContentViewControllerKey;
    return CGInsetRectForNativeWindowBorder(frameRect,styleMask);
 }
 
-+(CGFloat)minFrameWidthWithTitle:(NSString *)title styleMask:(NSWindowStyleMask)styleMask {
-   NSUnimplementedMethod();
-   return 0.0;
++ (CGFloat)minFrameWidthWithTitle:(NSString *)title styleMask:(NSWindowStyleMask)styleMask {
+   CGFloat width=0.0;
+   if(styleMask & NSTitledWindowMask)
+    width+=70.0;
+   if(styleMask & (NSClosableWindowMask|NSMiniaturizableWindowMask))
+    width+=20.0;
+   if([title length]>0)
+    width+=ceil([title sizeWithAttributes:nil].width)+16.0;
+   return width;
 }
 
-+(NSInteger)windowNumberAtPoint:(NSPoint)point belowWindowWithWindowNumber:(NSInteger)window {
-   NSUnimplementedMethod();
++ (NSInteger)windowNumberAtPoint:(NSPoint)point belowWindowWithWindowNumber:(NSInteger)window {
+   NSArray *ordered=[NSApp orderedWindows];
+   BOOL found=(window==0);
+   for(NSWindow *check in ordered){
+    if(!found){
+     if([check windowNumber]==window)
+      found=YES;
+     continue;
+    }
+    if(![check isVisible])
+     continue;
+    if(NSPointInRect(point,[check frame]))
+     return [check windowNumber];
+   }
    return 0;
 }
 
-+(NSArray *)windowNumbersWithOptions:(NSWindowNumberListOptions)options {
-   NSUnimplementedMethod();
-   return nil;
++ (NSArray *)windowNumbersWithOptions:(NSWindowNumberListOptions)options {
+   (void)options;
+   NSMutableArray *result=[NSMutableArray array];
+   for(NSWindow *check in [NSApp orderedWindows]){
+    if(![check isVisible])
+     continue;
+    [result addObject:[NSNumber numberWithInteger:[check windowNumber]]];
+   }
+   return result;
 }
 
-+(void)removeFrameUsingName:(NSString *)name {
-   NSUnimplementedMethod();
++ (void)removeFrameUsingName:(NSString *)name {
+   if(name==nil)
+    return;
+   NSUserDefaults *defaults=[NSUserDefaults standardUserDefaults];
+   if([NSScreen screens]!=nil){
+    for(NSScreen *screen in [NSScreen screens]){
+     NSString *key=[NSString stringWithFormat:@"NSWindow frame %@ %@",name,NSStringFromRect([screen frame])];
+     [defaults removeObjectForKey:key];
+    }
+   } else {
+    [defaults removeObjectForKey:[NSString stringWithFormat:@"NSWindow frame %@",name]];
+   }
 }
 
 static char kEdenStandardWindowButtonsKey;
@@ -421,28 +490,55 @@ static char kEdenStandardWindowButtonsKey;
    return btn;
 }
 
-+(void)menuChanged:(NSMenu *)menu {
-   NSUnimplementedMethod();
++ (void)menuChanged:(NSMenu *)menu {
+   (void)menu;
+   for(NSWindow *window in [NSApp windows])
+    [window setViewsNeedDisplay:YES];
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   if([super respondsToSelector:@selector(encodeWithCoder:)])
+    [super encodeWithCoder:coder];
+   if(coder==nil || ![coder allowsKeyedCoding])
+    return;
+   [coder encodeRect:_frame forKey:@"NSFrame"];
+   [coder encodeInteger:(NSInteger)_styleMask forKey:@"NSStyleMask"];
+   [coder encodeInteger:(NSInteger)_backingType forKey:@"NSBackingStoreType"];
+   [coder encodeInteger:_level forKey:@"NSLevel"];
+   [coder encodeBool:_isVisible forKey:@"NSVisible"];
+   [coder encodeBool:_isMiniaturized forKey:@"NSMiniaturized"];
+   [coder encodeBool:_releaseWhenClosed forKey:@"NSReleasedWhenClosed"];
+   [coder encodeBool:_isOpaque forKey:@"NSOpaque"];
+   [coder encodeBool:_hasShadow forKey:@"NSHasShadow"];
+   [coder encodeDouble:_alphaValue forKey:@"NSAlphaValue"];
+   [coder encodeDouble:_minSize.width forKey:@"NSMinWidth"];
+   [coder encodeDouble:_minSize.height forKey:@"NSMinHeight"];
+   [coder encodeDouble:_maxSize.width forKey:@"NSMaxWidth"];
+   [coder encodeDouble:_maxSize.height forKey:@"NSMaxHeight"];
+   if(_title!=nil)
+    [coder encodeObject:_title forKey:@"NSTitle"];
+   if(_representedFilename!=nil)
+    [coder encodeObject:_representedFilename forKey:@"NSRepresentedFilename"];
+   if(_autosaveFrameName!=nil)
+    [coder encodeObject:_autosaveFrameName forKey:@"NSFrameAutosaveName"];
+   if(_contentView!=nil)
+    [coder encodeObject:_contentView forKey:@"NSContentView"];
 }
 
-// This is Apple private API
 +(Class)frameViewClassForStyleMask:(NSWindowStyleMask)styleMask {
    return [NSThemeFrame class];
 }
 
--init {
+-(id)init {
     return [self initWithContentRect:NSMakeRect(100,100,100,100) styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:NO];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
   [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] is not implemented for coder %@",[self class],sel_getName(_cmd),coder];
    return self;
 }
 
+void _appkit_window_logical_to_skylight_origin(NSRect logicalFrame, double physScreenH, double backingScale, float *outSlX, float *outSlY);
 __attribute__((visibility("default"))) void
 _appkit_window_logical_to_skylight_origin(NSRect logicalFrame, double physScreenH,
                                           double backingScale, float *outSlX,
@@ -456,6 +552,7 @@ _appkit_window_logical_to_skylight_origin(NSRect logicalFrame, double physScreen
         *outSlY = slY;
 }
 
+void _appkit_skylight_origin_to_logical_origin(double slX, double slY, NSSize logicalSize, double physScreenH, double backingScale, NSPoint *outOrigin);
 __attribute__((visibility("default"))) void
 _appkit_skylight_origin_to_logical_origin(double slX, double slY,
                                           NSSize logicalSize, double physScreenH,
@@ -469,6 +566,7 @@ _appkit_skylight_origin_to_logical_origin(double slX, double slY,
     }
 }
 
+CGRect _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backingScale);
 __attribute__((visibility("default"))) CGRect
 _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backingScale) {
     double s = (backingScale >= 1.0 && backingScale <= 4.0) ? backingScale : 1.0;
@@ -496,7 +594,7 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
     return (h > 0) ? (CGFloat)h : 800.0;
 }
 
--initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer screen:(NSScreen *)screen {
+-(id)initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer screen:(NSScreen *)screen {
     static NSInteger sNextWindowNumber = 0;
     NSRect backgroundFrame;
     NSRect contentViewFrame;
@@ -626,12 +724,13 @@ _appkit_window_logical_to_skylight_local_rect(NSSize logicalSize, double backing
 }
 
 // FIX, relocate contentRect
--initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer {
+-(id)initWithContentRect:(NSRect)contentRect styleMask:(NSWindowStyleMask)styleMask backing:(NSBackingStoreType)backing defer:(BOOL)defer {
    return [self initWithContentRect:contentRect styleMask:styleMask backing:backing defer:defer screen:nil];
 }
 
 -(NSWindow *)initWithWindowRef:(void *)carbonRef {
-   NSUnimplementedMethod();
+   if(carbonRef==NULL)
+    return [self initWithContentRect:NSMakeRect(0,0,100,100) styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:NO];
    return nil;
 }
 
@@ -789,6 +888,7 @@ static char kEdenWindowHasGLContentKey;
 static char kEdenWindowDoubleBufferKey;
 
 __attribute__((visibility("default")))
+BOOL _appkit_window_copy_staging_rect(const void *srcBytes, size_t srcWidth, size_t srcHeight, size_t srcBytesPerRow, void *dstBytes, size_t dstWidth, size_t dstHeight, size_t dstBytesPerRow, int32_t x0, int32_t y0, int32_t x1, int32_t y1);
 BOOL _appkit_window_copy_staging_rect(const void *srcBytes, size_t srcWidth, size_t srcHeight,
                                       size_t srcBytesPerRow, void *dstBytes, size_t dstWidth,
                                       size_t dstHeight, size_t dstBytesPerRow, int32_t x0,
@@ -817,6 +917,7 @@ BOOL _appkit_window_copy_staging_rect(const void *srcBytes, size_t srcWidth, siz
 }
 
 __attribute__((visibility("default")))
+BOOL _appkit_window_copy_staging_pixels(const void *srcBytes, size_t srcWidth, size_t srcHeight, size_t srcBytesPerRow, void *dstBytes, size_t dstWidth, size_t dstHeight, size_t dstBytesPerRow);
 BOOL _appkit_window_copy_staging_pixels(const void *srcBytes, size_t srcWidth, size_t srcHeight,
                                         size_t srcBytesPerRow, void *dstBytes, size_t dstWidth,
                                         size_t dstHeight, size_t dstBytesPerRow) {
@@ -828,6 +929,7 @@ BOOL _appkit_window_copy_staging_pixels(const void *srcBytes, size_t srcWidth, s
 }
 
 __attribute__((visibility("default")))
+BOOL _appkit_window_dirty_rect_to_skylight_px(NSRect dirtyLogical, NSSize winSize, double scale, size_t surfW, size_t surfH, int32_t *outX0, int32_t *outY0, int32_t *outX1, int32_t *outY1);
 BOOL _appkit_window_dirty_rect_to_skylight_px(NSRect dirtyLogical, NSSize winSize, double scale,
                                               size_t surfW, size_t surfH, int32_t *outX0,
                                               int32_t *outY0, int32_t *outX1, int32_t *outY1) {
@@ -1202,17 +1304,15 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(void *)windowRef {
-   NSUnimplementedMethod();
-   return NULL;
+   return (_slsWindowID!=0) ? (void *)(uintptr_t)_slsWindowID : NULL;
 }
 
 -(BOOL)allowsConcurrentViewDrawing {
-   NSUnimplementedMethod();
-   return NO;
+   return [objc_getAssociatedObject(self,&kEdenWindowConcurrentDrawingKey) boolValue];
 }
 
 -(void)setAllowsConcurrentViewDrawing:(BOOL)allows {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kEdenWindowConcurrentDrawingKey,[NSNumber numberWithBool:allows],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(NSView *)contentView {
@@ -1257,8 +1357,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(NSURL *)representedURL {
-   NSUnimplementedMethod();
-   return nil;
+   return objc_getAssociatedObject(self,&kEdenWindowRepresentedURLKey);
 }
 
 -(NSInteger)level {
@@ -1284,17 +1383,19 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(NSWindowBackingLocation)preferredBackingLocation {
-   NSUnimplementedMethod();
-   return 0;
+   NSNumber *value=objc_getAssociatedObject(self,&kEdenWindowPreferredBackingLocationKey);
+   return value!=nil ? [value unsignedIntegerValue] : NSWindowBackingLocationDefault;
 }
 
 -(void)setPreferredBackingLocation:(NSWindowBackingLocation)location {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kEdenWindowPreferredBackingLocationKey,[NSNumber numberWithUnsignedInteger:location],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(NSWindowBackingLocation)backingLocation {
-   NSUnimplementedMethod();
-   return 0;
+   NSWindowBackingLocation preferred=[self preferredBackingLocation];
+   if(preferred!=NSWindowBackingLocationDefault)
+    return preferred;
+   return NSWindowBackingLocationMainMemory;
 }
 
 -(NSSize)minSize {
@@ -1330,12 +1431,11 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(BOOL)preventsApplicationTerminationWhenModal {
-   NSUnimplementedMethod();
-   return NO;
+   return [objc_getAssociatedObject(self,&kEdenWindowPreventsTerminationKey) boolValue];
 }
 
 -(void)setPreventsApplicationTerminationWhenModal:(BOOL)prevents {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kEdenWindowPreventsTerminationKey,[NSNumber numberWithBool:prevents],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(BOOL)hidesOnDeactivate {
@@ -1429,8 +1529,13 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(NSDockTile *)dockTile {
-   NSUnimplementedMethod();
-   return nil;
+   NSDockTile *tile=objc_getAssociatedObject(self,&kEdenWindowDockTileKey);
+   if(tile==nil){
+    tile=[[NSDockTile alloc] init];
+    objc_setAssociatedObject(self,&kEdenWindowDockTileKey,tile,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [tile release];
+   }
+   return tile;
 }
 
 -(NSColor *)backgroundColor {
@@ -1442,7 +1547,10 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(NSWindowDepth)depthLimit {
-   return 0;
+   NSNumber *value=objc_getAssociatedObject(self,&kEdenWindowDepthLimitKey);
+   if(value!=nil)
+    return (NSWindowDepth)[value intValue];
+   return [[self class] defaultDepthLimit];
 }
 
 -(NSSize)resizeIncrements {
@@ -1454,7 +1562,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(BOOL)preservesContentDuringLiveResize {
-   return NO;
+   return _preservesContentDuringLiveResize;
 }
 
 -(NSToolbar *)toolbar {
@@ -1739,11 +1847,14 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
     }
 
     if(didSize) {
-        NSSize oldSize = [_backgroundView frame].size;
         [_backgroundView setFrameSize:_frame.size];
-        [_backgroundView resizeSubviewsWithOldSize:oldSize];
         if (_contentView != nil) {
+            NSRect contentFrame = [self contentRectForFrameRect:NSMakeRect(0, 0, _frame.size.width, _frame.size.height)];
+            if (!NSEqualRects([_contentView frame], contentFrame)) {
+                [_contentView setFrame:contentFrame];
+            }
             [_contentView _edenLiveResizeToSize:[_contentView bounds].size];
+            [_contentView layoutSubtreeIfNeeded];
         }
         [self _invalidateContextsWithNewSize:_frame.size forceRebuild:YES tellWS:tellWS];
         [self resetCursorRects];
@@ -1832,17 +1943,22 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(void)setContentBorderThickness:(CGFloat)thickness forEdge:(NSRectEdge)edge {
-// FIXME: should warn, but low priority cosmetic, so we dont, still needs to be implemented
-//   NSUnimplementedMethod();
+   NSMutableDictionary *dict=objc_getAssociatedObject(self,&kEdenWindowBorderThicknessKey);
+   if(dict==nil){
+    dict=[NSMutableDictionary dictionary];
+    objc_setAssociatedObject(self,&kEdenWindowBorderThicknessKey,dict,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   [dict setObject:[NSNumber numberWithDouble:thickness] forKey:[NSNumber numberWithUnsignedInteger:edge]];
+   [self setViewsNeedDisplay:YES];
 }
 
 -(void)setMovable:(BOOL)movable {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kEdenWindowMovableKey,[NSNumber numberWithBool:movable],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(void)setBackingType:(NSBackingStoreType)value {
    _backingType=value;
-   NSUnimplementedMethod();
+   [self setViewsNeedDisplay:YES];
 }
 
 -(void)setDynamicDepthLimit:(BOOL)value {
@@ -1874,8 +1990,13 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(void)setAutorecalculatesContentBorderThickness:(BOOL)automatic forEdge:(NSRectEdge)edge {
-// FIXME: should warn, but low priority cosmetic, so we dont, still needs to be implemented
-//   NSUnimplementedMethod();
+   NSMutableDictionary *dict=objc_getAssociatedObject(self,&kEdenWindowAutoBorderThicknessKey);
+   if(dict==nil){
+    dict=[NSMutableDictionary dictionary];
+    objc_setAssociatedObject(self,&kEdenWindowAutoBorderThicknessKey,dict,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   }
+   [dict setObject:[NSNumber numberWithBool:automatic] forKey:[NSNumber numberWithUnsignedInteger:edge]];
+   [self setViewsNeedDisplay:YES];
 }
 
 -(BOOL)_isApplicationWindow {
@@ -1911,7 +2032,11 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 
 -(void)setContentView:(NSView *)view {
    view=[view retain];
-   [view setFrame:[_contentView frame]];
+   NSRect contentFrame = (_frame.size.width > 0 && _frame.size.height > 0)
+       ? [self contentRectForFrameRect:NSMakeRect(0, 0, _frame.size.width, _frame.size.height)]
+       : [_contentView frame];
+   [view setFrame:contentFrame];
+   [view setAutoresizingMask:NSViewWidthSizable|NSViewHeightSizable];
 
    [_contentView removeFromSuperview];
    [_contentView release];
@@ -1919,6 +2044,9 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
    _contentView=view;
 
    [_backgroundView addSubview:_contentView];
+   if ([_backgroundView respondsToSelector:@selector(_edenSyncJoinedTitlebarOverlay)]) {
+      [(id)_backgroundView _edenSyncJoinedTitlebarOverlay];
+   }
 }
 
 -(void)setInitialFirstResponder:(NSView *)view {
@@ -2060,7 +2188,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(void)setCanBecomeVisibleWithoutLogin:(BOOL)flag {
-//   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kEdenWindowCanBecomeVisibleWithoutLoginKey,[NSNumber numberWithBool:flag],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(void)setCollectionBehavior:(NSWindowCollectionBehavior)behavior {
@@ -2084,7 +2212,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(void)setPreservesContentDuringLiveResize:(BOOL)value {
-  // _preservesContentDuringLiveResize=value;
+   _preservesContentDuringLiveResize=value;
 }
 
 -(void)setRepresentedFilename:(NSString *)value {
@@ -2094,7 +2222,12 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(void)setRepresentedURL:(NSURL *)newURL {
-   NSUnimplementedMethod();
+   NSURL *copied=[newURL copy];
+   objc_setAssociatedObject(self,&kEdenWindowRepresentedURLKey,copied,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   [copied release];
+   if(newURL!=nil)
+    [self setRepresentedFilename:[newURL path]];
+   [self _invalidateTitlebar];
 }
 
 -(void)setResizeIncrements:(NSSize)value {
@@ -2103,12 +2236,12 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 
 -(void)setShowsResizeIndicator:(BOOL)value {
    _showsResizeIndicator=value;
-   NSUnimplementedMethod();
+   [self _invalidateTitlebar];
 }
 
 -(void)setShowsToolbarButton:(BOOL)value {
-  _showsToolbarButton=value;
-   NSUnimplementedMethod();
+   _showsToolbarButton=value;
+   [self _invalidateTitlebar];
 }
 
 -(void)setContentResizeIncrements:(NSSize)value {
@@ -2116,7 +2249,9 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(void)setDepthLimit:(NSWindowDepth)value {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kEdenWindowDepthLimitKey,[NSNumber numberWithInt:(int)value],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   _dynamicDepthLimit=(value==0);
+   [self setViewsNeedDisplay:YES];
 }
 
 -(void)setDisplaysWhenScreenProfileChanges:(BOOL)value {
@@ -2132,13 +2267,23 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(BOOL)autorecalculatesContentBorderThicknessForEdge:(NSRectEdge)edge {
-   NSUnimplementedMethod();
-   return NO;
+   NSDictionary *dict=objc_getAssociatedObject(self,&kEdenWindowAutoBorderThicknessKey);
+   NSNumber *value=[dict objectForKey:[NSNumber numberWithUnsignedInteger:edge]];
+   return value!=nil ? [value boolValue] : YES;
 }
 
 -(CGFloat)contentBorderThicknessForEdge:(NSRectEdge)edge {
-   NSUnimplementedMethod();
-   return 0.;
+   NSDictionary *dict=objc_getAssociatedObject(self,&kEdenWindowBorderThicknessKey);
+   NSNumber *value=[dict objectForKey:[NSNumber numberWithUnsignedInteger:edge]];
+   if(value!=nil)
+    return [value doubleValue];
+   if([self autorecalculatesContentBorderThicknessForEdge:edge]){
+    if(edge==NSMinYEdge)
+     return 0.0;
+    if(edge==NSMaxYEdge)
+     return (_styleMask & NSTitledWindowMask) ? 28.0 : 0.0;
+   }
+   return 0.0;
 }
 
 -(NSString *)_autosaveFrameKeyWithName:(NSString *)name {
@@ -2208,8 +2353,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(NSUInteger)resizeFlags {
-   NSUnimplementedMethod();
-   return 0;
+   return _isInLiveResize ? 1 : 0;
 }
 
 -(CGFloat)userSpaceScaleFactor {
@@ -2572,7 +2716,6 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(NSInteger)gState {
-   NSUnimplementedMethod();
    return 0;
 }
 
@@ -2596,8 +2739,18 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(NSScreen *)deepestScreen {
-   NSUnimplementedMethod();
-   return 0;
+   NSScreen *best=nil;
+   NSInteger bestDepth=-1;
+   for(NSScreen *check in [NSScreen screens]){
+    NSInteger depth=(NSInteger)[check depth];
+    if(depth>bestDepth){
+     bestDepth=depth;
+     best=check;
+    }
+   }
+   if(best!=nil)
+    return best;
+   return [self screen];
 }
 
 -(NSColorSpace *)colorSpace {
@@ -2620,17 +2773,16 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(BOOL)isOnActiveSpace {
-   NSUnimplementedMethod();
-   return YES;
+   return _isActive || [self isVisible] || _slsWindowID==0;
 }
 
 -(NSWindowSharingType)sharingType {
-   NSUnimplementedMethod();
-   return 0;
+   NSNumber *value=objc_getAssociatedObject(self,&kEdenWindowSharingTypeKey);
+   return value!=nil ? [value unsignedIntegerValue] : NSWindowSharingNone;
 }
 
 -(void)setSharingType:(NSWindowSharingType)type {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kEdenWindowSharingTypeKey,[NSNumber numberWithUnsignedInteger:type],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(BOOL)isDocumentEdited {
@@ -2661,8 +2813,10 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(BOOL)isMovable {
-   NSUnimplementedMethod();
-   return NO;
+   NSNumber *value=objc_getAssociatedObject(self,&kEdenWindowMovableKey);
+   if(value!=nil)
+    return [value boolValue];
+   return (_styleMask & NSTitledWindowMask)!=0;
 }
 
 -(BOOL)inLiveResize {
@@ -2680,8 +2834,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(BOOL)canBecomeVisibleWithoutLogin {
-   NSUnimplementedMethod();
-   return NO;
+   return [objc_getAssociatedObject(self,&kEdenWindowCanBecomeVisibleWithoutLoginKey) boolValue];
 }
 
 -(NSWindowCollectionBehavior)collectionBehavior {
@@ -2767,6 +2920,9 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 
    [_childWindows addObject:child];
    [child setParentWindow:self];
+   objc_setAssociatedObject(child,&kEdenWindowParentFrameKey,
+                            [NSValue valueWithRect:[self frame]],
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
    [child makeKeyAndOrderFront:nil];
 }
 
@@ -2793,6 +2949,24 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 }
 
 -(void)_parentWindowDidChangeFrame:(NSWindow *)parent {
+   if(parent==nil)
+    return;
+   NSRect parentFrame=[parent frame];
+   NSValue *oldValue=objc_getAssociatedObject(self,&kEdenWindowParentFrameKey);
+   objc_setAssociatedObject(self,&kEdenWindowParentFrameKey,
+                            [NSValue valueWithRect:parentFrame],
+                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+   if(oldValue==nil)
+    return;
+   NSRect oldParentFrame=[oldValue rectValue];
+   CGFloat dx=parentFrame.origin.x-oldParentFrame.origin.x;
+   CGFloat dy=parentFrame.origin.y-oldParentFrame.origin.y;
+   if(dx==0.0 && dy==0.0)
+    return;
+   NSRect frame=[self frame];
+   frame.origin.x+=dx;
+   frame.origin.y+=dy;
+   [self setFrameOrigin:frame.origin];
 }
 
 -(void)_parentWindowDidExitMove:(NSWindow *)parent {
@@ -2875,7 +3049,6 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
 
 -(void)becomeKeyWindow {
 
-    // The platform should always be told to become key when we want to
     // become key
     [self makeKeyWindow];
 
@@ -3003,8 +3176,7 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
 }
 
 -(NSSelectionDirection)keyViewSelectionDirection {
-   NSUnimplementedMethod();
-   return 0;
+   return NSDirectSelection;
 }
 
 - (void)disableKeyEquivalentForDefaultButtonCell {
@@ -3053,11 +3225,12 @@ static void _invalidateSubtreeForKeyState(NSView *view) {
 }
 
 -(void)disableScreenUpdatesUntilFlush {
-   NSUnimplementedMethod();
+   [self disableFlushWindow];
+   _flushNeeded=YES;
 }
 
 -(void)useOptimizedDrawing:(BOOL)flag {
-   // do nothing
+   _useOptimizedDrawing=flag;
 }
 
 -(BOOL)viewsNeedDisplay {
@@ -3132,7 +3305,7 @@ static char kEdenWindowDrawnAppearanceSigKey;
 
         /* E9 stage trace: opt-in only, so ordinary AppKit runs stay quiet. */
         if(getenv("RV_E9_TRACE") != NULL)
-            NSLog(@"E9-FLUSH window=%d", _number);
+            NSLog(@"E9-FLUSH window=%ld", (long)_number);
 
         if(!([self isOpaque] && [_contentView isKindOfClass:[NSOpenGLView class]] && [_contentView isOpaque])) {
             if(_slsConnection != 0 && _slsWindowID != 0 && _isVisible) {
@@ -3167,6 +3340,7 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
                                               CGFloat *bottom, CGFloat *right);
 
 __attribute__((visibility("default")))
+BOOL _appkit_gl_compute_blit_rect(int surfW, int surfH, int stridePx, unsigned styleMask, double backingScale, int *outX, int *outY, int *outW, int *outH);
 BOOL _appkit_gl_compute_blit_rect(int surfW, int surfH, int stridePx,
                                   unsigned styleMask, double backingScale,
                                   int *outX, int *outY, int *outW, int *outH) {
@@ -3363,19 +3537,41 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 }
 
 -(void)invalidateShadow {
-   // Do nothing
+   [self _updatePlatformShadow];
 }
 
 -(void)cacheImageInRect:(NSRect)rect {
-   NSUnimplementedMethod();
+   NSView *view=_contentView != nil ? _contentView : (NSView *)_backgroundView;
+   if(view==nil)
+    return;
+   NSBitmapImageRep *rep=[view bitmapImageRepForCachingDisplayInRect:rect];
+   if(rep==nil)
+    return;
+   [view cacheDisplayInRect:rect toBitmapImageRep:rep];
+   NSDictionary *state=[NSDictionary dictionaryWithObjectsAndKeys:
+                         rep,@"image",
+                         [NSValue valueWithRect:rect],@"rect",
+                         nil];
+   objc_setAssociatedObject(self,&kEdenWindowCachedImageKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(void)restoreCachedImage {
-   NSUnimplementedMethod();
+   NSDictionary *state=objc_getAssociatedObject(self,&kEdenWindowCachedImageKey);
+   if(state==nil)
+    return;
+   NSBitmapImageRep *rep=[state objectForKey:@"image"];
+   NSRect rect=[[state objectForKey:@"rect"] rectValue];
+   NSView *view=_contentView != nil ? _contentView : (NSView *)_backgroundView;
+   if(view==nil || rep==nil)
+    return;
+   if([view lockFocusIfCanDraw]){
+    [rep drawInRect:rect];
+    [view unlockFocus];
+   }
 }
 
 -(void)discardCachedImage {
-   NSUnimplementedMethod();
+   objc_setAssociatedObject(self,&kEdenWindowCachedImageKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 -(BOOL)areCursorRectsEnabled {
@@ -3399,7 +3595,6 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
    [self _invalidateTrackingAreas];
 }
 
-// Apple docs say: "sends -resetCursorRects to every NSView object in the [...] hierarchy",
 // and it means that. No [[self _backgroundView] resetCursorRects] and trusting in
 // recursion through the view hierarchy.
 -(void)_resetCursorRectsInView:(NSView *)view {
@@ -3466,19 +3661,39 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
    }
 }
 
--(void)close {
+static char kEdenWindowClosingKey;
+static char kEdenMouseDownViewKey;
+
+-(BOOL)_edenIsClosing {
+   return objc_getAssociatedObject(self, &kEdenWindowClosingKey) != nil;
+}
+
+-(void)_edenClose:(id)sender {
+    (void)sender;
+    if ([self _edenIsClosing])
+        return;
+    objc_setAssociatedObject(self, &kEdenWindowClosingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self retain];
+    [self _edenFinishClosingWindow];
+    if (_releaseWhenClosed)
+        [self autorelease];
+    objc_setAssociatedObject(self, &kEdenWindowClosingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self release];
+}
+
+-(void)_edenFinishClosingWindow {
     NSArray *sheetList = objc_getAssociatedObject(self, &kEdenSheetListKey);
-    for (NSWindow *sheet in sheetList) {
+    for (NSWindow *sheet in [NSArray arrayWithArray:sheetList]) {
         if ([sheet isVisible])
             [sheet orderOut:nil];
     }
 
+    [self postNotificationName:NSWindowWillCloseNotification];
+
     [self orderOut:nil];
 
     [_childWindows makeObjectsPerformSelector:@selector(_parentWindowDidClose:) withObject:self];
-        [_drawers makeObjectsPerformSelector:@selector(parentWindowDidClose:) withObject:self];
-
-    [self postNotificationName:NSWindowWillCloseNotification];
+    [_drawers makeObjectsPerformSelector:@selector(parentWindowDidClose:) withObject:self];
 
     if(_slsConnection != 0 && _slsWindowID != 0) {
         SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderOut, 0);
@@ -3486,8 +3701,16 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
         _slsWindowID = 0;
     }
 
-    if(_releaseWhenClosed)
-        [self autorelease];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"NSWindowDidCloseNotification" object:self];
+    [NSApp _removeWindow:self];
+
+    NSWindowController *controller=_windowController;
+    if(controller != nil && [controller respondsToSelector:@selector(_windowDidClose)])
+        [controller performSelector:@selector(_windowDidClose)];
+}
+
+-(void)close {
+    [self _edenClose:nil];
 }
 
 -(void)center {
@@ -3558,6 +3781,14 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 
     case NSWindowOut:
      _isVisible=NO;
+     if ([NSApp keyWindow] == self) {
+       [NSApp _setKeyWindow:nil];
+       [self resignKeyWindow];
+     }
+     if ([NSApp mainWindow] == self) {
+       [NSApp _setMainWindow:nil];
+       [self resignMainWindow];
+     }
      [self _releaseBackSurfaceForIdleOrHide];
      if(_slsConnection != 0 && _slsWindowID != 0)
          SLSOrderWindow(_slsConnection, _slsWindowID, kCGSOrderOut, 0);
@@ -3621,7 +3852,42 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 }
 
 -(void)discardEventsMatchingMask:(NSUInteger)mask beforeEvent:(NSEvent *)event {
-   NSUnimplementedMethod();
+   if(mask==0)
+    return;
+   NSEvent *discarded;
+   while((discarded=[self nextEventMatchingMask:mask untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES])!=nil){
+    if(event!=nil && [discarded timestamp]>=[event timestamp]){
+     [NSApp postEvent:discarded atStart:YES];
+     break;
+    }
+    if([discarded window]!=self && [discarded window]!=nil){
+     [NSApp postEvent:discarded atStart:YES];
+     break;
+    }
+   }
+}
+
+static char kEdenActiveCursorRectKey;
+
+-(void)_edenUpdateCursorForWindowPoint:(NSPoint)windowPoint {
+    if (_cursorRectsDisabled > 0)
+        return;
+    NSView *hit = [_backgroundView hitTest:windowPoint];
+    NSCursor *cursor = nil;
+    for (NSView *v = hit; v != nil; v = [v superview]) {
+        cursor = [v _edenCursorForWindowPoint:windowPoint];
+        if (cursor != nil)
+            break;
+    }
+    BOOL hadActive = [objc_getAssociatedObject(self, &kEdenActiveCursorRectKey) boolValue];
+    NSCursor *cur = [NSCursor currentCursor];
+    if (cursor != nil) {
+        objc_setAssociatedObject(self, &kEdenActiveCursorRectKey, [NSNumber numberWithBool:YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [cursor set];
+    } else if (hadActive || (cur != nil && cur != [NSCursor arrowCursor])) {
+        objc_setAssociatedObject(self, &kEdenActiveCursorRectKey, [NSNumber numberWithBool:NO], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [[NSCursor arrowCursor] set];
+    }
 }
 
 -(void)sendEvent:(NSEvent *)event {
@@ -3691,14 +3957,24 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
         }
 
         _mouseDownLocationInWindow=[event locationInWindow];
+        objc_setAssociatedObject(self, &kEdenMouseDownViewKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         // Event goes to view, not first responder
         [view mouseDown:event];
      }
      break;
 
-    case NSLeftMouseUp:
-     [[_backgroundView hitTest:_mouseDownLocationInWindow] mouseUp:event];
-     _mouseDownLocationInWindow=NSMakePoint(NAN,NAN);
+    case NSLeftMouseUp:{
+        NSView *downView = [objc_getAssociatedObject(self, &kEdenMouseDownViewKey) retain];
+        objc_setAssociatedObject(self, &kEdenMouseDownViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (downView != nil && [downView window] == self) {
+            [downView mouseUp:event];
+        } else {
+            [[_backgroundView hitTest:_mouseDownLocationInWindow] mouseUp:event];
+        }
+        [downView release];
+        _mouseDownLocationInWindow=NSMakePoint(NAN,NAN);
+        [self _edenUpdateCursorForWindowPoint:[event locationInWindow]];
+     }
      break;
 
     case NSRightMouseDown:
@@ -3718,11 +3994,18 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
        [self mouseMoved:event];
       else
        [hit mouseMoved:event];
+      [self _edenUpdateCursorForWindowPoint:[event locationInWindow]];
      }
      break;
 
-    case NSLeftMouseDragged:
-     [[_backgroundView hitTest:_mouseDownLocationInWindow] mouseDragged:event];
+    case NSLeftMouseDragged:{
+        NSView *downView = objc_getAssociatedObject(self, &kEdenMouseDownViewKey);
+        if (downView != nil && [downView window] == self) {
+            [downView mouseDragged:event];
+        } else {
+            [[_backgroundView hitTest:_mouseDownLocationInWindow] mouseDragged:event];
+        }
+     }
      break;
 
     case NSRightMouseDragged:
@@ -3776,7 +4059,6 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 
     default:
      shouldValidateToolbarItems = NO;
-     NSUnimplementedMethod();
      break;
    }
     if (shouldValidateToolbarItems && [self toolbar]) {
@@ -3864,9 +4146,8 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
    [[NSDraggingManager draggingManager] dragImage:image at:location offset:offset event:event pasteboard:pasteboard source:source slideBack:slideBack];
 }
 
--validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType {
-   NSUnimplementedMethod();
-   return nil;
+-(id)validRequestorForSendType:(NSString *)sendType returnType:(NSString *)returnType {
+   return [super validRequestorForSendType:sendType returnType:returnType];
 }
 
 -(void)update {
@@ -3885,15 +4166,12 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 
    [self orderWindow:NSWindowAbove relativeTo:0];
 
-    /* -makeKeyWindow only prepares the first-responder loop; -becomeKeyWindow
-     * is what publishes the window as [NSApp keyWindow] and resigns the old
-     * one.  Apple's -makeKeyAndOrderFront: makes the receiver key, so call
-     * the full transition (this also drives the inactive title-bar tint). */
     if([self canBecomeKeyWindow])
         [self becomeKeyWindow];
 
-   if([self canBecomeMainWindow])
+   if([self canBecomeMainWindow]) {
     [self makeMainWindow];
+   }
 
     if ([self isVisible] && [self viewsNeedDisplay])
         [self displayIfNeeded];
@@ -3965,7 +4243,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
     [self zoom: sender];
 }
 
-- (NSRect) zoomedFrame;
+- (NSRect) zoomedFrame
 {
     NSScreen *screen = [self screen];
     if (screen == nil)
@@ -4110,7 +4388,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
    return _isActive;
 }
 
--(void)_setVisible:(BOOL)visible;
+-(void)_setVisible:(BOOL)visible
 {
     _isVisible = visible;
     if(visible) {
@@ -4199,12 +4477,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 
    sheet->_isVisible=YES;
    [sheet display];
-   /* Apple attaches the sheet to its parent; this port's SkyLight has no
-    * sheet ordering, so order it above the parent window like a panel. */
    [sheet orderWindow:NSWindowAbove relativeTo:[self windowNumber]];
-   /* Apple: the sheet takes keyboard input while it is up; the parent stays
-    * main.  -makeKeyAndOrderFront: would refuse a doc-modal sheet (no title
-    * bar in its style mask), so run the full transition directly. */
    [sheet becomeKeyWindow];
 }
 
@@ -4225,7 +4498,6 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
     sheet->_isVisible=NO;
     [sheet orderWindow:NSWindowOut relativeTo:0];
 
-    /* Apple: focus returns to the parent window when the sheet closes. */
     if([sheet isKeyWindow])
         [self becomeKeyWindow];
 
@@ -4233,9 +4505,26 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
     _sheetContext=nil;
 }
 
+-(void)performWindowDragWithEvent:(NSEvent *)event {
+    if (event == nil)
+        return;
+    [self orderFront:nil];
+    NSPoint startScreen = [NSEvent mouseLocation];
+    NSPoint startOrigin = _frame.origin;
+    while (YES) {
+        NSEvent *next = [self nextEventMatchingMask:(NSLeftMouseUpMask | NSLeftMouseDraggedMask)];
+        if (next == nil || [next type] == NSLeftMouseUp)
+            break;
+        NSPoint curScreen = [NSEvent mouseLocation];
+        NSPoint newOrigin = NSMakePoint(startOrigin.x + (curScreen.x - startScreen.x),
+                                        startOrigin.y + (curScreen.y - startScreen.y));
+        [self setFrameOrigin:newOrigin];
+    }
+}
+
 -(void)_flashWindow {
     if([self _isApplicationWindow])
-        NSUnimplementedMethod();
+        [NSApp requestUserAttention:NSCriticalRequest];
 }
 
 #if 0 // This seems all backwards for WindowServer
@@ -4585,7 +4874,7 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
         return [_delegate windowWillReturnUndoManager:self];
 
     // If this window is associated with a document, return the document's undo manager.
-    // Apple's documentation says this is the delegate's responsibility, but that's not how it works in real life.
+    // the documentation says this is the delegate's responsibility, but that's not how it works in real life.
     if (_undoManager == nil) {
         _undoManager = [[[[self windowController] document] undoManager] retain];
     }
@@ -4633,6 +4922,12 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 
 -(void)dirtyRect:(NSRect)rect
 {
+   if(NSIsEmptyRect(rect))
+    return;
+   [_backgroundView setNeedsDisplayInRect:rect];
+   if(_contentView!=nil)
+    [_contentView setNeedsDisplayInRect:[_contentView convertRect:rect fromView:nil]];
+   [self setViewsNeedDisplay:YES];
 }
 
 -(void)requestMove:(NSEvent *)event {
@@ -4640,6 +4935,19 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 }
 
 -(void)requestResize:(NSEvent *)event {
+   if([event type]==NSLeftMouseUp){
+    if(_isInLiveResize){
+     _isInLiveResize=NO;
+     [_backgroundView viewDidEndLiveResize];
+     [self postNotificationName:NSWindowDidEndLiveResizeNotification];
+    }
+    return;
+   }
+   if(!_isInLiveResize){
+    _isInLiveResize=YES;
+    [_backgroundView viewWillStartLiveResize];
+    [self postNotificationName:NSWindowWillStartLiveResizeNotification];
+   }
 }
 
 -(void)addEntriesToDeviceDictionary:(NSDictionary *)entries {
@@ -4647,6 +4955,17 @@ static void _clearSubtreeNeedsDisplay(NSView *view) {
 }
 
 -(BOOL)setProperty:(NSString *)property toValue:(NSString *)value {
+    if(property==nil)
+        return NO;
+    NSMutableDictionary *properties=objc_getAssociatedObject(self,&kEdenWindowPropertiesKey);
+    if(properties==nil){
+        properties=[NSMutableDictionary dictionary];
+        objc_setAssociatedObject(self,&kEdenWindowPropertiesKey,properties,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if(value!=nil)
+        [properties setObject:[[value copy] autorelease] forKey:[[property copy] autorelease]];
+    else
+        [properties removeObjectForKey:property];
     return YES;
 }
 
@@ -4929,6 +5248,85 @@ static void _invalidateVEVSubtree(NSView *view) {
     return [self _updateWSStateMovingOrigin:NO];
 }
 
+
+- (NSPoint)convertPointToScreen:(NSPoint)point {
+    NSRect f = [self frame];
+    return NSMakePoint(f.origin.x + point.x, f.origin.y + point.y);
+}
+- (NSPoint)convertPointFromScreen:(NSPoint)point {
+    NSRect f = [self frame];
+    return NSMakePoint(point.x - f.origin.x, point.y - f.origin.y);
+}
+- (NSRect)convertRectToScreen:(NSRect)rect {
+    NSRect f = [self frame];
+    return NSMakeRect(f.origin.x + rect.origin.x, f.origin.y + rect.origin.y, rect.size.width, rect.size.height);
+}
+- (NSRect)convertRectFromScreen:(NSRect)rect {
+    NSRect f = [self frame];
+    return NSMakeRect(rect.origin.x - f.origin.x, rect.origin.y - f.origin.y, rect.size.width, rect.size.height);
+}
+- (NSAppearance *)appearance {
+    return objc_getAssociatedObject(self, &kEdenWindowAppearanceKey);
+}
+- (void)setAppearance:(NSAppearance *)appearance {
+    objc_setAssociatedObject(self, &kEdenWindowAppearanceKey, appearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self _edenInvalidateAppearanceFlush];
+    [[self _backgroundView] _propagateEffectiveAppearanceChange];
+    [self _updateVisualEffectBackdrop];
+    [self _invalidateTitlebar];
+    /* Defer presentation to the run loop so a synchronous theme handler that
+     * flushes right after this does not produce a duplicate frame (#149). */
+    [self setViewsNeedDisplay:YES];
+}
+- (NSAppearance *)effectiveAppearance {
+    NSAppearance *own = [self appearance];
+    if (own != nil) return own;
+    return NSApp ? [NSApp effectiveAppearance] : [NSAppearance _systemAppearance];
+}
+- (void)toggleFullScreen:(id)sender {
+    (void)sender;
+    NSView *contentView=[self contentView];
+    if(contentView==nil)
+        return;
+    if(([self styleMask]&NSWindowStyleMaskFullScreen)!=0 || [contentView isInFullScreenMode]){
+        [contentView exitFullScreenModeWithOptions:nil];
+    } else {
+        NSScreen *screen=[self screen];
+        if(screen==nil)
+            screen=[NSScreen mainScreen];
+        [contentView enterFullScreenMode:screen withOptions:nil];
+    }
+}
+- (NSUInteger)occlusionState { return 2; /* NSWindowOcclusionStateVisible */ }
+
+- (NSRect)contentLayoutRect {
+    unsigned styleMask = [self styleMask];
+    CGFloat top = 0.0, left = 0.0, bottom = 0.0, right = 0.0;
+    CGNativeBorderFrameWidthsForStyle(styleMask, &top, &left, &bottom, &right);
+    (void)left;
+    (void)bottom;
+    (void)right;
+
+    CGFloat toolbarHeight = 0.0;
+    if (_toolbar != nil && [_toolbar isVisible]) {
+        NSView *toolbarView = [_toolbar _view];
+        if (toolbarView != nil && ![toolbarView isHidden]) {
+            toolbarHeight = [toolbarView frame].size.height;
+        }
+    }
+
+    CGFloat inset;
+    if (EdenContentLayoutUsesFullFrame(styleMask)) {
+        inset = toolbarHeight > top ? toolbarHeight : top;
+    } else {
+        inset = top + toolbarHeight;
+    }
+    CGFloat height = _frame.size.height - inset;
+    if (height < 0.0) {
+        height = 0.0;
+    }
+    return NSMakeRect(0.0, 0.0, _frame.size.width, height);
+}
 @end
 
 static char kEdenWindowRestorableKey;

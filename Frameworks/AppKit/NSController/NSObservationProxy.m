@@ -28,7 +28,7 @@ void NSStringKVCSplitOnDot(NSString *self,NSString **before,NSString **after){
 
 @implementation _NSObservationProxy
 
--initWithKeyPath:(NSString *)keyPath observer:(id)observer object:(id)object {
+-(id)initWithKeyPath:(NSString *)keyPath observer:(id)observer object:(id)object {
    _keyPath=[keyPath retain];
    _observer=observer;
    _object=object;
@@ -40,11 +40,11 @@ void NSStringKVCSplitOnDot(NSString *self,NSString **before,NSString **after){
    [super dealloc];
 }
 
--observer {
+-(id)observer {
         return _observer;
 }
 
--keyPath {
+-(id)keyPath {
    return _keyPath;
 }
 

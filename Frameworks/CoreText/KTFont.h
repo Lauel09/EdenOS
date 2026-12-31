@@ -64,7 +64,7 @@ double KTWeightTraitToWght(double weightTrait);
 - (CFStringRef)copyStringForGlyph:(CGGlyph)glyph;
 - (CGRect)inkBoundsForGlyph:(CGGlyph)glyph;
 
-- (CGPathRef)createPathForGlyph:(CGGlyph)glyph transform:(CGAffineTransform *)xform;
+- (CGPathRef)createPathForGlyph:(CGGlyph)glyph transform:(const CGAffineTransform *)xform;
 - (CGFloat)defaultLineHeightForFont;
 - (BOOL)hasOpticalBounds;
 - (CGFontRef)cgFont;

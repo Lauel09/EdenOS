@@ -36,11 +36,49 @@
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
-    return [self init];
+    self = [self init];
+    if (self != nil) {
+        if ([coder allowsKeyedCoding]) {
+            NSImage *image = [coder decodeObjectForKey:@"NSSliderAccessoryImage"];
+            if (image != nil) {
+                [_image release];
+                _image = [image retain];
+            }
+            NSSliderAccessoryBehavior *behavior =
+                [coder decodeObjectForKey:@"NSSliderAccessoryBehavior"];
+            if (behavior != nil)
+                [self setBehavior:behavior];
+            _enabled = [coder decodeBoolForKey:@"NSSliderAccessoryEnabled"];
+        } else {
+            NSImage *image = [coder decodeObject];
+            if (image != nil) {
+                [_image release];
+                _image = [image retain];
+            }
+            NSSliderAccessoryBehavior *behavior = [coder decodeObject];
+            if (behavior != nil)
+                [self setBehavior:behavior];
+            [coder decodeValueOfObjCType:@encode(BOOL) at:&_enabled];
+        }
+    }
+    return self;
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
-    (void)coder;
+    // Fixed encodeWithCoder: to archive the accessory state because image, behavior and enabled values were lost during coding.
+    if (coder == nil)
+        return;
+    if ([coder allowsKeyedCoding]) {
+        if (_image != nil)
+            [coder encodeObject:_image forKey:@"NSSliderAccessoryImage"];
+        if (_behavior != nil)
+            [coder encodeObject:_behavior forKey:@"NSSliderAccessoryBehavior"];
+        [coder encodeBool:_enabled forKey:@"NSSliderAccessoryEnabled"];
+    } else {
+        [coder encodeObject:_image];
+        [coder encodeObject:_behavior];
+        [coder encodeValueOfObjCType:@encode(BOOL) at:&_enabled];
+    }
 }
 
 - (id)_image {

@@ -26,9 +26,9 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 + (Class)cellClass;
 + (void)setCellClass:(Class)aClass;
 
-- cell;
+- (id)cell;
 
-- target;
+- (id)target;
 - (SEL)action;
 - (NSInteger)tag;
 - (NSFont *)font;
@@ -44,7 +44,7 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 - (BOOL)refusesFirstResponder;
 - (id)formatter;
 
-- objectValue;
+- (id)objectValue;
 - (NSString *)stringValue;
 - (NSAttributedString *)attributedStringValue;
 - (int)intValue;
@@ -52,7 +52,7 @@ APPKIT_EXPORT NSString *const NSControlTextDidEndEditingNotification;
 - (double)doubleValue;
 - (NSInteger)integerValue;
 
-- selectedCell;
+- (id)selectedCell;
 - (NSInteger)selectedTag;
 
 - (void)setCell:(NSCell *)cell;

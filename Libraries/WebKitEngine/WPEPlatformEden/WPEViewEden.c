@@ -24,6 +24,7 @@ struct _WPEViewEden {
     uint64_t frame_seq;
     int ipc_send_fd;
     int ipc_peer_fd;
+    mach_port_t ipc_mach_port;
 };
 
 G_DEFINE_FINAL_TYPE(WPEViewEden, wpe_view_eden, WPE_TYPE_VIEW)
@@ -146,6 +147,23 @@ static void wpe_view_eden_dispose(GObject *object)
         close(self->ipc_peer_fd);
         self->ipc_peer_fd = -1;
     }
+    if (self->ipc_mach_port != MACH_PORT_NULL) {
+        struct {
+            WPEEdenFrameMachMsg msg;
+            mach_msg_trailer_t trailer;
+        } rbuf;
+        while (mach_msg(&rbuf.msg.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf),
+                        self->ipc_mach_port, 0, MACH_PORT_NULL) == KERN_SUCCESS) {
+            if ((rbuf.msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
+                rbuf.msg.body.msgh_descriptor_count >= 1 &&
+                rbuf.msg.surface_port.name != MACH_PORT_NULL) {
+                mach_port_deallocate(mach_task_self(), rbuf.msg.surface_port.name);
+            }
+        }
+        mach_port_mod_refs(mach_task_self(), self->ipc_mach_port, MACH_PORT_RIGHT_SEND, -1);
+        mach_port_destroy(mach_task_self(), self->ipc_mach_port);
+        self->ipc_mach_port = MACH_PORT_NULL;
+    }
 
     G_OBJECT_CLASS(wpe_view_eden_parent_class)->dispose(object);
 }
@@ -214,7 +232,7 @@ static gboolean wpe_view_eden_export_iosurface(WPEViewEden *self,
 
     self->frame_seq++;
 
-    if (self->ipc_send_fd >= 0 && self->iosurface_buffer) {
+    if (self->iosurface_buffer) {
         double scale = wpe_view_get_scale(WPE_VIEW(self));
         WPEEdenFramePacket pkt;
         memset(&pkt, 0, sizeof(pkt));
@@ -229,9 +247,33 @@ static gboolean wpe_view_eden_export_iosurface(WPEViewEden *self,
         pkt.frame_seq = self->frame_seq;
         pkt.n_damage_rects = (uint32_t)n_damage_rects;
 
-        ssize_t written = send(self->ipc_send_fd, &pkt, sizeof(pkt), MSG_DONTWAIT);
-        if (written < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-            g_warning("WPEViewEden: frame packet send failed: %s", g_strerror(errno));
+        if (self->ipc_mach_port != MACH_PORT_NULL) {
+            IOSurfaceRef surf = wpe_buffer_iosurface_get_iosurface(self->iosurface_buffer);
+            mach_port_t sport = surf ? IOSurfaceCreateMachPort(surf) : MACH_PORT_NULL;
+            if (sport != MACH_PORT_NULL) {
+                WPEEdenFrameMachMsg msg;
+                memset(&msg, 0, sizeof(msg));
+                msg.header.msgh_bits =
+                    MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+                msg.header.msgh_size = sizeof(msg);
+                msg.header.msgh_remote_port = self->ipc_mach_port;
+                msg.header.msgh_id = WPE_EDEN_FRAME_MACH_MSG_ID;
+                msg.body.msgh_descriptor_count = 1;
+                msg.surface_port.name = sport;
+                msg.surface_port.disposition = MACH_MSG_TYPE_COPY_SEND;
+                msg.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
+                msg.packet = pkt;
+                (void)mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(msg), 0,
+                               MACH_PORT_NULL, 0, MACH_PORT_NULL);
+                mach_port_deallocate(mach_task_self(), sport);
+            }
+        }
+
+        if (self->ipc_send_fd >= 0) {
+            ssize_t written = send(self->ipc_send_fd, &pkt, sizeof(pkt), MSG_DONTWAIT);
+            if (written < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+                g_warning("WPEViewEden: frame packet send failed: %s", g_strerror(errno));
+            }
         }
     }
 
@@ -276,6 +318,7 @@ static void wpe_view_eden_init(WPEViewEden *self)
 {
     self->ipc_send_fd = -1;
     self->ipc_peer_fd = -1;
+    self->ipc_mach_port = MACH_PORT_NULL;
 
     int sv[2] = {-1, -1};
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0) {
@@ -284,12 +327,32 @@ static void wpe_view_eden_init(WPEViewEden *self)
         self->ipc_send_fd = sv[0];
         self->ipc_peer_fd = sv[1];
     }
+
+    mach_port_t mp = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &mp) == KERN_SUCCESS) {
+        if (mach_port_insert_right(mach_task_self(), mp, mp, MACH_MSG_TYPE_MAKE_SEND) ==
+            KERN_SUCCESS) {
+            mach_port_limits_t lim;
+            lim.mpl_qlimit = 16;
+            (void)mach_port_set_attributes(mach_task_self(), mp, MACH_PORT_LIMITS_INFO,
+                                           (mach_port_info_t)&lim, MACH_PORT_LIMITS_INFO_COUNT);
+            self->ipc_mach_port = mp;
+        } else {
+            mach_port_destroy(mach_task_self(), mp);
+        }
+    }
 }
 
 int wpe_view_eden_get_peer_fd(WPEViewEden *view)
 {
     g_return_val_if_fail(WPE_IS_VIEW_EDEN(view), -1);
     return view->ipc_peer_fd;
+}
+
+mach_port_t wpe_view_eden_get_mach_port(WPEViewEden *view)
+{
+    g_return_val_if_fail(WPE_IS_VIEW_EDEN(view), MACH_PORT_NULL);
+    return view->ipc_mach_port;
 }
 
 WPEBufferIOSurface *wpe_view_eden_get_last_buffer(WPEViewEden *view)

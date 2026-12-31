@@ -8,6 +8,11 @@
 #ifdef DARLING
 	#include <elfcalls.h>
 	extern "C" struct elf_calls* _elfcalls;
+
+	#ifdef HOST_LLVM_SONAME
+		// Darling's package tooling (elfdep) reads this section to list the library in the package's dependencies.
+		__attribute__((used, section("__TEXT,__elfoptional"))) static const char hostLibrarySoname[] = HOST_LLVM_SONAME;
+	#endif
 #endif
 
 static void* libraryHandle = NULL;
@@ -102,12 +107,16 @@ bool Iridium::DynamicLLVM::init() {
 			LLVM_VERSION_MAJOR, tried.c_str());
 		return false;
 	}
+	// LLVM's C API enum values changed in LLVM 23. A different runtime major
+	// misclassifies constants and branch instructions even when symbols resolve.
 	using GetVersion = void (*)(unsigned*, unsigned*, unsigned*);
 	auto getVersion = reinterpret_cast<GetVersion>(resolveSymbol("LLVMGetVersion"));
 	unsigned major = 0, minor = 0, patch = 0;
 	if (getVersion) getVersion(&major, &minor, &patch);
 	if (major != LLVM_VERSION_MAJOR) {
 		finit();
+		// init() runs from Metal's library constructor, where an escaping exception would terminate every
+		// process that loads Metal, so report the mismatch and fail like any other load failure.
 		char loaded[64];
 		if (getVersion) snprintf(loaded, sizeof loaded, "LLVM %u", major);
 		else snprintf(loaded, sizeof loaded, "an LLVM without LLVMGetVersion (older than 16)");

@@ -60,19 +60,19 @@ APPKIT_EXPORT NSString *NSImageCompressionFactor;
 + (NSData *)representationOfImageRepsInArray:(NSArray *)array usingType:(NSBitmapImageFileType)type properties:(NSDictionary *)properties;
 
 + (NSArray *)imageRepsWithData:(NSData *)data;
-+ imageRepWithData:(NSData *)data;
++ (id)imageRepWithData:(NSData *)data;
 
-- initWithBitmapDataPlanes:(unsigned char **)planes pixelsWide:(NSInteger)width pixelsHigh:(NSInteger)height bitsPerSample:(NSInteger)bitsPerSample samplesPerPixel:(NSInteger)samplesPerPixel hasAlpha:(BOOL)hasAlpha isPlanar:(BOOL)isPlanar colorSpaceName:(NSString *)colorSpaceName bitmapFormat:(NSBitmapFormat)bitmapFormat bytesPerRow:(NSInteger)bytesPerRow bitsPerPixel:(NSInteger)bitsPerPixel;
+- (id)initWithBitmapDataPlanes:(unsigned char **)planes pixelsWide:(NSInteger)width pixelsHigh:(NSInteger)height bitsPerSample:(NSInteger)bitsPerSample samplesPerPixel:(NSInteger)samplesPerPixel hasAlpha:(BOOL)hasAlpha isPlanar:(BOOL)isPlanar colorSpaceName:(NSString *)colorSpaceName bitmapFormat:(NSBitmapFormat)bitmapFormat bytesPerRow:(NSInteger)bytesPerRow bitsPerPixel:(NSInteger)bitsPerPixel;
 
-- initWithBitmapDataPlanes:(unsigned char **)planes pixelsWide:(NSInteger)width pixelsHigh:(NSInteger)height bitsPerSample:(NSInteger)bitsPerSample samplesPerPixel:(NSInteger)samplesPerPixel hasAlpha:(BOOL)hasAlpha isPlanar:(BOOL)isPlanar colorSpaceName:(NSString *)colorSpaceName bytesPerRow:(NSInteger)bytesPerRow bitsPerPixel:(NSInteger)bitsPerPixel;
+- (id)initWithBitmapDataPlanes:(unsigned char **)planes pixelsWide:(NSInteger)width pixelsHigh:(NSInteger)height bitsPerSample:(NSInteger)bitsPerSample samplesPerPixel:(NSInteger)samplesPerPixel hasAlpha:(BOOL)hasAlpha isPlanar:(BOOL)isPlanar colorSpaceName:(NSString *)colorSpaceName bytesPerRow:(NSInteger)bytesPerRow bitsPerPixel:(NSInteger)bitsPerPixel;
 
-- initForIncrementalLoad;
+- (id)initForIncrementalLoad;
 
-- initWithFocusedViewRect:(NSRect)rect;
+- (id)initWithFocusedViewRect:(NSRect)rect;
 
-- initWithData:(NSData *)data;
-- initWithContentsOfFile:(NSString *)path;
-- initWithCGImage:(CGImageRef)cgImage;
+- (id)initWithData:(NSData *)data;
+- (id)initWithContentsOfFile:(NSString *)path;
+- (id)initWithCGImage:(CGImageRef)cgImage;
 
 - (NSInteger)incrementalLoadFromData:(NSData *)data complete:(BOOL)complete;
 
@@ -94,7 +94,7 @@ APPKIT_EXPORT NSString *NSImageCompressionFactor;
 - (NSColor *)colorAtX:(NSInteger)x y:(NSInteger)y;
 - (void)setColor:(NSColor *)color atX:(NSInteger)x y:(NSInteger)y;
 
-- valueForProperty:(NSString *)property;
+- (id)valueForProperty:(NSString *)property;
 - (void)setProperty:(NSString *)property withValue:value;
 
 - (void)colorizeByMappingGray:(CGFloat)gray toColor:(NSColor *)color blackMapping:(NSColor *)blackMapping whiteMapping:(NSColor *)whiteMapping;

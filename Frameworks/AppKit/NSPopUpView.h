@@ -18,7 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSMutableArray *_cachedItemRects;
 }
 
-- initWithFrame:(NSRect)frame;
+- (id)initWithFrame:(NSRect)frame;
 
 - (void)setFont:(NSFont *)font;
 - (BOOL)pullsDown;

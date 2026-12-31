@@ -125,7 +125,7 @@ static NSString *EdenTextListToken(NSString *specifier, NSInteger number) {
 
 @implementation NSTextList
 
-- initWithMarkerFormat:(NSString *)format
+- (id)initWithMarkerFormat:(NSString *)format
                 options:(NSTextListOptions)options
      startingItemNumber:(NSInteger)startingItemNumber {
     self = [super init];
@@ -141,13 +141,13 @@ static NSString *EdenTextListToken(NSString *specifier, NSInteger number) {
     return self;
 }
 
-- initWithMarkerFormat:(NSString *)format options:(NSTextListOptions)options {
+- (id)initWithMarkerFormat:(NSString *)format options:(NSTextListOptions)options {
     return [self initWithMarkerFormat:format
                               options:options
                    startingItemNumber:1];
 }
 
-- initWithCoder:(NSCoder *)coder {
+- (id)initWithCoder:(NSCoder *)coder {
     NSString *format = [coder decodeObjectForKey:@"NSTextListMarkerFormat"];
     if (format == nil)
         format = @"";

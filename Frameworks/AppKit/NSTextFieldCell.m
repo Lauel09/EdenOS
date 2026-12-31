@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <sys/param.h>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSControl.h>
@@ -26,6 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <objc/runtime.h>
 #import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSTextView.h>
 
 
 static const char kEdenCellUsesSingleLineModeKey = 0;
@@ -83,45 +85,21 @@ static const char kEdenCellUsesSingleLineModeKey = 0;
 
 @end
 
-@implementation NSTextField (EdenModernTextFieldFactories)
-
-+ (instancetype)labelWithString:(NSString *)stringValue {
-   NSTextField *field = [[[self alloc] initWithFrame:NSMakeRect(0.0, 0.0, 0.0, 0.0)] autorelease];
-   [field setStringValue:(stringValue != nil ? stringValue : @"")];
-   [field setEditable:NO];
-   [field setSelectable:NO];
-   [field setBordered:NO];
-   [field setBezeled:NO];
-   [field setDrawsBackground:NO];
-   [field sizeToFit];
-   return field;
-}
-
-+ (instancetype)textFieldWithString:(NSString *)stringValue {
-   NSTextField *field = [[[self alloc] initWithFrame:NSMakeRect(0.0, 0.0, 0.0, 0.0)] autorelease];
-   [field setStringValue:(stringValue != nil ? stringValue : @"")];
-   [field setEditable:YES];
-   [field setSelectable:YES];
-   [field setBezeled:YES];
-   [field setDrawsBackground:YES];
-   [field sizeToFit];
-   return field;
-}
-
-- (void)setBezelStyle:(NSTextFieldBezelStyle)style {
-   [[self cell] setBezelStyle:style];
-   [self setNeedsDisplay:YES];
-}
-
-@end
 
 @implementation NSTextFieldCell
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   [super encodeWithCoder:coder];
+   if(![coder allowsKeyedCoding])
+    return;
+   [coder encodeBool:_drawsBackground forKey:@"NSDrawsBackground"];
+   [coder encodeObject:_backgroundColor forKey:@"NSBackgroundColor"];
+   [coder encodeObject:_textColor forKey:@"NSTextColor"];
+   [coder encodeInteger:_bezelStyle forKey:@"NSTextBezelStyle"];
+   [coder encodeObject:_placeholder forKey:@"NSPlaceholderString"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    [super initWithCoder:coder];
 
    if([coder allowsKeyedCoding]){
@@ -140,14 +118,14 @@ static const char kEdenCellUsesSingleLineModeKey = 0;
    return self;
 }
 
--initTextCell:(NSString *)string {
+-(id)initTextCell:(NSString *)string {
   [super initTextCell:string];
   // default for _isBezeled=NO;
   return self;
 }
 
 // Override NSCell behavior of creating an image/null type cell
--init {
+-(id)init {
    return [self initTextCell:@""];
 }
 
@@ -157,7 +135,7 @@ static const char kEdenCellUsesSingleLineModeKey = 0;
    [super dealloc];
 }
 
--copyWithZone:(NSZone *)zone {
+-(id)copyWithZone:(NSZone *)zone {
     NSTextFieldCell *cell = [super copyWithZone:zone];
 
     cell->_backgroundColor=[_backgroundColor copy];
@@ -347,6 +325,12 @@ static const char kEdenCellUsesSingleLineModeKey = 0;
     else
     {
         size.width += 4;
+        NSFont *font = [self font];
+        if (font != nil) {
+            CGFloat metricH = ceil(fabs([font ascender]) + fabs([font descender]) + fabs([font leading])) + 2.0;
+            if (size.height < metricH)
+                size.height = metricH;
+        }
     }
     return size;
 }
@@ -359,7 +343,7 @@ static const char kEdenCellUsesSingleLineModeKey = 0;
    [editor setBackgroundColor:bg];
    [editor setTextColor:fg];
    if ([editor respondsToSelector:@selector(setInsertionPointColor:)])
-      [(id)editor setInsertionPointColor:[NSColor controlAccentColor]];
+      [(NSTextView *)editor setInsertionPointColor:[NSColor controlAccentColor]];
    return editor;
 }
 
@@ -448,9 +432,12 @@ static BOOL _edenTextFieldAppearanceIsDark(void) {
    BOOL dark = _edenTextFieldAppearanceIsDark();
 
    if (bezeled || bordered) {
+    NSHarmonyControlTheme ct;
+    [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
     BOOL roundedPill = (bezeled && [self bezelStyle] == NSTextFieldRoundedBezel);
     NSRect fieldRect = NSInsetRect(frame, 1.5, 1.5);
-    CGFloat radius = roundedPill ? (fieldRect.size.height * 0.5) : 5.0;
+    CGFloat radius = roundedPill ? (fieldRect.size.height * 0.5)
+                                 : (ct.buttonClassic ? ct.controlCornerRadius : 5.0);
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:fieldRect xRadius:radius yRadius:radius];
 
     NSColor *bg = nil;
@@ -462,21 +449,42 @@ static BOOL _edenTextFieldAppearanceIsDark(void) {
      [path fill];
     }
 
-    NSColor *border = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.18]
-                           : [NSColor colorWithCalibratedWhite:0.0 alpha:0.18];
-    [border setStroke];
-    [path setLineWidth:0.75];
-    [path stroke];
+    if (ct.buttonClassic) {
+     [[NSColor colorWithSRGBRed:ct.buttonBorder[0] green:ct.buttonBorder[1]
+                           blue:ct.buttonBorder[2] alpha:ct.buttonBorder[3]] setStroke];
+     [path setLineWidth:1.0];
+     [path stroke];
+    } else {
+     NSColor *border = dark ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.18]
+                            : [NSColor colorWithCalibratedWhite:0.0 alpha:0.18];
+     [border setStroke];
+     [path setLineWidth:0.75];
+     [path stroke];
+    }
 
     if ([self _isFocusedInView:control] && [self isEnabled]) {
-     NSBezierPath *outerRing = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(fieldRect, -0.75, -0.75) xRadius:radius + 0.75 yRadius:radius + 0.75];
-     [outerRing setLineWidth:3.0];
-     [[[NSColor controlAccentColor] colorWithAlphaComponent:0.32] setStroke];
-     [outerRing stroke];
+     if (ct.buttonClassic) {
+      NSBezierPath *outerHalo = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(fieldRect, -1.5, -1.5)
+                                                                xRadius:radius + 1.5 yRadius:radius + 1.5];
+      [outerHalo setLineWidth:3.5];
+      [[NSColor colorWithSRGBRed:ct.focusGlowOuter[0] green:ct.focusGlowOuter[1]
+                            blue:ct.focusGlowOuter[2] alpha:ct.focusGlowOuter[3]] setStroke];
+      [outerHalo stroke];
 
-     [path setLineWidth:1.0];
-     [[[NSColor controlAccentColor] colorWithAlphaComponent:0.85] setStroke];
-     [path stroke];
+      [path setLineWidth:1.25];
+      [[NSColor colorWithSRGBRed:ct.focusGlowInner[0] green:ct.focusGlowInner[1]
+                            blue:ct.focusGlowInner[2] alpha:ct.focusGlowInner[3]] setStroke];
+      [path stroke];
+     } else {
+      NSBezierPath *outerRing = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(fieldRect, -0.75, -0.75) xRadius:radius + 0.75 yRadius:radius + 0.75];
+      [outerRing setLineWidth:3.0];
+      [[[NSColor controlAccentColor] colorWithAlphaComponent:0.32] setStroke];
+      [outerRing stroke];
+
+      [path setLineWidth:1.0];
+      [[[NSColor controlAccentColor] colorWithAlphaComponent:0.85] setStroke];
+      [path stroke];
+     }
     }
    } else if ([self drawsBackground]) {
     NSColor *color = (_backgroundColor == nil) ? [NSColor controlBackgroundColor] : _backgroundColor;

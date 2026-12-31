@@ -13,9 +13,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
 
-@implementation NSTextContainer
+/* NSTextContainer is implemented in PrivateFrameworks/UIFoundation
+ * (re-exported by AppKit); extend it with AppKit view/layout support. */
+@implementation NSTextContainer (AppKit)
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
 
@@ -35,21 +37,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithContainerSize:(NSSize)size {
-   _size=size;
-   _textView=nil;
-   _layoutManager=nil;
-   _lineFragmentPadding=5.0;
-   _widthTracksTextView=YES;
-   _heightTracksTextView=YES;
-   return self;
-}
 
-- (void)dealloc
-{
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
-    [super dealloc];
-}
 -(NSSize)containerSize {
    return _size;
 }
@@ -202,11 +190,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     // We don't want to render outside of our rect
     result=NSIntersectionRect(r, result);
 
-   if(sweep!=NSLineSweepRight || movement!=NSLineMovesDown)
-    NSUnimplementedMethod();
+   if(sweep==NSLineSweepLeft && result.size.width>0.0)
+    result.origin.x=MAX(result.origin.x,_size.width-result.size.width);
+   else if(sweep==NSLineSweepUp && result.size.height>0.0)
+    result.origin.y=MAX(result.origin.y,_size.height-result.size.height);
+   if(movement==NSLineMovesLeft && result.size.width>0.0)
+    result.origin.x=MAX(result.origin.x,_size.width-result.size.width);
+   else if(movement==NSLineMovesUp && result.size.height>0.0)
+    result.origin.y=MAX(result.origin.y,_size.height-result.size.height);
 
-   if(result.origin.x+result.size.width>_size.width)
+   if(result.origin.x+result.size.width>_size.width) {
     result.size.width=_size.width-result.origin.x;
+   }
 
     if(result.size.width<=0)
         result=NSZeroRect;

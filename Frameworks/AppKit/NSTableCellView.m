@@ -11,22 +11,13 @@
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSFont.h>
+#import <AppKit/NSImage.h>
+#import <AppKit/NSBitmapImageRep.h>
+#import <AppKit/NSDragging.h>
 #import <AppKit/NSView+AutoLayout.h>
 #import <Foundation/NSKeyedArchiver.h>
 
-static char _edenViewIdentifierAssocKey;
-
 @implementation NSView (NSUserInterfaceItemIdentification)
-
-- (NSUserInterfaceItemIdentifier)identifier {
-    return objc_getAssociatedObject(self, &_edenViewIdentifierAssocKey);
-}
-
-- (void)setIdentifier:(NSUserInterfaceItemIdentifier)identifier {
-    objc_setAssociatedObject(self, &_edenViewIdentifierAssocKey,
-                             [identifier copy],
-                             OBJC_ASSOCIATION_COPY_NONATOMIC);
-}
 
 - (void)prepareForReuse {
     /* Default no-op; subclasses override to reset transient state before reuse. */
@@ -158,7 +149,20 @@ static char _edenViewIdentifierAssocKey;
 }
 
 - (NSArray *)draggingImageComponents {
-    return [NSArray array];
+    NSRect bounds = [self bounds];
+    if (bounds.size.width <= 0.0 || bounds.size.height <= 0.0)
+        return [NSArray array];
+    NSBitmapImageRep *rep = [self bitmapImageRepForCachingDisplayInRect:bounds];
+    if (rep == nil)
+        return [NSArray array];
+    [self cacheDisplayInRect:bounds toBitmapImageRep:rep];
+    NSImage *image = [[[NSImage alloc] initWithSize:bounds.size] autorelease];
+    [image addRepresentation:rep];
+    NSDraggingImageComponent *component =
+        [NSDraggingImageComponent draggingImageComponentWithKey:NSDraggingImageComponentIconKey];
+    [component setContents:image];
+    [component setFrame:NSMakeRect(0.0, 0.0, bounds.size.width, bounds.size.height)];
+    return [NSArray arrayWithObject:component];
 }
 
 - (void)prepareForReuse {

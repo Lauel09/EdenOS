@@ -168,11 +168,22 @@ WPEBufferIOSurface *wpe_buffer_iosurface_new_for_id(WPEDisplay *display,
                                                     IOSurfaceID surface_id,
                                                     GError **error)
 {
+    (void)display;
+    g_set_error(error, WPE_BUFFER_ERROR, WPE_BUFFER_ERROR_NOT_SUPPORTED,
+                "Legacy IOSurfaceLookup(%u) disabled; use wpe_buffer_iosurface_new_for_mach_port",
+                (unsigned)surface_id);
+    return NULL;
+}
+
+WPEBufferIOSurface *wpe_buffer_iosurface_new_for_mach_port(WPEDisplay *display,
+                                                           mach_port_t port,
+                                                           GError **error)
+{
     g_return_val_if_fail(WPE_IS_DISPLAY(display), NULL);
-    IOSurfaceRef surface = IOSurfaceLookup(surface_id);
+    IOSurfaceRef surface = (port != MACH_PORT_NULL) ? IOSurfaceLookupFromMachPort(port) : NULL;
     if (!surface) {
         g_set_error(error, WPE_BUFFER_ERROR, WPE_BUFFER_ERROR_NOT_SUPPORTED,
-                    "IOSurfaceLookup(%u) failed", (unsigned)surface_id);
+                    "IOSurfaceLookupFromMachPort(0x%x) failed", (unsigned)port);
         return NULL;
     }
 

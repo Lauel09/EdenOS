@@ -21,6 +21,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 // not perfect; needs real ellipsis character, will fail to produce a small enough string if
 // char. 1 + @"..." > rect.size.width
+NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary *attributes, NSRect rect);
 NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary *attributes, NSRect rect) {
    unsigned length=[string length];
 
@@ -55,10 +56,19 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary 
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
-   NSUnimplementedMethod();
+   if(![coder allowsKeyedCoding])
+    return;
+   [coder encodeObject:_identifier forKey:@"NSIdentifier"];
+   [coder encodeObject:_label forKey:@"NSLabel"];
+   [coder encodeObject:_view forKey:@"NSView"];
+   [coder encodeObject:_tabView forKey:@"NSTabView"];
+   [coder encodeObject:_color forKey:@"NSColor"];
+   [coder encodeObject:_image forKey:@"NSImage"];
+   [coder encodeObject:_toolTip forKey:@"NSToolTip"];
+   [coder encodeInt:(int)_state forKey:@"NSTabState"];
 }
 
--initWithCoder:(NSCoder *)coder {
+-(id)initWithCoder:(NSCoder *)coder {
    if([coder allowsKeyedCoding]){
     NSKeyedUnarchiver *keyed=(NSKeyedUnarchiver *)coder;
 
@@ -76,7 +86,7 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary 
    return self;
 }
 
--initWithIdentifier:identifier {
+-(id)initWithIdentifier:identifier {
    _identifier=[identifier retain];
    _label=@"";
    _view=nil;
@@ -96,7 +106,7 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary 
    [super dealloc];
 }
 
--identifier {
+-(id)identifier {
    return _identifier;
 }
 
@@ -104,7 +114,7 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary 
    return _label;
 }
 
--view {
+-(id)view {
    return _view;
 }
 
@@ -120,7 +130,7 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary 
     return _state;
 }
 
--initialFirstResponder {
+-(id)initialFirstResponder {
     return _initialFirstResponder;
 }
 
@@ -184,8 +194,7 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string, NSDictionary 
     _toolTip=toolTip;
 }
 
-// This is private Apple API, BGHUDAppKit uses it, override for custom color
--_labelColor {
+-(id)_labelColor {
    return [NSColor blackColor];
 }
 

@@ -15,10 +15,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSAttributedString *_attributedString;
 }
 
-- initWithCharacter:(unichar)character fontName:(NSString *)fontName pointSize:(float)pointSize color:(NSColor *)color;
+- (id)initWithCharacter:(unichar)character fontName:(NSString *)fontName pointSize:(float)pointSize color:(NSColor *)color;
 
-- initWithMarlettCharacter:(unichar)character;
-- initWithFACharacter:(unichar)character;
+- (id)initWithMarlettCharacter:(unichar)character;
+- (id)initWithFACharacter:(unichar)character;
 
 + (NSColor *)textColor;
 

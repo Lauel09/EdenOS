@@ -49,7 +49,7 @@ static char kEdenOpenGLViewBestResKey;
         if ([coder allowsKeyedCoding])
                 _pixelFormat = [[coder decodeObjectForKey:@"NSPixelFormat"] retain];
         else
-                NSUnimplementedMethod();
+                _pixelFormat = [[[self class] defaultPixelFormat] retain];
 
         return self;
 }
@@ -124,7 +124,7 @@ static char kEdenOpenGLViewBestResKey;
 }
 
 - (void)reshape {
-        // do nothing
+        [self update];
 }
 
 - (void)prepareOpenGL {

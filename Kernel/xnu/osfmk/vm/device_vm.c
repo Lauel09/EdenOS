@@ -343,6 +343,10 @@ device_pager_data_return(
 		panic("device_pager_data_return: lookup failed");
 	}
 
+	if (device_object->device_handle == (device_port_t) NULL) {
+		return KERN_SUCCESS;
+	}
+
 	__IGNORE_WCASTALIGN(return device_data_action(device_object->device_handle,
 	    (ipc_port_t) device_object,
 	    VM_PROT_READ | VM_PROT_WRITE,
@@ -368,9 +372,11 @@ device_pager_data_request(
 		panic("device_pager_data_request: lookup failed");
 	}
 
-	__IGNORE_WCASTALIGN(device_data_action(device_object->device_handle,
-	    (ipc_port_t) device_object,
-	    VM_PROT_READ, offset, length));
+	if (device_object->device_handle != (device_port_t) NULL) {
+		__IGNORE_WCASTALIGN(device_data_action(device_object->device_handle,
+		    (ipc_port_t) device_object,
+		    VM_PROT_READ, offset, length));
+	}
 	return KERN_SUCCESS;
 }
 

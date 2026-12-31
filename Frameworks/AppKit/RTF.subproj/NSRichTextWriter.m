@@ -18,7 +18,7 @@
 
 @implementation NSRichTextWriter
 
--initWithAttributedString:(NSAttributedString *)attributedString range:(NSRange)range {
+-(id)initWithAttributedString:(NSAttributedString *)attributedString range:(NSRange)range {
     _attributedString=[attributedString retain];
     _string=[[_attributedString string] retain];
     _range=range;
@@ -52,7 +52,7 @@
     int            i,ansiLength=0;
     
     [_string getCharacters:buffer range:range];
-    for(i=0;i<range.length;i++){
+    for(i=0;i<(int)range.length;i++){
         if(buffer[i]=='\n' || buffer[i]=='\\')
             ansiLength+=2;
         else if(buffer[i]>127)
@@ -61,7 +61,7 @@
     
     ansi=alloca(sizeof(unsigned char)*ansiLength);
     ansiLength=0;
-    for(i=0;i<range.length;i++){
+    for(i=0;i<(int)range.length;i++){
         unichar code=buffer[i];
         
         if(code=='\n'){

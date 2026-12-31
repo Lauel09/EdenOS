@@ -31,7 +31,11 @@ namespace Indium {
 		HazardTrackingMode _hazardTrackingMode = HazardTrackingMode::HazardTrackingModeTracked;
 
 	public:
-		PrivateBuffer(std::shared_ptr<PrivateDevice> device, size_t length, ResourceOptions options);
+		// A new buffer is zero-filled, as Metal's are. `Contents::Undefined` is for Indium's own buffers that
+		// the GPU writes in full before anything reads them.
+		enum class Contents { Zeroed, Undefined };
+		// `kind` is the kind of memory pool block the buffer goes into.
+		PrivateBuffer(std::shared_ptr<PrivateDevice> device, size_t length, ResourceOptions options, Contents contents = Contents::Zeroed, MemoryPool::Kind kind = MemoryPool::Kind::Buffer);
 		PrivateBuffer(std::shared_ptr<PrivateDevice> device, const void* pointer, size_t length, ResourceOptions options);
 
 		// A buffer in the memory of a heap, at `offset` for a placement heap. Throws std::runtime_error if the

@@ -52,7 +52,7 @@ typedef enum : NSInteger {
     NSTextBlockValueType _layerValueTypes[3][4];
 }
 
-- init;
+- (id)init;
 
 - (NSColor *)backgroundColor;
 - (NSColor *)borderColorForEdge:(NSRectEdge)edge;

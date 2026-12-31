@@ -46,6 +46,45 @@ NSCollectionViewSupplementaryElementKind const NSCollectionElementKindSectionFoo
     return self;
 }
 
+- (id)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self != nil && [coder allowsKeyedCoding]) {
+        _minimumLineSpacing = [coder decodeDoubleForKey:@"NSMinimumLineSpacing"];
+        _minimumInteritemSpacing = [coder decodeDoubleForKey:@"NSMinimumInteritemSpacing"];
+        _itemSize = [coder decodeSizeForKey:@"NSItemSize"];
+        _estimatedItemSize = [coder decodeSizeForKey:@"NSEstimatedItemSize"];
+        _scrollDirection = (NSCollectionViewScrollDirection)[coder decodeIntegerForKey:@"NSScrollDirection"];
+        _headerReferenceSize = [coder decodeSizeForKey:@"NSHeaderReferenceSize"];
+        _footerReferenceSize = [coder decodeSizeForKey:@"NSFooterReferenceSize"];
+        _sectionInset.top = [coder decodeDoubleForKey:@"NSSectionInsetTop"];
+        _sectionInset.left = [coder decodeDoubleForKey:@"NSSectionInsetLeft"];
+        _sectionInset.bottom = [coder decodeDoubleForKey:@"NSSectionInsetBottom"];
+        _sectionInset.right = [coder decodeDoubleForKey:@"NSSectionInsetRight"];
+        _sectionHeadersPinToVisibleBounds = [coder decodeBoolForKey:@"NSSectionHeadersPinToVisibleBounds"];
+        _sectionFootersPinToVisibleBounds = [coder decodeBoolForKey:@"NSSectionFootersPinToVisibleBounds"];
+    }
+    return self;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [super encodeWithCoder:coder];
+    if (![coder allowsKeyedCoding])
+        return;
+    [coder encodeDouble:_minimumLineSpacing forKey:@"NSMinimumLineSpacing"];
+    [coder encodeDouble:_minimumInteritemSpacing forKey:@"NSMinimumInteritemSpacing"];
+    [coder encodeSize:_itemSize forKey:@"NSItemSize"];
+    [coder encodeSize:_estimatedItemSize forKey:@"NSEstimatedItemSize"];
+    [coder encodeInteger:(NSInteger)_scrollDirection forKey:@"NSScrollDirection"];
+    [coder encodeSize:_headerReferenceSize forKey:@"NSHeaderReferenceSize"];
+    [coder encodeSize:_footerReferenceSize forKey:@"NSFooterReferenceSize"];
+    [coder encodeDouble:_sectionInset.top forKey:@"NSSectionInsetTop"];
+    [coder encodeDouble:_sectionInset.left forKey:@"NSSectionInsetLeft"];
+    [coder encodeDouble:_sectionInset.bottom forKey:@"NSSectionInsetBottom"];
+    [coder encodeDouble:_sectionInset.right forKey:@"NSSectionInsetRight"];
+    [coder encodeBool:_sectionHeadersPinToVisibleBounds forKey:@"NSSectionHeadersPinToVisibleBounds"];
+    [coder encodeBool:_sectionFootersPinToVisibleBounds forKey:@"NSSectionFootersPinToVisibleBounds"];
+}
+
 - (void)dealloc {
     [_allAttributes release];
     [_itemAttributesByPath release];

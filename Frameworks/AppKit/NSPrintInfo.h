@@ -59,7 +59,7 @@ APPKIT_EXPORT NSString *const NSPrintHeaderAndFooter;
 
 + (NSPrintInfo *)sharedPrintInfo;
 
-- initWithDictionary:(NSDictionary *)dictionary;
+- (id)initWithDictionary:(NSDictionary *)dictionary;
 
 - (NSMutableDictionary *)dictionary;
 
