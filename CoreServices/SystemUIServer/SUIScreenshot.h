@@ -18,7 +18,8 @@
 extern "C" {
 #endif
 
-#define SUI_SCREENSHOT_NOTIFY_NAME "org.edenos.screenshot.capture"
+#define SUI_SCREENSHOT_NOTIFY_NAME       "org.edenos.screenshot.capture"
+#define SUI_SCREENSHOT_SAVED_NOTIFY_NAME "org.edenos.screenshot.saved"
 
 /* Pure path, pixel-conversion, and lossless PNG helpers (host unit-testable). */
 int SUIScreenshotFormatFilename(const struct tm *tm_info, int suffix, char *out, size_t out_sz);
@@ -42,7 +43,9 @@ int SUIScreenshotWriteBGRAAsPNG(const char *path, const uint8_t *bgra, size_t bp
 
 /* Save BGRA framebuffer to <home_dir>/Desktop/Screenshot YYYY-MM-DD at HH.MM.SS.png
  * (handling collisions) and mirror identically to a writable USB volume under
- * <volumes_root>/{RAVYNUSB,RAVYNDATA,*RAVYNUSB*}/Screenshots/ if mounted. */
+ * <volumes_root>/{EDENUSB,EDENDATA,*EDENUSB*}/Screenshots/ if mounted.
+ * On live EdenOS, also posts SUI_SCREENSHOT_SAVED_NOTIFY_NAME so eden-laptop-log
+ * can safely mount EDENUSB, mirror the PNG, fsync, and immediately unmount. */
 int SUIScreenshotSaveToDesktopAndUSB(const uint8_t *bgra, size_t bpr, uint32_t w, uint32_t h,
                                      const char *home_dir, const char *volumes_root,
                                      const struct tm *tm_info, char *out_desktop_path,
