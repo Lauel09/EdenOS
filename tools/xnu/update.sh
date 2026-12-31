@@ -65,7 +65,9 @@ if [ "$DO_BUILD" = 1 ]; then
   [ -x "$IIG" ] || IIG=$(command -v iig || echo /bin/true)
   AVAIL=$ROOT/Developer/EdenOS.sdk/usr/local/libexec/availability.pl
   mkdir -p "$OBJ"
-  VERSION=${TAG#xnu-}
+  # The Darwin version that userland and the kext KPI dependencies compare
+  # against: the one the present kernel reports.
+  VERSION=$(sed -n 1p "$ROOT/Kernel/xnu/config/MasterVersion")
   cd "$WORK"
   xnu_make() { # DSTROOT [gmake target]
     dst=$1
