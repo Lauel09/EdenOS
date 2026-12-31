@@ -564,7 +564,8 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
             [self.keyDelegate fileTableDidPressReturn];
             return;
         }
-    } else if ((ch == NSBackspaceCharacter || ch == NSDeleteCharacter) &&
+    } else if ((ch == NSBackspaceCharacter || ch == NSDeleteCharacter || [event keyCode] == 51 ||
+                [event keyCode] == 117) &&
                (([event modifierFlags] & NSEventModifierFlagCommand) != 0)) {
         if ([self.keyDelegate respondsToSelector:@selector(fileTableDidPressDelete)]) {
             [self.keyDelegate fileTableDidPressDelete];
@@ -969,9 +970,19 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 - (void)keyDown:(NSEvent *)event {
     unsigned short kc = [event keyCode];
     NSString *chars = [event charactersIgnoringModifiers] ?: @"";
+    unichar ch = (chars.length > 0) ? [chars characterAtIndex:0] : 0;
     if (kc == 53 || [chars isEqualToString:@"\x1b"]) {
         if (self.target && [self.target respondsToSelector:@selector(fileTableDidPressEscape)] &&
             [(id<FLFileTableKeyDelegate>)self.target fileTableDidPressEscape]) {
+            return;
+        }
+    }
+    NSEventModifierFlags flags =
+        [event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
+    if ((ch == NSBackspaceCharacter || ch == NSDeleteCharacter || kc == 51 || kc == 117) &&
+        ((flags & NSEventModifierFlagCommand) != 0)) {
+        if (self.target && [self.target respondsToSelector:@selector(fileTableDidPressDelete)]) {
+            [(id<FLFileTableKeyDelegate>)self.target fileTableDidPressDelete];
             return;
         }
     }
@@ -2234,6 +2245,58 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
     return nil;
 }
 
+- (NSArray<FLFileItem *> *)_selectedItems {
+    NSMutableArray<FLFileItem *> *items = [NSMutableArray array];
+    if (self.viewMode == FLViewModeList) {
+        NSIndexSet *rows = [self.tableView selectedRowIndexes];
+        if (rows.count > 0) {
+            [rows enumerateIndexesUsingBlock:^(NSUInteger idx, BOOL *stop) {
+                (void)stop;
+                if (idx < self.displayedItems.count) {
+                    [items addObject:self.displayedItems[idx]];
+                }
+            }];
+        }
+    } else if (self.gridView.selectedIndex >= 0 &&
+               self.gridView.selectedIndex < (NSInteger)self.displayedItems.count) {
+        [items addObject:self.displayedItems[(NSUInteger)self.gridView.selectedIndex]];
+    }
+    if (items.count == 0) {
+        FLFileItem *single = [self _selectedItem];
+        if (single) {
+            [items addObject:single];
+        }
+    }
+    return items;
+}
+
+- (NSArray<NSString *> *)_selectedPaths {
+    NSArray<FLFileItem *> *items = [self _selectedItems];
+    NSMutableArray<NSString *> *paths = [NSMutableArray arrayWithCapacity:items.count];
+    for (FLFileItem *item in items) {
+        if (item.path.length > 0) {
+            [paths addObject:item.path];
+        }
+    }
+    return paths;
+}
+
+- (void)_presentErrorAlert:(NSError *)error title:(NSString *)title {
+    if (!error) {
+        return;
+    }
+    NSLog(@"Filer: %@: %@", title ?: @"Error", [error localizedDescription]);
+    if (getenv("FILER_SELFTEST_MODE")) {
+        return;
+    }
+    NSAlert *alert = [[NSAlert alloc] init];
+    [alert setAlertStyle:NSAlertStyleWarning];
+    [alert setMessageText:title ?: @"Operation Failed"];
+    [alert setInformativeText:[error localizedDescription] ?: @"An unknown error occurred."];
+    [alert addButtonWithTitle:@"OK"];
+    [alert runModal];
+}
+
 - (void)setViewMode:(FLViewMode)mode {
     if (self.isClosing)
         return;
@@ -2548,7 +2611,94 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
 
     NSError *err = nil;
     if (![FLFileOps openItem:item error:&err] && err) {
-        NSLog(@"Filer: Open item failed: %@", [err localizedDescription]);
+        [self _presentErrorAlert:err title:@"Could Not Open Item"];
+    }
+}
+
+- (NSMenu *)buildOpenWithSubmenuForItem:(nullable FLFileItem *)item {
+    NSMenu *sub = [[NSMenu alloc] initWithTitle:@"Open With"];
+    [sub setAutoenablesItems:NO];
+    [sub setDelegate:self];
+
+    BOOL canOpen = (item != nil && item.path.length > 0);
+    if (canOpen) {
+        NSURL *defURL = [FLFileOps defaultApplicationURLForItemAtPath:item.path];
+        NSString *stdDef = (defURL && defURL.path.length > 0)
+                               ? [defURL.path stringByStandardizingPath]
+                               : nil;
+        NSArray<NSURL *> *apps = [FLFileOps applicationURLsForItemAtPath:item.path];
+
+        for (NSURL *appURL in apps) {
+            NSString *stdApp = [appURL.path stringByStandardizingPath];
+            NSString *appName = [[appURL.path lastPathComponent] stringByDeletingPathExtension];
+            if (appName.length == 0) {
+                appName = [appURL.path lastPathComponent];
+            }
+            BOOL isDefault = (stdDef != nil && [stdApp isEqualToString:stdDef]);
+            NSString *title = isDefault
+                                  ? [NSString stringWithFormat:@"%@ (default)", appName]
+                                  : appName;
+            NSMenuItem *mi = [sub addItemWithTitle:title
+                                            action:@selector(openWithApplicationMenuItem:)
+                                     keyEquivalent:@""];
+            [mi setTarget:self];
+            [mi setRepresentedObject:appURL];
+        }
+        if (apps.count == 0) {
+            NSMenuItem *noneItem = [sub addItemWithTitle:@"No Applications Found"
+                                                  action:NULL
+                                           keyEquivalent:@""];
+            [noneItem setEnabled:NO];
+        }
+        [sub addItem:[NSMenuItem separatorItem]];
+    }
+
+    NSMenuItem *otherItem = [sub addItemWithTitle:@"Other..."
+                                           action:@selector(openWithOtherApplication:)
+                                    keyEquivalent:@""];
+    [otherItem setTarget:self];
+    [otherItem setEnabled:canOpen];
+    return sub;
+}
+
+- (void)openWithApplicationMenuItem:(NSMenuItem *)sender {
+    FLFileItem *item = [self _selectedItem];
+    NSURL *appURL = [sender.representedObject isKindOfClass:[NSURL class]]
+                        ? (NSURL *)sender.representedObject
+                        : nil;
+    if (!item || !appURL) {
+        return;
+    }
+    NSError *err = nil;
+    if (![FLFileOps openItemAtPath:item.path withApplicationURL:appURL error:&err] && err) {
+        [self _presentErrorAlert:err title:@"Could Not Open With Application"];
+    }
+}
+
+- (void)openWithOtherApplication:(nullable id)sender {
+    (void)sender;
+    FLFileItem *item = [self _selectedItem];
+    if (!item || item.path.length == 0) {
+        return;
+    }
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    [panel setTitle:@"Choose Application"];
+    [panel setPrompt:@"Open"];
+    [panel setCanChooseFiles:YES];
+    [panel setCanChooseDirectories:NO];
+    [panel setAllowsMultipleSelection:NO];
+    [panel setAllowedFileTypes:@[ @"app" ]];
+    [panel setDirectoryURL:[NSURL fileURLWithPath:@"/Applications"]];
+
+    if ([panel runModal] == NSModalResponseOK) {
+        NSURL *appURL = [panel URL];
+        if (!appURL) {
+            return;
+        }
+        NSError *err = nil;
+        if (![FLFileOps openItemAtPath:item.path withApplicationURL:appURL error:&err] && err) {
+            [self _presentErrorAlert:err title:@"Could Not Open With Application"];
+        }
     }
 }
 
@@ -2659,15 +2809,31 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
     [menu setDelegate:self];
 
     if (index >= 0 && index < (NSInteger)self.displayedItems.count) {
-        [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)index]
-                    byExtendingSelection:NO];
+        if (self.viewMode == FLViewModeList) {
+            NSIndexSet *curSel = [self.tableView selectedRowIndexes];
+            if (![curSel containsIndex:(NSUInteger)index]) {
+                [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)index]
+                            byExtendingSelection:NO];
+            }
+        } else {
+            [self.tableView selectRowIndexes:[NSIndexSet indexSetWithIndex:(NSUInteger)index]
+                        byExtendingSelection:NO];
+        }
         self.gridView.selectedIndex = index;
         [self _updateStatusAndCounts];
+
+        FLFileItem *targetItem = self.displayedItems[(NSUInteger)index];
 
         NSMenuItem *openItem = [menu addItemWithTitle:@"Open"
                                                action:@selector(openSelectedItem:)
                                         keyEquivalent:@""];
         [openItem setTarget:self];
+
+        NSMenuItem *openWithItem = [menu addItemWithTitle:@"Open With"
+                                                   action:NULL
+                                            keyEquivalent:@""];
+        [openWithItem setSubmenu:[self buildOpenWithSubmenuForItem:targetItem]];
+
         NSMenuItem *infoItem = [menu addItemWithTitle:@"Get Info"
                                                action:@selector(showGetInfo:)
                                         keyEquivalent:@""];
@@ -2682,6 +2848,23 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
                                               action:@selector(duplicateSelectedItem:)
                                        keyEquivalent:@""];
         [dupItem setTarget:self];
+        NSMenuItem *copyItem = [menu addItemWithTitle:@"Copy"
+                                               action:@selector(copySelectedItem:)
+                                        keyEquivalent:@""];
+        [copyItem setTarget:self];
+        NSMenuItem *cutItem = [menu addItemWithTitle:@"Cut"
+                                              action:@selector(cutSelectedItem:)
+                                       keyEquivalent:@""];
+        [cutItem setTarget:self];
+        NSMenuItem *pasteItem = [menu addItemWithTitle:@"Paste"
+                                                action:@selector(pasteItems:)
+                                         keyEquivalent:@""];
+        [pasteItem setTarget:self];
+        [pasteItem setEnabled:[FLFileOps hasPasteboardFiles]];
+        NSMenuItem *moveToItem = [menu addItemWithTitle:@"Move To..."
+                                                 action:@selector(moveSelectedItems:)
+                                          keyEquivalent:@""];
+        [moveToItem setTarget:self];
         NSMenuItem *copyPathItem = [menu addItemWithTitle:@"Copy Path"
                                                    action:@selector(copySelectedPath:)
                                             keyEquivalent:@""];
@@ -2701,6 +2884,13 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
                                                  action:@selector(menuNewWindow:)
                                           keyEquivalent:@""];
         [newWinItem setTarget:nil];
+        [menu addItem:[NSMenuItem separatorItem]];
+
+        NSMenuItem *pasteItem = [menu addItemWithTitle:@"Paste"
+                                                action:@selector(pasteItems:)
+                                         keyEquivalent:@""];
+        [pasteItem setTarget:self];
+        [pasteItem setEnabled:[FLFileOps hasPasteboardFiles]];
         [menu addItem:[NSMenuItem separatorItem]];
 
         NSMenuItem *toggleItem = [menu addItemWithTitle:@"Toggle List / Grid"
@@ -2743,38 +2933,53 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
             [self reloadDirectory];
             [self _selectItemAtPath:newPath];
         } else if (err) {
-            NSLog(@"Filer: Rename error: %@", [err localizedDescription]);
+            [self _presentErrorAlert:err title:@"Rename Failed"];
         }
     }
 }
 
 - (void)duplicateSelectedItem:(nullable id)sender {
     (void)sender;
-    FLFileItem *item = [self _selectedItem];
-    if (!item)
+    NSArray<NSString *> *paths = [self _selectedPaths];
+    if (paths.count == 0)
         return;
-    NSString *newPath = nil;
-    NSError *err = nil;
-    if ([FLFileOps duplicateItemAtPath:item.path newPath:&newPath error:&err]) {
+    NSString *firstCreated = nil;
+    NSError *firstErr = nil;
+    BOOL anyOk = NO;
+    for (NSString *path in paths) {
+        NSString *newPath = nil;
+        NSError *err = nil;
+        if ([FLFileOps duplicateItemAtPath:path newPath:&newPath error:&err]) {
+            anyOk = YES;
+            if (!firstCreated)
+                firstCreated = newPath;
+        } else if (err && !firstErr) {
+            firstErr = err;
+        }
+    }
+    if (anyOk) {
         [self reloadDirectory];
-        [self _selectItemAtPath:newPath];
+        [self _selectItemAtPath:firstCreated];
+    }
+    if (firstErr) {
+        [self _presentErrorAlert:firstErr title:@"Duplicate Failed"];
     }
 }
 
 - (void)copySelectedItem:(nullable id)sender {
     (void)sender;
-    FLFileItem *item = [self _selectedItem];
-    if (!item)
+    NSArray<NSString *> *paths = [self _selectedPaths];
+    if (paths.count == 0)
         return;
-    [FLFileOps copyPathsToPasteboard:@[ item.path ] cut:NO];
+    [FLFileOps copyPathsToPasteboard:paths cut:NO];
 }
 
 - (void)cutSelectedItem:(nullable id)sender {
     (void)sender;
-    FLFileItem *item = [self _selectedItem];
-    if (!item)
+    NSArray<NSString *> *paths = [self _selectedPaths];
+    if (paths.count == 0)
         return;
-    [FLFileOps copyPathsToPasteboard:@[ item.path ] cut:YES];
+    [FLFileOps copyPathsToPasteboard:paths cut:YES];
 }
 
 - (void)pasteItems:(nullable id)sender {
@@ -2785,17 +2990,66 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
         [self reloadDirectory];
         if (created.count > 0)
             [self _selectItemAtPath:created[0]];
+    } else if (err) {
+        [self _presentErrorAlert:err title:@"Paste Failed"];
+    }
+}
+
+- (void)moveSelectedItems:(nullable id)sender {
+    (void)sender;
+    NSArray<NSString *> *paths = [self _selectedPaths];
+    if (paths.count == 0)
+        return;
+
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    [panel setTitle:(paths.count == 1 ? @"Move Item To..." : @"Move Items To...")];
+    [panel setPrompt:@"Move"];
+    [panel setCanChooseFiles:NO];
+    [panel setCanChooseDirectories:YES];
+    [panel setAllowsMultipleSelection:NO];
+    [panel setCanCreateDirectories:YES];
+    if (self.currentPath.length > 0) {
+        [panel setDirectoryURL:[NSURL fileURLWithPath:self.currentPath]];
+    }
+
+    if ([panel runModal] == NSModalResponseOK) {
+        NSURL *destURL = [panel URL];
+        NSString *destDir = [destURL path];
+        if (destDir.length == 0)
+            return;
+        NSArray<NSString *> *moved = nil;
+        NSError *err = nil;
+        if ([FLFileOps moveItemsAtPaths:paths toDirectory:destDir movedPaths:&moved error:&err]) {
+            [self reloadDirectory];
+            if (moved.count > 0) {
+                [self _selectItemAtPath:moved[0]];
+            }
+        } else if (err) {
+            [self _presentErrorAlert:err title:@"Move Failed"];
+        }
     }
 }
 
 - (void)moveSelectedToTrash:(nullable id)sender {
     (void)sender;
-    FLFileItem *item = [self _selectedItem];
-    if (!item)
+    NSArray<NSString *> *paths = [self _selectedPaths];
+    if (paths.count == 0)
         return;
-    NSError *err = nil;
-    if ([FLFileOps moveItemToTrash:item.path trashedPath:NULL error:&err]) {
+    NSError *firstErr = nil;
+    BOOL anyOk = NO;
+    for (NSString *path in paths) {
+        NSError *err = nil;
+        if ([FLFileOps moveItemToTrash:path trashedPath:NULL error:&err]) {
+            anyOk = YES;
+        } else if (err && !firstErr) {
+            firstErr = err;
+        }
+    }
+    if (anyOk) {
         [self reloadDirectory];
+    }
+    if (firstErr) {
+        [self _presentErrorAlert:firstErr title:@"Move to Trash Failed"];
     }
 }
 
@@ -2804,6 +3058,8 @@ static CGFloat FLClampedSidebarWidth(CGFloat totalWidth, CGFloat preferredWidth)
     NSError *err = nil;
     if ([FLFileOps emptyTrashWithError:&err]) {
         [self reloadDirectory];
+    } else if (err) {
+        [self _presentErrorAlert:err title:@"Empty Trash Failed"];
     }
 }
 
