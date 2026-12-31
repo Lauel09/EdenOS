@@ -734,13 +734,10 @@ static BOOL plReadSystemDiskCounters(uint64_t *outReadBytes,
 }
 
 - (PLSystemSnapshot *)collectSnapshotWithProcessDetails:(BOOL)includeProcessDetails {
-    (void)includeProcessDetails;
-    return [self collectSnapshotForScope:PLMetricScopeAll];
+    return [self collectSnapshotForScope:includeProcessDetails ? PLMetricScopeAll : PLMetricScopeNetwork];
 }
 
 - (PLSystemSnapshot *)collectSnapshotForScope:(PLMetricScope)scope {
-    (void)scope; /* Always collect all metrics once per tick for unified graph history & inspectors */
-
     uint64_t nowNs = plMonotonicNs();
     double dtSec = _hasPrevSample ? ((double)(nowNs - _prevSampleNs) / 1e9) : 0.0;
 
@@ -752,36 +749,43 @@ static BOOL plReadSystemDiskCounters(uint64_t *outReadBytes,
     [self _collectUptimeAndLoadInto:snap];
     [self _collectNetworkInto:snap dtSec:dtSec];
 
-    /* Disk filesystem capacity */
-    struct statfs sfs;
-    if (statfs("/", &sfs) == 0) {
-        snap.diskTotalBytes = (uint64_t)sfs.f_blocks * (uint64_t)sfs.f_bsize;
-        snap.diskFreeBytes = (uint64_t)sfs.f_bavail * (uint64_t)sfs.f_bsize;
-        snap.diskUsedBytes = (snap.diskTotalBytes >= snap.diskFreeBytes)
-            ? (snap.diskTotalBytes - snap.diskFreeBytes) : 0;
-        snap.diskOK = YES;
+    BOOL needDisk = (scope == PLMetricScopeDisk || scope == PLMetricScopeAll);
+    BOOL needProcs = (scope != PLMetricScopeNetwork);
+
+    /* Disk filesystem capacity (only when Disk or All scope requested) */
+    if (needDisk) {
+        struct statfs sfs;
+        if (statfs("/", &sfs) == 0) {
+            snap.diskTotalBytes = (uint64_t)sfs.f_blocks * (uint64_t)sfs.f_bsize;
+            snap.diskFreeBytes = (uint64_t)sfs.f_bavail * (uint64_t)sfs.f_bsize;
+            snap.diskUsedBytes = (snap.diskTotalBytes >= snap.diskFreeBytes)
+                ? (snap.diskTotalBytes - snap.diskFreeBytes) : 0;
+            snap.diskOK = YES;
+        }
     }
 
-    /* Processes: privileged read-only eden-sysmond first, direct fallback if unavailable */
+    /* Processes: skip full per-PID walk when only Network scope is requested */
     NSMutableArray<PLProcessInfo *> *procs = [NSMutableArray array];
-    NSMutableDictionary<NSNumber *, NSValue *> *nextPrevCPU = [NSMutableDictionary dictionary];
-    if (![self _collectProcessesViaSysmondInto:procs dtSec:dtSec nextPrevCPU:nextPrevCPU]) {
-        [self _collectProcessesDirectInto:procs dtSec:dtSec nextPrevCPU:nextPrevCPU kernelWiredBytes:snap.memWiredBytes];
-    }
-    _prevProcCPU = nextPrevCPU;
-
     NSUInteger totalThreads = 0;
     uint64_t sumWakeups = 0, sumIntrWakeups = 0;
     uint64_t procDiskRead = 0, procDiskWrite = 0;
-    for (PLProcessInfo *p in procs) {
-        if (p.hasTaskInfo) totalThreads += p.threadCount;
-        if (p.hasRusage) {
-            sumWakeups += p.idleWakeups;
-            sumIntrWakeups += p.interruptWakeups;
+    if (needProcs) {
+        NSMutableDictionary<NSNumber *, NSValue *> *nextPrevCPU = [NSMutableDictionary dictionary];
+        if (![self _collectProcessesViaSysmondInto:procs dtSec:dtSec nextPrevCPU:nextPrevCPU]) {
+            [self _collectProcessesDirectInto:procs dtSec:dtSec nextPrevCPU:nextPrevCPU kernelWiredBytes:snap.memWiredBytes];
         }
-        if (p.hasDiskIO) {
-            procDiskRead += p.diskReadBytes;
-            procDiskWrite += p.diskWriteBytes;
+        _prevProcCPU = nextPrevCPU;
+
+        for (PLProcessInfo *p in procs) {
+            if (p.hasTaskInfo) totalThreads += p.threadCount;
+            if (p.hasRusage) {
+                sumWakeups += p.idleWakeups;
+                sumIntrWakeups += p.interruptWakeups;
+            }
+            if (p.hasDiskIO) {
+                procDiskRead += p.diskReadBytes;
+                procDiskWrite += p.diskWriteBytes;
+            }
         }
     }
 
@@ -790,41 +794,46 @@ static BOOL plReadSystemDiskCounters(uint64_t *outReadBytes,
     snap.totalThreadCount = totalThreads;
     snap.totalIdleWakeups = sumWakeups;
     snap.totalInterruptWakeups = sumIntrWakeups;
-    if (_hasPrevWakeups && dtSec > 0.05 && sumWakeups >= _prevTotalWakeups) {
-        snap.idleWakeupsPerSec = (double)(sumWakeups - _prevTotalWakeups) / dtSec;
+    if (needProcs) {
+        if (_hasPrevWakeups && dtSec > 0.05 && sumWakeups >= _prevTotalWakeups) {
+            snap.idleWakeupsPerSec = (double)(sumWakeups - _prevTotalWakeups) / dtSec;
+        }
+        _prevTotalWakeups = sumWakeups;
+        _hasPrevWakeups = YES;
     }
-    _prevTotalWakeups = sumWakeups;
-    _hasPrevWakeups = YES;
 
-    /* System-wide disk I/O counters (IOBlockStorageDriver), never dropping when a process exits */
-    uint64_t sysReadB = 0, sysWriteB = 0, sysReadOps = 0, sysWriteOps = 0;
-    BOOL gotSysDisk = plReadSystemDiskCounters(&sysReadB, &sysWriteB, &sysReadOps, &sysWriteOps);
-    if (!gotSysDisk) {
-        /* Monotonic fallback if IOKit block storage stats aren't exposed */
-        if (procDiskRead > _fallbackMaxDiskRead) _fallbackMaxDiskRead = procDiskRead;
-        if (procDiskWrite > _fallbackMaxDiskWrite) _fallbackMaxDiskWrite = procDiskWrite;
-        sysReadB = _fallbackMaxDiskRead;
-        sysWriteB = _fallbackMaxDiskWrite;
+    /* System-wide disk I/O counters (IOBlockStorageDriver): only walk IORegistry
+     * when Disk or All scope is requested. */
+    if (needDisk) {
+        uint64_t sysReadB = 0, sysWriteB = 0, sysReadOps = 0, sysWriteOps = 0;
+        BOOL gotSysDisk = plReadSystemDiskCounters(&sysReadB, &sysWriteB, &sysReadOps, &sysWriteOps);
+        if (!gotSysDisk) {
+            /* Monotonic fallback if IOKit block storage stats aren't exposed */
+            if (procDiskRead > _fallbackMaxDiskRead) _fallbackMaxDiskRead = procDiskRead;
+            if (procDiskWrite > _fallbackMaxDiskWrite) _fallbackMaxDiskWrite = procDiskWrite;
+            sysReadB = _fallbackMaxDiskRead;
+            sysWriteB = _fallbackMaxDiskWrite;
+        }
+        snap.totalDiskReadBytes = sysReadB;
+        snap.totalDiskWriteBytes = sysWriteB;
+        snap.totalDiskReadOps = sysReadOps;
+        snap.totalDiskWriteOps = sysWriteOps;
+        if (_hasPrevDisk && dtSec > 0.05) {
+            if (sysReadB >= _prevDiskReadBytes)
+                snap.diskReadBytesPerSec = (double)(sysReadB - _prevDiskReadBytes) / dtSec;
+            if (sysWriteB >= _prevDiskWriteBytes)
+                snap.diskWriteBytesPerSec = (double)(sysWriteB - _prevDiskWriteBytes) / dtSec;
+            if (sysReadOps >= _prevDiskReadOps)
+                snap.diskReadOpsPerSec = (double)(sysReadOps - _prevDiskReadOps) / dtSec;
+            if (sysWriteOps >= _prevDiskWriteOps)
+                snap.diskWriteOpsPerSec = (double)(sysWriteOps - _prevDiskWriteOps) / dtSec;
+        }
+        _prevDiskReadBytes = sysReadB;
+        _prevDiskWriteBytes = sysWriteB;
+        _prevDiskReadOps = sysReadOps;
+        _prevDiskWriteOps = sysWriteOps;
+        _hasPrevDisk = YES;
     }
-    snap.totalDiskReadBytes = sysReadB;
-    snap.totalDiskWriteBytes = sysWriteB;
-    snap.totalDiskReadOps = sysReadOps;
-    snap.totalDiskWriteOps = sysWriteOps;
-    if (_hasPrevDisk && dtSec > 0.05) {
-        if (sysReadB >= _prevDiskReadBytes)
-            snap.diskReadBytesPerSec = (double)(sysReadB - _prevDiskReadBytes) / dtSec;
-        if (sysWriteB >= _prevDiskWriteBytes)
-            snap.diskWriteBytesPerSec = (double)(sysWriteB - _prevDiskWriteBytes) / dtSec;
-        if (sysReadOps >= _prevDiskReadOps)
-            snap.diskReadOpsPerSec = (double)(sysReadOps - _prevDiskReadOps) / dtSec;
-        if (sysWriteOps >= _prevDiskWriteOps)
-            snap.diskWriteOpsPerSec = (double)(sysWriteOps - _prevDiskWriteOps) / dtSec;
-    }
-    _prevDiskReadBytes = sysReadB;
-    _prevDiskWriteBytes = sysWriteB;
-    _prevDiskReadOps = sysReadOps;
-    _prevDiskWriteOps = sysWriteOps;
-    _hasPrevDisk = YES;
 
     _prevSampleNs = nowNs;
     _hasPrevSample = YES;

@@ -59,9 +59,9 @@ typedef struct sl_shadow_params {
 
 /* Floor and ceiling for the screen-sized CPU backdrop blur cache budget.
  * Default is 16 MB; larger displays (e.g. 2560x1600@2x) scale up to 2x screen
- * bytes (capped at 64 MB) via sl_backdrop_set_display_size(). */
+ * bytes (capped at 32 MB) via sl_backdrop_set_display_size(). */
 #define SL_BACKDROP_CACHE_MAX_BYTES (16u * 1024u * 1024u)
-#define SL_BACKDROP_CACHE_UPPER_CAP_BYTES (64u * 1024u * 1024u)
+#define SL_BACKDROP_CACHE_UPPER_CAP_BYTES (32u * 1024u * 1024u)
 
 /* Query canonical material preset parameters (Harmony Modern or Classic). */
 void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out);
@@ -184,9 +184,9 @@ uint64_t sl_alpha_shape_hash(const uint8_t *surface_bgra, uint32_t surface_strid
 
 /* Alpha-shadow cache lifecycle and memory accounting.  At most one entry per
  * window id; closed/unshown windows are evicted with the live id list; total
- * payload is capped at 96 MB with oldest-first eviction while the entry being
+ * payload is capped at 24 MB with oldest-first eviction while the entry being
  * used remains valid even if it alone exceeds the limit. */
-#define SL_ALPHA_SHADOW_CACHE_LIMIT_BYTES (96u * 1024u * 1024u)
+#define SL_ALPHA_SHADOW_CACHE_LIMIT_BYTES (24u * 1024u * 1024u)
 size_t sl_alpha_shadow_cache_bytes(void);
 size_t sl_alpha_shadow_cache_entry_count(void);
 void sl_alpha_shadow_cache_evict_except(const uint32_t *live_wids, size_t live_count);
