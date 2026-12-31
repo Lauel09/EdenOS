@@ -670,6 +670,10 @@ extension DockController {
                 swiftEntries.append(StackEntry(index: idx, name: e.name, path: e.path,
                                                isDirectory: e.isDirectory, isApplication: e.isApplication))
             }
+            if swiftEntries.isEmpty {
+                self.workspace.openPath(path, completion: nil)
+                return
+            }
             let resolved = DockMenuBuilder.resolveStackView(tile.stack, itemCount: swiftEntries.count)
             if resolved == .list {
                 let items = DockMenuBuilder.stackListMenu(entries: swiftEntries, hasMore: hasMore)

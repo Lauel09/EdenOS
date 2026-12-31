@@ -33,6 +33,26 @@
 
 extern OSStatus LSOpenCFURLRef(CFURLRef inURL, CFURLRef *outLaunchedURL);
 
+static OSStatus dock_open_fs_path(NSString *path) {
+    if (path.length == 0) {
+        return (OSStatus)-50;
+    }
+    const char *cpath = [path fileSystemRepresentation];
+    if (cpath == NULL || cpath[0] == '\0') {
+        return (OSStatus)-50;
+    }
+    struct stat sb;
+    Boolean isDir = (stat(cpath, &sb) == 0 && S_ISDIR(sb.st_mode)) ? true : false;
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault, (const UInt8 *)cpath, (CFIndex)strlen(cpath), isDir);
+    if (url == NULL) {
+        return (OSStatus)-50;
+    }
+    OSStatus st = LSOpenCFURLRef(url, NULL);
+    CFRelease(url);
+    return st;
+}
+
 /* ---- Model objects ------------------------------------------------------- */
 
 @implementation DockWindowInfo
@@ -482,8 +502,7 @@ static NSString *dock_bundle_name_from_path(NSString *bundlePath) {
     NSString *pathCopy = [path copy];
     void (^done)(BOOL) = completion;
     dispatch_async(_workQueue, ^{
-        NSURL *url = [NSURL fileURLWithPath:pathCopy];
-        OSStatus st = (url != nil) ? LSOpenCFURLRef((__bridge CFURLRef)url, NULL) : (OSStatus)-50;
+        OSStatus st = dock_open_fs_path(pathCopy);
         if (done != nil) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 done(st == noErr);
@@ -542,8 +561,7 @@ static NSString *dock_bundle_name_from_path(NSString *bundlePath) {
     NSString *pathCopy = [path copy];
     void (^done)(BOOL) = completion;
     dispatch_async(_workQueue, ^{
-        NSURL *url = [NSURL fileURLWithPath:pathCopy];
-        OSStatus st = (url != nil) ? LSOpenCFURLRef((__bridge CFURLRef)url, NULL) : (OSStatus)-50;
+        OSStatus st = dock_open_fs_path(pathCopy);
         if (done != nil) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 done(st == noErr);
@@ -581,12 +599,7 @@ static NSString *dock_bundle_name_from_path(NSString *bundlePath) {
     if (dir.length == 0) {
         dir = path;
     }
-    NSURL *url = [NSURL fileURLWithPath:dir];
-    if (url == nil) {
-        return NO;
-    }
-    OSStatus st = LSOpenCFURLRef((__bridge CFURLRef)url, NULL);
-    return st == noErr;
+    return dock_open_fs_path(dir) == noErr;
 }
 
 - (BOOL)setHidden:(BOOL)hidden forApp:(DockAppInfo *)app {

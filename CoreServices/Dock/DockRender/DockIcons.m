@@ -24,8 +24,29 @@
 #import <CoreUI/CoreUISymbols.h>
 #import <CoreUI/HarmonyTheme.h>
 #import <CoreServices/LaunchServices/LaunchServices.h>
+#import <sys/stat.h>
 #import <pthread.h>
 #import <math.h>
+
+static CGImageRef dock_ls_copy_icon(NSString *path, double pointSize, double scale) {
+    if (path.length == 0) {
+        return NULL;
+    }
+    const char *cpath = [path fileSystemRepresentation];
+    if (cpath == NULL || cpath[0] == '\0') {
+        return NULL;
+    }
+    struct stat sb;
+    Boolean isDir = (stat(cpath, &sb) == 0 && S_ISDIR(sb.st_mode)) ? true : false;
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault, (const UInt8 *)cpath, (CFIndex)strlen(cpath), isDir);
+    if (url == NULL) {
+        return NULL;
+    }
+    CGImageRef img = (CGImageRef)LSCopyIconForBundleURL(url, pointSize, scale);
+    CFRelease(url);
+    return img;
+}
 
 /* ---- Shared theme → accent fallback ------------------------------------- */
 
@@ -384,17 +405,14 @@ IOSurfaceRef DockIconCreateApplicationTexture(const DockIconRequest *request, co
     if (request->path[0] != '\0') {
         NSString *path = [NSString stringWithUTF8String:request->path];
         if (path != nil) {
-            NSURL *url = [NSURL fileURLWithPath:path];
-            if (url != nil) {
-                CGImageRef img = (CGImageRef)LSCopyIconForBundleURL((__bridge CFURLRef)url,
-                                                        request->pointSize > 0 ? request->pointSize : 64.0,
-                                                        request->scale > 0 ? request->scale : 1.0);
-                if (img != NULL) {
-                    IOSurfaceRef surf = dock_surface_from_cgimage(img);
-                    CGImageRelease(img);
-                    if (surf != NULL) {
-                        return surf;
-                    }
+            CGImageRef img = dock_ls_copy_icon(path,
+                                               request->pointSize > 0 ? request->pointSize : 64.0,
+                                               request->scale > 0 ? request->scale : 1.0);
+            if (img != NULL) {
+                IOSurfaceRef surf = dock_surface_from_cgimage(img);
+                CGImageRelease(img);
+                if (surf != NULL) {
+                    return surf;
                 }
             }
         }
@@ -416,11 +434,10 @@ IOSurfaceRef DockIconCreateFileTexture(const DockIconRequest *request, const Doc
      * app bundle path: use the application artwork first. */
     if (request->path[0] != '\0' && request->bundleID[0] != '\0') {
         NSString *path = [NSString stringWithUTF8String:request->path];
-        NSURL *url = path != nil ? [NSURL fileURLWithPath:path] : nil;
-        if (url != nil) {
-            CGImageRef img = (CGImageRef)LSCopyIconForBundleURL((__bridge CFURLRef)url,
-                                                    request->pointSize > 0 ? request->pointSize : 64.0,
-                                                    request->scale > 0 ? request->scale : 1.0);
+        if (path != nil) {
+            CGImageRef img = dock_ls_copy_icon(path,
+                                               request->pointSize > 0 ? request->pointSize : 64.0,
+                                               request->scale > 0 ? request->scale : 1.0);
             if (img != NULL) {
                 IOSurfaceRef surf = dock_surface_from_cgimage(img);
                 CGImageRelease(img);
@@ -456,11 +473,10 @@ IOSurfaceRef DockIconCreateWindowTexture(const DockIconRequest *request, const D
      * its app icon when one exists (live window snapshots are a known gap). */
     if (request->path[0] != '\0') {
         NSString *path = [NSString stringWithUTF8String:request->path];
-        NSURL *url = path != nil ? [NSURL fileURLWithPath:path] : nil;
-        if (url != nil) {
-            CGImageRef img = (CGImageRef)LSCopyIconForBundleURL((__bridge CFURLRef)url,
-                                                    request->pointSize > 0 ? request->pointSize : 64.0,
-                                                    request->scale > 0 ? request->scale : 1.0);
+        if (path != nil) {
+            CGImageRef img = dock_ls_copy_icon(path,
+                                               request->pointSize > 0 ? request->pointSize : 64.0,
+                                               request->scale > 0 ? request->scale : 1.0);
             if (img != NULL) {
                 IOSurfaceRef surf = dock_surface_from_cgimage(img);
                 CGImageRelease(img);

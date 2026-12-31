@@ -36,7 +36,7 @@ public struct ImmutableFlags: Equatable {
 public struct DockPreferences: Equatable {
     public var orientation: DockOrientation = .bottom
     public var tileSize: Double = 48
-    public var largeSize: Double = 128
+    public var largeSize: Double = 76
     public var magnification: Bool = true
     public var autoHide: Bool = false
     public var autoHideDelay: Double = 0.5

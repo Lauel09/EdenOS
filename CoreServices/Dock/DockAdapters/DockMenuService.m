@@ -16,6 +16,7 @@
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSCell.h>
+#import <AppKit/NSScreen.h>
 
 @implementation DockMenuEntry
 
@@ -130,8 +131,15 @@
              handler:(void (^)(NSInteger command))handler {
     _selectedCommand = -1;
     NSMenu *menu = [self buildMenuForEntries:entries];
+    CGFloat screenH = 0.0;
+    NSScreen *mainScreen = [NSScreen mainScreen];
+    if (mainScreen != nil) {
+        screenH = [mainScreen frame].size.height;
+    }
+    CGFloat appKitY = (screenH > 0.0) ? (screenH - (CGFloat)screenTopLeft.y)
+                                      : (CGFloat)screenTopLeft.y;
     [menu popUpMenuPositioningItem:nil
-                        atLocation:NSMakePoint((CGFloat)screenTopLeft.x, (CGFloat)screenTopLeft.y)
+                        atLocation:NSMakePoint((CGFloat)screenTopLeft.x, appKitY)
                             inView:nil];
     NSInteger command = _selectedCommand;
     _selectedCommand = -1;

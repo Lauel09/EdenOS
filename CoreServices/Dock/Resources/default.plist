@@ -44,14 +44,14 @@
 				<key>file-data</key>
 				<dict>
 					<key>_CFURLString</key>
-					<string>file:///System/Applications/Utilities/Terminal.app</string>
+					<string>file:///Applications/Alacritty.app</string>
 					<key>_CFURLStringType</key>
 					<integer>15</integer>
 				</dict>
 				<key>file-type</key>
 				<integer>41</integer>
 				<key>bundle-identifier</key>
-				<string>local.terminal</string>
+				<string>org.alacritty</string>
 				<key>dock-extra</key>
 				<integer>0</integer>
 				<key>is-beta</key>
