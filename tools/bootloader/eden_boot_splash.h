@@ -5,8 +5,8 @@
  * Year: 2026
  *
  * eden_boot_splash.h -- Minimal Apple-style graphical UEFI boot splash
- * (centered veined EdenOS fig-leaf logo + pill loading bar + optional
- * boot-options menu) for both x86_64 and arm64 EFI stubs.
+ * (native 1:1 HD veined EdenOS fig-leaf logo + ultra-thin pill loading bar
+ * + pre-rasterized thin-font boot-options UI) for x86_64 and arm64 EFI stubs.
  *
  * Freestanding: no libc dependencies; writes directly to the 32-bpp linear
  * GOP framebuffer (BGRX / RGBX — monochrome grayscale values are identical
@@ -23,116 +23,14 @@ typedef struct {
     UINT32 fb_pitch;
     UINT32 fb_w;
     UINT32 fb_h;
-    UINT32 scale;
     UINT32 logo_x;
     UINT32 logo_y;
-    UINT32 logo_w;
-    UINT32 logo_h;
     UINT32 bar_x;
     UINT32 bar_y;
     UINT32 bar_w;
     UINT32 bar_h;
     int active;
 } eden_splash_t;
-
-/* Compact 8x8 bitmap font for ASCII 0x20..0x7E (95 glyphs, MSB = left pixel). */
-static const unsigned char gEdenFont8x8[95][8] = {
-    {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}, /* ' ' */
-    {0x18,0x18,0x18,0x18,0x18,0x00,0x18,0x00}, /* '!' */
-    {0x6C,0x6C,0x24,0x00,0x00,0x00,0x00,0x00}, /* '"' */
-    {0x36,0x7F,0x36,0x36,0x7F,0x36,0x00,0x00}, /* '#' */
-    {0x18,0x3E,0x60,0x3C,0x06,0x7C,0x18,0x00}, /* '$' */
-    {0x62,0x64,0x08,0x10,0x26,0x46,0x00,0x00}, /* '%' */
-    {0x38,0x6C,0x38,0x76,0xDC,0xCC,0x76,0x00}, /* '&' */
-    {0x18,0x18,0x30,0x00,0x00,0x00,0x00,0x00}, /* '\'' */
-    {0x0C,0x18,0x30,0x30,0x30,0x18,0x0C,0x00}, /* '(' */
-    {0x30,0x18,0x0C,0x0C,0x0C,0x18,0x30,0x00}, /* ')' */
-    {0x00,0x66,0x3C,0xFF,0x3C,0x66,0x00,0x00}, /* '*' */
-    {0x00,0x18,0x18,0x7E,0x18,0x18,0x00,0x00}, /* '+' */
-    {0x00,0x00,0x00,0x00,0x00,0x18,0x18,0x30}, /* ',' */
-    {0x00,0x00,0x00,0x7E,0x00,0x00,0x00,0x00}, /* '-' */
-    {0x00,0x00,0x00,0x00,0x00,0x18,0x18,0x00}, /* '.' */
-    {0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x00}, /* '/' */
-    {0x3C,0x66,0x6E,0x76,0x66,0x66,0x3C,0x00}, /* '0' */
-    {0x18,0x38,0x18,0x18,0x18,0x18,0x7E,0x00}, /* '1' */
-    {0x3C,0x66,0x06,0x1C,0x30,0x60,0x7E,0x00}, /* '2' */
-    {0x3C,0x66,0x06,0x1C,0x06,0x66,0x3C,0x00}, /* '3' */
-    {0x0C,0x1C,0x3C,0x6C,0x7E,0x0C,0x0C,0x00}, /* '4' */
-    {0x7E,0x60,0x7C,0x06,0x06,0x66,0x3C,0x00}, /* '5' */
-    {0x3C,0x60,0x7C,0x66,0x66,0x66,0x3C,0x00}, /* '6' */
-    {0x7E,0x06,0x0C,0x18,0x30,0x30,0x30,0x00}, /* '7' */
-    {0x3C,0x66,0x66,0x3C,0x66,0x66,0x3C,0x00}, /* '8' */
-    {0x3C,0x66,0x66,0x3E,0x06,0x0C,0x38,0x00}, /* '9' */
-    {0x00,0x00,0x18,0x18,0x00,0x18,0x18,0x00}, /* ':' */
-    {0x00,0x00,0x18,0x18,0x00,0x18,0x18,0x30}, /* ';' */
-    {0x0C,0x18,0x30,0x60,0x30,0x18,0x0C,0x00}, /* '<' */
-    {0x00,0x00,0x7E,0x00,0x7E,0x00,0x00,0x00}, /* '=' */
-    {0x30,0x18,0x0C,0x06,0x0C,0x18,0x30,0x00}, /* '>' */
-    {0x3C,0x66,0x06,0x1C,0x18,0x00,0x18,0x00}, /* '?' */
-    {0x3C,0x66,0x6E,0x6A,0x6E,0x60,0x3C,0x00}, /* '@' */
-    {0x18,0x3C,0x66,0x66,0x7E,0x66,0x66,0x00}, /* 'A' */
-    {0x7C,0x66,0x66,0x7C,0x66,0x66,0x7C,0x00}, /* 'B' */
-    {0x3C,0x66,0x60,0x60,0x60,0x66,0x3C,0x00}, /* 'C' */
-    {0x78,0x6C,0x66,0x66,0x66,0x6C,0x78,0x00}, /* 'D' */
-    {0x7E,0x60,0x60,0x78,0x60,0x60,0x7E,0x00}, /* 'E' */
-    {0x7E,0x60,0x60,0x78,0x60,0x60,0x60,0x00}, /* 'F' */
-    {0x3C,0x66,0x60,0x6E,0x66,0x66,0x3E,0x00}, /* 'G' */
-    {0x66,0x66,0x66,0x7E,0x66,0x66,0x66,0x00}, /* 'H' */
-    {0x3C,0x18,0x18,0x18,0x18,0x18,0x3C,0x00}, /* 'I' */
-    {0x1E,0x0C,0x0C,0x0C,0x6C,0x6C,0x38,0x00}, /* 'J' */
-    {0x66,0x6C,0x78,0x70,0x78,0x6C,0x66,0x00}, /* 'K' */
-    {0x60,0x60,0x60,0x60,0x60,0x60,0x7E,0x00}, /* 'L' */
-    {0x63,0x77,0x7F,0x6B,0x63,0x63,0x63,0x00}, /* 'M' */
-    {0x66,0x76,0x7E,0x7E,0x6E,0x66,0x66,0x00}, /* 'N' */
-    {0x3C,0x66,0x66,0x66,0x66,0x66,0x3C,0x00}, /* 'O' */
-    {0x7C,0x66,0x66,0x7C,0x60,0x60,0x60,0x00}, /* 'P' */
-    {0x3C,0x66,0x66,0x66,0x6A,0x6C,0x36,0x00}, /* 'Q' */
-    {0x7C,0x66,0x66,0x7C,0x6C,0x66,0x66,0x00}, /* 'R' */
-    {0x3C,0x66,0x60,0x3C,0x06,0x66,0x3C,0x00}, /* 'S' */
-    {0x7E,0x18,0x18,0x18,0x18,0x18,0x18,0x00}, /* 'T' */
-    {0x66,0x66,0x66,0x66,0x66,0x66,0x3C,0x00}, /* 'U' */
-    {0x66,0x66,0x66,0x66,0x66,0x3C,0x18,0x00}, /* 'V' */
-    {0x63,0x63,0x63,0x6B,0x7F,0x77,0x63,0x00}, /* 'W' */
-    {0x66,0x66,0x3C,0x18,0x3C,0x66,0x66,0x00}, /* 'X' */
-    {0x66,0x66,0x66,0x3C,0x18,0x18,0x18,0x00}, /* 'Y' */
-    {0x7E,0x06,0x0C,0x18,0x30,0x60,0x7E,0x00}, /* 'Z' */
-    {0x3C,0x30,0x30,0x30,0x30,0x30,0x3C,0x00}, /* '[' */
-    {0x80,0x40,0x20,0x10,0x08,0x04,0x02,0x00}, /* '\\' */
-    {0x3C,0x0C,0x0C,0x0C,0x0C,0x0C,0x3C,0x00}, /* ']' */
-    {0x18,0x3C,0x66,0x00,0x00,0x00,0x00,0x00}, /* '^' */
-    {0x00,0x00,0x00,0x00,0x00,0x00,0x7E,0x00}, /* '_' */
-    {0x30,0x18,0x0C,0x00,0x00,0x00,0x00,0x00}, /* '`' */
-    {0x00,0x00,0x3C,0x06,0x3E,0x66,0x3E,0x00}, /* 'a' */
-    {0x60,0x60,0x7C,0x66,0x66,0x66,0x7C,0x00}, /* 'b' */
-    {0x00,0x00,0x3C,0x66,0x60,0x66,0x3C,0x00}, /* 'c' */
-    {0x06,0x06,0x3E,0x66,0x66,0x66,0x3E,0x00}, /* 'd' */
-    {0x00,0x00,0x3C,0x66,0x7E,0x60,0x3C,0x00}, /* 'e' */
-    {0x1C,0x30,0x7C,0x30,0x30,0x30,0x30,0x00}, /* 'f' */
-    {0x00,0x00,0x3E,0x66,0x66,0x3E,0x06,0x3C}, /* 'g' */
-    {0x60,0x60,0x7C,0x66,0x66,0x66,0x66,0x00}, /* 'h' */
-    {0x18,0x00,0x38,0x18,0x18,0x18,0x3C,0x00}, /* 'i' */
-    {0x0C,0x00,0x1C,0x0C,0x0C,0x0C,0x6C,0x38}, /* 'j' */
-    {0x60,0x60,0x66,0x6C,0x78,0x6C,0x66,0x00}, /* 'k' */
-    {0x38,0x18,0x18,0x18,0x18,0x18,0x3C,0x00}, /* 'l' */
-    {0x00,0x00,0x66,0x7F,0x7F,0x6B,0x63,0x00}, /* 'm' */
-    {0x00,0x00,0x7C,0x66,0x66,0x66,0x66,0x00}, /* 'n' */
-    {0x00,0x00,0x3C,0x66,0x66,0x66,0x3C,0x00}, /* 'o' */
-    {0x00,0x00,0x7C,0x66,0x66,0x7C,0x60,0x60}, /* 'p' */
-    {0x00,0x00,0x3E,0x66,0x66,0x3E,0x06,0x06}, /* 'q' */
-    {0x00,0x00,0x7C,0x66,0x60,0x60,0x60,0x00}, /* 'r' */
-    {0x00,0x00,0x3E,0x60,0x3C,0x06,0x7C,0x00}, /* 's' */
-    {0x30,0x30,0x7C,0x30,0x30,0x36,0x1C,0x00}, /* 't' */
-    {0x00,0x00,0x66,0x66,0x66,0x66,0x3E,0x00}, /* 'u' */
-    {0x00,0x00,0x66,0x66,0x66,0x3C,0x18,0x00}, /* 'v' */
-    {0x00,0x00,0x63,0x6B,0x7F,0x7F,0x36,0x00}, /* 'w' */
-    {0x00,0x00,0x66,0x3C,0x18,0x3C,0x66,0x00}, /* 'x' */
-    {0x00,0x00,0x66,0x66,0x66,0x3E,0x06,0x3C}, /* 'y' */
-    {0x00,0x00,0x7E,0x0C,0x18,0x30,0x7E,0x00}, /* 'z' */
-    {0x0E,0x18,0x18,0x70,0x18,0x18,0x0E,0x00}, /* '{' */
-    {0x18,0x18,0x18,0x18,0x18,0x18,0x18,0x00}, /* '|' */
-    {0x70,0x18,0x18,0x0E,0x18,0x18,0x70,0x00}, /* '}' */
-    {0x32,0x4C,0x00,0x00,0x00,0x00,0x00,0x00}  /* '~' */
-};
 
 static inline UINT32 eden_splash_gray(UINT8 v)
 {
@@ -172,7 +70,9 @@ static void eden_splash_draw_pill(const eden_splash_t *s, UINT32 x, UINT32 y,
         if (r > 0) {
             int dy = (int)row - (int)r;
             if (dy < 0) dy = -dy;
-            if ((UINT32)dy >= r) {
+            if (h <= 4 && (row == 0 || row == h - 1)) {
+                inset = 1;
+            } else if ((UINT32)dy >= r) {
                 inset = r;
             } else {
                 UINT32 r2 = r * r;
@@ -191,96 +91,49 @@ static void eden_splash_draw_pill(const eden_splash_t *s, UINT32 x, UINT32 y,
     }
 }
 
-static void eden_splash_draw_logo(const eden_splash_t *s)
+/* Blit an RLE-encoded 8-bit grayscale alpha sprite 1:1 with smooth blending
+ * over a solid grayscale background (bg_gray -> fg_gray). */
+static void eden_splash_blit_rle(const eden_splash_t *s, UINT32 dx, UINT32 dy,
+                                 const unsigned char *rle, UINT32 rle_len,
+                                 UINT32 sw, UINT32 sh,
+                                 UINT8 fg_gray, UINT8 bg_gray)
 {
     volatile UINT32 *fb;
-    UINT32 idx = 0, pos = 0, sc;
-    UINT32 total = (UINT32)EDEN_BOOT_LOGO_W * (UINT32)EDEN_BOOT_LOGO_H;
-    if (!s || !s->active || !s->fb_base) return;
-    sc = s->scale;
+    UINT32 idx = 0, pos = 0, total;
+    if (!s || !s->active || !s->fb_base || !rle) return;
     fb = (volatile UINT32 *)(UINTN)s->fb_base;
+    total = sw * sh;
 
-    while (idx + 1 < EDEN_BOOT_LOGO_RLE_LEN && pos < total) {
-        UINT32 run = gEdenBootLogoRLE[idx++];
-        UINT8 val = gEdenBootLogoRLE[idx++];
-        if (val == 0) {
+    while (idx + 1 < rle_len && pos < total) {
+        UINT32 run = rle[idx++];
+        UINT8 a = rle[idx++];
+        if (a == 0) {
             pos += run;
             continue;
         }
-        UINT32 px = eden_splash_gray(val);
+        UINT8 out_g = (UINT8)(((UINT32)bg_gray * (255u - (UINT32)a) +
+                               (UINT32)fg_gray * (UINT32)a + 127u) / 255u);
+        UINT32 px = eden_splash_gray(out_g);
         while (run-- > 0 && pos < total) {
-            UINT32 lx = pos % EDEN_BOOT_LOGO_W;
-            UINT32 ly = pos / EDEN_BOOT_LOGO_W;
-            UINT32 dx0 = s->logo_x + lx * sc;
-            UINT32 dy0 = s->logo_y + ly * sc;
-            UINT32 sy, sx;
-            for (sy = 0; sy < sc; sy++) {
-                if (dy0 + sy >= s->fb_h) break;
-                volatile UINT32 *dst = fb + (UINTN)(dy0 + sy) * (UINTN)s->fb_pitch + dx0;
-                for (sx = 0; sx < sc; sx++) {
-                    if (dx0 + sx < s->fb_w) {
-                        dst[sx] = px;
-                    }
-                }
+            UINT32 lx = pos % sw;
+            UINT32 ly = pos / sw;
+            if (dx + lx < s->fb_w && dy + ly < s->fb_h) {
+                fb[(UINTN)(dy + ly) * (UINTN)s->fb_pitch + (dx + lx)] = px;
             }
             pos++;
         }
     }
 }
 
-static UINT32 eden_splash_str_len(const char *str)
+static void eden_splash_blit_centered(const eden_splash_t *s, UINT32 dy,
+                                      const unsigned char *rle, UINT32 rle_len,
+                                      UINT32 sw, UINT32 sh,
+                                      UINT8 fg_gray, UINT8 bg_gray)
 {
-    UINT32 n = 0;
-    while (str && str[n]) n++;
-    return n;
-}
-
-static void eden_splash_draw_text(const eden_splash_t *s, UINT32 x, UINT32 y,
-                                  const char *str, UINT32 fscale, UINT8 gray)
-{
-    volatile UINT32 *fb;
-    UINT32 px, i = 0;
-    if (!s || !s->active || !s->fb_base || !str) return;
-    if (fscale == 0) fscale = 1;
-    fb = (volatile UINT32 *)(UINTN)s->fb_base;
-    px = eden_splash_gray(gray);
-
-    while (str[i]) {
-        unsigned char c = (unsigned char)str[i];
-        UINT32 gx = x + i * 8 * fscale;
-        if (c >= 0x20 && c <= 0x7E) {
-            const unsigned char *glyph = gEdenFont8x8[c - 0x20];
-            UINT32 row, col, sy, sx;
-            for (row = 0; row < 8; row++) {
-                unsigned char bits = glyph[row];
-                if (!bits) continue;
-                for (col = 0; col < 8; col++) {
-                    if (!(bits & (0x80u >> col))) continue;
-                    UINT32 px0 = gx + col * fscale;
-                    UINT32 py0 = y + row * fscale;
-                    for (sy = 0; sy < fscale; sy++) {
-                        if (py0 + sy >= s->fb_h) break;
-                        volatile UINT32 *dst = fb + (UINTN)(py0 + sy) * (UINTN)s->fb_pitch + px0;
-                        for (sx = 0; sx < fscale; sx++) {
-                            if (px0 + sx < s->fb_w) {
-                                dst[sx] = px;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        i++;
-    }
-}
-
-static void eden_splash_draw_text_centered(const eden_splash_t *s, UINT32 y,
-                                           const char *str, UINT32 fscale, UINT8 gray)
-{
-    UINT32 len = eden_splash_str_len(str);
-    UINT32 tw = len * 8 * fscale;
-    UINT32 x = (s->fb_w > tw) ? ((s->fb_w - tw) / 2) : 0;
-    eden_splash_draw_text(s, x, y, str, fscale, gray);
+    UINT32 dx;
+    if (!s || !s->active) return;
+    dx = (s->fb_w > sw) ? ((s->fb_w - sw) / 2) : 0;
+    eden_splash_blit_rle(s, dx, dy, rle, rle_len, sw, sh, fg_gray, bg_gray);
 }
 
 static void eden_splash_progress(const eden_splash_t *s, UINT32 pct)
@@ -288,12 +141,12 @@ static void eden_splash_progress(const eden_splash_t *s, UINT32 pct)
     UINT32 fill_w;
     if (!s || !s->active) return;
     if (pct > 100) pct = 100;
-    eden_splash_draw_pill(s, s->bar_x, s->bar_y, s->bar_w, s->bar_h, 0x2C);
+    eden_splash_draw_pill(s, s->bar_x, s->bar_y, s->bar_w, s->bar_h, 0x34);
     fill_w = (s->bar_w * pct) / 100;
     if (fill_w >= s->bar_h) {
-        eden_splash_draw_pill(s, s->bar_x, s->bar_y, fill_w, s->bar_h, 0xF5);
+        eden_splash_draw_pill(s, s->bar_x, s->bar_y, fill_w, s->bar_h, 0xEE);
     } else if (fill_w > 0) {
-        eden_splash_draw_pill(s, s->bar_x, s->bar_y, s->bar_h, s->bar_h, 0xF5);
+        eden_splash_draw_pill(s, s->bar_x, s->bar_y, s->bar_h, s->bar_h, 0xEE);
     }
 }
 
@@ -301,7 +154,7 @@ static void eden_splash_clear_hint(const eden_splash_t *s)
 {
     UINT32 y0;
     if (!s || !s->active) return;
-    y0 = (s->fb_h > 70 * s->scale) ? (s->fb_h - 70 * s->scale) : 0;
+    y0 = (s->fb_h > 64) ? (s->fb_h - 64) : 0;
     eden_splash_fill_rect(s, 0, y0, s->fb_w, s->fb_h - y0, 0x00);
 }
 
@@ -316,71 +169,83 @@ static void eden_splash_begin(eden_splash_t *s, UINT64 fb_base, UINT32 pitch,
     s->fb_pitch = pitch;
     s->fb_w = w;
     s->fb_h = h;
-    s->scale = (w >= 1600 || h >= 1000) ? 2 : 1;
-    s->logo_w = EDEN_BOOT_LOGO_W * s->scale;
-    s->logo_h = EDEN_BOOT_LOGO_H * s->scale;
-    s->logo_x = (w > s->logo_w) ? ((w - s->logo_w) / 2) : 0;
-    s->logo_y = (h * 42 / 100 > s->logo_h / 2) ? (h * 42 / 100 - s->logo_h / 2) : 20;
-    s->bar_w = 220 * s->scale;
-    if (s->bar_w > w - 40) s->bar_w = w - 40;
-    s->bar_h = 5 * s->scale;
+    s->logo_x = (w > EDEN_BOOT_LOGO_W) ? ((w - EDEN_BOOT_LOGO_W) / 2) : 0;
+    s->logo_y = (h * 44 / 100 > EDEN_BOOT_LOGO_H / 2)
+                    ? (h * 44 / 100 - EDEN_BOOT_LOGO_H / 2)
+                    : 24;
+
+    /* Apple-style ultra-thin progress bar: 4 px tall, ~20% width (220..380 px). */
+    s->bar_w = (w * 20) / 100;
+    if (s->bar_w < 220) s->bar_w = 220;
+    if (s->bar_w > 380) s->bar_w = 380;
+    if (s->bar_w > w - 64) s->bar_w = w - 64;
+    s->bar_h = 4;
     s->bar_x = (w - s->bar_w) / 2;
-    s->bar_y = s->logo_y + s->logo_h + 44 * s->scale;
-    if (s->bar_y + s->bar_h + 24 >= h) s->bar_y = h - s->bar_h - 24;
+    s->bar_y = s->logo_y + EDEN_BOOT_LOGO_H + 78;
+    if (s->bar_y + 72 >= h) s->bar_y = h - 72;
     s->active = 1;
 
     eden_splash_fill_rect(s, 0, 0, w, h, 0x00);
-    eden_splash_draw_logo(s);
+    eden_splash_blit_rle(s, s->logo_x, s->logo_y, gEDEN_BOOT_LOGORLE,
+                         EDEN_BOOT_LOGO_RLE_LEN, EDEN_BOOT_LOGO_W, EDEN_BOOT_LOGO_H,
+                         0xFF, 0x00);
     eden_splash_progress(s, 4);
 
     if (show_hint) {
-        UINT32 fsc = s->scale;
-        UINT32 hy = (h > 42 * fsc) ? (h - 42 * fsc) : (h - 16);
-        eden_splash_draw_text_centered(s, hy, "Press any key for boot options", fsc, 0x7A);
+        UINT32 hy = (h > 46) ? (h - 46) : (h - 24);
+        eden_splash_blit_centered(s, hy, gEDEN_TXT_HINTRLE, EDEN_TXT_HINT_RLE_LEN,
+                                  EDEN_TXT_HINT_W, EDEN_TXT_HINT_H, 0x78, 0x00);
     }
 }
 
 static void eden_splash_draw_menu(const eden_splash_t *s, int selected)
 {
-    UINT32 fsc, y0, pill_w, pill_h, pill_x, row0_y, row1_y, footer_y;
+    UINT32 y0, pill_w, pill_h, pill_x, row0_y, row1_y, footer_y;
     if (!s || !s->active) return;
-    fsc = s->scale;
-    y0 = s->logo_y + s->logo_h + 20 * fsc;
+
+    y0 = s->logo_y + EDEN_BOOT_LOGO_H + 36;
     if (y0 < s->fb_h) {
         eden_splash_fill_rect(s, 0, y0, s->fb_w, s->fb_h - y0, 0x00);
     }
 
-    eden_splash_draw_text_centered(s, y0 + 4 * fsc, "Boot Options", fsc, 0x90);
+    eden_splash_blit_centered(s, y0, gEDEN_TXT_TITLERLE, EDEN_TXT_TITLE_RLE_LEN,
+                              EDEN_TXT_TITLE_W, EDEN_TXT_TITLE_H, 0x90, 0x00);
 
-    pill_w = 240 * fsc;
-    if (pill_w > s->fb_w - 32) pill_w = s->fb_w - 32;
-    pill_h = 24 * fsc;
+    pill_w = 228;
+    if (pill_w > s->fb_w - 40) pill_w = s->fb_w - 40;
+    pill_h = 30;
     pill_x = (s->fb_w - pill_w) / 2;
-    row0_y = y0 + 28 * fsc;
-    row1_y = row0_y + 32 * fsc;
+    row0_y = y0 + 34;
+    row1_y = row0_y + 38;
 
     if (selected == 0) {
-        eden_splash_draw_pill(s, pill_x, row0_y, pill_w, pill_h, 0x2A);
+        eden_splash_draw_pill(s, pill_x, row0_y, pill_w, pill_h, 0x24);
     } else {
-        eden_splash_draw_pill(s, pill_x, row1_y, pill_w, pill_h, 0x2A);
+        eden_splash_draw_pill(s, pill_x, row1_y, pill_w, pill_h, 0x24);
     }
 
-    eden_splash_draw_text_centered(s, row0_y + 8 * fsc,
-                                   selected == 0 ? "> Normal Boot" : "  Normal Boot",
-                                   fsc, selected == 0 ? 0xFF : 0x8A);
-    eden_splash_draw_text_centered(s, row1_y + 8 * fsc,
-                                   selected == 1 ? "> Debug Mode (Verbose)" : "  Debug Mode (Verbose)",
-                                   fsc, selected == 1 ? 0xFF : 0x8A);
+    eden_splash_blit_centered(s, row0_y + (pill_h - EDEN_TXT_NORMAL_H) / 2,
+                              gEDEN_TXT_NORMALRLE, EDEN_TXT_NORMAL_RLE_LEN,
+                              EDEN_TXT_NORMAL_W, EDEN_TXT_NORMAL_H,
+                              selected == 0 ? 0xFF : 0x84,
+                              selected == 0 ? 0x24 : 0x00);
 
-    footer_y = (s->fb_h > 42 * fsc) ? (s->fb_h - 42 * fsc) : (s->fb_h - 16);
-    eden_splash_draw_text_centered(s, footer_y, "Up/Down to select, Enter to boot", fsc, 0x6E);
+    eden_splash_blit_centered(s, row1_y + (pill_h - EDEN_TXT_DEBUG_H) / 2,
+                              gEDEN_TXT_DEBUGRLE, EDEN_TXT_DEBUG_RLE_LEN,
+                              EDEN_TXT_DEBUG_W, EDEN_TXT_DEBUG_H,
+                              selected == 1 ? 0xFF : 0x84,
+                              selected == 1 ? 0x24 : 0x00);
+
+    footer_y = (s->fb_h > 46) ? (s->fb_h - 46) : (s->fb_h - 24);
+    eden_splash_blit_centered(s, footer_y, gEDEN_TXT_MENU_HINTRLE, EDEN_TXT_MENU_HINT_RLE_LEN,
+                              EDEN_TXT_MENU_HINT_W, EDEN_TXT_MENU_HINT_H, 0x68, 0x00);
 }
 
 static void eden_splash_restore_bar(const eden_splash_t *s, UINT32 pct)
 {
     UINT32 y0;
     if (!s || !s->active) return;
-    y0 = s->logo_y + s->logo_h + 16 * s->scale;
+    y0 = s->logo_y + EDEN_BOOT_LOGO_H + 24;
     if (y0 < s->fb_h) {
         eden_splash_fill_rect(s, 0, y0, s->fb_w, s->fb_h - y0, 0x00);
     }

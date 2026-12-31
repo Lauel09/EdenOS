@@ -3408,6 +3408,8 @@ static void init_boot_splash_and_menu(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *s
     }
 
     if (!opened) {
+        strip_verbose_arg(gBootArgsFile);
+        gBootArgsFileLen = ascii_strlen(gBootArgsFile);
         eden_splash_clear_hint(&gBootSplash);
         eden_splash_progress(&gBootSplash, 20);
         return;
@@ -3449,6 +3451,8 @@ static void init_boot_splash_and_menu(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *s
             gMirrorConOut = 1;
             loader_log(LOG_INFO, "Boot Options: Debug Mode (Verbose) selected");
         } else {
+            strip_verbose_arg(gBootArgsFile);
+            gBootArgsFileLen = ascii_strlen(gBootArgsFile);
             eden_splash_restore_bar(&gBootSplash, 20);
             loader_log(LOG_INFO, "Boot Options: Normal Boot selected");
         }
