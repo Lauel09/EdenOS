@@ -56,6 +56,39 @@ int main(void) {
     check("roundtrip_preferred_dynamic_range",
           [[layer valueForKey:@"preferredDynamicRange"] isEqualToString:@"high"]);
 
+    /* CALayer superlayer lifetime and sublayer mutation parity */
+    CALayer *child = [[CALayer alloc] init];
+    {
+        NSAutoreleasePool *inner = [[NSAutoreleasePool alloc] init];
+        CALayer *parent = [[CALayer alloc] init];
+        [parent addSublayer:child];
+        check("superlayer_linked_while_parent_alive", [child superlayer] == parent);
+        [parent release];
+        [CATransaction flush];
+        [inner release];
+    }
+    check("superlayer_cleared_on_parent_dealloc", [child superlayer] == nil);
+
+    CALayer *p1 = [[CALayer alloc] init];
+    CALayer *p2 = [[CALayer alloc] init];
+    [p1 setSublayers:nil];
+    [p1 addSublayer:child];
+    check("add_sublayer_after_nil_sublayers",
+          [[p1 sublayers] count] == 1 && [child superlayer] == p1);
+    [p2 addSublayer:child];
+    check("add_sublayer_reparents",
+          [child superlayer] == p2 && [[p1 sublayers] count] == 0 && [[p2 sublayers] count] == 1);
+    [child removeFromSuperlayer];
+    check("remove_from_superlayer_clears_link",
+          [child superlayer] == nil && [[p2 sublayers] count] == 0);
+    [p1 setSublayers:nil];
+    [p1 insertSublayer:child atIndex:0];
+    check("insert_sublayer_after_nil_sublayers",
+          [[p1 sublayers] count] == 1 && [child superlayer] == p1);
+    [p1 release];
+    [p2 release];
+    [child release];
+
     printf("CHECKS=%d\n", g_checks);
     printf("FAILS=%d\n", g_fails);
     printf("QUARTZCORE-CALAYER-FIREFOX-PROPS-PROBE-DONE\n");
