@@ -1,0 +1,150 @@
+diff --git a/osfmk/i386/machine_routines.c b/osfmk/i386/machine_routines.c
+index d7e433d..1831806 100644
+--- a/osfmk/i386/machine_routines.c
++++ b/osfmk/i386/machine_routines.c
+@@ -88,6 +88,8 @@ static boolean_t ml_timer_evaluation_in_progress = FALSE;
+ LCK_GRP_DECLARE(max_cpus_grp, "max_cpus");
+ LCK_MTX_DECLARE(max_cpus_lock, &max_cpus_grp);
+ static int max_cpus_initialized = 0;
++/* Processors the platform driver found, before the cpus= limit. */
++static unsigned int platform_cpu_count;
+ #define MAX_CPUS_SET    0x1
+ #define MAX_CPUS_WAIT   0x2
+ 
+@@ -579,9 +581,36 @@ register_cpu(
+ }
+ 
+ /*
+- * AppleACPICPU calls this function twice for each CPU.
+- * Once with start == false to register the CPU, then xnu sorts the topology,
+- * then again with start == true to boot the CPU with the assigned CPU number.
++ * Boot every registered CPU, the boot CPU first: xnu-12377 takes it through
++ * processor_boot() like the others, and scheduler start-up only finishes
++ * once all of them have started.
++ */
++static void
++ml_boot_registered_cpus(uint32_t count)
++{
++	DBG( "about to start CPUs. %d registered\n", count );
++
++	cpu_topology_sort( count );
++
++	for (uint32_t cpunum = 0; cpunum < count; cpunum++) {
++		/* allocate and initialize other per-cpu structures */
++		if (cpunum != 0) {
++			mp_cpus_call_cpu_init(cpunum);
++			random_cpu_init(cpunum);
++		}
++
++		/* Refused for CPUs above the `cpus=` boot arg. */
++		(void)cpu_topology_start_cpu( cpunum );
++	}
++
++	ml_cpu_init_completed();
++}
++
++/*
++ * The platform driver registers every CPU with start == false. The kernel
++ * boots them all as soon as the last one is in, so it does not depend on
++ * which CPUs the driver then asks to start, and in which order. The later
++ * calls with start == true only return the processor.
+  *
+  * xnu or EFI can limit the number of booted CPUs.
+  * xnu does it by cpu_topology_start_cpu refusing to call processor_boot.
+@@ -599,9 +628,8 @@ ml_processor_register(
+ 	boolean_t       boot_cpu,
+ 	boolean_t       start )
+ {
+-	static boolean_t done_topo_sort = FALSE;
+-	static bool done_registering_and_starting = false;
+ 	static uint32_t num_registered = 0;
++	uint32_t        cpunum;
+ 
+ 	/* Register all CPUs first, and track max */
+ 	if (start == FALSE) {
+@@ -610,69 +638,25 @@ ml_processor_register(
+ 		DBG( "registering CPU lapic id %d\n", lapic_id );
+ 
+ 		register_cpu( lapic_id, processor_out, boot_cpu );
+-		return KERN_SUCCESS;
+-	}
++		cpu_datap(ml_get_cpuid( lapic_id ))->cpu_id = cpu_id;
+ 
+-	/* Sort by topology before we start anything */
+-	if (!done_topo_sort) {
+-		DBG( "about to start CPUs. %d registered\n", num_registered );
+-
+-		cpu_topology_sort( num_registered );
+-		done_topo_sort = TRUE;
++		if (num_registered == platform_cpu_count) {
++			assert(max_cpus_initialized == MAX_CPUS_SET);
++			ml_boot_registered_cpus(num_registered);
++		}
++		return KERN_SUCCESS;
+ 	}
+ 
+-	/* Assign the cpu ID */
+-	uint32_t cpunum = -1;
+-	cpu_data_t  *this_cpu_datap = NULL;
+-
+-	/* find cpu num and pointer */
+ 	cpunum = ml_get_cpuid( lapic_id );
+-
+ 	if (cpunum == 0xFFFFFFFF) { /* never heard of it? */
+ 		panic( "trying to start invalid/unregistered CPU %d", lapic_id );
+ 	}
+ 
+-	this_cpu_datap = cpu_datap(cpunum);
+-
+-	/* fix the CPU id */
+-	this_cpu_datap->cpu_id = cpu_id;
+-
+-	/* allocate and initialize other per-cpu structures */
+-	if (!boot_cpu) {
+-		mp_cpus_call_cpu_init(cpunum);
+-		random_cpu_init(cpunum);
+-	}
+-
+ 	/* output arg */
+-	*processor_out = this_cpu_datap->cpu_processor;
+-
+-	/* OK, try and start this CPU */
+-	kern_return_t ret = cpu_topology_start_cpu( cpunum );
+-
+-	/*
+-	 * AppleACPICPU will start processors in CPU number order,
+-	 * so when we get the last CPU number, it's finished
+-	 * calling ml_processor_register.
+-	 *
+-	 * By this point max cpus has been determined.  There may be more
+-	 * registrations than max_cpus in the case of `cpus=` boot arg.
+-	 */
+-	if (cpunum == num_registered - 1) {
+-		__assert_only bool success;
+-		success = os_atomic_cmpxchg(&done_registering_and_starting, false, true, relaxed);
+-		assert(success);
+-
+-		assert(max_cpus_initialized == MAX_CPUS_SET);
+-
+-		ml_cpu_init_completed();
+-	} else {
+-		assert(os_atomic_load(&done_registering_and_starting, relaxed) == false);
+-	}
+-
+-	return ret;
++	*processor_out = cpu_datap(cpunum)->cpu_processor;
++	return KERN_SUCCESS;
+ }
+ 
+-
+ /*
+  * This is called when all of the ml_processor_info_t structures have been
+  * initialized and all the processors have been started through processor_start().
+@@ -835,6 +819,7 @@ ml_set_max_cpus(unsigned int max_cpus)
+ {
+ 	lck_mtx_lock(&max_cpus_lock);
+ 	if (max_cpus_initialized != MAX_CPUS_SET) {
++		platform_cpu_count = max_cpus;
+ 		if (max_cpus > 0 && max_cpus <= MAX_CPUS) {
+ 			/*
+ 			 * Note: max_cpus is the number of enabled processors
