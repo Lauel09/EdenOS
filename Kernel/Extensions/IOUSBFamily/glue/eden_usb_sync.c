@@ -113,7 +113,7 @@ cv_destroy(struct cv *cv)
 
 /* The lock is released completely while asleep, recursion restored after. */
 static int
-eden_cv_sleep(struct cv *cv, struct mtx *m, uint32_t ms)
+eden_cv_sleep(void *cv, struct mtx *m, uint32_t ms)
 {
 	int recurse = m->recurse;
 	int timedout;
@@ -137,6 +137,37 @@ cv_timedwait(struct cv *cv, struct mtx *m, int timo)
 {
 	return (eden_cv_sleep(cv, m, timo > 0 ? (uint32_t)timo : 1) ?
 	    EWOULDBLOCK : 0);
+}
+
+int
+mtx_sleep(void *chan, struct mtx *m, int pri, const char *wmesg, int timo)
+{
+	(void)pri;
+	(void)wmesg;
+	return (eden_cv_sleep(chan, m, timo > 0 ? (uint32_t)timo : 0) ?
+	    EWOULDBLOCK : 0);
+}
+
+int
+msleep_sbt(void *chan, struct mtx *m, int pri, const char *wmesg,
+    int64_t sbt, int64_t precision, int flags)
+{
+	(void)precision;
+	(void)flags;
+	return (mtx_sleep(chan, m, pri, wmesg,
+	    sbt > 0 ? (int)(sbt / SBT_1MS) + 1 : 0));
+}
+
+void
+wakeup(void *chan)
+{
+	eden_os_wakeup(NULL, chan, 0);
+}
+
+void
+wakeup_one(void *chan)
+{
+	eden_os_wakeup(NULL, chan, 1);
 }
 
 void

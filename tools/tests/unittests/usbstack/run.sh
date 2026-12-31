@@ -24,9 +24,12 @@ $CC $SAN "$OUT"/*.o -lpthread -o "$OUT/port_test"
 
 mkdir "$OUT/stack"
 for f in "$W"/freebsd/dev/usb/*.c "$W"/freebsd/dev/usb/controller/*.c "$W"/freebsd/dev/usb/quirk/*.c \
-    "$W"/glue/*.c "$T/stack_test.c"; do
+    "$W"/freebsd/dev/usb/input/*.c "$W"/freebsd/dev/hid/*.c \
+    "$W"/glue/*.c "$T/stack_test.c" "$T/hid_test.c"; do
     # Upstream adds offsets to null pointers (usbd_get_iface); nothing reads them.
+    # Its HID sign extension shifts into the sign bit (hid.c, hid_get_data).
     case $f in
+    */freebsd/dev/hid/hid.c) X=-fno-sanitize=shift ;;
     */freebsd/*) X=-fno-sanitize=pointer-overflow ;;
     *) X= ;;
     esac

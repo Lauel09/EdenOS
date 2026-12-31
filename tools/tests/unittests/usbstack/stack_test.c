@@ -11,6 +11,7 @@
 #include "eden_usb_stack.h"
 #include "eden_usb_desc.h"
 #include "eden_usb_dev.h"
+#include "eden_usb_hid.h"
 #include "sim_xhci.h"
 
 /* The simulated registers sit behind a 64-bit BAR of this size. */
@@ -242,10 +243,32 @@ static int descriptors(void) {
     return (failures);
 }
 
+int hid_tests(void); /* hid_test.c */
+
+/* The simulator has no HID device. */
+void *eden_usb_hid_added(struct eden_usb_hid *hid, const struct eden_usb_hid_info *info) {
+    (void)hid;
+    (void)info;
+    return (NULL);
+}
+void eden_usb_hid_sink(void *nub, struct eden_hid_sink *sink) {
+    (void)nub;
+    (void)sink;
+}
+void eden_usb_hid_input(void *nub, const uint8_t *report, size_t length) {
+    (void)nub;
+    (void)report;
+    (void)length;
+}
+void eden_usb_hid_removed(void *nub) {
+    (void)nub;
+}
+
 int main(void) {
     int failures = 0;
 
     failures += descriptors();
+    failures += hid_tests();
     registers = sim_xhci_start();
     eden_usb_stack_init();
 

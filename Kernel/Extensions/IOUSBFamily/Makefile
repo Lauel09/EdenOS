@@ -7,10 +7,13 @@ BUNDLE_IDENTIFIER = com.edenos.iokit.IOUSBFamily
 BUNDLE_VERSION = 1.0.0
 
 .PATH: ${.CURDIR}/src ${.CURDIR}/glue ${.CURDIR}/freebsd/dev/usb \
-	${.CURDIR}/freebsd/dev/usb/controller ${.CURDIR}/freebsd/dev/usb/quirk
+	${.CURDIR}/freebsd/dev/usb/controller ${.CURDIR}/freebsd/dev/usb/quirk \
+	${.CURDIR}/freebsd/dev/usb/input ${.CURDIR}/freebsd/dev/hid
 
 # The FreeBSD USB stack (freebsd/, unchanged) and the C glue that runs it.
 FBSD_SRCS = \
+	freebsd/dev/hid/hid.c \
+	freebsd/dev/usb/input/usbhid.c \
 	freebsd/dev/usb/controller/usb_controller.c \
 	freebsd/dev/usb/controller/xhci.c \
 	freebsd/dev/usb/controller/xhci_pci.c \
@@ -31,20 +34,26 @@ FBSD_SRCS = \
 	freebsd/dev/usb/usb_request.c \
 	freebsd/dev/usb/usb_transfer.c \
 	freebsd/dev/usb/usb_util.c \
+	glue/eden_hid_input.c \
 	glue/eden_usb_bus.c \
 	glue/eden_usb_dev.c \
 	glue/eden_usb_events.c \
+	glue/eden_usb_hid.c \
 	glue/eden_usb_modules.c \
 	glue/eden_usb_newbus.c \
 	glue/eden_usb_sync.c
 
-SRCS = ${FBSD_SRCS:T} EdenUSBController.cpp EdenUSBBus.cpp eden_usb_osdep.cpp IOUSBBus.cpp IOUSBNub.cpp \
+SRCS = ${FBSD_SRCS:T} EdenUSBController.cpp EdenUSBBus.cpp EdenUSBHID.cpp eden_usb_osdep.cpp IOUSBBus.cpp IOUSBNub.cpp \
 	IOUSBDevice.cpp IOUSBInterface.cpp IOUSBPipe.cpp IOUSBPipeV2.cpp \
 	IOUSBCompositeDriver.cpp IOUSBFamily.cpp
 
 SLF = /System/Library/Frameworks
 CFLAGS = -Wno-implicit-int-conversion -Wno-inconsistent-missing-override \
 	-Wno-sign-conversion -Wno-shadow -Wno-unused-parameter \
+	-DRAVYN_W2_MODERN_HID=1 \
+	-I${.CURDIR:H}/IOHIDFamily \
+	-I${.CURDIR:H}/IOHIDFamily/IOHIDSystem \
+	-I${.CURDIR:H}/IOHIDFamily/IOHIDFamily \
 	-I${.CURDIR}/include \
 	-I${.CURDIR}/include/IOKit/usb \
 	-iquote ${.CURDIR}/compat -iquote ${.CURDIR}/glue \

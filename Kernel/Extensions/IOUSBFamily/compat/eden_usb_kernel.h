@@ -102,7 +102,7 @@ struct sysctl_req {
 };
 #define	SYSCTL_HANDLER_ARGS void *oidp, void *arg1,	\
 	uint32_t arg2, struct sysctl_req *req
-#define	SYSCTL_NODE(name,...) struct { } name __used
+#define	SYSCTL_NODE(parent,nbr,name,...) struct { } parent##_##name __used
 #define	SYSCTL_INT(...)
 #define	SYSCTL_UINT(...)
 #define	SYSCTL_PROC(...)
@@ -154,6 +154,7 @@ void	eden_usb_event_usb_dev_configured(struct usb_device *,
 
 #define	MODULE_DEPEND(...)
 #define	MODULE_VERSION(...)
+#define	MODULE_PNP_INFO(...)
 #define	BUS_SPACE_BARRIER_READ 0x01
 #define	BUS_SPACE_BARRIER_WRITE 0x02
 #define	hz 1000

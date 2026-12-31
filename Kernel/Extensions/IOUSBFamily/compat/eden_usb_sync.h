@@ -75,6 +75,14 @@ void	eden_usb_sync_uninit(void);
 
 #define	cv_wait_sig(cv, m) (cv_wait(cv, m), 0)
 
+/* Channel sleeps (usbhid.c). "timo" is in ticks (milliseconds), 0 waits. */
+int	mtx_sleep(void *, struct mtx *, int, const char *, int);
+int	msleep_sbt(void *, struct mtx *, int, const char *, int64_t, int64_t, int);
+void	wakeup(void *);
+void	wakeup_one(void *);
+#define	SBT_1MS ((int64_t)((1LL << 32) / 1000))
+#define	C_HARDCLOCK 0
+
 /* Kernel threads (usb_process.c); priorities stay at the XNU default. */
 #define	thread_lock(td) do { } while (0)
 #define	thread_unlock(td) do { } while (0)

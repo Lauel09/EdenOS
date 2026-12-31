@@ -10,12 +10,14 @@ Copied unchanged under freebsd/ from sys/:
   lookup, handle_request, util, dynamic, error, debug, msctest and hid
   sources with their headers; controller/xhci.c, xhci_pci.c,
   usb_controller.c, xhci.h, xhcireg.h; quirk/usb_quirk.{c,h}; usbdevs;
-  dev/hid/hid.h; dev/pci/pcireg.h; sys/bitset.h, _bitset.h, queue.h, errno.h
+  dev/usb/input/usbhid.c; dev/hid/hid.{c,h}, hidquirk.h; dev/pci/pcireg.h; sys/bitset.h, _bitset.h, queue.h, errno.h
 Generated from usbdevs with sys/tools/usbdevs2h.awk: usbdevs.h, usbdevs_data.h
 
 Ported with changes from stand/kshim (BSD-2-Clause, notice kept):
   bsd_kernel.h as compat/eden_usb_kernel.h
   the device tree part of bsd_kernel.c as glue/eden_usb_newbus.c
+
+compat/hid_if.h declares the methods of dev/hid/hid_if.m.
 
 The other files in compat/ and glue/ are Eden-original MPL-2.0 glue.
 

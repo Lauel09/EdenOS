@@ -15,6 +15,8 @@ extern struct module_data eden_mod_usbus_xhci;
 extern struct module_data eden_mod_uhub_usbus;
 extern struct module_data eden_mod_uhub_uhub;
 extern struct module_data eden_mod_xhci_pci;
+extern struct module_data eden_mod_usbhid_uhub;
+extern struct module_data eden_mod_hidbus_usbhid;
 void eden_sysinit_usb_quirk_init(void);
 void eden_usb_dev_init(void);
 
@@ -32,6 +34,8 @@ eden_usb_stack_init(void)
 	module_register(&eden_mod_uhub_usbus);
 	module_register(&eden_mod_uhub_uhub);
 	module_register(&eden_mod_xhci_pci);
+	module_register(&eden_mod_usbhid_uhub);
+	module_register(&eden_mod_hidbus_usbhid);
 	eden_usb_root = device_add_child(NULL, "pci", DEVICE_UNIT_ANY);
 }
 
