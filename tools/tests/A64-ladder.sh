@@ -11,9 +11,9 @@ GATE_SELF=${GATE_SELF:-$0}; rm -f "$GATE_SNAPSHOT"; unset GATE_SNAPSHOT
 # kernel artifact exists yet), boots it ONCE under HVF, and reports each
 # rung PASS / FAIL / NOT-YET in order:
 #
-#   R1 loader OK64 marker        RAVYNOS-LOADER-OK64 on PL011
-#   R2 loader.log on ESP         \ravyn\loader.log extracted from the ESP
-#   R3 kernel handoff            RAVYNOS-KERNEL-LOAD64 (loader -> kernel jump)
+#   R1 loader OK64 marker        EDENOS-LOADER-OK64 on PL011
+#   R2 loader.log on ESP         \eden\loader.log extracted from the ESP
+#   R3 kernel handoff            EDENOS-KERNEL-LOAD64 (loader -> kernel jump)
 #   R4 XNU first kprintf on PL011  Darwin Kernel Version / kernel_bootstrap:
 #   R5 interrupts/timer alive    pe_arm_map_interrupt_controller: found interrupt-controller
 #   R6 kexts loaded              corecrypto loaded / Starting pthread kext
@@ -305,7 +305,7 @@ if [ "$IMAGE_RC" = 0 ]; then
         if [ "$INTERACTIVE" != 1 ] && { grep -aq '^login: ' "$SERIAL" 2>/dev/null || grep -aq '^login:$' "$SERIAL" 2>/dev/null; }; then
             STOP_REASON="login: reached"; break
         fi
-        if [ "$BOOT_MODE" = loader-only ] && grep -aq 'RAVYNOS-LOADER-OK64' "$SERIAL" 2>/dev/null &&
+        if [ "$BOOT_MODE" = loader-only ] && grep -aq 'EDENOS-LOADER-OK64' "$SERIAL" 2>/dev/null &&
            grep -aq 'blackbox:.*bytes appended to the ESP' "$SERIAL" 2>/dev/null; then
             STOP_REASON="loader-only complete (OK64 + blackbox flushed)"; break
         fi
@@ -339,7 +339,7 @@ if [ "$IMAGE_RC" = 0 ]; then
     [ -z "$SER_SOCK" ] || rm -f "$SER_SOCK"
     # loader.log black box off the ESP (flushed before EBS / return)
     rm -f "$LOADER_LOG"
-    mcopy -i "$ESP_IMG" ::/ravyn/loader.log "$LOADER_LOG" >/dev/null 2>&1 || true
+    mcopy -i "$ESP_IMG" ::/eden/loader.log "$LOADER_LOG" >/dev/null 2>&1 || true
     release_locks
 fi
 
@@ -352,8 +352,8 @@ report() {  # NUM NAME STATUS EVIDENCE
 
 if [ "$LOADER_BUILD_OK" = 0 ]; then
     report 1 "loader OK64" FAIL "loader build failed (see $P/build-loader.log)"
-elif grepq 'RAVYNOS-LOADER-OK64'; then
-    report 1 "loader OK64" PASS "RAVYNOS-LOADER-OK64 on PL011"
+elif grepq 'EDENOS-LOADER-OK64'; then
+    report 1 "loader OK64" PASS "EDENOS-LOADER-OK64 on PL011"
 else
     report 1 "loader OK64" FAIL "no OK64 marker in serial (stop: $STOP_REASON; see $SERIAL)"
 fi
@@ -361,7 +361,7 @@ fi
 if [ "$LOADER_BUILD_OK" = 0 ]; then
     report 2 "loader.log on ESP" FAIL "no boot (loader build failed)"
 elif [ -s "$LOADER_LOG" ]; then
-    report 2 "loader.log on ESP" PASS "$(wc -c < "$LOADER_LOG" | tr -d ' ') bytes at \\ravyn\\loader.log"
+    report 2 "loader.log on ESP" PASS "$(wc -c < "$LOADER_LOG" | tr -d ' ') bytes at \\eden\\loader.log"
 else
     _bb=$(grep -a -m1 'blackbox:' "$SERIAL" 2>/dev/null || true)
     report 2 "loader.log on ESP" FAIL "loader.log missing/empty on ESP (serial: ${_bb:-no blackbox line})"
@@ -369,8 +369,8 @@ fi
 
 if [ "$KERNEL_PRESENT" = 0 ]; then
     report 3 "kernel handoff" NOT-YET "kernel artifact absent: $KERNEL_PATH"
-elif grepq 'RAVYNOS-KERNEL-LOAD64'; then
-    report 3 "kernel handoff" PASS "RAVYNOS-KERNEL-LOAD64 on PL011"
+elif grepq 'EDENOS-KERNEL-LOAD64'; then
+    report 3 "kernel handoff" PASS "EDENOS-KERNEL-LOAD64 on PL011"
 else
     report 3 "kernel handoff" FAIL "no KERNEL-LOAD64 handoff line (stop: $STOP_REASON)"
 fi

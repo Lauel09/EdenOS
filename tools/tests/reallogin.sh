@@ -43,7 +43,7 @@ sh "$ROOT/tools/mkimage.sh" --root "$SYSROOT" --format real \
 note "booting single-user image"
 sh "$ROOT/tools/tests/w3-realboot.sh" reallogin-su \
     out/W3-reallogin-su/real.img \
-    --expect RAVYNOS-LOADER-OK --expect SINGLE-USER-OK \
+    --expect EDENOS-LOADER-OK --expect SINGLE-USER-OK \
     --send "$ROOT/tools/tests/w3-su-serial.txt" \
     --serial-expect 'Singleuser boot' --send-delay 15 \
     --timeout 420 || FAIL=1
@@ -58,7 +58,7 @@ sh "$ROOT/tools/mkimage.sh" --root "$SYSROOT" --format real \
 note "booting multi-user image"
 sh "$ROOT/tools/tests/w3-realboot.sh" reallogin-mu \
     out/W3-reallogin-mu/real.img \
-    --expect RAVYNOS-LOADER-OK --expect MU-LOGIN-OK \
+    --expect EDENOS-LOADER-OK --expect MU-LOGIN-OK \
     --send "$ROOT/tools/tests/mu-login-serial.txt" --serial-expect 'login: ' \
     --timeout 600 || FAIL=1
 check_verdict W3-reallogin-mu

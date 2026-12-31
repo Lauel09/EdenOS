@@ -507,7 +507,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     }
     mut markers := a.markers.clone()
     if markers.len == 0 {
-        markers.push("RAVYNOS-BOOTCHECK-STUB-OK")
+        markers.push("EDENOS-BOOTCHECK-STUB-OK")
     }
     image := build_image(markers, load_size, a.delay_loops)?
     if a.print_hex {

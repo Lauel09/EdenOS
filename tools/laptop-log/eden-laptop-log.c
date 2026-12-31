@@ -12,7 +12,7 @@
  *
  * Safety invariant: NEVER writes to the internal NVMe disk or any volume that
  * does not match BOTH the FAT32 BPB label "EDENUSB    " + serial 0x4544454E
- * AND the on-disk markers EFI/BOOT/BOOTX64.EFI + (ravyn/root.img or kernel).
+ * AND the on-disk markers EFI/BOOT/BOOTX64.EFI + (eden/root.img or kernel).
  *
  * All data collection happens in RAM (/tmp/eden-log-stage) BEFORE mounting
  * EDENUSB. EDENUSB is mounted only long enough to rotate (once per boot),
@@ -115,20 +115,64 @@ check_fat32_edenusb(const char *raw_dev)
     return true;
 }
 
+static char s_cached_raw_dev[64];
+static char s_cached_blk_dev[64];
+
+static bool
+is_rdisk_slice_name(const char *name)
+{
+    /* Match "rdisk<digits>s<digits>" only. */
+    if (strncmp(name, "rdisk", 5) != 0)
+        return false;
+    const char *p = name + 5;
+    if (*p < '0' || *p > '9')
+        return false;
+    while (*p >= '0' && *p <= '9')
+        p++;
+    if (*p != 's')
+        return false;
+    p++;
+    if (*p < '0' || *p > '9')
+        return false;
+    while (*p >= '0' && *p <= '9')
+        p++;
+    return *p == '\0';
+}
+
 static bool
 find_edenusb_device(char *blk_dev, size_t blk_sz)
 {
-    for (int d = 0; d < 16; d++) {
-        for (int s = 1; s <= 8; s++) {
-            char raw_path[64];
-            snprintf(raw_path, sizeof(raw_path), "/dev/rdisk%ds%d", d, s);
-            if (check_fat32_edenusb(raw_path)) {
-                snprintf(blk_dev, blk_sz, "/dev/disk%ds%d", d, s);
-                return true;
-            }
+    /* Fast path: re-validate the previously discovered EDENUSB slice. */
+    if (s_cached_raw_dev[0] != '\0' && check_fat32_edenusb(s_cached_raw_dev)) {
+        snprintf(blk_dev, blk_sz, "%s", s_cached_blk_dev);
+        return true;
+    }
+    s_cached_raw_dev[0] = '\0';
+    s_cached_blk_dev[0] = '\0';
+
+    /* Enumerate only existing /dev/rdisk*s* nodes instead of probing 128 fixed paths. */
+    DIR *dir = opendir("/dev");
+    if (!dir)
+        return false;
+
+    struct dirent *de;
+    bool found = false;
+    while ((de = readdir(dir)) != NULL) {
+        if (!is_rdisk_slice_name(de->d_name))
+            continue;
+        char raw_path[64];
+        snprintf(raw_path, sizeof(raw_path), "/dev/%s", de->d_name);
+        if (check_fat32_edenusb(raw_path)) {
+            /* Strip leading 'r' ("rdiskXsY" -> "/dev/diskXsY"). */
+            snprintf(blk_dev, blk_sz, "/dev/%s", de->d_name + 1);
+            snprintf(s_cached_raw_dev, sizeof(s_cached_raw_dev), "%s", raw_path);
+            snprintf(s_cached_blk_dev, sizeof(s_cached_blk_dev), "%s", blk_dev);
+            found = true;
+            break;
         }
     }
-    return false;
+    closedir(dir);
+    return found;
 }
 
 static int
@@ -195,22 +239,45 @@ run_cmd_to_fp(FILE *fp, const char *path, char *const argv[],
     bool truncated = false;
     bool child_done = false;
     int status = 0;
-    int elapsed_ms = 0;
     char buf[4096];
+    struct timespec start_ts;
+    clock_gettime(CLOCK_MONOTONIC, &start_ts);
 
-    while (elapsed_ms < timeout_ms) {
-        ssize_t n;
-        while ((n = read(pfd[0], buf, sizeof(buf))) > 0) {
-            if (written < max_bytes) {
-                size_t to_write = (size_t)n;
-                if (written + to_write > max_bytes) {
-                    to_write = max_bytes - written;
+    for (;;) {
+        struct timespec now_ts;
+        clock_gettime(CLOCK_MONOTONIC, &now_ts);
+        int64_t elapsed_ms = (int64_t)(now_ts.tv_sec - start_ts.tv_sec) * 1000LL +
+                             (int64_t)(now_ts.tv_nsec - start_ts.tv_nsec) / 1000000LL;
+        if (elapsed_ms >= timeout_ms)
+            break;
+        int rem_ms = (int)(timeout_ms - elapsed_ms);
+        if (rem_ms > 200)
+            rem_ms = 200;
+
+        struct pollfd pf;
+        pf.fd = pfd[0];
+        pf.events = POLLIN | POLLHUP;
+        pf.revents = 0;
+        int pr = poll(&pf, 1, rem_ms);
+        if (pr > 0 && (pf.revents & (POLLIN | POLLHUP | POLLERR))) {
+            ssize_t n;
+            while ((n = read(pfd[0], buf, sizeof(buf))) > 0) {
+                if (written < max_bytes) {
+                    size_t to_write = (size_t)n;
+                    if (written + to_write > max_bytes) {
+                        to_write = max_bytes - written;
+                        truncated = true;
+                    }
+                    fwrite(buf, 1, to_write, fp);
+                    written += to_write;
+                } else {
                     truncated = true;
                 }
-                fwrite(buf, 1, to_write, fp);
-                written += to_write;
-            } else {
-                truncated = true;
+            }
+            if (n == 0) {
+                if (waitpid(pid, &status, 0) == pid)
+                    child_done = true;
+                break;
             }
         }
 
@@ -219,6 +286,7 @@ run_cmd_to_fp(FILE *fp, const char *path, char *const argv[],
             if (r == pid) {
                 child_done = true;
                 /* Drain any remaining buffered bytes after exit. */
+                ssize_t n;
                 while ((n = read(pfd[0], buf, sizeof(buf))) > 0) {
                     if (written < max_bytes) {
                         size_t to_write = (size_t)n;
@@ -236,21 +304,6 @@ run_cmd_to_fp(FILE *fp, const char *path, char *const argv[],
             }
         }
 
-        struct pollfd pfd_ev;
-        pfd_ev.fd = pfd[0];
-        pfd_ev.events = POLLIN | POLLHUP;
-        pfd_ev.revents = 0;
-        int wait_ms = timeout_ms - elapsed_ms;
-        if (wait_ms > 200)
-            wait_ms = 200;
-        if (wait_ms < 10)
-            wait_ms = 10;
-        struct timeval t0, t1;
-        gettimeofday(&t0, NULL);
-        (void)poll(&pfd_ev, 1, wait_ms);
-        gettimeofday(&t1, NULL);
-        int dt_ms = (int)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_usec - t0.tv_usec) / 1000);
-        elapsed_ms += (dt_ms > 0) ? dt_ms : 1;
     }
 
     close(pfd[0]);
@@ -304,38 +357,38 @@ copy_file_sync(const char *src_path, const char *dst_path)
     return ok;
 }
 
+static char *s_kmsg_buf = NULL;
+
 static void
 save_kernel_log(const char *dst_path)
 {
     const size_t cap = (1U << 20);
-    char *buf = (char *)malloc(cap);
-    if (buf) {
-        int len = proc_kmsgbuf(buf, (uint32_t)cap);
+    if (!s_kmsg_buf)
+        s_kmsg_buf = (char *)malloc(cap);
+    if (s_kmsg_buf) {
+        int len = proc_kmsgbuf(s_kmsg_buf, (uint32_t)cap);
         if (len > 0) {
             int fd = open(dst_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
             if (fd >= 0) {
                 size_t off = 0;
                 size_t total = (size_t)len;
                 while (off < total) {
-                    if (buf[off] == '\0') {
+                    if (s_kmsg_buf[off] == '\0') {
                         off++;
                         continue;
                     }
                     size_t chunk = off;
-                    while (chunk < total && buf[chunk] != '\0')
+                    while (chunk < total && s_kmsg_buf[chunk] != '\0')
                         chunk++;
-                    ssize_t w = write(fd, buf + off, chunk - off);
+                    ssize_t w = write(fd, s_kmsg_buf + off, chunk - off);
                     if (w <= 0)
                         break;
                     off = chunk;
                 }
-                fsync(fd);
                 close(fd);
-                free(buf);
                 return;
             }
         }
-        free(buf);
     }
 
     /* Fallback: /sbin/dmesg */
@@ -1310,7 +1363,8 @@ mount_edenusb_verified(const char *blk_dev, bool verbose_log)
     /* Double-check USB stick marker files before writing anything. */
     struct stat st1, st2;
     if (stat(EDEN_USB_MOUNT_POINT "/EFI/BOOT/BOOTX64.EFI", &st1) != 0 ||
-        (stat(EDEN_USB_MOUNT_POINT "/ravyn/root.img", &st2) != 0 &&
+        (stat(EDEN_USB_MOUNT_POINT "/eden/root.img", &st2) != 0 &&
+         stat(EDEN_USB_MOUNT_POINT "/ravyn/root.img", &st2) != 0 && /* older sticks */
          stat(EDEN_USB_MOUNT_POINT "/System/Library/Kernels/kernel", &st2) != 0)) {
         fprintf(stderr, "eden-laptop-log: %s missing EdenOS USB markers; aborting without write\n",
                 blk_dev);
@@ -1324,10 +1378,12 @@ mount_edenusb_verified(const char *blk_dev, bool verbose_log)
 static void
 unmount_edenusb(void)
 {
-    sync();
-    char *umount_argv[] = { (char *)"umount", (char *)EDEN_USB_MOUNT_POINT, NULL };
-    if (run_cmd("/sbin/umount", umount_argv, NULL) != 0)
-        unmount(EDEN_USB_MOUNT_POINT, 0);
+    /* Unmount directly in-kernel (avoids spawning /sbin/umount); fall back to
+     * /sbin/umount only if unmount() fails. */
+    if (unmount(EDEN_USB_MOUNT_POINT, 0) != 0) {
+        char *umount_argv[] = { (char *)"umount", (char *)EDEN_USB_MOUNT_POINT, NULL };
+        (void)run_cmd("/sbin/umount", umount_argv, NULL);
+    }
 }
 
 static bool
@@ -1395,14 +1451,14 @@ take_snapshot(bool wait_for_usb, unsigned int snapshot_num, bool verbose_log)
     if (!mount_edenusb_verified(blk_dev, verbose_log))
         return false;
 
-    const char *usb_logs_dir = EDEN_USB_MOUNT_POINT "/ravyn/logs";
+    const char *usb_logs_dir = EDEN_USB_MOUNT_POINT "/eden/logs";
     mkdir(usb_logs_dir, 0755);
 
     rotate_previous_boot_log_once(usb_logs_dir);
 
-    copy_file_sync(stage_klog, EDEN_USB_MOUNT_POINT "/ravyn/logs/kernel.log");
-    copy_file_sync(stage_dlog, EDEN_USB_MOUNT_POINT "/ravyn/logs/devices.log");
-    copy_file_sync(stage_blog, EDEN_USB_MOUNT_POINT "/ravyn/logs/current_boot.log");
+    copy_file_sync(stage_klog, EDEN_USB_MOUNT_POINT "/eden/logs/kernel.log");
+    copy_file_sync(stage_dlog, EDEN_USB_MOUNT_POINT "/eden/logs/devices.log");
+    copy_file_sync(stage_blog, EDEN_USB_MOUNT_POINT "/eden/logs/current_boot.log");
     (void)sync_screenshots_to_usb(EDEN_USB_MOUNT_POINT);
     unmount_edenusb();
 
@@ -1468,14 +1524,20 @@ main(int argc, char **argv)
         notify_fd = -1;
     }
 
-    long long interval_ms = (long long)interval_s * 1000LL;
-    long long next_snapshot_ms = monotonic_ms() + interval_ms;
+    unsigned int sleep_s = ok ? interval_s : (interval_s < 120u ? interval_s : 120u);
+    long long next_snapshot_ms = monotonic_ms() + (long long)sleep_s * 1000LL;
 
     while (1) {
         if (notify_fd < 0) {
-            sleep(interval_s);
+            sleep(sleep_s);
             snapshot_num++;
-            (void)take_snapshot(false, snapshot_num, snapshot_num <= 2);
+            bool snap_ok = take_snapshot(false, snapshot_num, snapshot_num <= 2);
+            if (snap_ok) {
+                sleep_s = interval_s;
+            } else if (sleep_s < 120u) {
+                unsigned int next_s = sleep_s * 2u;
+                sleep_s = (next_s > 120u) ? 120u : next_s;
+            }
             continue;
         }
 
@@ -1483,8 +1545,14 @@ main(int argc, char **argv)
         long long rem_ms = next_snapshot_ms - now_ms;
         if (rem_ms <= 0) {
             snapshot_num++;
-            (void)take_snapshot(false, snapshot_num, snapshot_num <= 2);
-            next_snapshot_ms = monotonic_ms() + interval_ms;
+            bool snap_ok = take_snapshot(false, snapshot_num, snapshot_num <= 2);
+            if (snap_ok) {
+                sleep_s = interval_s;
+            } else if (sleep_s < 120u) {
+                unsigned int next_s = sleep_s * 2u;
+                sleep_s = (next_s > 120u) ? 120u : next_s;
+            }
+            next_snapshot_ms = monotonic_ms() + (long long)sleep_s * 1000LL;
             continue;
         }
 

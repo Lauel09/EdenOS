@@ -34,7 +34,7 @@ struct Args {
 
 fn default_args() -> Args {
     return Args{cmd: 0, help_level: 0, output: "", output_found: false,
-        root: "", root_found: false, label: "ravynOS", partition_mbr: true,
+        root: "", root_found: false, label: "EdenOS", partition_mbr: true,
         size_found: false, size: .Pos(0),
         free_mb: .Pos(16), hfsplus: false,
         force_frag: .Pos(0), image: "", image_found: false,

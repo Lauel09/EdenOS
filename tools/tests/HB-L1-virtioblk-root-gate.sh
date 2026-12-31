@@ -234,7 +234,7 @@ run_arch() {
         run_qemu_boot "$b1" "$b1q" "/usr/local/bin/HB-L1-virtioblk-probe stress 16 12 4" "VBLK-READY-FOR-HARD-RESET" "$ARM64_T1" 1 "${qargs[@]}" || true
         run_qemu_boot "$b2" "$b2q" "$b2cmd" "VBLK-BOOT2-DONE" "$ARM64_T2" 0 "${qargs[@]}" || true
         release_bootslot
-        verify_arch arm64 "$b1" "$b2" "RAVYNOS-KERNEL-LOAD64|Darwin Kernel Version" "RELEASE_ARM64_QEMU_VIRT"
+        verify_arch arm64 "$b1" "$b2" "EDENOS-KERNEL-LOAD64|Darwin Kernel Version" "RELEASE_ARM64_QEMU_VIRT"
     else
         mkdir -p "$SYSROOT_AMD64/usr/local/bin"
         "$TC/clang" --target=x86_64-apple-darwin19 -mmacos-version-min=10.15 \
@@ -258,7 +258,7 @@ run_arch() {
         run_qemu_boot "$b1" "$b1q" "/usr/local/bin/HB-L1-virtioblk-probe stress 4 2 4" "VBLK-READY-FOR-HARD-RESET" "$AMD64_T1" 1 "${qargs[@]}" || true
         run_qemu_boot "$b2" "$b2q" "$b2cmd" "VBLK-BOOT2-DONE" "$AMD64_T2" 0 "${qargs[@]}" || true
         release_bootslot
-        verify_arch amd64 "$b1" "$b2" "RAVYNOS-KERNEL-LOAD|Darwin Kernel Version" "RELEASE_X86_64"
+        verify_arch amd64 "$b1" "$b2" "EDENOS-KERNEL-LOAD|Darwin Kernel Version" "RELEASE_X86_64"
     fi
 }
 

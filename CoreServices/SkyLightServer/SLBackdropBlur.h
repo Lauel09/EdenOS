@@ -59,7 +59,7 @@ typedef struct sl_shadow_params {
 
 /* Floor and ceiling for the screen-sized CPU backdrop blur cache budget.
  * Default is 16 MB; larger displays (e.g. 2560x1600@2x) scale up to 2x screen
- * bytes (capped at 64 MB) via sl_backdrop_set_display_size(). */
+ * bytes (capped at 32 MB) via sl_backdrop_set_display_size(). */
 #define SL_BACKDROP_CACHE_MAX_BYTES (16u * 1024u * 1024u)
 #define SL_BACKDROP_CACHE_UPPER_CAP_BYTES (32u * 1024u * 1024u)
 

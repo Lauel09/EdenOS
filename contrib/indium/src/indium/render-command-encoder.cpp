@@ -1049,17 +1049,14 @@ void Indium::PrivateRenderCommandEncoder::bindPipeline(VkCommandBuffer commandBu
 };
 
 void Indium::PrivateRenderCommandEncoder::pushDrawParameters(VkCommandBuffer commandBuffer, int64_t baseVertex, size_t baseInstance) {
-	if (_privatePSO->vertexFunctionInfo().readsDrawParameters) {
+	if (_privatePSO->vertexFunctionInfo().readsDrawParameters && !_privatePSO->tessellation()) {
 		const int32_t parameters[2] = { static_cast<int32_t>(baseVertex), static_cast<int32_t>(baseInstance) };
-		DynamicVK::vkCmdPushConstants(commandBuffer, _privatePSO->pipelineLayout(), VK_SHADER_STAGE_VERTEX_BIT, 64, sizeof(parameters), parameters);
+		DynamicVK::vkCmdPushConstants(commandBuffer, _privatePSO->pipelineLayout(), VK_SHADER_STAGE_VERTEX_BIT,
+			_privatePSO->vertexFunctionInfo().drawParametersOffset, sizeof(parameters), parameters);
 	}
 };
 
 bool Indium::PrivateRenderCommandEncoder::indirectDrawSupported() const {
-	if (_privatePSO->vertexFunctionInfo().readsDrawParameters) {
-		fprintf(stderr, "Indium: an indirect draw with lowered base_vertex/base_instance is not supported; the draw is skipped\n");
-		return false;
-	}
 	return true;
 };
 
@@ -1105,8 +1102,20 @@ void Indium::PrivateRenderCommandEncoder::drawPrimitives(PrimitiveType primitive
 	_keepAliveBuffers.push_back(indirectBuffer);
 
 	if (drawable) {
+		auto privateIndirect = std::dynamic_pointer_cast<PrivateBuffer>(indirectBuffer);
+		if (!privateIndirect) return;
+		if (_privatePSO->vertexFunctionInfo().readsDrawParameters) {
+			VkDrawIndirectCommand cmd {};
+			if (const void* ptr = privateIndirect->contents()) {
+				const size_t bufLen = privateIndirect->length();
+				if (indirectBufferOffset <= bufLen && sizeof(cmd) <= bufLen - indirectBufferOffset) {
+					std::memcpy(&cmd, static_cast<const uint8_t*>(ptr) + indirectBufferOffset, sizeof(cmd));
+				}
+			}
+			pushDrawParameters(buf->commandBuffer(), static_cast<int64_t>(cmd.firstVertex), static_cast<size_t>(cmd.firstInstance));
+		}
 		noteBuffer(indirectBuffer, indirectBufferOffset, sizeof(VkDrawIndirectCommand), VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-		DynamicVK::vkCmdDrawIndirect(buf->commandBuffer(), std::dynamic_pointer_cast<PrivateBuffer>(indirectBuffer)->buffer(), indirectBufferOffset + std::dynamic_pointer_cast<PrivateBuffer>(indirectBuffer)->bufferOffset(), 1, sizeof(VkDrawIndirectCommand));
+		DynamicVK::vkCmdDrawIndirect(buf->commandBuffer(), privateIndirect->buffer(), indirectBufferOffset + privateIndirect->bufferOffset(), 1, sizeof(VkDrawIndirectCommand));
 	}
 
 	// see drawPrimitives() above for why we do this
@@ -1964,10 +1973,22 @@ void Indium::PrivateRenderCommandEncoder::drawIndexedPrimitives(PrimitiveType pr
 	_keepAliveBuffers.push_back(indirectBuffer);
 
 	if (drawable) {
+		auto privateIndirect = std::dynamic_pointer_cast<PrivateBuffer>(indirectBuffer);
+		if (!privateIndirect) return;
+		if (_privatePSO->vertexFunctionInfo().readsDrawParameters) {
+			VkDrawIndexedIndirectCommand cmd {};
+			if (const void* ptr = privateIndirect->contents()) {
+				const size_t bufLen = privateIndirect->length();
+				if (indirectBufferOffset <= bufLen && sizeof(cmd) <= bufLen - indirectBufferOffset) {
+					std::memcpy(&cmd, static_cast<const uint8_t*>(ptr) + indirectBufferOffset, sizeof(cmd));
+				}
+			}
+			pushDrawParameters(buf->commandBuffer(), static_cast<int64_t>(cmd.vertexOffset), static_cast<size_t>(cmd.firstInstance));
+		}
 		noteBuffer(indexBuffer, indexBufferOffset, SIZE_MAX, VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, VK_ACCESS_2_INDEX_READ_BIT);
 		noteBuffer(indirectBuffer, indirectBufferOffset, sizeof(VkDrawIndexedIndirectCommand), VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
 		DynamicVK::vkCmdBindIndexBuffer(buf->commandBuffer(), std::dynamic_pointer_cast<PrivateBuffer>(indexBuffer)->buffer(), indexBufferOffset + std::dynamic_pointer_cast<PrivateBuffer>(indexBuffer)->bufferOffset(), indexTypeToVkIndexType(indexType));
-		DynamicVK::vkCmdDrawIndexedIndirect(buf->commandBuffer(), std::dynamic_pointer_cast<PrivateBuffer>(indirectBuffer)->buffer(), indirectBufferOffset + std::dynamic_pointer_cast<PrivateBuffer>(indirectBuffer)->bufferOffset(), 1, sizeof(VkDrawIndexedIndirectCommand));
+		DynamicVK::vkCmdDrawIndexedIndirect(buf->commandBuffer(), privateIndirect->buffer(), indirectBufferOffset + privateIndirect->bufferOffset(), 1, sizeof(VkDrawIndexedIndirectCommand));
 	}
 
 	// see drawPrimitives() above for why we do this

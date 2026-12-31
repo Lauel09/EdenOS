@@ -640,11 +640,31 @@ static void bd_cache_entry_free(sl_backdrop_cache_entry_t *e) {
     memset(e, 0, sizeof(*e));
 }
 
+static uint32_t *g_bd_vblur_sums = NULL;
+static size_t g_bd_vblur_sums_cap = 0;
+static int32_t *g_bd_large_xmap = NULL;
+static size_t g_bd_large_xmap_cap = 0;
+static uint8_t *g_bd_large_hblock = NULL;
+static size_t g_bd_large_hblock_cap = 0;
+
+static void bd_scratch_free_all(void) {
+    free(g_bd_vblur_sums);
+    g_bd_vblur_sums = NULL;
+    g_bd_vblur_sums_cap = 0;
+    free(g_bd_large_xmap);
+    g_bd_large_xmap = NULL;
+    g_bd_large_xmap_cap = 0;
+    free(g_bd_large_hblock);
+    g_bd_large_hblock = NULL;
+    g_bd_large_hblock_cap = 0;
+}
+
 void sl_backdrop_set_blur_enabled(int enabled) {
     g_bd_blur_override = enabled ? 1 : 0;
     if (!enabled) {
         for (int i = 0; i < SL_BACKDROP_CACHE_SLOTS; i++)
             bd_cache_entry_free(&g_bd_cache[i]);
+        bd_scratch_free_all();
         g_bd_out_hits = 0;
         g_bd_out_misses = 0;
         g_bd_src_misses = 0;
@@ -1002,11 +1022,17 @@ static void box_blur_v_rgb(const uint8_t *src, uint8_t *dst, int32_t w, int32_t 
     uint32_t diam = (uint32_t)(2 * rad + 1);
     uint32_t inv = (1u << 16) / diam;
     size_t row_bytes = (size_t)w * 3;
-    uint32_t *sums = (uint32_t *)malloc((size_t)w * 3u * sizeof(uint32_t));
-    if (sums == NULL) {
-        memcpy(dst, src, (size_t)w * (size_t)h * 3);
-        return;
+    size_t need_sums = (size_t)w * 3u * sizeof(uint32_t);
+    if (need_sums > g_bd_vblur_sums_cap) {
+        uint32_t *nbuf = (uint32_t *)realloc(g_bd_vblur_sums, need_sums);
+        if (nbuf == NULL) {
+            memcpy(dst, src, (size_t)w * (size_t)h * 3);
+            return;
+        }
+        g_bd_vblur_sums = nbuf;
+        g_bd_vblur_sums_cap = need_sums;
     }
+    uint32_t *sums = g_bd_vblur_sums;
     uint32_t *sr = sums;
     uint32_t *sg = sums + (size_t)w;
     uint32_t *sb = sums + (size_t)w * 2u;
@@ -1048,7 +1074,6 @@ static void box_blur_v_rgb(const uint8_t *src, uint8_t *dst, int32_t w, int32_t 
             sb[x] = b + pa[xo + 2u] - ps[xo + 2u];
         }
     }
-    free(sums);
 }
 
 static void sl_blur_transform_lowres(const uint8_t *src, int32_t count,
@@ -1652,14 +1677,25 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
                              ce->buf_b);
     int32_t ovw = vis.x1 - vis.x0;
     int32_t ovh = vis.y1 - vis.y0;
-    int32_t *xmap = (int32_t *)malloc((size_t)ovw * 3u * sizeof(int32_t));
+    size_t large_need_xmap = (size_t)ovw * 3u * sizeof(int32_t);
     size_t plane = (size_t)ovw * (size_t)dh;
-    uint8_t *hblock = (uint8_t *)malloc(plane * 3u);
-    if (xmap == NULL || hblock == NULL) {
-        free(xmap);
-        free(hblock);
-        return;
+    size_t large_need_hblock = plane * 3u;
+    if (large_need_xmap > g_bd_large_xmap_cap) {
+        int32_t *nx = (int32_t *)realloc(g_bd_large_xmap, large_need_xmap);
+        if (nx == NULL)
+            return;
+        g_bd_large_xmap = nx;
+        g_bd_large_xmap_cap = large_need_xmap;
     }
+    if (large_need_hblock > g_bd_large_hblock_cap) {
+        uint8_t *nh = (uint8_t *)realloc(g_bd_large_hblock, large_need_hblock);
+        if (nh == NULL)
+            return;
+        g_bd_large_hblock = nh;
+        g_bd_large_hblock_cap = large_need_hblock;
+    }
+    int32_t *xmap = g_bd_large_xmap;
+    uint8_t *hblock = g_bd_large_hblock;
     sl_blur_prepare_hblock(ce->buf_b, dw, dh, rx0, vis.x0, ovw, xmap, hblock);
     int32_t dh_m1 = (dh > 1) ? (dh - 1) : 0;
     const uint8_t *hr = hblock;
@@ -1732,8 +1768,6 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
             }
         }
     }
-    free(xmap);
-    free(hblock);
 }
 
 /* -------------------------------------------------------------------------

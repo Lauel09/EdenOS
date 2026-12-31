@@ -1459,7 +1459,7 @@ fn build_volume(root: string, has_root: bool, label: string
     p32be(mut vh, 1)
     p64be(mut vh, 1)
     mut finder := zeros_vec(32)
-    tag := []u8("RAVYNOS1")
+    tag := []u8("EDENOS01")
     for i in 0..8 {
         idx := math.sat_add(24, i)
         if idx >= 0 && idx < finder.len && i >= 0 && i < tag.len {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ELF64 validator for ravynOS kernel payloads.
+"""ELF64 validator for EdenOS kernel payloads.
 
 The UEFI loader does not run an ELF interpreter: it copies every ``PT_LOAD``
 segment of ``/EFI/KERNEL.ELF`` to its link address, zero-fills the tail and
@@ -155,7 +155,7 @@ def summary(info: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        prog="elf.py", description="validate a ravynOS kernel ELF64 image")
+        prog="elf.py", description="validate a EdenOS kernel ELF64 image")
     ap.add_argument("path")
     ap.add_argument("--require-load", action="store_true",
                     help="fail when there is no PT_LOAD segment")

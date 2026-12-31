@@ -11,9 +11,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/disk.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef HFS_ENABLE_JOURNALING
@@ -472,8 +475,599 @@ static int run_verify(void) {
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Raw block-device tests (scratch disk, e.g. /dev/rdisk1)            */
+/* ------------------------------------------------------------------ */
+
+struct raw_barrier {
+    pthread_mutex_t m;
+    pthread_cond_t c;
+    int total;
+    int waiting;
+    int generation;
+};
+
+static void raw_barrier_init(struct raw_barrier *b, int n) {
+    pthread_mutex_init(&b->m, NULL);
+    pthread_cond_init(&b->c, NULL);
+    b->total = n;
+    b->waiting = 0;
+    b->generation = 0;
+}
+
+static void raw_barrier_destroy(struct raw_barrier *b) {
+    pthread_cond_destroy(&b->c);
+    pthread_mutex_destroy(&b->m);
+}
+
+static void raw_barrier_wait(struct raw_barrier *b) {
+    pthread_mutex_lock(&b->m);
+    int gen = b->generation;
+    if (++b->waiting == b->total) {
+        b->waiting = 0;
+        b->generation++;
+        pthread_cond_broadcast(&b->c);
+    } else {
+        while (gen == b->generation)
+            pthread_cond_wait(&b->c, &b->m);
+    }
+    pthread_mutex_unlock(&b->m);
+}
+
+static uint64_t now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+
+static int open_scratch_dev(const char *path) {
+    if (strcmp(path, "scratch") != 0)
+        return open(path, O_RDWR);
+    for (int i = 0; i < 8; i++) {
+        char dev[32];
+        snprintf(dev, sizeof(dev), "/dev/rdisk%d", i);
+        int fd = open(dev, O_RDWR);
+        if (fd < 0) continue;
+        uint32_t bs = 0;
+        uint64_t blocks = 0;
+        if (ioctl(fd, DKIOCGETBLOCKSIZE, &bs) == 0 &&
+            ioctl(fd, DKIOCGETBLOCKCOUNT, &blocks) == 0 &&
+            bs == 4096 && blocks == 16384) {
+            printf("VBLK-SCRATCH dev=%s bs=%u blocks=%llu\n", dev, bs,
+                   (unsigned long long)blocks);
+            return fd;
+        }
+        close(fd);
+    }
+    errno = ENOENT;
+    return -1;
+}
+
+static int raw_geometry(int fd, uint32_t *bs, uint64_t *blocks,
+    uint32_t *features, uint64_t *maxr, uint64_t *maxw) {
+    *bs = 0; *blocks = 0; *features = 0; *maxr = 0; *maxw = 0;
+    if (ioctl(fd, DKIOCGETBLOCKSIZE, bs) != 0) return -1;
+    if (ioctl(fd, DKIOCGETBLOCKCOUNT, blocks) != 0) return -1;
+    (void)ioctl(fd, DKIOCGETFEATURES, features);
+    (void)ioctl(fd, DKIOCGETMAXBLOCKCOUNTREAD, maxr);
+    (void)ioctl(fd, DKIOCGETMAXBLOCKCOUNTWRITE, maxw);
+    return 0;
+}
+
+static uint8_t *alloc_aligned(size_t size, size_t align) {
+    void *raw = NULL;
+    if (posix_memalign(&raw, align, size) != 0 || raw == NULL)
+        return NULL;
+    return (uint8_t *)raw;
+}
+
+static int raw_sync(int fd) {
+    dk_synchronize_t req;
+    memset(&req, 0, sizeof(req));
+    return ioctl(fd, DKIOCSYNCHRONIZE, &req);
+}
+
+static int raw_sha_region(int fd, uint64_t off, size_t len, char out[65]) {
+    uint8_t *buf = malloc(65536);
+    if (!buf) return -1;
+    struct sha256_ctx ctx;
+    sha256_init(&ctx);
+    uint64_t done = 0;
+    int rc = 0;
+    while (done < len) {
+        size_t chunk = (len - done > 65536) ? 65536 : (size_t)(len - done);
+        if (pread_all(fd, buf, chunk, (off_t)(off + done)) != 0) {
+            rc = -1; break;
+        }
+        sha256_update(&ctx, buf, chunk);
+        done += chunk;
+    }
+    free(buf);
+    if (rc == 0) sha256_final_hex(&ctx, out);
+    return rc;
+}
+
+struct raw_full_arg {
+    int fd;
+    uint32_t bs;
+    uint64_t block;
+    struct raw_barrier *bar;
+    int rc;
+    int err;
+};
+
+static void *raw_full_worker(void *vp) {
+    struct raw_full_arg *a = (struct raw_full_arg *)vp;
+    uint8_t *buf = alloc_aligned(a->bs, 4096);
+    if (!buf) { a->rc = -1; a->err = ENOMEM; return NULL; }
+    fill_pattern(buf, a->bs, 0xF00D0000ULL ^ a->block);
+    raw_barrier_wait(a->bar);
+    ssize_t n = pwrite(a->fd, buf, a->bs, (off_t)(a->block * a->bs));
+    if (n != (ssize_t)a->bs) {
+        a->rc = (n < 0) ? -1 : (int)n;
+        a->err = (n < 0) ? errno : EIO;
+    }
+    free(buf);
+    return NULL;
+}
+
+struct raw_ooo_arg {
+    int fd;
+    uint32_t bs;
+    uint64_t block;
+    uint32_t blocks;
+    struct raw_barrier *bar;
+    uint64_t t0;
+    uint64_t t1;
+    int err;
+};
+
+static void *raw_ooo_worker(void *vp) {
+    struct raw_ooo_arg *a = (struct raw_ooo_arg *)vp;
+    size_t len = (size_t)a->blocks * a->bs;
+    uint8_t *buf = alloc_aligned(len, 4096);
+    if (!buf) { a->err = ENOMEM; return NULL; }
+    raw_barrier_wait(a->bar);
+    a->t0 = now_ns();
+    if (pread_all(a->fd, buf, len, (off_t)(a->block * a->bs)) != 0)
+        a->err = errno;
+    a->t1 = now_ns();
+    free(buf);
+    return NULL;
+}
+
+static int run_raw_func(const char *path) {
+    int fd = open_scratch_dev(path);
+    if (fd < 0) { printf("VBLK-FUNC-FAIL open %s errno=%d\n", path, errno); return 1; }
+    uint32_t bs = 0, features = 0;
+    uint64_t blocks = 0, maxr = 0, maxw = 0;
+    if (raw_geometry(fd, &bs, &blocks, &features, &maxr, &maxw) != 0 ||
+        bs == 0 || blocks * bs < 16ULL * 1024 * 1024) {
+        printf("VBLK-FUNC-FAIL geometry bs=%u blocks=%llu errno=%d\n",
+               bs, (unsigned long long)blocks, errno);
+        close(fd);
+        return 1;
+    }
+    printf("VBLK-FUNC-GEOM bs=%u blocks=%llu features=0x%x maxR=%llu maxW=%llu\n",
+           bs, (unsigned long long)blocks, features,
+           (unsigned long long)maxr, (unsigned long long)maxw);
+    fflush(stdout);
+
+    /* 4K / multi-block aligned reads and writes */
+    size_t sizes[] = { bs, bs * 2, bs * 16, bs * 32 };
+    for (size_t si = 0; si < sizeof(sizes) / sizeof(sizes[0]); si++) {
+        size_t len = sizes[si];
+        uint8_t *w = alloc_aligned(len, 4096);
+        uint8_t *r = alloc_aligned(len, 4096);
+        if (!w || !r) { free(w); free(r); printf("VBLK-FUNC-FAIL alloc\n"); close(fd); return 1; }
+        fill_pattern(w, len, 0x1000 + si);
+        off_t off = (off_t)(16 + si * 64) * bs;
+        if (pwrite(fd, w, len, off) != (ssize_t)len ||
+            pread(fd, r, len, off) != (ssize_t)len ||
+            memcmp(w, r, len) != 0) {
+            printf("VBLK-FUNC-FAIL aligned idx=%zu len=%zu errno=%d\n", si, len, errno);
+            free(w); free(r); close(fd); return 1;
+        }
+        free(w); free(r);
+    }
+    printf("VBLK-FUNC-ALIGNED PASS\n");
+
+    /* Unaligned user buffers, including multi-page spans */
+    size_t ulens[] = { bs, bs * 2, bs * 20 };
+    size_t uoffs[] = { 1, 7, 13, 257, 4095 };
+    for (size_t ui = 0; ui < sizeof(ulens) / sizeof(ulens[0]); ui++) {
+        size_t len = ulens[ui];
+        size_t extra = 8192;
+        uint8_t *raw_w = malloc(len + extra);
+        uint8_t *raw_r = malloc(len + extra);
+        if (!raw_w || !raw_r) { free(raw_w); free(raw_r); printf("VBLK-FUNC-FAIL alloc\n"); close(fd); return 1; }
+        for (size_t oi = 0; oi < sizeof(uoffs) / sizeof(uoffs[0]); oi++) {
+            size_t o = uoffs[(oi + ui) % (sizeof(uoffs) / sizeof(uoffs[0]))];
+            uint8_t *w = raw_w + o;
+            uint8_t *r = raw_r + (8192 - o);
+            fill_pattern(w, len, 0x2000 + ui * 17 + oi);
+            memset(r, 0, len);
+            off_t off = (off_t)(512 + ui * 64 + oi * 16) * bs;
+            if (pwrite(fd, w, len, off) != (ssize_t)len ||
+                pread(fd, r, len, off) != (ssize_t)len ||
+                memcmp(w, r, len) != 0) {
+                printf("VBLK-FUNC-FAIL unaligned len=%zu off=%zu errno=%d\n",
+                       len, o, errno);
+                free(raw_w); free(raw_r); close(fd); return 1;
+            }
+        }
+        free(raw_w); free(raw_r);
+    }
+    printf("VBLK-FUNC-UNALIGNED PASS\n");
+
+    /* Flush */
+    if (raw_sync(fd) != 0) {
+        printf("VBLK-FUNC-FAIL flush errno=%d\n", errno);
+        close(fd);
+        return 1;
+    }
+    printf("VBLK-FUNC-FLUSH PASS\n");
+
+    /* Discard / unmap */
+    if (features & DK_FEATURE_UNMAP) {
+        uint8_t *w = alloc_aligned(bs * 16, 4096);
+        if (!w) { close(fd); return 1; }
+        fill_pattern(w, bs * 16, 0x3000);
+        off_t off = (off_t)2048 * bs;
+        if (pwrite(fd, w, bs * 16, off) != (ssize_t)(bs * 16)) {
+            printf("VBLK-FUNC-FAIL discard-prep errno=%d\n", errno);
+            free(w); close(fd); return 1;
+        }
+        free(w);
+        dk_extent_t ext;
+        ext.offset = (uint64_t)off;
+        ext.length = (uint64_t)bs * 16;
+        dk_unmap_t unmap;
+        memset(&unmap, 0, sizeof(unmap));
+        unmap.extents = &ext;
+        unmap.extentsCount = 1;
+        if (ioctl(fd, DKIOCUNMAP, &unmap) != 0) {
+            printf("VBLK-FUNC-FAIL discard errno=%d\n", errno);
+            close(fd);
+            return 1;
+        }
+        /* Verify the device still accepts I/O after discard. */
+        uint8_t *r = alloc_aligned(bs, 4096);
+        if (!r || pread(fd, r, bs, (off_t)4096 * bs) != (ssize_t)bs) {
+            printf("VBLK-FUNC-FAIL discard-post errno=%d\n", errno);
+            free(r); close(fd); return 1;
+        }
+        free(r);
+        printf("VBLK-FUNC-DISCARD PASS\n");
+    } else {
+        printf("VBLK-FUNC-FAIL discard feature absent features=0x%x\n", features);
+        close(fd);
+        return 1;
+    }
+
+    /* Full queue: 96 concurrent writes on a small queue-size device */
+    enum { FULL_N = 96 };
+    struct raw_barrier fb;
+    raw_barrier_init(&fb, FULL_N);
+    pthread_t fth[FULL_N];
+    struct raw_full_arg farg[FULL_N];
+    memset(farg, 0, sizeof(farg));
+    pthread_attr_t fattr;
+    pthread_attr_init(&fattr);
+    pthread_attr_setstacksize(&fattr, 64 * 1024);
+    int created = 0;
+    for (int i = 0; i < FULL_N; i++) {
+        farg[i].fd = fd;
+        farg[i].bs = bs;
+        farg[i].block = 1024 + (uint64_t)i * 2;
+        farg[i].bar = &fb;
+        if (pthread_create(&fth[i], &fattr, raw_full_worker, &farg[i]) != 0) {
+            printf("VBLK-FUNC-FAIL pthread_create full %d errno=%d\n", i, errno);
+            break;
+        }
+        created++;
+    }
+    pthread_attr_destroy(&fattr);
+    if (created != FULL_N) {
+        /* Release any started threads so they do not hang on the barrier. */
+        for (int i = created; i < FULL_N; i++) farg[i].err = -1;
+        raw_barrier_destroy(&fb);
+        close(fd);
+        return 1;
+    }
+    int full_ok = 0;
+    for (int i = 0; i < FULL_N; i++) {
+        pthread_join(fth[i], NULL);
+        if (farg[i].rc == 0 && farg[i].err == 0) full_ok++;
+        else printf("VBLK-FUNC-FAIL full[%d] rc=%d err=%d\n", i, farg[i].rc, farg[i].err);
+    }
+    raw_barrier_destroy(&fb);
+    uint8_t *vbuf = alloc_aligned(bs, 4096);
+    uint8_t *ebuf = alloc_aligned(bs, 4096);
+    int verify_ok = (vbuf && ebuf);
+    for (int i = 0; i < FULL_N && verify_ok; i++) {
+        fill_pattern(ebuf, bs, 0xF00D0000ULL ^ farg[i].block);
+        if (pread(fd, vbuf, bs, (off_t)(farg[i].block * bs)) != (ssize_t)bs ||
+            memcmp(vbuf, ebuf, bs) != 0) {
+            printf("VBLK-FUNC-FAIL full-verify %d errno=%d\n", i, errno);
+            verify_ok = 0;
+            break;
+        }
+    }
+    free(vbuf); free(ebuf);
+    if (full_ok != FULL_N || !verify_ok) {
+        printf("VBLK-FUNC-FAIL fullqueue ok=%d/%d verify=%d\n", full_ok, FULL_N, verify_ok);
+        close(fd);
+        return 1;
+    }
+    printf("VBLK-FUNC-FULLQUEUE PASS threads=%d\n", FULL_N);
+
+    /* Many mixed-size concurrent completions; record inversion count. */
+    enum { OOO_N = 64, OOO_ROUNDS = 4 };
+    uint64_t inversions = 0;
+    int ooo_err = 0;
+    for (int round = 0; round < OOO_ROUNDS && !ooo_err; round++) {
+        struct raw_barrier ob;
+        raw_barrier_init(&ob, OOO_N);
+        pthread_t oth[OOO_N];
+        struct raw_ooo_arg oarg[OOO_N];
+        memset(oarg, 0, sizeof(oarg));
+        pthread_attr_t oattr;
+        pthread_attr_init(&oattr);
+        pthread_attr_setstacksize(&oattr, 64 * 1024);
+        int oc = 0;
+        for (int i = 0; i < OOO_N; i++) {
+            oarg[i].fd = fd;
+            oarg[i].bs = bs;
+            oarg[i].bar = &ob;
+            if (i < 16) {
+                oarg[i].blocks = 32; /* 128 KB */
+                oarg[i].block = 4096 + (uint64_t)i * 32;
+            } else {
+                oarg[i].blocks = 1;  /* 4 KB */
+                oarg[i].block = 8192 + (uint64_t)i * 2;
+            }
+            if (pthread_create(&oth[i], &oattr, raw_ooo_worker, &oarg[i]) != 0) {
+                printf("VBLK-FUNC-FAIL pthread_create ooo %d errno=%d\n", i, errno);
+                ooo_err = 1;
+                break;
+            }
+            oc++;
+        }
+        pthread_attr_destroy(&oattr);
+        if (oc != OOO_N) {
+            raw_barrier_destroy(&ob);
+            close(fd);
+            return 1;
+        }
+        for (int i = 0; i < OOO_N; i++) {
+            pthread_join(oth[i], NULL);
+            if (oarg[i].err != 0) {
+                printf("VBLK-FUNC-FAIL ooo[%d] errno=%d\n", i, oarg[i].err);
+                ooo_err = 1;
+            }
+        }
+        raw_barrier_destroy(&ob);
+        for (int i = 0; i < OOO_N; i++) {
+            for (int j = 0; j < OOO_N; j++) {
+                if (i == j) continue;
+                if (oarg[i].t0 > oarg[j].t0 + 50000ULL &&
+                    oarg[i].t1 + 50000ULL < oarg[j].t1)
+                    inversions++;
+            }
+        }
+    }
+    if (ooo_err) {
+        close(fd);
+        return 1;
+    }
+    printf("VBLK-FUNC-OOO PASS rounds=%d threads=%d inversions=%llu\n",
+           OOO_ROUNDS, OOO_N, (unsigned long long)inversions);
+    fflush(stdout);
+    close(fd);
+    printf("VBLK-FUNC-PASS\n");
+    return 0;
+}
+
+static int run_raw_speed(const char *path, int seq_mb, int rnd_mb) {
+    int fd = open_scratch_dev(path);
+    if (fd < 0) { printf("VBLK-SPEED-FAIL open errno=%d\n", errno); return 1; }
+    uint32_t bs = 0, features = 0;
+    uint64_t blocks = 0, maxr = 0, maxw = 0;
+    if (raw_geometry(fd, &bs, &blocks, &features, &maxr, &maxw) != 0 || bs == 0) {
+        printf("VBLK-SPEED-FAIL geometry errno=%d\n", errno);
+        close(fd); return 1;
+    }
+    uint64_t need = (uint64_t)seq_mb * 1024ULL * 1024ULL;
+    if (need > blocks * bs) need = blocks * bs;
+    int seq_blocks = (int)(need / (bs * 32)); /* 128 KB chunks when possible */
+    size_t chunk = (size_t)bs * 32;
+    uint8_t *w = alloc_aligned(chunk, 4096);
+    uint8_t *r = alloc_aligned(chunk, 4096);
+    if (!w || !r) { free(w); free(r); close(fd); printf("VBLK-SPEED-FAIL alloc\n"); return 1; }
+
+    double t0 = now_sec();
+    int err = 0;
+    for (int i = 0; i < seq_blocks; i++) {
+        fill_pattern(w, chunk, 0x5000 + (uint64_t)i);
+        if (pwrite(fd, w, chunk, (off_t)i * (off_t)chunk) != (ssize_t)chunk) {
+            err = 1; break;
+        }
+    }
+    double sw = now_sec() - t0;
+    if (err) { printf("VBLK-SPEED-FAIL write errno=%d\n", errno); free(w); free(r); close(fd); return 1; }
+    t0 = now_sec();
+    for (int i = 0; i < seq_blocks; i++) {
+        fill_pattern(w, chunk, 0x5000 + (uint64_t)i);
+        if (pread(fd, r, chunk, (off_t)i * (off_t)chunk) != (ssize_t)chunk ||
+            memcmp(w, r, chunk) != 0) {
+            err = 1; break;
+        }
+    }
+    double sr = now_sec() - t0;
+    if (err) { printf("VBLK-SPEED-FAIL read errno=%d\n", errno); free(w); free(r); close(fd); return 1; }
+
+    int rnd_ops = (int)(((uint64_t)rnd_mb * 1024ULL * 1024ULL) / chunk);
+    uint64_t rng = 0x123456789abcdef0ULL;
+    t0 = now_sec();
+    for (int op = 0; op < rnd_ops; op++) {
+        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+        int idx = (int)((rng >> 16) % (uint64_t)(seq_blocks > 0 ? seq_blocks : 1));
+        fill_pattern(w, chunk, (uint64_t)op);
+        off_t off = (off_t)idx * (off_t)chunk;
+        if (pwrite(fd, w, chunk, off) != (ssize_t)chunk ||
+            pread(fd, r, chunk, off) != (ssize_t)chunk ||
+            memcmp(w, r, chunk) != 0) {
+            printf("VBLK-SPEED-FAIL random op=%d errno=%d\n", op, errno);
+            free(w); free(r); close(fd); return 1;
+        }
+    }
+    double rw = now_sec() - t0;
+    double mb = (double)seq_blocks * chunk / (1024.0 * 1024.0);
+    double rmb = (double)rnd_ops * chunk * 2.0 / (1024.0 * 1024.0);
+    printf("VBLK-RAW-SPEED seq_write_MBs=%.2f seq_read_MBs=%.2f rand_MBs=%.2f seq_MB=%.1f rnd_MB=%.1f\n",
+           mb / (sw > 0.001 ? sw : 0.001),
+           mb / (sr > 0.001 ? sr : 0.001),
+           rmb / (rw > 0.001 ? rw : 0.001), mb, rmb / 2.0);
+    fflush(stdout);
+    free(w); free(r);
+    close(fd);
+    return 0;
+}
+
+static const int g_stall_base_blocks = 1024;
+
+static int run_raw_prepare(const char *path) {
+    int fd = open_scratch_dev(path);
+    if (fd < 0) { printf("VBLK-STALL-FAIL open errno=%d\n", errno); return 1; }
+    uint32_t bs = 0, features = 0;
+    uint64_t blocks = 0, maxr = 0, maxw = 0;
+    if (raw_geometry(fd, &bs, &blocks, &features, &maxr, &maxw) != 0 || bs == 0) {
+        printf("VBLK-STALL-FAIL geometry errno=%d\n", errno);
+        close(fd); return 1;
+    }
+    size_t chunk = (size_t)bs * 32;
+    uint8_t *buf = alloc_aligned(chunk, 4096);
+    if (!buf) { close(fd); return 1; }
+    for (int i = 0; i < g_stall_base_blocks / 32; i++) {
+        fill_pattern(buf, chunk, 0xBEEF0000ULL + (uint64_t)i);
+        if (pwrite(fd, buf, chunk, (off_t)i * (off_t)chunk) != (ssize_t)chunk) {
+            printf("VBLK-STALL-FAIL prepare write errno=%d\n", errno);
+            free(buf); close(fd); return 1;
+        }
+    }
+    free(buf);
+    if (raw_sync(fd) != 0) {
+        printf("VBLK-STALL-FAIL prepare flush errno=%d\n", errno);
+        close(fd); return 1;
+    }
+    char hex[65];
+    if (raw_sha_region(fd, 0, (size_t)g_stall_base_blocks * bs, hex) != 0) {
+        printf("VBLK-STALL-FAIL prepare sha errno=%d\n", errno);
+        close(fd); return 1;
+    }
+    printf("VBLK-STALL-BASE blocks=%d bs=%u sha=%s\n",
+           g_stall_base_blocks, bs, hex);
+    fflush(stdout);
+    close(fd);
+    return 0;
+}
+
+static int run_raw_stall(const char *path) {
+    int fd = open_scratch_dev(path);
+    if (fd < 0) { printf("VBLK-STALL-FAIL open errno=%d\n", errno); return 1; }
+    uint32_t bs = 0, features = 0;
+    uint64_t blocks = 0, maxr = 0, maxw = 0;
+    if (raw_geometry(fd, &bs, &blocks, &features, &maxr, &maxw) != 0 || bs == 0) {
+        printf("VBLK-STALL-FAIL geometry errno=%d\n", errno);
+        close(fd); return 1;
+    }
+    size_t len = bs;
+    uint8_t *buf = alloc_aligned(len, 4096);
+    if (!buf) { close(fd); return 1; }
+    fill_pattern(buf, len, 0xDEADBEEFULL);
+    uint64_t target = 2048;
+    if (target * bs >= blocks * bs) target = 0;
+    /* The first I/O after applying a QEMU throttle limit may consume the
+     * initial burst. Prime with one read, then issue the request to stall. */
+    uint64_t pt0 = now_ns();
+    ssize_t prime = pread(fd, buf, len, (off_t)(target * bs));
+    uint64_t pms = (now_ns() - pt0) / 1000000ULL;
+    printf("VBLK-STALL-PRIME rc=%zd ms=%llu\n", prime,
+           (unsigned long long)pms);
+    fflush(stdout);
+    if (target + 2 < blocks)
+        target++;
+    errno = 0;
+    uint64_t t0 = now_ns();
+    ssize_t n = pread(fd, buf, len, (off_t)(target * bs));
+    int e = errno;
+    uint64_t ms = (now_ns() - t0) / 1000000ULL;
+    free(buf);
+    printf("VBLK-STALL-RC=%zd ERRNO=%d MS=%llu\n", n, e, (unsigned long long)ms);
+    printf("VBLK-STALL-DONE\n");
+    fflush(stdout);
+    int failed = (n < 0) ? 0 : 1;
+    close(fd);
+    return failed;
+}
+
+static int run_raw_verify(const char *path) {
+    int fd = open_scratch_dev(path);
+    if (fd < 0) { printf("VBLK-STALL-FAIL open errno=%d\n", errno); return 1; }
+    uint32_t bs = 0, features = 0;
+    uint64_t blocks = 0, maxr = 0, maxw = 0;
+    if (raw_geometry(fd, &bs, &blocks, &features, &maxr, &maxw) != 0 || bs == 0) {
+        printf("VBLK-STALL-FAIL geometry errno=%d\n", errno);
+        close(fd); return 1;
+    }
+    char hex[65];
+    if (raw_sha_region(fd, 0, (size_t)g_stall_base_blocks * bs, hex) != 0) {
+        printf("VBLK-STALL-FAIL verify sha errno=%d\n", errno);
+        close(fd); return 1;
+    }
+    printf("VBLK-STALL-VERIFY blocks=%d bs=%u sha=%s\n", g_stall_base_blocks, bs, hex);
+
+    /* Prove the disk still reads and writes correctly after the reset. */
+    size_t len = (size_t)bs * 8;
+    uint8_t *w = alloc_aligned(len, 4096);
+    uint8_t *r = alloc_aligned(len, 4096);
+    if (!w || !r) { free(w); free(r); close(fd); return 1; }
+    fill_pattern(w, len, 0xCAFEBABEULL);
+    uint64_t target = 3072;
+    if ((target * bs) + len >= blocks * bs) target = 8;
+    off_t off = (off_t)(target * bs);
+    int ok = (pwrite(fd, w, len, off) == (ssize_t)len &&
+              raw_sync(fd) == 0 &&
+              pread(fd, r, len, off) == (ssize_t)len &&
+              memcmp(w, r, len) == 0);
+    free(w); free(r);
+    close(fd);
+    if (ok) {
+        printf("VBLK-STALL-RECOVER PASS\n");
+        return 0;
+    }
+    printf("VBLK-STALL-RECOVER FAIL errno=%d\n", errno);
+    return 1;
+}
+
 int main(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "usage: %s stress [seq_mb rnd_mb durable_mb]|verify\n", argv[0]); return 2; }
+    if (argc < 2) {
+        fprintf(stderr, "usage: %s stress [seq_mb rnd_mb durable_mb]|verify|rawfunc dev|rawspeed dev [seq_mb rnd_mb]|rawprepare dev|rawstall dev|rawverify dev\n", argv[0]);
+        return 2;
+    }
+    if (strcmp(argv[1], "rawfunc") == 0 && argc >= 3) return run_raw_func(argv[2]);
+    if (strcmp(argv[1], "rawspeed") == 0 && argc >= 3) {
+        int sm = (argc >= 4) ? atoi(argv[3]) : 32;
+        int rm = (argc >= 5) ? atoi(argv[4]) : 16;
+        if (sm < 1) sm = 1;
+        if (rm < 1) rm = 1;
+        return run_raw_speed(argv[2], sm, rm);
+    }
+    if (strcmp(argv[1], "rawprepare") == 0 && argc >= 3) return run_raw_prepare(argv[2]);
+    if (strcmp(argv[1], "rawstall") == 0 && argc >= 3) return run_raw_stall(argv[2]);
+    if (strcmp(argv[1], "rawverify") == 0 && argc >= 3) return run_raw_verify(argv[2]);
     if (strcmp(argv[1], "stress") == 0) {
         if (argc >= 5) {
             g_seq_mb = atoi(argv[2]);
