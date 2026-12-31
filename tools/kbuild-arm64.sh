@@ -18,11 +18,9 @@ unset MACOSX_DEPLOYMENT_TARGET
 KERNEL_CONFIG=${KERNEL_CONFIG:-RELEASE}
 MACHINE_CONFIG=${MACHINE_CONFIG:-QEMU_VIRT}
 TC=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
-if [ -d "${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include" ]; then
-  SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-else
-  SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
-fi
+# The real folder, not a link: the SDK is copied from here.
+SRCSDK=$( (CDPATH= cd -P -- "${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")
+[ -d "$SRCSDK/usr/include" ] || SRCSDK=${BUILD}/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk
 SDK=${REPO}/out/arm64-sdk
 OBJ=${REPO}/out/arm64-xnu
 SYSROOT_ARM64=${SYSROOT_ARM64:-${BUILD}/sysroot-arm64}

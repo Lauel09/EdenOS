@@ -80,7 +80,9 @@ tool_version() {
 # Makefile, and VERSION/git-sha lookups silently produced "unknown".  Walk up
 # to the top level instead, identified by the two things only the root has.
 repo_root() {
-    [ -n "${RAVYNOS_ROOT:-}" ] && { printf '%s\n' "$RAVYNOS_ROOT"; return 0; }
+    # RAVYNOS_ROOT is the older name.
+    _root=${EDENOS_ROOT:-${RAVYNOS_ROOT:-}}
+    [ -n "$_root" ] && { printf '%s\n' "$_root"; return 0; }
     case $0 in
         */*) _dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) ;;
         *)   _dir=$(pwd) ;;

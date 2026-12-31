@@ -20,7 +20,7 @@ WS_LIBS=$BUILD$SRCKEY/CoreServices/WindowServer
 WS_MISC=$BUILD$SRCKEY/Libraries/MiscLibs
 MIN=10.15
 
-CFLAGS="-fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread \
+CFLAGS="-fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__edenos__ -D__ravynos__ -pthread \
  -mmacos-version-min=$MIN --sysroot=$SDK \
  -I$WS_SRC -I$WS_SRC/libinput/src -I$WS_SRC/libinput/include \
  -I$ROOT/Frameworks -I$WS_SRC/libxkbcommon/include \

@@ -97,7 +97,7 @@ if [ "$ARCH" = x86_64 ]; then
     # Symlinked, arm64 and stale SDK paths are refused for every stage,
     # including version/Developer/world which are allowed to create the SDK.
     case "$_AMD64_SDKROOT" in
-        */ravynOS-arm64.sdk|*/EdenOS.sdk|*/out/amd64-sdk)
+        */ravynOS-arm64.sdk|*/EdenOS-arm64.sdk|*/EdenOS.sdk|*/out/amd64-sdk)
             die "amd64 SDK must be EdenOS-amd64.sdk, not $_AMD64_SDKROOT (refusing to fall back to arm64)" 2
             ;;
     esac
@@ -169,7 +169,7 @@ ARM64_BMAKE_ARGS=
 if [ "$ARCH" = arm64 ]; then
     _tc="$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
     _ARM64_SYSROOT=${SYSROOT_DIR:-$BUILD_DIR/sysroot-arm64}
-    _ARM64_SDKROOT=${EDEN_SDKROOT:-$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+    _ARM64_SDKROOT=${EDEN_SDKROOT:-$( (CDPATH= cd -P -- "$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")}
     _ARM64_OBJDIR=${MAKEOBJDIRPREFIX:-$BUILD_DIR/out/arm64-obj}
     _wrapdir="$_ARM64_OBJDIR/tools"
     mkdir -p "$_wrapdir" "$_ARM64_SYSROOT" "$_ARM64_SDKROOT"

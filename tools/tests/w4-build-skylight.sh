@@ -30,7 +30,7 @@ SL_INSTALL=/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLi
 mkdir -p "$SKY_OBJ" "$SYSROOT/System/Library/PrivateFrameworks"
 
 echo "W4: compiling SkyLight.c"
-"$TOOLS/clang" -c $SKY_WARN -g -D__ravynos__ -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
+"$TOOLS/clang" -c $SKY_WARN -g -D__edenos__ -D__ravynos__ -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
   -I"$SKY_SRC" -I"$ROOT/Frameworks" -I"$ROOT/CoreServices" \
   -o "$SKY_OBJ/SkyLight.o" "$SKY_SRC/SkyLight.c"
 
@@ -69,7 +69,7 @@ cp -cR "$FW" "$SYSROOT/System/Library/Frameworks/SkyLight.framework" 2>/dev/null
   || cp -R "$FW" "$SYSROOT/System/Library/Frameworks/SkyLight.framework"
 
 echo "W4: recompiling CGDirectDisplay.m (Apple-host level table fix)"
-"$TOOLS/clang" -c $CG_WARN -g -D__ravynos__ -fblocks -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
+"$TOOLS/clang" -c $CG_WARN -g -D__edenos__ -D__ravynos__ -fblocks -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
   -I"$ROOT/Frameworks" -I"$ROOT/Frameworks/OpenGL/include" \
   -I"$ROOT/Frameworks/CoreGraphics" -I"$ROOT/Frameworks/Onyx2D" \
   -I"$ROOT/CoreServices" -I"$CG_OBJ" -Wno-implicit-function-declaration \
@@ -77,14 +77,14 @@ echo "W4: recompiling CGDirectDisplay.m (Apple-host level table fix)"
 "$TOOLS/ar" r "$CG_OBJ/libCoreGraphics.a" "$CG_OBJ/CGDirectDisplay.o"
 
 echo "W4: compiling CoreGraphics CGS aliases"
-"$TOOLS/clang" -c $CG_WARN -g -D__ravynos__ -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
+"$TOOLS/clang" -c $CG_WARN -g -D__edenos__ -D__ravynos__ -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
   -I"$ROOT/Frameworks" -I"$ROOT/Frameworks/CoreGraphics" \
   -I"$ROOT/Frameworks/CoreFoundation" -I"$CG_OBJ" \
   -o "$CG_OBJ/CGSSymbols.o" "$ROOT/Frameworks/CoreGraphics/CGSSymbols.c"
 "$TOOLS/ar" r "$CG_OBJ/libCoreGraphics.a" "$CG_OBJ/CGSSymbols.o"
 
 echo "W4: compiling CoreGraphics CGWindow public API"
-"$TOOLS/clang" -c $CG_WARN -g -D__ravynos__ -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
+"$TOOLS/clang" -c $CG_WARN -g -D__edenos__ -D__ravynos__ -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
   -I"$ROOT/Frameworks" -I"$ROOT/Frameworks/CoreGraphics" \
   -I"$ROOT/Frameworks/CoreFoundation" -I"$CG_OBJ" \
   -o "$CG_OBJ/CGWindowInfo.o" "$ROOT/Frameworks/CoreGraphics/CGWindowInfo.m"

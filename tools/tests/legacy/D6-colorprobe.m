@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#ifdef __ravynos__
+#if defined(__edenos__) || defined(__ravynos__)
 /* Guest SDK headers predate these SDK APIs; activate the same declarations
  * the SDK uses so this one source compiles on both sides. */
 @interface NSColorSpace (D6Probe)
