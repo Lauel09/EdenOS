@@ -1,11 +1,12 @@
 diff --git a/bsd/dev/ps2.c b/bsd/dev/ps2.c
-index 937aa64..0e3b8dd 100644
+index 937aa64..c57e1fa 100644
 --- a/bsd/dev/ps2.c
 +++ b/bsd/dev/ps2.c
-@@ -78,6 +78,7 @@ typedef void (*ps2_intr_handler_t)(void *, void *, void *, int);
+@@ -78,6 +78,8 @@ typedef void (*ps2_intr_handler_t)(void *, void *, void *, int);
  extern void PE_install_pervector_handler(int, void *, void *,
      ps2_intr_handler_t, void *);
  extern void cons_cinput(char);
++#define KLOG_INFO       1
 +extern void ravyn_klog(int level, const char *fmt, ...) __printflike(2, 3);
  struct thread;
  extern int kernel_thread_start_priority(void *, void *, int, struct thread **);
