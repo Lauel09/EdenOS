@@ -6,8 +6,8 @@
  * Contributor email: siddharthu333@gmail.com
  * Year: 2026
  */
-#ifndef _PD_IOVIRTIO_BLOCK_H
-#define _PD_IOVIRTIO_BLOCK_H
+#ifndef _EDEN_IOVIRTIO_BLOCK_H
+#define _EDEN_IOVIRTIO_BLOCK_H
 
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
@@ -85,4 +85,4 @@ private:
     volatile bool       fWatchdogRunning;
 };
 
-#endif /* _PD_IOVIRTIO_BLOCK_H */
+#endif /* _EDEN_IOVIRTIO_BLOCK_H */

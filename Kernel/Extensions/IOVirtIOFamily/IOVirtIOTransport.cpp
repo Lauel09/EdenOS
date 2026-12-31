@@ -16,28 +16,33 @@
 IOVirtIOTransport::IOVirtIOTransport()
     : fPCIDevice(0), fPciDev(0), fChild(0), fAttached(false),
       fHaveFeatures(false), fHaveFeatureHigh(false), fDriverOk(false),
-      fDevFeatLo(0), fDevFeatHi(0), fDevCfgMap(0), fDeviceCfg(0),
+      fDevFeatLo(0), fDevFeatHi(0), fComCfgMap(0), fCommonCfg(0),
+      fDevCfgMap(0), fDeviceCfg(0),
       fMaxQueueIndex(0), fCookieSeq(0)
 {
     for (unsigned i = 0; i < 8; i++)
         fQueues[i] = 0;
 }
 
-bool
-IOVirtIOTransport::mapDeviceConfig(IOPCIDevice *pci)
+// Offsets from the VirtIO 1.x PCI capability and common configuration layout.
+static const UInt8    kCapIdVendor = 0x09;
+static const UInt8    kCfgCommon = 1;
+static const UInt8    kCfgDevice = 4;
+static const unsigned kCommonStatus = 20;
+
+// The device status and device-specific registers the drivers read directly.
+void
+IOVirtIOTransport::mapConfig(IOPCIDevice *pci)
 {
-    if (!pci)
-        return true;
     IOByteCount capOffset = 0;
-    UInt32 found;
-    while ((found = pci->extendedFindPCICapability(0x09, &capOffset)) != 0) {
+    while (pci->extendedFindPCICapability(kCapIdVendor, &capOffset) != 0) {
         UInt8 base = (UInt8)capOffset;
         UInt8 type = pci->configRead8((UInt8)(base + 3));
+        if (!(type == kCfgCommon && !fComCfgMap) &&
+            !(type == kCfgDevice && !fDevCfgMap))
+            continue;
         UInt8 bar  = pci->configRead8((UInt8)(base + 4));
         UInt32 off = pci->configRead32((UInt8)(base + 8));
-        UInt32 len = pci->configRead32((UInt8)(base + 12));
-        if (type != 4 || fDevCfgMap)
-            continue;
         uint8_t *barBase = 0;
         uint64_t barLen = 0, barPhys = 0;
         void *map = eden_io_barmap_create(pci, bar, &barBase, &barLen,
@@ -48,11 +53,14 @@ IOVirtIOTransport::mapDeviceConfig(IOPCIDevice *pci)
             eden_io_barmap_destroy(map);
             continue;
         }
-        fDevCfgMap = map;
-        fDeviceCfg = barBase + off;
-        (void)len;
+        if (type == kCfgCommon) {
+            fComCfgMap = map;
+            fCommonCfg = barBase + off;
+        } else {
+            fDevCfgMap = map;
+            fDeviceCfg = barBase + off;
+        }
     }
-    return true;
 }
 
 bool
@@ -79,12 +87,7 @@ IOVirtIOTransport::attach(IOPCIDevice *pci)
         fPciDev = 0;
         return false;
     }
-    if (!mapDeviceConfig(pci)) {
-        eden_vio_pci_detach(fPciDev);
-        fPciDev = 0;
-        fChild = 0;
-        return false;
-    }
+    mapConfig(pci);
     fAttached = true;
     return true;
 }
@@ -99,6 +102,11 @@ IOVirtIOTransport::detach()
         fDevCfgMap = 0;
     }
     fDeviceCfg = 0;
+    if (fComCfgMap) {
+        eden_io_barmap_destroy(fComCfgMap);
+        fComCfgMap = 0;
+    }
+    fCommonCfg = 0;
     fPciDev = 0;
     fChild = 0;
     fAttached = false;
@@ -252,7 +260,11 @@ IOVirtIOTransport::setDriverOk()
 bool
 IOVirtIOTransport::isDeviceOk()
 {
-    return fAttached && fDriverOk;
+    if (!fAttached || !fDriverOk || !fCommonCfg)
+        return false;
+    uint8_t status = eden_io_mmio_read1(fCommonCfg + kCommonStatus);
+    return (status & VIRTIO_STATUS_DRIVER_OK) &&
+        !(status & VIRTIO_STATUS_DEVICE_NEEDS_RESET);
 }
 
 uint8_t
@@ -319,6 +331,12 @@ uint16_t
 IOVirtIOTransport::addDescChain(VirtQueue *vq, const VirtIOChainEntry *entries,
     unsigned count)
 {
+    if (vq && vq->vq && vq->stalled) {
+        // Late answers to abandoned requests must not satisfy the next wait.
+        while (eden_vio_vq_dequeue(vq->vq, 0))
+            ;
+        vq->stalled = 0;
+    }
     int r = enqueueChain(vq, entries, count, false);
     return r < 0 ? 0xffff : (uint16_t)r;
 }
@@ -381,8 +399,10 @@ IOVirtIOTransport::pollForCompletion(VirtQueue *vq, unsigned timeoutMs,
         }
         if (timeoutMs == 0)
             return false;
-        if (eden_io_now_ms() - start >= timeoutMs)
+        if (eden_io_now_ms() - start >= timeoutMs) {
+            vq->stalled = 1;
             return false;
+        }
         if (++spins < 8)
             eden_io_delay_us(50);
         else

@@ -1854,10 +1854,15 @@ eden_vio_enqueue_chain(void *vqptr, const uint64_t *addrs,
 		else
 			readable++;
 	}
-	struct sglist *sg = sglist_alloc((int)count, M_NOWAIT);
-	if (sg == NULL)
-		return -1;
-	sg->sg_nseg = 0;
+	/* Sound submits short chains under a spinlock: no allocation there. */
+	struct sglist_seg segs[8];
+	struct sglist local = { segs, 0, 9 };
+	struct sglist *sg = &local;
+	if (count > 8) {
+		sg = sglist_alloc((int)count, M_NOWAIT);
+		if (sg == NULL)
+			return -1;
+	}
 	for (unsigned i = 0; i < count; i++) {
 		sg->sg_segs[i].ss_paddr = (vm_paddr_t)addrs[i];
 		sg->sg_segs[i].ss_len = (size_t)lens[i];
@@ -1865,7 +1870,8 @@ eden_vio_enqueue_chain(void *vqptr, const uint64_t *addrs,
 	sg->sg_nseg = (int)count;
 	int err = virtqueue_enqueue(vq, cookie, sg,
 	    readable, (int)count - readable);
-	sglist_free(sg);
+	if (sg != &local)
+		sglist_free(sg);
 	return (err == 0 ? 0 : -1);
 }
 

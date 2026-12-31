@@ -25,23 +25,10 @@ struct VirtQueue {
     uint8_t    useFreeList;
     uint8_t    intrStateSet;
     uint8_t    intrDisabled;
+    uint8_t    stalled;       // a wait gave up; drop late completions before the next submit
 };
 
-// Kept for source compatibility with drivers that name these types.
-struct VRingDesc {
-    uint64_t addr;
-    uint32_t len;
-    uint16_t flags;
-    uint16_t next;
-};
-enum { VRING_DESC_F_NEXT = 1, VRING_DESC_F_WRITE = 2, VRING_DESC_F_INDIRECT = 4 };
-enum { VRING_AVAIL_F_NO_INTERRUPT = 1, VRING_USED_F_NO_NOTIFY = 1 };
-enum { VIRTIO_RING_F_INDIRECT_DESC = 1u << 28 };
 enum { VIRTIO_F_VERSION_1_HI = 1u << 0 };
-
-struct VRingAvailHdr { uint16_t flags; uint16_t idx; };
-struct VRingUsedHdr  { uint16_t flags; uint16_t idx; };
-struct VRingUsedElem { uint32_t id; uint32_t len; };
 
 // One descriptor's worth of a chain being submitted.
 struct VirtIOChainEntry {
@@ -100,7 +87,7 @@ public:
     bool setMsixVectors(VirtQueue *vq, uint16_t queueVector, uint16_t configVector);
 
 private:
-    bool mapDeviceConfig(IOPCIDevice *pci);
+    void mapConfig(IOPCIDevice *pci);
     int enqueueChain(VirtQueue *vq, const VirtIOChainEntry *entries, unsigned count,
                 bool wantFree);
     void allocateQueuesLocked();
@@ -114,6 +101,8 @@ private:
     bool               fDriverOk;
     uint32_t           fDevFeatLo;
     uint32_t           fDevFeatHi;
+    void              *fComCfgMap;
+    volatile uint8_t  *fCommonCfg;
     void              *fDevCfgMap;
     volatile uint8_t  *fDeviceCfg;
     VirtQueue         *fQueues[8];
