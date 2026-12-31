@@ -110,9 +110,26 @@ struct ca_context {
     uint32_t display_id;
     float level;
     ca_layer_node_t *nodes;
+    IOSurfaceRef *node_surfaces;
     uint32_t node_count;
     uint32_t commit_seq;
 };
+
+static void ca_context_clear_nodes_locked(struct ca_context *ctx) {
+    if (ctx == NULL)
+        return;
+    if (ctx->node_surfaces != NULL) {
+        for (uint32_t i = 0; i < ctx->node_count; i++) {
+            if (ctx->node_surfaces[i] != NULL)
+                CFRelease(ctx->node_surfaces[i]);
+        }
+        free(ctx->node_surfaces);
+        ctx->node_surfaces = NULL;
+    }
+    free(ctx->nodes);
+    ctx->nodes = NULL;
+    ctx->node_count = 0;
+}
 
 struct ca_display_state {
     int probed;
@@ -1457,20 +1474,6 @@ static void blit_iosurface_rounded_cropped_opaque_bgra(
     IOSurfaceUnlock(src, kIOSurfaceLockReadOnly, NULL);
 }
 
-static void blit_iosurface_bgra(uint8_t *dst_base, uint32_t dst_stride, struct ca_clip clip,
-                                int rx0, int ry0, int rw, int rh, uint32_t iosurface_id,
-                                float opacity) {
-    if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1 || rw <= 0 || rh <= 0)
-        return;
-    IOSurfaceRef src = IOSurfaceLookup((IOSurfaceID)iosurface_id);
-    if (src == NULL) {
-        fprintf(stderr, "NEON-CA IOSurfaceLookup(%u) returned NULL\n", iosurface_id);
-        return;
-    }
-    blit_iosurface_ref_bgra(dst_base, dst_stride, clip, rx0, ry0, rw, rh, src, opacity);
-    CFRelease(src);
-}
-
 static struct ca_clip clip_intersect(struct ca_clip a, struct ca_clip b) {
     struct ca_clip r;
     r.x0 = a.x0 > b.x0 ? a.x0 : b.x0;
@@ -1480,9 +1483,10 @@ static struct ca_clip clip_intersect(struct ca_clip a, struct ca_clip b) {
     return r;
 }
 
-static uint32_t composite_node_rec(const ca_layer_node_t *nodes, uint32_t count, uint32_t idx,
-                                   float origin_x, float origin_y, float parent_opacity,
-                                   struct ca_clip clip, uint8_t *dst_base, uint32_t dst_stride) {
+static uint32_t composite_node_rec(const ca_layer_node_t *nodes, const IOSurfaceRef *node_surfaces,
+                                   uint32_t count, uint32_t idx, float origin_x, float origin_y,
+                                   float parent_opacity, struct ca_clip clip, uint8_t *dst_base,
+                                   uint32_t dst_stride) {
     if (idx >= count)
         return 0;
     const ca_layer_node_t *n = &nodes[idx];
@@ -1506,9 +1510,9 @@ static uint32_t composite_node_rec(const ca_layer_node_t *nodes, uint32_t count,
         fill_rect_bgra(dst_base, dst_stride, draw_clip, n->bg_r, n->bg_g, n->bg_b,
                        n->bg_a * eff_op);
     }
-    if ((n->flags & CA_NODE_HAS_IOSURFACE) && n->iosurface_id != 0) {
-        blit_iosurface_bgra(dst_base, dst_stride, draw_clip, rx0, ry0, rx1 - rx0, ry1 - ry0,
-                            n->iosurface_id, eff_op);
+    if ((n->flags & CA_NODE_HAS_IOSURFACE) && node_surfaces != NULL && node_surfaces[idx] != NULL) {
+        blit_iosurface_ref_bgra(dst_base, dst_stride, draw_clip, rx0, ry0, rx1 - rx0, ry1 - ry0,
+                                node_surfaces[idx], eff_op);
     }
 
     struct ca_clip child_clip = (n->flags & CA_NODE_MASKS_TO_BOUNDS) ? draw_clip : clip;
@@ -1533,8 +1537,8 @@ static uint32_t composite_node_rec(const ca_layer_node_t *nodes, uint32_t count,
 
     uint32_t rendered = 1;
     for (uint32_t i = 0; i < nchild; i++) {
-        rendered += composite_node_rec(nodes, count, children[i], abs_x, abs_y, eff_op, child_clip,
-                                       dst_base, dst_stride);
+        rendered += composite_node_rec(nodes, node_surfaces, count, children[i], abs_x, abs_y,
+                                       eff_op, child_clip, dst_base, dst_stride);
     }
     return rendered;
 }
@@ -1550,8 +1554,9 @@ static uint32_t composite_context_into_buffer_clipped(const struct ca_context *c
     uint32_t total = 0;
     for (uint32_t i = 0; i < ctx->node_count; i++) {
         if (ctx->nodes[i].parent_index < 0) {
-            total += composite_node_rec(ctx->nodes, ctx->node_count, i, (float)off_x, (float)off_y,
-                                        1.0f, clip, dst_base, dst_stride);
+            total += composite_node_rec(ctx->nodes, ctx->node_surfaces, ctx->node_count, i,
+                                        (float)off_x, (float)off_y, 1.0f, clip, dst_base,
+                                        dst_stride);
         }
     }
     return total;
@@ -1760,9 +1765,7 @@ static void handle_destroy_context(mach_msg_header_t *h) {
     struct ca_context *ctx = find_ctx_locked(req->context_id);
     if (ctx != NULL) {
         had_nodes = (ctx->node_count > 0);
-        free(ctx->nodes);
-        ctx->nodes = NULL;
-        ctx->node_count = 0;
+        ca_context_clear_nodes_locked(ctx);
         ctx->used = 0;
         rep.status = 0;
     } else {
@@ -1777,6 +1780,27 @@ static void handle_destroy_context(mach_msg_header_t *h) {
     send_reply(&rep.header, h->msgh_remote_port, CA_MSG_DESTROY_CONTEXT, sizeof(rep));
 }
 
+static void release_commit_ool(ca_msg_commit_req_t *req) {
+    if (req->body.msgh_descriptor_count >= 2 && req->surface_ports_ool.address != NULL &&
+        req->surface_ports_ool.count > 0) {
+        mach_port_t *ports = (mach_port_t *)req->surface_ports_ool.address;
+        for (mach_msg_size_t i = 0; i < req->surface_ports_ool.count; i++) {
+            if (ports[i] != MACH_PORT_NULL)
+                mach_port_deallocate(mach_task_self(), ports[i]);
+        }
+        vm_deallocate(mach_task_self(), (vm_address_t)req->surface_ports_ool.address,
+                      (vm_size_t)req->surface_ports_ool.count * sizeof(mach_port_t));
+        req->surface_ports_ool.address = NULL;
+        req->surface_ports_ool.count = 0;
+    }
+    if (req->body.msgh_descriptor_count >= 1 && req->nodes_ool.address != NULL &&
+        req->nodes_ool.size > 0) {
+        vm_deallocate(mach_task_self(), (vm_address_t)req->nodes_ool.address, req->nodes_ool.size);
+        req->nodes_ool.address = NULL;
+        req->nodes_ool.size = 0;
+    }
+}
+
 static void handle_commit_tree(mach_msg_header_t *h) {
     ca_msg_commit_req_t *req = (ca_msg_commit_req_t *)h;
     ca_msg_commit_rep_t rep;
@@ -1784,6 +1808,8 @@ static void handle_commit_tree(mach_msg_header_t *h) {
 
     if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || req->body.msgh_descriptor_count < 1 ||
         req->node_count > CA_MAX_TREE_NODES) {
+        if (h->msgh_bits & MACH_MSGH_BITS_COMPLEX)
+            release_commit_ool(req);
         rep.status = -2;
         send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE, sizeof(rep));
         return;
@@ -1792,9 +1818,27 @@ static void handle_commit_tree(mach_msg_header_t *h) {
     size_t expected_bytes = (size_t)req->node_count * sizeof(ca_layer_node_t);
     if (req->node_count > 0 &&
         (req->nodes_ool.address == NULL || req->nodes_ool.size < expected_bytes)) {
+        release_commit_ool(req);
         rep.status = -3;
         send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE, sizeof(rep));
         return;
+    }
+
+    /* Resolve any OOL IOSurface Mach ports outside g_ca_lock. */
+    IOSurfaceRef resolved_ports[CA_MAX_TREE_NODES];
+    uint32_t resolved_port_count = 0;
+    if (req->body.msgh_descriptor_count >= 2 && req->surface_ports_ool.address != NULL &&
+        req->surface_ports_ool.count > 0) {
+        mach_port_t *ports = (mach_port_t *)req->surface_ports_ool.address;
+        uint32_t nports = req->surface_ports_ool.count;
+        if (nports > CA_MAX_TREE_NODES)
+            nports = CA_MAX_TREE_NODES;
+        for (uint32_t i = 0; i < nports; i++) {
+            resolved_ports[i] = (ports[i] != MACH_PORT_NULL)
+                                    ? IOSurfaceLookupFromMachPort(ports[i])
+                                    : NULL;
+        }
+        resolved_port_count = nports;
     }
 
     pthread_mutex_lock(&g_ca_lock);
@@ -1802,25 +1846,48 @@ static void handle_commit_tree(mach_msg_header_t *h) {
     struct ca_context *ctx = find_ctx_locked(req->context_id);
     if (ctx == NULL) {
         pthread_mutex_unlock(&g_ca_lock);
+        for (uint32_t i = 0; i < resolved_port_count; i++) {
+            if (resolved_ports[i] != NULL)
+                CFRelease(resolved_ports[i]);
+        }
+        release_commit_ool(req);
         rep.status = -1;
         send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE, sizeof(rep));
         return;
     }
 
-    free(ctx->nodes);
-    ctx->nodes = NULL;
-    ctx->node_count = 0;
+    ca_context_clear_nodes_locked(ctx);
     if (req->node_count > 0) {
         ctx->nodes = malloc(expected_bytes);
-        if (ctx->nodes != NULL) {
+        ctx->node_surfaces = calloc(req->node_count, sizeof(IOSurfaceRef));
+        if (ctx->nodes != NULL && ctx->node_surfaces != NULL) {
             memcpy(ctx->nodes, req->nodes_ool.address, expected_bytes);
             ctx->node_count = req->node_count;
+            for (uint32_t i = 0; i < req->node_count; i++) {
+                uint32_t pidx = ctx->nodes[i].surface_port_index;
+                if ((ctx->nodes[i].flags & CA_NODE_HAS_IOSURFACE) && pidx < resolved_port_count &&
+                    resolved_ports[pidx] != NULL) {
+                    ctx->node_surfaces[i] = (IOSurfaceRef)CFRetain(resolved_ports[pidx]);
+                }
+            }
+        } else {
+            free(ctx->nodes);
+            free(ctx->node_surfaces);
+            ctx->nodes = NULL;
+            ctx->node_surfaces = NULL;
         }
     }
     ctx->commit_seq++;
 
-    /* Mark damage for committed layer tree and present if requested */
+    /* Release temporary resolved refs and incoming OOL buffers/ports now that ctx owns them. */
     pthread_mutex_unlock(&g_ca_lock);
+    for (uint32_t i = 0; i < resolved_port_count; i++) {
+        if (resolved_ports[i] != NULL)
+            CFRelease(resolved_ports[i]);
+    }
+    release_commit_ool(req);
+
+    /* Mark damage for committed layer tree and present if requested */
     ca_damage_mark_full();
     uint32_t presented = 0;
     uint32_t seq_out = 0, crc_out = 0, dw_out = 0, dh_out = 0;
@@ -1846,14 +1913,29 @@ static void handle_commit_tree(mach_msg_header_t *h) {
 }
 
 static void handle_render_to_surf(mach_msg_header_t *h) {
-    ca_msg_render_req_t *req = (ca_msg_render_req_t *)h;
+    ca_msg_render_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.status = -1;
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF, sizeof(rep));
+}
+
+static void handle_render_to_surf_port(mach_msg_header_t *h) {
+    ca_msg_render_port_req_t *req = (ca_msg_render_port_req_t *)h;
     ca_msg_render_rep_t rep;
     memset(&rep, 0, sizeof(rep));
 
-    IOSurfaceRef target = IOSurfaceLookup((IOSurfaceID)req->target_surface_id);
+    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || req->body.msgh_descriptor_count < 1 ||
+        req->surface_port.name == MACH_PORT_NULL) {
+        rep.status = -1;
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF_PORT, sizeof(rep));
+        return;
+    }
+
+    IOSurfaceRef target = IOSurfaceLookupFromMachPort(req->surface_port.name);
+    mach_port_deallocate(mach_task_self(), req->surface_port.name);
     if (target == NULL) {
         rep.status = -1;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF, sizeof(rep));
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF_PORT, sizeof(rep));
         return;
     }
 
@@ -1861,7 +1943,7 @@ static void handle_render_to_surf(mach_msg_header_t *h) {
     if (IOSurfaceLock(target, 0, &seed) != KERN_SUCCESS) {
         CFRelease(target);
         rep.status = -2;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF, sizeof(rep));
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF_PORT, sizeof(rep));
         return;
     }
 
@@ -1902,34 +1984,13 @@ static void handle_render_to_surf(mach_msg_header_t *h) {
     rep.surface_seed = seed;
     CFRelease(target);
 
-    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF, sizeof(rep));
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF_PORT, sizeof(rep));
 }
 
 static void handle_present_surf(mach_msg_header_t *h) {
-    ca_msg_present_req_t *req = (ca_msg_present_req_t *)h;
     ca_msg_present_rep_t rep;
     memset(&rep, 0, sizeof(rep));
-
-    IOSurfaceRef surf = IOSurfaceLookup((IOSurfaceID)req->surface_id);
-    if (surf == NULL) {
-        rep.status = -1;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF, sizeof(rep));
-        return;
-    }
-
-    pthread_mutex_lock(&g_ca_lock);
-    uint32_t crc = 0;
-    int ok = present_iosurface_to_fb_locked(surf, &crc);
-    rep.status = ok ? 0 : -2;
-    rep.present_seq = g_disp.present_seq;
-    rep.disp_width = g_disp.width;
-    rep.disp_height = g_disp.height;
-    rep.disp_bpp = g_disp.depth;
-    rep.disp_stride = g_disp.stride;
-    rep.frame_crc = crc;
-    pthread_mutex_unlock(&g_ca_lock);
-
-    CFRelease(surf);
+    rep.status = -1;
     send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF, sizeof(rep));
 }
 
@@ -3040,9 +3101,7 @@ uint32_t ca_render_server_reap_dead_contexts(void) {
         if (kill((pid_t)g_contexts[i].client_pid, 0) < 0 && errno == ESRCH) {
             if (g_contexts[i].node_count > 0)
                 had_nodes = 1;
-            free(g_contexts[i].nodes);
-            g_contexts[i].nodes = NULL;
-            g_contexts[i].node_count = 0;
+            ca_context_clear_nodes_locked(&g_contexts[i]);
             g_contexts[i].used = 0;
             reaped++;
         }
@@ -3987,6 +4046,7 @@ static void handle_present_surf_port(mach_msg_header_t *h) {
     }
 
     IOSurfaceRef surf = IOSurfaceLookupFromMachPort(req->surface_port.name);
+    mach_port_deallocate(mach_task_self(), req->surface_port.name);
     if (surf == NULL) {
         rep.status = -1;
         send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF_PORT, sizeof(rep));
@@ -4219,6 +4279,9 @@ int ca_render_server_dispatch(mach_msg_header_t *h) {
         return 1;
     case CA_MSG_RENDER_TO_SURF:
         handle_render_to_surf(h);
+        return 1;
+    case CA_MSG_RENDER_TO_SURF_PORT:
+        handle_render_to_surf_port(h);
         return 1;
     case CA_MSG_PRESENT_SURF:
         handle_present_surf(h);

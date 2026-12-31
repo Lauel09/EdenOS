@@ -23,6 +23,9 @@
 #define SUI_MSG_UPDATE_ITEM_EX 62006
 #define SUI_MSG_DISPATCH_ACTION 62007
 #define SUI_MSG_QUERY_EX 62008
+/* PR 3 (#447): Mach-port IOSurface icon sharing */
+#define SUI_MSG_ADD_ITEM_PORT 62009
+#define SUI_MSG_UPDATE_ITEM_PORT 62011
 
 #define SUI_TITLE_MAX 48
 #define SUI_MAX_CLIENT_ITEMS 16
@@ -62,9 +65,21 @@ typedef struct sui_msg_add_ex_req {
     float length;
     uint32_t visible;
     char title[SUI_TITLE_MAX];
-    uint32_t icon_surface_id; /* optional IOSurfaceID (0 = none) */
+    uint32_t icon_surface_id; /* legacy; use SUI_MSG_ADD_ITEM_PORT */
     uint32_t flags;
 } sui_msg_add_ex_req_t;
+
+typedef struct sui_msg_add_port_req {
+    mach_msg_header_t header;
+    mach_msg_body_t body;
+    mach_msg_port_descriptor_t callback_port;     /* send right to client's recv port */
+    mach_msg_port_descriptor_t icon_surface_port; /* IOSurfaceCreateMachPort send right */
+    int32_t pid;
+    float length;
+    uint32_t visible;
+    char title[SUI_TITLE_MAX];
+    uint32_t flags;
+} sui_msg_add_port_req_t;
 
 typedef struct sui_msg_add_rep {
     mach_msg_header_t header;
@@ -91,6 +106,17 @@ typedef struct sui_msg_update_ex_req {
     uint32_t icon_surface_id;
     uint32_t flags;
 } sui_msg_update_ex_req_t;
+
+typedef struct sui_msg_update_port_req {
+    mach_msg_header_t header;
+    mach_msg_body_t body;
+    mach_msg_port_descriptor_t icon_surface_port; /* IOSurfaceCreateMachPort send right */
+    uint32_t item_id;
+    float length;
+    uint32_t visible;
+    char title[SUI_TITLE_MAX];
+    uint32_t flags;
+} sui_msg_update_port_req_t;
 
 typedef struct sui_msg_update_rep {
     mach_msg_header_t header;

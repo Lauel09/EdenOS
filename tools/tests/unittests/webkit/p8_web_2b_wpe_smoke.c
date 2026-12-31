@@ -88,16 +88,19 @@ static int count_processes_by_name(const char *needle) {
     return count;
 }
 
-static gboolean inspect_iosurface_frame(SmokeState *st, const WPEEdenFramePacket *pkt) {
+static gboolean inspect_iosurface_frame(SmokeState *st, const WPEEdenFramePacket *pkt,
+                                        mach_port_t surface_port) {
     if (pkt->magic != WPE_EDEN_FRAME_MAGIC || pkt->version != WPE_EDEN_FRAME_VERSION) {
         fprintf(stderr, "wpe-smoke: bad frame packet magic=0x%x ver=%u\n", pkt->magic,
                 pkt->version);
         return FALSE;
     }
 
-    IOSurfaceRef surface = IOSurfaceLookup((IOSurfaceID)pkt->surface_id);
+    IOSurfaceRef surface =
+        (surface_port != MACH_PORT_NULL) ? IOSurfaceLookupFromMachPort(surface_port) : NULL;
     if (!surface) {
-        fprintf(stderr, "wpe-smoke: IOSurfaceLookup(%u) returned NULL\n", pkt->surface_id);
+        fprintf(stderr, "wpe-smoke: IOSurfaceLookupFromMachPort(0x%x) returned NULL\n",
+                (unsigned)surface_port);
         return FALSE;
     }
 
@@ -155,26 +158,30 @@ static void maybe_finish(SmokeState *st) {
 
 static gboolean drain_ipc_frames(gpointer user_data) {
     SmokeState *st = (SmokeState *)user_data;
-    int fd = wpe_view_eden_get_peer_fd(st->eden_view);
-    if (fd < 0)
+    mach_port_t mport = wpe_view_eden_get_mach_port(st->eden_view);
+    if (mport == MACH_PORT_NULL)
         return G_SOURCE_CONTINUE;
 
-    struct pollfd pfd;
-    pfd.fd = fd;
-    pfd.events = POLLIN;
-    pfd.revents = 0;
+    struct {
+        WPEEdenFrameMachMsg msg;
+        mach_msg_trailer_t trailer;
+    } rbuf;
 
-    while (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
-        WPEEdenFramePacket pkt;
-        ssize_t n = recv(fd, &pkt, sizeof(pkt), MSG_DONTWAIT);
-        if (n != (ssize_t)sizeof(pkt))
-            break;
-        if (inspect_iosurface_frame(st, &pkt)) {
+    while (mach_msg(&rbuf.msg.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rbuf),
+                    mport, 0, MACH_PORT_NULL) == KERN_SUCCESS) {
+        mach_port_t sport = MACH_PORT_NULL;
+        if ((rbuf.msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
+            rbuf.msg.body.msgh_descriptor_count >= 1) {
+            sport = rbuf.msg.surface_port.name;
+        }
+        if (inspect_iosurface_frame(st, &rbuf.msg.packet, sport)) {
             st->frame_received = TRUE;
             st->web_proc_count = count_processes_by_name("WPEWebProcess");
             st->net_proc_count = count_processes_by_name("WPENetworkProcess");
             maybe_finish(st);
         }
+        if (sport != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), sport);
     }
     return G_SOURCE_CONTINUE;
 }

@@ -70,6 +70,7 @@ typedef struct sui_client_item {
     float length;
     uint32_t visible;
     uint32_t icon_surface_id;
+    IOSurfaceRef icon_surface;
     char title[SUI_TITLE_MAX];
     int32_t local_x;
     int32_t local_w;

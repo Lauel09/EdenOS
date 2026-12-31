@@ -1297,6 +1297,7 @@ sui_build_strip_snapshot_locked(SUIStatusStripSnapshot *out_snap,
         dst->length = src->length;
         dst->visible = true;
         dst->iconSurfaceId = src->icon_surface_id;
+        dst->iconSurface = src->icon_surface;
     }
 
     out_snap->clockText = g_sui.clock_str;
@@ -3001,7 +3002,7 @@ static void sui_dispatch_item_click(uint32_t item_id, mach_port_t cb_port, const
 /* ---- com.apple.systemuiserver Mach IPC Server + MACH_NOTIFY_DEAD_NAME ---- */
 
 static int sui_add_item_locked(mach_port_t cb_port, int32_t pid, float length, uint32_t visible,
-                               const char *title, uint32_t icon_surface_id, uint32_t *out_id,
+                               const char *title, IOSurfaceRef icon_surface, uint32_t *out_id,
                                int32_t *out_x, int32_t *out_w) {
     int slot = -1;
     for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
@@ -3037,7 +3038,8 @@ static int sui_add_item_locked(mach_port_t cb_port, int32_t pid, float length, u
     it->callback_port = cb_port;
     it->length = length;
     it->visible = visible ? 1u : 0u;
-    it->icon_surface_id = icon_surface_id;
+    it->icon_surface = icon_surface;
+    it->icon_surface_id = icon_surface ? (uint32_t)IOSurfaceGetID(icon_surface) : 0u;
     if (title)
         strncpy(it->title, title, SUI_TITLE_MAX - 1);
     sui_render_locked();
@@ -3067,6 +3069,10 @@ static void sui_reap_item_by_id_locked(uint32_t item_id) {
                     mach_port_deallocate(mach_task_self(), prev);
                 mach_port_deallocate(mach_task_self(), g_sui.items[i].callback_port);
             }
+            if (g_sui.items[i].icon_surface != NULL) {
+                CFRelease(g_sui.items[i].icon_surface);
+                g_sui.items[i].icon_surface = NULL;
+            }
             memset(&g_sui.items[i], 0, sizeof(g_sui.items[i]));
             g_sui.dead_reap_count++;
             sui_render_locked();
@@ -3084,6 +3090,10 @@ static void sui_reap_dead_port_locked(mach_port_t dead_port) {
             if ((uint32_t)g_sui.hover_item_id == g_sui.items[i].item_id)
                 g_sui.hover_item_id = 0;
             mach_port_deallocate(mach_task_self(), g_sui.items[i].callback_port);
+            if (g_sui.items[i].icon_surface != NULL) {
+                CFRelease(g_sui.items[i].icon_surface);
+                g_sui.items[i].icon_surface = NULL;
+            }
             memset(&g_sui.items[i], 0, sizeof(g_sui.items[i]));
             g_sui.dead_reap_count++;
             reaped++;
@@ -3292,16 +3302,36 @@ static void *sui_ipc_thread(void *arg) {
             rep.header.msgh_remote_port = h->msgh_remote_port;
             rep.header.msgh_id = h->msgh_id + 100;
 
-            uint32_t sid = 0;
             sui_msg_add_req_t *req = (sui_msg_add_req_t *)h;
-            if (h->msgh_id == SUI_MSG_ADD_ITEM_EX && h->msgh_size >= sizeof(sui_msg_add_ex_req_t))
-                sid = ((sui_msg_add_ex_req_t *)h)->icon_surface_id;
-
             pthread_mutex_lock(&g_sui.lock);
             rep.status =
                 sui_add_item_locked(req->callback_port.name, req->pid, req->length, req->visible,
-                                    req->title, sid, &rep.item_id, &rep.screen_x, &rep.screen_w);
+                                    req->title, NULL, &rep.item_id, &rep.screen_x, &rep.screen_w);
             pthread_mutex_unlock(&g_sui.lock);
+            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                     MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+        } else if (h->msgh_id == SUI_MSG_ADD_ITEM_PORT) {
+            sui_msg_add_rep_t rep;
+            memset(&rep, 0, sizeof(rep));
+            rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+            rep.header.msgh_size = sizeof(rep);
+            rep.header.msgh_remote_port = h->msgh_remote_port;
+            rep.header.msgh_id = SUI_MSG_ADD_ITEM_PORT + 100;
+
+            sui_msg_add_port_req_t *req = (sui_msg_add_port_req_t *)h;
+            IOSurfaceRef icon_surf = NULL;
+            if ((h->msgh_bits & MACH_MSGH_BITS_COMPLEX) && req->body.msgh_descriptor_count >= 2 &&
+                req->icon_surface_port.name != MACH_PORT_NULL) {
+                icon_surf = IOSurfaceLookupFromMachPort(req->icon_surface_port.name);
+                mach_port_deallocate(mach_task_self(), req->icon_surface_port.name);
+            }
+            pthread_mutex_lock(&g_sui.lock);
+            rep.status = sui_add_item_locked(req->callback_port.name, req->pid, req->length,
+                                             req->visible, req->title, icon_surf, &rep.item_id,
+                                             &rep.screen_x, &rep.screen_w);
+            pthread_mutex_unlock(&g_sui.lock);
+            if (rep.status != 0 && icon_surf != NULL)
+                CFRelease(icon_surf);
             mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
                      MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         } else if (h->msgh_id == SUI_MSG_UPDATE_ITEM || h->msgh_id == SUI_MSG_UPDATE_ITEM_EX) {
@@ -3314,10 +3344,6 @@ static void *sui_ipc_thread(void *arg) {
             rep.header.msgh_id = h->msgh_id + 100;
             rep.status = -1;
 
-            int has_ex = (h->msgh_id == SUI_MSG_UPDATE_ITEM_EX &&
-                          h->msgh_size >= sizeof(sui_msg_update_ex_req_t));
-            uint32_t sid = has_ex ? ((sui_msg_update_ex_req_t *)h)->icon_surface_id : 0;
-
             pthread_mutex_lock(&g_sui.lock);
             for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
                 if (g_sui.items[i].used && g_sui.items[i].item_id == req->item_id) {
@@ -3325,8 +3351,6 @@ static void *sui_ipc_thread(void *arg) {
                     g_sui.items[i].visible = req->visible ? 1u : 0u;
                     strncpy(g_sui.items[i].title, req->title, SUI_TITLE_MAX - 1);
                     g_sui.items[i].title[SUI_TITLE_MAX - 1] = '\0';
-                    if (has_ex)
-                        g_sui.items[i].icon_surface_id = sid;
                     sui_render_locked();
                     rep.status = 0;
                     rep.screen_x = g_sui.strip_x + g_sui.items[i].local_x;
@@ -3338,6 +3362,52 @@ static void *sui_ipc_thread(void *arg) {
                 }
             }
             pthread_mutex_unlock(&g_sui.lock);
+            mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
+                     MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+        } else if (h->msgh_id == SUI_MSG_UPDATE_ITEM_PORT) {
+            sui_msg_update_port_req_t *req = (sui_msg_update_port_req_t *)h;
+            sui_msg_update_rep_t rep;
+            memset(&rep, 0, sizeof(rep));
+            rep.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+            rep.header.msgh_size = sizeof(rep);
+            rep.header.msgh_remote_port = h->msgh_remote_port;
+            rep.header.msgh_id = SUI_MSG_UPDATE_ITEM_PORT + 100;
+            rep.status = -1;
+
+            IOSurfaceRef icon_surf = NULL;
+            if ((h->msgh_bits & MACH_MSGH_BITS_COMPLEX) && req->body.msgh_descriptor_count >= 1 &&
+                req->icon_surface_port.name != MACH_PORT_NULL) {
+                icon_surf = IOSurfaceLookupFromMachPort(req->icon_surface_port.name);
+                mach_port_deallocate(mach_task_self(), req->icon_surface_port.name);
+            }
+
+            pthread_mutex_lock(&g_sui.lock);
+            int updated = 0;
+            for (int i = 0; i < SUI_MAX_CLIENT_ITEMS; i++) {
+                if (g_sui.items[i].used && g_sui.items[i].item_id == req->item_id) {
+                    g_sui.items[i].length = req->length;
+                    g_sui.items[i].visible = req->visible ? 1u : 0u;
+                    strncpy(g_sui.items[i].title, req->title, SUI_TITLE_MAX - 1);
+                    g_sui.items[i].title[SUI_TITLE_MAX - 1] = '\0';
+                    if (g_sui.items[i].icon_surface != NULL)
+                        CFRelease(g_sui.items[i].icon_surface);
+                    g_sui.items[i].icon_surface = icon_surf;
+                    g_sui.items[i].icon_surface_id =
+                        icon_surf ? (uint32_t)IOSurfaceGetID(icon_surf) : 0u;
+                    updated = 1;
+                    sui_render_locked();
+                    rep.status = 0;
+                    rep.screen_x = g_sui.strip_x + g_sui.items[i].local_x;
+                    rep.screen_w = g_sui.items[i].local_w;
+                    fprintf(
+                        stderr, "SYSTEMUISERVER: updated NSStatusItem id=%u title='%s' x=%d w=%d\n",
+                        g_sui.items[i].item_id, g_sui.items[i].title, rep.screen_x, rep.screen_w);
+                    break;
+                }
+            }
+            pthread_mutex_unlock(&g_sui.lock);
+            if (!updated && icon_surf != NULL)
+                CFRelease(icon_surf);
             mach_msg(&rep.header, MACH_SEND_MSG, sizeof(rep), 0, MACH_PORT_NULL,
                      MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         } else if (h->msgh_id == SUI_MSG_REMOVE_ITEM) {
@@ -3363,6 +3433,10 @@ static void *sui_ipc_thread(void *arg) {
                         if (prev != MACH_PORT_NULL)
                             mach_port_deallocate(mach_task_self(), prev);
                         mach_port_deallocate(mach_task_self(), g_sui.items[i].callback_port);
+                    }
+                    if (g_sui.items[i].icon_surface != NULL) {
+                        CFRelease(g_sui.items[i].icon_surface);
+                        g_sui.items[i].icon_surface = NULL;
                     }
                     memset(&g_sui.items[i], 0, sizeof(g_sui.items[i]));
                     sui_render_locked();
