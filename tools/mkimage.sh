@@ -603,7 +603,7 @@ stage_minimal_root() {
     # launches WindowServer and its D16 crash pollutes the boot verdict.
     rm -f "$STAGE/root/System/Library/LaunchDaemons"/org.eden.d16ws*.plist
     if [ "${EDEN_KEEP_TEST_APPS:-0}" != 1 ]; then
-        rm -rf "$STAGE/root/Applications/Hex Fiend.app" "$STAGE/root/Applications/VLC.app"
+        rm -rf "$STAGE/root/Applications/Hex Fiend.app" "$STAGE/root/Applications/VLC.app" "$STAGE/root/Applications/Alacritty.app"
     fi
     if [ -d "$STAGE/root/System/Library/Frameworks/AppKit.framework" ] && \
        [ ! -s "$STAGE/root/System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car" ]; then

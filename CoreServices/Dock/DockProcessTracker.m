@@ -709,8 +709,8 @@ void dock_init_pinned_apps_locked(dock_state_t *dock) {
     [pool release];
 
     if (dock->pinned_count == 0 && !had_prefs_file) {
-        if (access("/Applications/Alacritty.app", F_OK) == 0)
-            dock_add_pin_path_locked(dock, "/Applications/Alacritty.app");
+        if (access("/System/Applications/Utilities/Terminal.app", F_OK) == 0)
+            dock_add_pin_path_locked(dock, "/System/Applications/Utilities/Terminal.app");
         if (access("/System/Library/CoreServices/Atlas.app", F_OK) == 0)
             dock_add_pin_path_locked(dock, "/System/Library/CoreServices/Atlas.app");
         if (access("/System/Applications/System Settings.app", F_OK) == 0)

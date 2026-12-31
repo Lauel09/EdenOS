@@ -298,7 +298,7 @@ static double BCParseExpr(BCCalcParser *ctx) {
             if (lowerQuery.length == 0) {
                 if ([lDisp isEqualToString:@"pulse"] ||
                     [lDisp isEqualToString:@"system settings"] ||
-                    [lDisp isEqualToString:@"atlas"] || [lDisp isEqualToString:@"alacritty"]) {
+                    [lDisp isEqualToString:@"atlas"] || [lDisp isEqualToString:@"terminal"]) {
                     score = 920;
                 } else if ([dirPath hasSuffix:@"/Applications"]) {
                     score = 860;

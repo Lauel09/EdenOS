@@ -213,6 +213,7 @@ typedef NS_OPTIONS(NSUInteger, NSApplicationPresentationOptions) {
 - (void)setWindowsNeedUpdate:(BOOL)value;
 - (void)updateWindows;
 
+- (void)activate;
 - (void)activateIgnoringOtherApps:(BOOL)flag;
 - (void)deactivate;
 

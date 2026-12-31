@@ -4376,6 +4376,10 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    }
 }
 
+-(void)activate {
+   [self activateIgnoringOtherApps:YES];
+}
+
 -(void)activateIgnoringOtherApps:(BOOL)flag {
    (void)flag;
    BOOL wasActive = _isActive;

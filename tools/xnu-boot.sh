@@ -858,7 +858,7 @@ if [ "$USE_ROOT" = 1 ]; then
         # default user (the same one tools/qemu/eden-desktop.sh sets up).
         if [ "$LAPTOP" = 1 ]; then
             for rel in System/Library/CoreServices System/Applications \
-                "System/Library/Desktop Pictures" System/Library/Fonts Applications/Alacritty.app; do
+                "System/Library/Desktop Pictures" System/Library/Fonts; do
                 [ -d "$SYSROOT/$rel" ] || continue
                 mkdir -p "$ROOT_STAGE/$rel"
                 cp -RP "$SYSROOT/$rel/." "$ROOT_STAGE/$rel/"
