@@ -36,11 +36,40 @@ static const int VesperFloorRidges = 5;
 static const CGFloat VesperMarginAbscissa = 4.0;
 static const CGFloat VesperMarginOrdinate = 4.0;
 
-static const uint32_t VesperInkDefault = 0x000000;
-static const uint32_t VesperPaperDefault = 0xFFFFFF;
-static const uint32_t VesperCursorTint = 0x9A9A9A;
-static const uint32_t VesperSelectionTint = 0xB3D7FF;
-static const uint32_t VesperCompositionTint = 0xFFF2A8;
+typedef struct {
+    uint32_t inkDefault;
+    uint32_t paperDefault;
+    uint32_t cursorTint;
+    uint32_t cursorInk;
+    uint32_t selectionTint;
+    uint32_t compositionTint;
+    uint32_t compositionInk;
+} VesperPalette;
+
+static inline VesperPalette vesperPaletteForDarkMode(BOOL isDark) {
+    if (isDark) {
+        VesperPalette p = {
+            .inkDefault = 0xE6E6E6,
+            .paperDefault = 0x1E1E1E,
+            .cursorTint = 0xA0A0A0,
+            .cursorInk = 0x1E1E1E,
+            .selectionTint = 0x264F78,
+            .compositionTint = 0x5C4D1F,
+            .compositionInk = 0xFFFFFF,
+        };
+        return p;
+    }
+    VesperPalette p = {
+        .inkDefault = 0x000000,
+        .paperDefault = 0xFFFFFF,
+        .cursorTint = 0x9A9A9A,
+        .cursorInk = 0xFFFFFF,
+        .selectionTint = 0xB3D7FF,
+        .compositionTint = 0xFFF2A8,
+        .compositionInk = 0x000000,
+    };
+    return p;
+}
 
 typedef struct {
     BOOL selectionPresent;
@@ -70,22 +99,22 @@ static inline BOOL vesperCanvasSelectionHolds(const VesperCanvasState *canvasSta
 }
 
 static inline VesperBeadFinish vesperResolveBeadFinish(const VesperBead *bead, const VesperCanvasState *canvasState,
-                                         int laneOrdinal, int column) {
-    uint32_t ink = (bead->ink == VESPER_HUE_UNSET) ? VesperInkDefault : bead->ink;
-    uint32_t paper = (bead->paper == VESPER_HUE_UNSET) ? VesperPaperDefault : bead->paper;
+                                         const VesperPalette *palette, int laneOrdinal, int column) {
+    uint32_t ink = (bead->ink == VESPER_HUE_UNSET) ? palette->inkDefault : bead->ink;
+    uint32_t paper = (bead->paper == VESPER_HUE_UNSET) ? palette->paperDefault : bead->paper;
     uint32_t traits = bead->traits;
 
     if (traits & VesperTraitInverse) {
         uint32_t exchange = ink; ink = paper; paper = exchange;
     }
     if (vesperCanvasSelectionHolds(canvasState, laneOrdinal, column)) {
-        paper = VesperSelectionTint;
+        paper = palette->selectionTint;
     }
     BOOL cursorBead = canvasState->cursorAttended && laneOrdinal == canvasState->cursorLane &&
                       column >= canvasState->cursorColumn && column < canvasState->cursorColumn + canvasState->cursorSpan;
     if (cursorBead) {
-        paper = VesperCursorTint;
-        ink = 0xFFFFFF;
+        paper = palette->cursorTint;
+        ink = palette->cursorInk;
     }
 
     VesperBeadFinish coat;
@@ -167,6 +196,27 @@ static void vesperAppendScalar(NSMutableString *glyphs, uint32_t scalar) {
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)incident { return YES; }
 - (BOOL)wantsUpdateLayer { return NO; }
+
+- (VesperPalette)activePalette {
+    NSAppearance *eff = self.effectiveAppearance;
+    NSAppearanceName match = eff ? [eff bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]]
+                                 : NSAppearanceNameAqua;
+    BOOL isDark = [match isEqualToString:NSAppearanceNameDarkAqua];
+    return vesperPaletteForDarkMode(isDark);
+}
+
+- (NSColor *)defaultPaperColor {
+    VesperPalette palette = [self activePalette];
+    return vesperColorFromRGB(palette.paperDefault, 1.0);
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    if (self.window) {
+        self.window.backgroundColor = [self defaultPaperColor];
+    }
+    [self setNeedsDisplay:YES];
+}
 
 #pragma mark - Font metrics
 
@@ -274,6 +324,7 @@ static void vesperAppendScalar(NSMutableString *glyphs, uint32_t scalar) {
                                                      name:NSWindowDidResignKeyNotification
                                                    object:self.window];
         [self refreshCursorQuads];
+        self.window.backgroundColor = [self defaultPaperColor];
     }
 }
 
@@ -1057,23 +1108,24 @@ static void vesperAppendScalar(NSMutableString *glyphs, uint32_t scalar) {
      visibleRidge:(int)entryValues
  ordinalLane:(int)laneOrdinal
    canvasState:(VesperCanvasState *)canvasState
+       palette:(const VesperPalette *)palette
      drawSurface:(CGContextRef)graphics {
     if (!ridge) return;
 
     CGFloat ridgeTop = VesperMarginOrdinate + entryValues * _beadHeight;
     CGFloat glyphTop = ridgeTop + _textDrop;
 
-    // 1. Backgrounds: CoreGraphics fills. Default white needs no fill because
-    //    the view is opaque and already painted white.
+    // 1. Backgrounds: CoreGraphics fills. Default paper needs no fill because
+    //    the view is opaque and already painted with palette->paperDefault.
     int spanStart = -1;
     uint32_t spanTint = 0;
     for (int sweep = 0; sweep <= _stacks; sweep++) {
-        uint32_t paper = VesperPaperDefault;
+        uint32_t paper = palette->paperDefault;
         if (sweep < _stacks) {
-            VesperBeadFinish coat = vesperResolveBeadFinish(&ridge->beads[sweep], canvasState, laneOrdinal, sweep);
+            VesperBeadFinish coat = vesperResolveBeadFinish(&ridge->beads[sweep], canvasState, palette, laneOrdinal, sweep);
             paper = coat.paper;
         }
-        BOOL shouldPaint = (sweep < _stacks) && (paper != VesperPaperDefault);
+        BOOL shouldPaint = (sweep < _stacks) && (paper != palette->paperDefault);
         if (shouldPaint && spanStart >= 0 && paper == spanTint) continue;
         if (spanStart >= 0) {
             CGRect quad = CGRectMake(VesperMarginAbscissa + spanStart * _beadWidth, ridgeTop,
@@ -1100,7 +1152,7 @@ static void vesperAppendScalar(NSMutableString *glyphs, uint32_t scalar) {
         const VesperBead *bead = &ridge->beads[sweep];
         if (bead->span == 0) { sweep++; continue; }
 
-        VesperBeadFinish coat = vesperResolveBeadFinish(bead, canvasState, laneOrdinal, sweep);
+        VesperBeadFinish coat = vesperResolveBeadFinish(bead, canvasState, palette, laneOrdinal, sweep);
         BOOL isPlainBead = (bead->scalar == ' ' && bead->accents[0] == 0 && bead->accents[1] == 0);
         if (coat.hidden || isPlainBead) { sweep++; continue; }
 
@@ -1115,7 +1167,7 @@ static void vesperAppendScalar(NSMutableString *glyphs, uint32_t scalar) {
                 const VesperBead *successor = &ridge->beads[finish];
                 if (successor->scalar < 0x21 || successor->scalar > 0x7E || successor->span != 1 ||
                     successor->accents[0] != 0 || successor->accents[1] != 0) break;
-                VesperBeadFinish neighborFinish = vesperResolveBeadFinish(successor, canvasState, laneOrdinal, finish);
+                VesperBeadFinish neighborFinish = vesperResolveBeadFinish(successor, canvasState, palette, laneOrdinal, finish);
                 if (neighborFinish.hidden || neighborFinish.ink != coat.ink || neighborFinish.traits != coat.traits) break;
                 finish++;
             }
@@ -1155,8 +1207,9 @@ static void vesperAppendScalar(NSMutableString *glyphs, uint32_t scalar) {
 
 - (void)drawRect:(NSRect)soiledQuad {
     CGContextRef graphics = NSGraphicsContext.currentContext.CGContext;
+    VesperPalette palette = [self activePalette];
 
-    [[NSColor whiteColor] setFill];
+    [vesperColorFromRGB(palette.paperDefault, 1.0) setFill];
     NSRectFill(soiledQuad);
 
     VesperCanvasState canvasState;
@@ -1169,7 +1222,7 @@ static void vesperAppendScalar(NSMutableString *glyphs, uint32_t scalar) {
         const VesperRidge *ridge = [_mosaic ridgeForVisibleLane:entryValues];
         if (!ridge) continue;
         int laneOrdinal = [_mosaic ordinalForVisibleLane:entryValues];
-        [self paintRidge:ridge visibleRidge:entryValues ordinalLane:laneOrdinal canvasState:&canvasState drawSurface:graphics];
+        [self paintRidge:ridge visibleRidge:entryValues ordinalLane:laneOrdinal canvasState:&canvasState palette:&palette drawSurface:graphics];
     }
 
     // 3. Inactive cursor is an outline; the active cursor was painted as a
@@ -1181,7 +1234,10 @@ static void vesperAppendScalar(NSMutableString *glyphs, uint32_t scalar) {
             CGRect quad = CGRectMake(VesperMarginAbscissa + canvasState.cursorColumn * _beadWidth,
                                      VesperMarginOrdinate + entryValues * _beadHeight,
                                      canvasState.cursorSpan * _beadWidth, _beadHeight);
-            CGContextSetRGBStrokeColor(graphics, 0.0, 0.0, 0.0, 1.0);
+            CGContextSetRGBStrokeColor(graphics,
+                                       ((palette.inkDefault >> 16) & 0xFF) / 255.0,
+                                       ((palette.inkDefault >> 8) & 0xFF) / 255.0,
+                                       (palette.inkDefault & 0xFF) / 255.0, 1.0);
             CGContextSetLineWidth(graphics, 1.0);
             CGRect outlineQuad = CGRectInset(quad, 0.5, 0.5);
             CGContextStrokeRect(graphics, outlineQuad);
@@ -1200,8 +1256,8 @@ static void vesperAppendScalar(NSMutableString *glyphs, uint32_t scalar) {
 
         NSDictionary *decorations = @{
             NSFontAttributeName: _typeface,
-            NSForegroundColorAttributeName: vesperColorFromRGB(VesperInkDefault, 1.0),
-            NSBackgroundColorAttributeName: vesperColorFromRGB(VesperCompositionTint, 1.0),
+            NSForegroundColorAttributeName: vesperColorFromRGB(palette.compositionInk, 1.0),
+            NSBackgroundColorAttributeName: vesperColorFromRGB(palette.compositionTint, 1.0),
             NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle),
         };
         NSAttributedString *preeditGlyphRun = [[NSAttributedString alloc] initWithString:_compositionText.string

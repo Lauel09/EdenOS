@@ -121,9 +121,19 @@ struct LogMessage: Identifiable {
         let eventType = dict["eventType"] as? String ?? ""
         if eventType != "logEvent" && !eventType.isEmpty { return nil }
 
-        let timestamp = dict["timestamp"] as? String ?? ""
-        guard !timestamp.isEmpty else { return nil }
-        let date = formatter.date(from: timestamp) ?? Date()
+        let timestamp: String
+        let date: Date
+        if let ts = dict["timestamp"] as? String, !ts.isEmpty {
+            timestamp = ts
+            date = formatter.date(from: ts) ?? Date()
+        } else if let wallNsNum = dict["wall_ns"] as? NSNumber {
+            let wallNs = wallNsNum.uint64Value
+            date = wallNs > 0 ? Date(timeIntervalSince1970: Double(wallNs) / 1_000_000_000.0) : Date()
+            timestamp = formatter.string(from: date)
+        } else {
+            return nil
+        }
+
         let timeText: String
         if let space = timestamp.firstIndex(of: " ") {
             timeText = String(timestamp[timestamp.index(after: space)...])
@@ -131,21 +141,32 @@ struct LogMessage: Identifiable {
             timeText = timestamp
         }
 
-        let processPath = dict["processImagePath"] as? String ?? ""
+        let processPath = (dict["processImagePath"] as? String) ?? (dict["process"] as? String) ?? ""
         var process = (processPath as NSString).lastPathComponent
         if process.isEmpty { process = "kernel" }
 
-        let message = (dict["eventMessage"] as? String) ?? (dict["formatString"] as? String) ?? ""
+        let message = (dict["eventMessage"] as? String)
+            ?? (dict["message"] as? String)
+            ?? (dict["formatString"] as? String)
+            ?? ""
         let formatString = dict["formatString"] as? String ?? ""
         guard !message.isEmpty else { return nil }
         let subsystem = dict["subsystem"] as? String ?? ""
         let category = dict["category"] as? String ?? ""
-        let levelRaw = dict["messageType"] as? String ?? "Default"
+        let levelRaw = (dict["messageType"] as? String) ?? (dict["level"] as? String) ?? "Default"
         let level = LogLevel(rawValue: levelRaw) ?? levelName(from: levelRaw)
-        let pid = (dict["processID"] as? NSNumber)?.intValue ?? 0
-        let activityID = (dict["activityIdentifier"] as? NSNumber)?.uint64Value ?? 0
-        let parentActivityID = (dict["parentActivityIdentifier"] as? NSNumber)?.uint64Value ?? 0
-        let threadID = (dict["threadID"] as? NSNumber)?.uint64Value ?? 0
+        let pid = (dict["processID"] as? NSNumber)?.intValue
+            ?? (dict["pid"] as? NSNumber)?.intValue
+            ?? 0
+        let activityID = (dict["activityIdentifier"] as? NSNumber)?.uint64Value
+            ?? (dict["activity_id"] as? NSNumber)?.uint64Value
+            ?? 0
+        let parentActivityID = (dict["parentActivityIdentifier"] as? NSNumber)?.uint64Value
+            ?? (dict["parent_activity_id"] as? NSNumber)?.uint64Value
+            ?? 0
+        let threadID = (dict["threadID"] as? NSNumber)?.uint64Value
+            ?? (dict["tid"] as? NSNumber)?.uint64Value
+            ?? 0
         let senderPath = dict["senderImagePath"] as? String ?? ""
         let haystack = "\(process)\n\(subsystem)\n\(category)\n\(message)".lowercased()
 

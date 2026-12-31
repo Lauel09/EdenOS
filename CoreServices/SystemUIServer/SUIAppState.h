@@ -144,6 +144,7 @@ typedef struct SUIAppState {
     int eden_tz_change_notify_tok;
     int wake_notify_tok;
     int eden_wake_notify_tok;
+    int screenshot_notify_tok;
     bool locked;
     HSUITheme hsui_theme;
     bool hsui_theme_valid;
@@ -152,6 +153,7 @@ typedef struct SUIAppState {
     char clock_str[24];
     char date_str[48];
     char tz_str[32];
+    int clock_show_seconds;
     int wifi_up;
     int net_up;
     int wifi_rssi;

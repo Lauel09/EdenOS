@@ -122,7 +122,7 @@ void main() {
     if (mode == 1) {
         // Textured window content clipped with analytical AA rounded-corner SDF
         float r_eff = cr;
-        // extra.y: bit0=clip_top, bit1=clip_bottom
+        // extra.y: bit0=clip_top, bit1=clip_bottom, bit2=force_opaque
         int clip_flags = int(pc.extra.y + 0.5);
         if ((clip_flags & 1) == 0 && p.y < 0.0) r_eff = 0.0;
         if ((clip_flags & 2) == 0 && p.y > 0.0) r_eff = 0.0;
@@ -131,6 +131,7 @@ void main() {
         float cov = clamp(0.5 - d, 0.0, 1.0);
         if (cov <= 0.001) discard;
         vec4 s = texture(u_tex, v_uv);
+        if ((clip_flags & 4) != 0) s.a = 1.0;
         /* Match the software rounded blit's 8-bit mask quantization so both
          * compositors produce the same premultiplied source for hardware SrcOver. */
         float op88 = (pc.uv_off.w >= 1.0) ? 256.0 : floor(pc.uv_off.w * 256.0 + 0.5);

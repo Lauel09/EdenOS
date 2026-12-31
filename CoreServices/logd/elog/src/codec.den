@@ -241,12 +241,12 @@ pub fn signpost_type_name(t: u8) -> string {
 }
 
 pub fn crc32(data: []u8) -> u32 {
-    mut crc := 0xFFFF_FFFF
+    mut crc := w32(0xFFFF_FFFF)
     for b in data {
         crc = crc ^ w32(b)
         for _ in 0..8 {
             mask := w32(0) - (crc & w32(1))
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask)
+            crc = (crc >> 1) ^ (w32(0xEDB8_8320) & mask)
         }
     }
     return u32(crc ^ w32(0xFFFF_FFFF))

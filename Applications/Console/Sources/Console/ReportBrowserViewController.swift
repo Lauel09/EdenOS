@@ -38,6 +38,8 @@ final class ReportPreviewView: FlippedView {
     private func applyThemeColors() {
         setLayerBackground(Theme.contentBackground)
         bodyScroll.backgroundColor = Theme.contentBackground
+        bodyTextView.textColor = Theme.text
+        bodyTextView.needsDisplay = true
     }
 
     private func applyTextSize() {
@@ -47,7 +49,8 @@ final class ReportPreviewView: FlippedView {
     private func setup() {
         bodyScroll.translatesAutoresizingMaskIntoConstraints = false
         bodyScroll.hasVerticalScroller = true
-        bodyScroll.autohidesScrollers = true
+        bodyScroll.autohidesScrollers = false
+        bodyScroll.scrollerStyle = .legacy
         bodyScroll.drawsBackground = true
         bodyScroll.backgroundColor = Theme.contentBackground
         bodyScroll.borderType = .noBorder
@@ -157,12 +160,24 @@ final class ReportBrowserViewController: NSViewController, NSTableViewDataSource
         rootView.setLayerBackground(Theme.contentBackground)
         tableScroll.backgroundColor = Theme.contentBackground
         tableView.backgroundColor = Theme.contentBackground
+        tableView.headerView?.needsDisplay = true
+        tableView.needsDisplay = true
+        let visibleRows = tableView.rows(in: tableScroll.contentView.bounds)
+        if visibleRows.location != NSNotFound && visibleRows.length > 0 && tableView.numberOfColumns > 0 {
+            let rowIndexes = IndexSet(integersIn: visibleRows.location..<(visibleRows.location + visibleRows.length))
+            let colIndexes = IndexSet(integersIn: 0..<tableView.numberOfColumns)
+            tableView.reloadData(forRowIndexes: rowIndexes, columnIndexes: colIndexes)
+        }
+        tableView.enumerateAvailableRowViews { rowView, _ in
+            rowView.needsDisplay = true
+        }
     }
 
     private func setupTable() {
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
         tableScroll.hasVerticalScroller = true
-        tableScroll.autohidesScrollers = true
+        tableScroll.autohidesScrollers = false
+        tableScroll.scrollerStyle = .legacy
         tableScroll.drawsBackground = true
         tableScroll.backgroundColor = Theme.contentBackground
         tableScroll.borderType = .noBorder

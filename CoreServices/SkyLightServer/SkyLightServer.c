@@ -9111,6 +9111,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         int pub_winlist = 0;
         int consumed = 0;
         int trigger_lock = 0;
+        int trigger_screenshot = 0;
         int beacon_action = 0; /* 1=toggle notify, 2=launch posix_spawn */
         pid_t beacon_pid = 0;
         pthread_mutex_lock(&g_wlock);
@@ -9137,6 +9138,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         case SLS_SW_ACT_LOCK_SCREEN:
             trigger_lock = 1;
             fprintf(stderr, "W7SKY wm ctrl-cmd-q lock-screen\n");
+            break;
+        case SLS_SW_ACT_SCREENSHOT:
+            trigger_screenshot = 1;
+            fprintf(stderr, "W7SKY wm cmd-shift-s screenshot\n");
             break;
         case SLS_SW_ACT_TOGGLE_BEACON: {
             int64_t now_ns = sky_mono_ns();
@@ -9323,6 +9328,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             sls_window_list_notify_publish();
         if (trigger_lock)
             (void)notify_post("org.edenos.loginwindow.lockScreen");
+        if (trigger_screenshot)
+            (void)notify_post("org.edenos.screenshot.capture");
         if (beacon_action == 1) {
             (void)notify_post("org.edenos.beacon.toggle");
         } else if (beacon_action == 2) {
