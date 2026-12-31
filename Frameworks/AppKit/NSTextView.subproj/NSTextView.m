@@ -45,6 +45,7 @@
 
 #import "NSUndoTextOperation.h"
 #import "NSRulerMarker+NSTextExtensions.h"
+#import "NSTextSelectionDirtyRange.h"
 
 NSString * const NSTextViewDidChangeSelectionNotification=@"NSTextViewDidChangeSelectionNotification";
 NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
@@ -704,9 +705,92 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     [self setSelectedRanges:ranges affinity:affinity stillSelecting:stillSelecting];
 }
 
+-(void)_invalidateDisplayForTextRange:(NSRange)charRange inVisibleRect:(NSRect)visibleRect {
+    NSUInteger storageLen = [_textStorage length];
+    if (storageLen == 0 || NSIsEmptyRect(visibleRect))
+        return;
+
+    NSRange clamped = charRange;
+    if (clamped.location >= storageLen) {
+        clamped.location = storageLen - 1;
+        clamped.length = 1;
+    } else if (clamped.length > storageLen - clamped.location) {
+        clamped.length = storageLen - clamped.location;
+    }
+    if (clamped.length == 0)
+        return;
+
+    NSLayoutManager *layoutManager = [self layoutManager];
+    NSTextContainer *container = [self textContainer];
+    if (layoutManager == nil || container == nil)
+        return;
+
+    NSRange glyphRange = [layoutManager glyphRangeForCharacterRange:clamped actualCharacterRange:NULL];
+    if (glyphRange.length == 0)
+        return;
+
+    NSRect dirtyRect = [layoutManager boundingRectForGlyphRange:glyphRange inTextContainer:container];
+    if (NSIsEmptyRect(dirtyRect))
+        return;
+
+    NSPoint origin = [self textContainerOrigin];
+    dirtyRect.origin.x += origin.x;
+    dirtyRect.origin.y += origin.y;
+    dirtyRect = NSInsetRect(dirtyRect, -2.0, -2.0);
+    dirtyRect = NSIntersectionRect(dirtyRect, visibleRect);
+    if (!NSIsEmptyRect(dirtyRect))
+        [self setNeedsDisplayInRect:dirtyRect];
+}
+
+-(void)_invalidateDisplayForSelectionFromRanges:(NSArray *)oldRanges toRanges:(NSArray *)newRanges oldInsertionPointRect:(NSRect)oldCaretRect oldShowsInsertionPoint:(BOOL)oldShowsCaret {
+    NSRect visibleRect = [self visibleRect];
+    if (NSIsEmptyRect(visibleRect))
+        return;
+
+    NSUInteger oldCount = [oldRanges count];
+    NSUInteger newCount = [newRanges count];
+    if (oldCount == 1 && newCount == 1) {
+        NSRange oldR = [[oldRanges objectAtIndex:0] rangeValue];
+        NSRange newR = [[newRanges objectAtIndex:0] rangeValue];
+        eden_text_range_t a = { oldR.location, oldR.length };
+        eden_text_range_t b = { newR.location, newR.length };
+        eden_text_range_t deltas[2];
+        size_t deltaCount = eden_text_selection_dirty_ranges(a, b, deltas);
+        size_t i;
+        for (i = 0; i < deltaCount; i++) {
+            NSRange deltaRange = NSMakeRange((NSUInteger)deltas[i].location, (NSUInteger)deltas[i].length);
+            [self _invalidateDisplayForTextRange:deltaRange inVisibleRect:visibleRect];
+        }
+    } else {
+        NSUInteger i;
+        for (i = 0; i < oldCount; i++)
+            [self _invalidateDisplayForTextRange:[[oldRanges objectAtIndex:i] rangeValue] inVisibleRect:visibleRect];
+        for (i = 0; i < newCount; i++)
+            [self _invalidateDisplayForTextRange:[[newRanges objectAtIndex:i] rangeValue] inVisibleRect:visibleRect];
+    }
+
+    if (oldShowsCaret && !NSIsEmptyRect(oldCaretRect)) {
+        NSRect r = NSIntersectionRect(NSInsetRect(oldCaretRect, -2.0, -2.0), visibleRect);
+        if (!NSIsEmptyRect(r))
+            [self setNeedsDisplayInRect:r];
+    }
+    if (_insertionPointOn) {
+        [self updateInsertionPointStateAndRestartTimer:NO];
+        if (!NSIsEmptyRect(_insertionPointRect)) {
+            NSRect r = NSIntersectionRect(NSInsetRect(_insertionPointRect, -2.0, -2.0), visibleRect);
+            if (!NSIsEmptyRect(r))
+                [self setNeedsDisplayInRect:r];
+        }
+    }
+}
+
 -(void)setSelectedRanges:(NSArray *)ranges affinity:(NSSelectionAffinity)affinity stillSelecting:(BOOL)stillSelecting {
     if([ranges count]==0)
         [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] ranges should not be empty",[self class], _cmd];
+
+    // Fast path during drag: nothing changed, skip work and redraws.
+    if (stillSelecting && _selectionAffinity == affinity && [_selectedRanges isEqual:ranges])
+        return;
 
     // Save the initial selected ranges so we can use it when we're done with the selection change
     if (_initialRanges == nil) {
@@ -717,6 +801,8 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         _selectionOrigin = [[ranges objectAtIndex:0] rangeValue].length;
 
     NSArray *oldRanges=[[_selectedRanges copy] autorelease];
+    BOOL oldShowsCaret = _insertionPointOn;
+    NSRect oldCaretRect = _insertionPointRect;
 
     // Tell the world the selection will change when the selection change is done
     if (!stillSelecting) {
@@ -731,18 +817,19 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     _insertionPointOn=[self shouldDrawInsertionPoint];
 
     if (![oldRanges isEqual:[self selectedRanges]]) {
-        [self setNeedsDisplay:YES];
+        [self _invalidateDisplayForSelectionFromRanges:oldRanges
+                                              toRanges:_selectedRanges
+                                 oldInsertionPointRect:oldCaretRect
+                                oldShowsInsertionPoint:oldShowsCaret];
         [self _updateTypingAttributes];
     }
 
     // Tell the world the selection changed when the selection change is done
     if (!stillSelecting) {
         [[NSNotificationCenter defaultCenter] postNotificationName: NSTextViewDidChangeSelectionNotification  object: self userInfo:[NSDictionary dictionaryWithObject: [oldRanges objectAtIndex:0] forKey: NSOldSelectedCharacterRange]];
+        if(!_isContinuousSpellCheckingEnabled)
+            [[self layoutManager] removeTemporaryAttribute:NSSpellingStateAttributeName forCharacterRange:NSMakeRange(0,[[self string] length])];
     }
-
-
-    if(!_isContinuousSpellCheckingEnabled)
-        [[self layoutManager] removeTemporaryAttribute:NSSpellingStateAttributeName forCharacterRange:NSMakeRange(0,[[self string] length])];
 
 }
 
@@ -3091,8 +3178,16 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         event=[[self window] nextEventMatchingMask:NSLeftMouseUpMask|
                NSLeftMouseDraggedMask|NSPeriodicMask];
 
-        if([event type]==NSLeftMouseDragged)
+        if([event type]==NSLeftMouseDragged){
             lastDrag=event;
+            NSEvent *queuedDrag;
+            while((queuedDrag=[[self window] nextEventMatchingMask:NSLeftMouseDraggedMask
+                                                         untilDate:[NSDate distantPast]
+                                                            inMode:NSEventTrackingRunLoopMode
+                                                           dequeue:YES])!=nil){
+                lastDrag=queuedDrag;
+            }
+        }
 
         point=[self convertPoint:[lastDrag locationInWindow] fromView:nil];
         //  if(!NSMouseInRect(point,[self visibleRect],[self isFlipped]))
