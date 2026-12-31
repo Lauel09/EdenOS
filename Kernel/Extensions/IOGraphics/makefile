@@ -31,6 +31,7 @@ CFLAGS = -DKERNEL -DPRIVATE \
 	-Wno-c++11-narrowing \
         -I${.CURDIR}/IOGraphicsFamily \
         -I${.CURDIR}/IOGraphicsFamily/IOKit/graphics/tl \
+	-I${ROOT_SOURCE_DIR}/include \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/iokit \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \

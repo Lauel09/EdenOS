@@ -32,7 +32,7 @@
 #define VIRTIO_GPU_FLAG_INFO_RING_IDX  (1u << 1)
 
 /* Shared memory region IDs (VirtIO 1.2 §5.7.6.10) */
-#define VIRTIO_GPU_SHM_ID_HOST_VISIBLE 0
+#define VIRTIO_GPU_SHM_ID_HOST_VISIBLE 1
 
 /* Blob resource memory types & flags (VirtIO 1.2 §5.7.6.7) */
 #define VIRTIO_GPU_BLOB_MEM_GUEST              0x0001u
@@ -358,5 +358,15 @@ enum {
     kVirtIOGPUSelectorSetScanoutBlob        = 20, /* in[6]: scanout_id, res_id, w, h, fmt, stride -> out[0] */
     kVirtIOGPUSelectorSetRefreshSuppression = 21, /* in[1]: suppress (0/1) -> out[1]: prev_state */
     kVirtIOGPUSelectorSetCursorImage        = 22, /* in[2]: w, h; structIn/Desc: BGRA8888 -> out[0] */
-    kVirtIOGPUSelectorCount                 = 23
+    kVirtIOGPUSelectorGetCapabilities       = 23, /* EdenGPUInterface.h */
+    kVirtIOGPUSelectorPageFlip              = 24, /* EdenGPUInterface.h */
+    kVirtIOGPUSelectorWaitVBlank            = 25, /* EdenGPUInterface.h */
+    kVirtIOGPUSelectorSyncCreate            = 26, /* in[1]: initial_val -> out[1]: sync_id */
+    kVirtIOGPUSelectorSyncDestroy           = 27, /* in[1]: sync_id -> out[0] */
+    kVirtIOGPUSelectorSyncSignal            = 28, /* in[2]: sync_id, value -> out[0] */
+    kVirtIOGPUSelectorSyncWait              = 29, /* in[3]: sync_id, target, timeout_ms -> out[1]: completed */
+    kVirtIOGPUSelectorSyncRead              = 30, /* in[1]: sync_id -> out[1]: completed */
+    kVirtIOGPUSelectorImportResource        = 31, /* in[1]: res_id -> out[2]: res_id, size */
+    kVirtIOGPUSelectorSyncImport            = 32, /* in[1]: sync_id -> out[1]: completed */
+    kVirtIOGPUSelectorCount                 = 33
 };

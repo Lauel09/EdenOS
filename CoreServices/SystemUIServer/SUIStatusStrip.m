@@ -91,7 +91,7 @@ static size_t sui_strip_collect_visible_clients(const SUIStatusStripSnapshot *sn
 }
 
 static double sui_strip_measure_client_width(const SUIStatusStripClientItem *it, double scale) {
-    bool hasIcon = (it->iconSurfaceId != 0 || it->iconPixels != NULL);
+    bool hasIcon = (it->iconSurface != NULL || it->iconPixels != NULL);
     const char *lbl = it->title[0] ? it->title : (hasIcon ? "" : "*");
     double tw =
         lbl[0]
@@ -394,7 +394,7 @@ bool SUIStatusStripDrawCanvas(HSUICanvas *canvas, const HSUITheme *theme,
             HSUICanvasFillRoundedRectPt(canvas, pill, kSUIStripPillRadiusPt, pillFill);
         }
 
-        bool hasIcon = (it->iconSurfaceId != 0 || it->iconPixels != NULL);
+        bool hasIcon = (it->iconSurface != NULL || it->iconPixels != NULL);
         const char *lbl = it->title[0] ? it->title : (hasIcon ? "" : "*");
         double tw = lbl[0] ? ceil(HSUICanvasMeasureText(lbl, kSUIStripClientFontPt,
                                                         HSUIFontStyleRegular, canvas->scale))
@@ -411,13 +411,9 @@ bool SUIStatusStripDrawCanvas(HSUICanvas *canvas, const HSUITheme *theme,
                 it->iconBytesPerRow >= (size_t)it->iconWidthPx * 4u) {
                 HSUICanvasBlitPremulBGRA(canvas, iconRect, it->iconPixels, it->iconWidthPx,
                                          it->iconHeightPx, it->iconBytesPerRow, 1.0);
-            } else if (it->iconSurfaceId != 0) {
+            } else if (it->iconSurface != NULL) {
 #if !defined(HSUI_HOST_TEST)
-                IOSurfaceRef iconSurf = IOSurfaceLookup(it->iconSurfaceId);
-                if (iconSurf != NULL) {
-                    (void)HSUICanvasBlitIOSurface(canvas, iconRect, iconSurf, 1.0);
-                    CFRelease(iconSurf);
-                }
+                (void)HSUICanvasBlitIOSurface(canvas, iconRect, it->iconSurface, 1.0);
 #endif
             }
             cx += kSUIStripClientIconSlotW;

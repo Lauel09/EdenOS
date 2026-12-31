@@ -87,7 +87,7 @@ CUI_SYM_EXTERN CGImageRef _Nullable CUICopySystemSymbolImageEx(CFStringRef _Null
                                                                size_t colorCount);
 
 /* Renders an original EdenOS Harmony application icon ("atlas", "beacon", "pulse",
- * "settings", "console", "disk-utility", "installer", "eden-leaf") in either
+ * "settings", "terminal", "console", "disk-utility", "installer", "eden-leaf") in either
  * Harmony Modern or Harmony Classic style. Caller owns returned CGImageRef. */
 CUI_SYM_EXTERN CGImageRef _Nullable CUICopyHarmonyAppIcon(CFStringRef _Nullable appIdentifier,
                                                           CUIHarmonyThemeFamily themeFamily,

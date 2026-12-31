@@ -81,6 +81,10 @@
 #define CA_MSG_APP_HIDDEN 50144
 #define CA_APP_HIDDEN_ACT_SET 1u
 #define CA_APP_HIDDEN_ACT_GET 2u
+/* Mach-port IOSurface render target (PR 3, #447). */
+#define CA_MSG_RENDER_TO_SURF_PORT 50145
+/* Issue #509: Screenshot capture returning OOL BGRA snapshot of comp_surface. */
+#define CA_MSG_CAPTURE_SNAPSHOT 50146
 
 #define CA_DRAG_PBOARD_MAX 128
 
@@ -241,10 +245,10 @@ typedef struct ca_layer_node {
     float corner_radius;
     uint32_t flags;
     float bg_r, bg_g, bg_b, bg_a;
-    uint32_t iosurface_id; /* W8 global IOSurfaceID, 0 if none */
+    uint32_t iosurface_id; /* informational IOSurfaceID, 0 if none */
     uint32_t content_w;
     uint32_t content_h;
-    uint32_t reserved;
+    uint32_t surface_port_index; /* index into surface_ports_ool, or UINT32_MAX */
 } ca_layer_node_t;
 
 typedef struct ca_msg_create_req {
@@ -275,10 +279,11 @@ typedef struct ca_msg_commit_req {
     mach_msg_header_t header;
     mach_msg_body_t body;
     mach_msg_ool_descriptor_t nodes_ool;
+    mach_msg_ool_ports_descriptor_t surface_ports_ool;
     uint32_t context_id;
     uint32_t node_count;
     uint32_t present_now; /* 1 = composite & present to /dev/fb */
-    uint32_t reserved;
+    uint32_t surface_port_count;
 } ca_msg_commit_req_t;
 
 typedef struct ca_msg_commit_rep {
@@ -296,10 +301,19 @@ typedef struct ca_msg_commit_rep {
 typedef struct ca_msg_render_req {
     mach_msg_header_t header;
     uint32_t context_id;        /* 0 = all committed contexts */
-    uint32_t target_surface_id; /* W8 global IOSurfaceID */
+    uint32_t target_surface_id; /* legacy; rejected in PR 3 (#447) */
     int32_t offset_x;
     int32_t offset_y;
 } ca_msg_render_req_t;
+
+typedef struct ca_msg_render_port_req {
+    mach_msg_header_t header;
+    mach_msg_body_t body;
+    mach_msg_port_descriptor_t surface_port;
+    uint32_t context_id; /* 0 = all committed contexts */
+    int32_t offset_x;
+    int32_t offset_y;
+} ca_msg_render_port_req_t;
 
 typedef struct ca_msg_render_rep {
     mach_msg_header_t header;
@@ -884,6 +898,21 @@ typedef struct ca_msg_capture_client_rep {
     uint32_t disp_width;
     uint32_t disp_height;
 } ca_msg_capture_client_rep_t;
+
+typedef struct ca_msg_capture_snapshot_req {
+    mach_msg_header_t header;
+    uint32_t reserved;
+} ca_msg_capture_snapshot_req_t;
+
+typedef struct ca_msg_capture_snapshot_rep {
+    mach_msg_header_t header;
+    mach_msg_body_t body;
+    mach_msg_ool_descriptor_t pixels;
+    int32_t status;
+    uint32_t disp_width;
+    uint32_t disp_height;
+    uint32_t disp_bpr;
+} ca_msg_capture_snapshot_rep_t;
 
 typedef struct ca_msg_win_set_size_limits_req {
     mach_msg_header_t header;

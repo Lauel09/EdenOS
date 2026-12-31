@@ -219,6 +219,7 @@ struct ca_serial_buf {
     ca_layer_node_t nodes[CA_MAX_TREE_NODES];
     uint32_t count;
     IOSurfaceRef retained_surfaces[CA_MAX_TREE_NODES]; /* keeps referenced surfaces alive across RPC */
+    IOSurfaceRef node_surfaces[CA_MAX_TREE_NODES];     /* parallel to nodes[]; NULL if no IOSurface */
     uint32_t retained_count;
     struct ca_cgimage_cache *cache;
     uint64_t commit_gen;
@@ -386,6 +387,7 @@ static void ca_serialize_layer_rec(CALayer *layer, int32_t parent_idx,
                 n->content_w = hit->content_w;
                 n->content_h = hit->content_h;
                 n->flags |= CA_NODE_HAS_IOSURFACE;
+                sb->node_surfaces[idx] = hit->surface;
                 if (hit->surface != NULL && sb->retained_count < CA_MAX_TREE_NODES)
                     sb->retained_surfaces[sb->retained_count++] =
                         (IOSurfaceRef)CFRetain(hit->surface);
@@ -409,6 +411,7 @@ static void ca_serialize_layer_rec(CALayer *layer, int32_t parent_idx,
                     }
                     if (sb->retained_count < CA_MAX_TREE_NODES) {
                         sb->retained_surfaces[sb->retained_count++] = surf;
+                        sb->node_surfaces[idx] = surf;
                     } else {
                         CFRelease(surf);
                     }
@@ -423,8 +426,13 @@ static void ca_serialize_layer_rec(CALayer *layer, int32_t parent_idx,
             n->iosurface_id = (uint32_t)IOSurfaceGetID(surf);
             n->content_w = (uint32_t)IOSurfaceGetWidth(surf);
             n->content_h = (uint32_t)IOSurfaceGetHeight(surf);
-            if (n->iosurface_id != 0)
+            if (n->iosurface_id != 0) {
                 n->flags |= CA_NODE_HAS_IOSURFACE;
+                sb->node_surfaces[idx] = surf;
+                if (sb->retained_count < CA_MAX_TREE_NODES)
+                    sb->retained_surfaces[sb->retained_count++] =
+                        (IOSurfaceRef)CFRetain(surf);
+            }
         }
     }
 
@@ -517,29 +525,65 @@ static void ca_commit_client_slot(int slot_idx)
     sb->cache = NULL;
     pthread_mutex_unlock(&g_ca_client_lock);
 
+    mach_port_t surf_ports[CA_MAX_TREE_NODES];
+    uint32_t surf_port_count = 0;
+    for (uint32_t i = 0; i < sb->count; i++) {
+        sb->nodes[i].surface_port_index = UINT32_MAX;
+        if ((sb->nodes[i].flags & CA_NODE_HAS_IOSURFACE) && sb->node_surfaces[i] != NULL) {
+            mach_port_t sp = IOSurfaceCreateMachPort(sb->node_surfaces[i]);
+            if (sp != MACH_PORT_NULL) {
+                sb->nodes[i].surface_port_index = surf_port_count;
+                surf_ports[surf_port_count++] = sp;
+            }
+        }
+    }
+
     size_t bytes = (size_t)sb->count * sizeof(ca_layer_node_t);
     vm_address_t ool_addr = 0;
+    vm_size_t ool_alloc_sz = 0;
     if (bytes > 0) {
-        if (vm_allocate(mach_task_self(), &ool_addr, round_page(bytes),
+        ool_alloc_sz = round_page(bytes);
+        if (vm_allocate(mach_task_self(), &ool_addr, ool_alloc_sz,
                         VM_FLAGS_ANYWHERE) == KERN_SUCCESS) {
             memcpy((void *)ool_addr, sb->nodes, bytes);
         } else {
             sb->count = 0;
             bytes = 0;
+            ool_alloc_sz = 0;
+        }
+    }
+
+    size_t ports_bytes = (size_t)surf_port_count * sizeof(mach_port_t);
+    vm_address_t ports_ool_addr = 0;
+    vm_size_t ports_ool_alloc_sz = 0;
+    if (surf_port_count > 0 && sb->count > 0) {
+        ports_ool_alloc_sz = round_page(ports_bytes);
+        if (vm_allocate(mach_task_self(), &ports_ool_addr, ports_ool_alloc_sz,
+                        VM_FLAGS_ANYWHERE) == KERN_SUCCESS) {
+            memcpy((void *)ports_ool_addr, surf_ports, ports_bytes);
+        } else {
+            ports_ool_alloc_sz = 0;
         }
     }
 
     ca_msg_commit_req_t req;
     memset(&req, 0, sizeof(req));
-    req.body.msgh_descriptor_count = 1;
+    req.body.msgh_descriptor_count = 2;
     req.nodes_ool.address = (void *)ool_addr;
     req.nodes_ool.size = (mach_msg_size_t)bytes;
-    req.nodes_ool.deallocate = (ool_addr != 0);
+    req.nodes_ool.deallocate = FALSE;
     req.nodes_ool.copy = MACH_MSG_VIRTUAL_COPY;
     req.nodes_ool.type = MACH_MSG_OOL_DESCRIPTOR;
+    req.surface_ports_ool.address = (void *)ports_ool_addr;
+    req.surface_ports_ool.count = (ports_ool_addr != 0) ? surf_port_count : 0;
+    req.surface_ports_ool.deallocate = FALSE;
+    req.surface_ports_ool.copy = MACH_MSG_VIRTUAL_COPY;
+    req.surface_ports_ool.disposition = MACH_MSG_TYPE_COPY_SEND;
+    req.surface_ports_ool.type = MACH_MSG_OOL_PORTS_DESCRIPTOR;
     req.context_id = context_id;
     req.node_count = sb->count;
     req.present_now = 1;
+    req.surface_port_count = req.surface_ports_ool.count;
 
     struct {
         ca_msg_commit_rep_t rep;
@@ -548,6 +592,13 @@ static void ca_commit_client_slot(int slot_idx)
 
     ca_rpc(port, &req, sizeof(req), CA_MSG_COMMIT_TREE, 1,
            &rbuf, sizeof(rbuf));
+
+    if (ports_ool_addr != 0)
+        vm_deallocate(mach_task_self(), ports_ool_addr, ports_ool_alloc_sz);
+    if (ool_addr != 0)
+        vm_deallocate(mach_task_self(), ool_addr, ool_alloc_sz);
+    for (uint32_t i = 0; i < surf_port_count; i++)
+        mach_port_deallocate(mach_task_self(), surf_ports[i]);
 
     /* Evict cache entries not referenced by this commit after the RPC completes. */
     struct ca_cgimage_cache evicted = { 0 };
@@ -716,10 +767,17 @@ bool CARenderServerRenderLayer(mach_port_t port, uint32_t clientId,
     if (port == MACH_PORT_NULL)
         return false;
 
-    ca_msg_render_req_t req;
+    mach_port_t surf_port = IOSurfaceCreateMachPort(surface);
+    if (surf_port == MACH_PORT_NULL)
+        return false;
+
+    ca_msg_render_port_req_t req;
     memset(&req, 0, sizeof(req));
+    req.body.msgh_descriptor_count = 1;
+    req.surface_port.name = surf_port;
+    req.surface_port.disposition = MACH_MSG_TYPE_COPY_SEND;
+    req.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
     req.context_id = clientId;
-    req.target_surface_id = (uint32_t)IOSurfaceGetID(surface);
     req.offset_x = ox;
     req.offset_y = oy;
 
@@ -728,8 +786,9 @@ bool CARenderServerRenderLayer(mach_port_t port, uint32_t clientId,
         mach_msg_trailer_t trailer;
     } rbuf;
 
-    kern_return_t kr = ca_rpc(port, &req, sizeof(req), CA_MSG_RENDER_TO_SURF, 0,
+    kern_return_t kr = ca_rpc(port, &req, sizeof(req), CA_MSG_RENDER_TO_SURF_PORT, 1,
                               &rbuf, sizeof(rbuf));
+    mach_port_deallocate(mach_task_self(), surf_port);
     return (kr == KERN_SUCCESS && rbuf.rep.status == 0);
 }
 
@@ -782,35 +841,21 @@ bool CARenderServerPresentIOSurface(mach_port_t port, uint32_t displayId,
     } rbuf;
 
     mach_port_t surf_port = IOSurfaceCreateMachPort(surface);
-    if (surf_port != MACH_PORT_NULL) {
-        ca_msg_present_port_req_t preq;
-        memset(&preq, 0, sizeof(preq));
-        preq.body.msgh_descriptor_count = 1;
-        preq.surface_port.name = surf_port;
-        preq.surface_port.disposition = MACH_MSG_TYPE_COPY_SEND;
-        preq.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
-        preq.display_id = did;
-        kern_return_t pkr = ca_rpc(port, &preq, sizeof(preq),
-                                   CA_MSG_PRESENT_SURF_PORT, 1,
-                                   &rbuf, sizeof(rbuf));
-        mach_port_deallocate(mach_task_self(), surf_port);
-        if (pkr == KERN_SUCCESS && rbuf.rep.status == 0) {
-            if (outPresentSeq != NULL)
-                *outPresentSeq = rbuf.rep.present_seq;
-            if (outFrameCRC != NULL)
-                *outFrameCRC = rbuf.rep.frame_crc;
-            return true;
-        }
-    }
+    if (surf_port == MACH_PORT_NULL)
+        return false;
 
-    ca_msg_present_req_t req;
-    memset(&req, 0, sizeof(req));
-    req.display_id = did;
-    req.surface_id = (uint32_t)IOSurfaceGetID(surface);
-
-    kern_return_t kr = ca_rpc(port, &req, sizeof(req), CA_MSG_PRESENT_SURF, 0,
-                              &rbuf, sizeof(rbuf));
-    if (kr == KERN_SUCCESS && rbuf.rep.status == 0) {
+    ca_msg_present_port_req_t preq;
+    memset(&preq, 0, sizeof(preq));
+    preq.body.msgh_descriptor_count = 1;
+    preq.surface_port.name = surf_port;
+    preq.surface_port.disposition = MACH_MSG_TYPE_COPY_SEND;
+    preq.surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
+    preq.display_id = did;
+    kern_return_t pkr = ca_rpc(port, &preq, sizeof(preq),
+                               CA_MSG_PRESENT_SURF_PORT, 1,
+                               &rbuf, sizeof(rbuf));
+    mach_port_deallocate(mach_task_self(), surf_port);
+    if (pkr == KERN_SUCCESS && rbuf.rep.status == 0) {
         if (outPresentSeq != NULL)
             *outPresentSeq = rbuf.rep.present_seq;
         if (outFrameCRC != NULL)

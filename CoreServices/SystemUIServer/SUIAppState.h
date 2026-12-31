@@ -70,6 +70,7 @@ typedef struct sui_client_item {
     float length;
     uint32_t visible;
     uint32_t icon_surface_id;
+    IOSurfaceRef icon_surface;
     char title[SUI_TITLE_MAX];
     int32_t local_x;
     int32_t local_w;
@@ -143,6 +144,7 @@ typedef struct SUIAppState {
     int eden_tz_change_notify_tok;
     int wake_notify_tok;
     int eden_wake_notify_tok;
+    int screenshot_notify_tok;
     bool locked;
     HSUITheme hsui_theme;
     bool hsui_theme_valid;

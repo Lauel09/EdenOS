@@ -12,35 +12,33 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <eden/EdenGPUInterface.h>
+
+#ifndef EDEN_VK_LOADER_HOST_MOCK
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
+#include <sys/sysctl.h>
+#endif
 #include <vulkan/vulkan.h>
 
 #define EDEN_EXPORT __attribute__((visibility("default")))
 
-/* VirtIO-GPU protocol bits & selectors (Kernel/Extensions/IOVirtIOGPU/VirtIOGPUProtocol.h) */
-#define EDEN_VIRTIO_GPU_F_VIRGL         (1u << 0)
-#define EDEN_VIRTIO_GPU_F_RESOURCE_BLOB (1u << 3)
-#define EDEN_VIRTIO_GPU_F_CONTEXT_INIT  (1u << 4)
-#define EDEN_VIRTIO_GPU_CAPSET_VENUS    4u
-
-enum {
-    EDEN_SEL_ACCEL_INFO      = 5,
-    EDEN_SEL_GET_CAPSET_INFO = 6,
-    EDEN_SEL_GET_FEATURES    = 10,
-};
-
-#define EDEN_ICD_PATH_VENUS       "/usr/lib/libvulkan_virtio.dylib"
 #define EDEN_ICD_PATH_LAVAPIPE    "/usr/lib/libvulkan_lvp.dylib"
 #define EDEN_ICD_PATH_SWIFTSHADER "/usr/lib/libvk_swiftshader.dylib"
+#define EDEN_VK_MAX_ACCELS        16u
 
 typedef VkResult (VKAPI_PTR *PFN_vk_icdNegotiateLoaderICDInterfaceVersion)(uint32_t *pSupportedVersion);
 
 typedef struct EdenVkLoaderState {
     pthread_mutex_t lock;
     int initialized;
-    int venus_probed;
-    int venus_available;
+    int accel_probed;
+    int hw_available;
+    int selected_is_hardware;
+    eden_vk_accel_desc_t hw_accel;
+    eden_vk_accel_probe_fn probe_fn;
+    eden_vk_gpu_disabled_fn disabled_fn;
+    void *probe_ctx;
     void *dl_handle;
     PFN_vkGetInstanceProcAddr icd_gipa;
     PFN_vkGetDeviceProcAddr icd_gdpa;
@@ -54,8 +52,12 @@ typedef struct EdenVkLoaderState {
 static EdenVkLoaderState g_vk = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .initialized = 0,
-    .venus_probed = 0,
-    .venus_available = 0,
+    .accel_probed = 0,
+    .hw_available = 0,
+    .selected_is_hardware = 0,
+    .probe_fn = NULL,
+    .disabled_fn = NULL,
+    .probe_ctx = NULL,
     .dl_handle = NULL,
     .icd_gipa = NULL,
     .icd_gdpa = NULL,
@@ -66,77 +68,172 @@ static EdenVkLoaderState g_vk = {
     .active_device = VK_NULL_HANDLE,
 };
 
-static int probe_virtio_gpu_venus(void)
+static int default_gpu_disabled(void *ctx)
 {
-    io_connect_t conn = 0;
-    io_service_t svc = IOServiceGetMatchingService(
-        kIOMasterPortDefault, IOServiceMatching("IOVirtIOGPUAccelerator"));
-    if (svc) {
-        if (IOServiceOpen(svc, mach_task_self(), 0, &conn) != KERN_SUCCESS)
-            conn = 0;
-        IOObjectRelease(svc);
+    (void)ctx;
+    const char *env = getenv("EDEN_GPU");
+    if (env && (strcmp(env, "off") == 0 || strcmp(env, "0") == 0))
+        return 1;
+#ifndef EDEN_VK_LOADER_HOST_MOCK
+    char bootargs[512];
+    size_t len = sizeof(bootargs) - 1u;
+    if (sysctlbyname("kern.bootargs", bootargs, &len, NULL, 0) == 0) {
+        bootargs[len] = '\0';
+        if (strstr(bootargs, "eden_gpu=off") != NULL ||
+            strstr(bootargs, "eden_gpu=0") != NULL)
+            return 1;
     }
-    if (!conn) {
-        svc = IOServiceGetMatchingService(
-            kIOMasterPortDefault, IOServiceMatching("IOVirtIOGPU"));
-        if (svc) {
-            if (IOServiceOpen(svc, mach_task_self(), 2, &conn) != KERN_SUCCESS)
-                conn = 0;
-            IOObjectRelease(svc);
-        }
-    }
-    if (!conn)
-        return 0;
-
-    int ok = 0;
-    uint64_t feat_out[6] = {0};
-    uint32_t feat_cnt = 6;
-    if (IOConnectCallScalarMethod(conn, EDEN_SEL_GET_FEATURES,
-                                  NULL, 0, feat_out, &feat_cnt) == KERN_SUCCESS &&
-        feat_cnt >= 6 && feat_out[5] >= 2) {
-        const uint64_t req = EDEN_VIRTIO_GPU_F_VIRGL |
-                             EDEN_VIRTIO_GPU_F_RESOURCE_BLOB |
-                             EDEN_VIRTIO_GPU_F_CONTEXT_INIT;
-        if ((feat_out[0] & req) == req) {
-            uint64_t accel_out[4] = {0};
-            uint32_t accel_cnt = 4;
-            if (IOConnectCallScalarMethod(conn, EDEN_SEL_ACCEL_INFO,
-                                          NULL, 0, accel_out, &accel_cnt) == KERN_SUCCESS &&
-                accel_cnt >= 2 && accel_out[1] > 0) {
-                uint32_t ncap = (uint32_t)accel_out[1];
-                for (uint32_t i = 0; i < ncap; i++) {
-                    uint64_t ci_in[1] = { i };
-                    uint64_t ci_out[3] = { 0 };
-                    uint32_t ci_cnt = 3;
-                    if (IOConnectCallScalarMethod(conn, EDEN_SEL_GET_CAPSET_INFO,
-                                                  ci_in, 1, ci_out, &ci_cnt) == KERN_SUCCESS &&
-                        ci_out[0] == EDEN_VIRTIO_GPU_CAPSET_VENUS) {
-                        ok = 1;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    IOServiceClose(conn);
-    return ok;
+#endif
+    return 0;
 }
+
+static int is_gpu_disabled_locked(void)
+{
+    if (g_vk.disabled_fn)
+        return g_vk.disabled_fn(g_vk.probe_ctx) ? 1 : 0;
+    return default_gpu_disabled(NULL);
+}
+
+#ifndef EDEN_VK_LOADER_HOST_MOCK
+static void read_cf_string_prop(io_service_t svc, CFStringRef key, char *buf, size_t buf_sz)
+{
+    buf[0] = '\0';
+    CFTypeRef ref = IORegistryEntryCreateCFProperty(svc, key, kCFAllocatorDefault, 0);
+    if (!ref)
+        return;
+    if (CFGetTypeID(ref) == CFStringGetTypeID()) {
+        (void)CFStringGetCString((CFStringRef)ref, buf, (CFIndex)buf_sz, kCFStringEncodingUTF8);
+    }
+    CFRelease(ref);
+}
+
+static int read_cf_bool_prop(io_service_t svc, CFStringRef key, int def_val)
+{
+    CFTypeRef ref = IORegistryEntryCreateCFProperty(svc, key, kCFAllocatorDefault, 0);
+    if (!ref)
+        return def_val;
+    int val = def_val;
+    if (CFGetTypeID(ref) == CFBooleanGetTypeID()) {
+        val = CFBooleanGetValue((CFBooleanRef)ref) ? 1 : 0;
+    } else if (CFGetTypeID(ref) == CFNumberGetTypeID()) {
+        int32_t n = 0;
+        if (CFNumberGetValue((CFNumberRef)ref, kCFNumberSInt32Type, &n))
+            val = (n != 0) ? 1 : 0;
+    }
+    CFRelease(ref);
+    return val;
+}
+
+static uint32_t read_cf_u32_prop(io_service_t svc, CFStringRef key, uint32_t def_val)
+{
+    CFTypeRef ref = IORegistryEntryCreateCFProperty(svc, key, kCFAllocatorDefault, 0);
+    if (!ref)
+        return def_val;
+    uint32_t val = def_val;
+    if (CFGetTypeID(ref) == CFNumberGetTypeID()) {
+        int64_t n = 0;
+        if (CFNumberGetValue((CFNumberRef)ref, kCFNumberSInt64Type, &n) && n >= 0)
+            val = (uint32_t)n;
+    }
+    CFRelease(ref);
+    return val;
+}
+
+static size_t default_probe_accelerators(void *ctx, eden_vk_accel_desc_t *out_list,
+                                         size_t max_count)
+{
+    (void)ctx;
+    if (!out_list || max_count == 0u)
+        return 0u;
+
+    CFMutableDictionaryRef match = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!match)
+        return 0u;
+    CFDictionarySetValue(match, CFSTR(EDEN_GPU_PROP_ACCEL), kCFBooleanTrue);
+
+    io_iterator_t iter = IO_OBJECT_NULL;
+    kern_return_t kr = IOServiceGetMatchingServices(kIOMasterPortDefault, match, &iter);
+    if (kr != KERN_SUCCESS || iter == IO_OBJECT_NULL)
+        return 0u;
+
+    size_t count = 0u;
+    io_service_t svc = IO_OBJECT_NULL;
+    while (count < max_count && (svc = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
+        eden_vk_accel_desc_t *d = &out_list[count];
+        memset(d, 0, sizeof(*d));
+        read_cf_string_prop(svc, CFSTR(EDEN_GPU_PROP_VK_ICD_PATH), d->icd_path,
+                            sizeof(d->icd_path));
+        read_cf_string_prop(svc, CFSTR(EDEN_GPU_PROP_VK_ICD_NAME), d->icd_name,
+                            sizeof(d->icd_name));
+        d->is_hardware = read_cf_bool_prop(svc, CFSTR(EDEN_GPU_PROP_IS_HARDWARE), 0);
+        d->priority = read_cf_u32_prop(svc, CFSTR(EDEN_GPU_PROP_PRIORITY), 0u);
+        IOObjectRelease(svc);
+        if (d->icd_path[0] != '\0')
+            count++;
+    }
+    IOObjectRelease(iter);
+    return count;
+}
+#endif
 
 static const char *classify_icd_name(const char *path)
 {
     if (!path || !path[0])
         return "none";
-    if (strstr(path, "vulkan_virtio") != NULL)
+    if (strstr(path, "intel") != NULL || strstr(path, "anv") != NULL)
+        return "anv";
+    if (strstr(path, "vulkan_virtio") != NULL || strstr(path, "venus") != NULL)
         return "venus";
-    if (strstr(path, "vulkan_lvp") != NULL)
+    if (strstr(path, "vulkan_lvp") != NULL || strstr(path, "lavapipe") != NULL)
         return "lavapipe";
     if (strstr(path, "swiftshader") != NULL)
         return "swiftshader";
     return "custom";
 }
 
-static int try_open_icd_locked(const char *path, const char *name_override)
+static void probe_hw_accelerator_locked(void)
+{
+    g_vk.hw_available = 0;
+    memset(&g_vk.hw_accel, 0, sizeof(g_vk.hw_accel));
+    g_vk.accel_probed = 1;
+
+    if (is_gpu_disabled_locked())
+        return;
+
+    eden_vk_accel_desc_t list[EDEN_VK_MAX_ACCELS];
+    memset(list, 0, sizeof(list));
+    size_t count = 0u;
+    if (g_vk.probe_fn) {
+        count = g_vk.probe_fn(g_vk.probe_ctx, list, EDEN_VK_MAX_ACCELS);
+    }
+#ifndef EDEN_VK_LOADER_HOST_MOCK
+    else {
+        count = default_probe_accelerators(NULL, list, EDEN_VK_MAX_ACCELS);
+    }
+#endif
+    if (count > EDEN_VK_MAX_ACCELS)
+        count = EDEN_VK_MAX_ACCELS;
+
+    int best_idx = -1;
+    for (size_t i = 0u; i < count; i++) {
+        if (!list[i].is_hardware || list[i].icd_path[0] == '\0')
+            continue;
+        if (best_idx < 0 || list[i].priority > list[best_idx].priority)
+            best_idx = (int)i;
+    }
+
+    if (best_idx >= 0) {
+        g_vk.hw_accel = list[best_idx];
+        if (g_vk.hw_accel.icd_name[0] == '\0') {
+            snprintf(g_vk.hw_accel.icd_name, sizeof(g_vk.hw_accel.icd_name), "%s",
+                     classify_icd_name(g_vk.hw_accel.icd_path));
+        }
+        g_vk.hw_available = 1;
+    }
+}
+
+static int try_open_icd_locked(const char *path, const char *name_override, int is_hardware)
 {
     if (!path || !path[0])
         return 0;
@@ -172,9 +269,10 @@ static int try_open_icd_locked(const char *path, const char *name_override)
     g_vk.icd_gipa = gipa;
     g_vk.icd_gdpa = gdpa;
     g_vk.icd_version = icd_ver;
+    g_vk.selected_is_hardware = is_hardware ? 1 : 0;
     snprintf(g_vk.icd_path, sizeof(g_vk.icd_path), "%s", path);
     snprintf(g_vk.icd_name, sizeof(g_vk.icd_name), "%s",
-             name_override ? name_override : classify_icd_name(path));
+             (name_override && name_override[0]) ? name_override : classify_icd_name(path));
     return 1;
 }
 
@@ -187,6 +285,7 @@ static void close_icd_locked(void)
     g_vk.icd_gipa = NULL;
     g_vk.icd_gdpa = NULL;
     g_vk.icd_version = 0;
+    g_vk.selected_is_hardware = 0;
     g_vk.icd_path[0] = '\0';
     snprintf(g_vk.icd_name, sizeof(g_vk.icd_name), "none");
     g_vk.active_instance = VK_NULL_HANDLE;
@@ -198,38 +297,38 @@ static void ensure_icd_locked(void)
     if (g_vk.initialized && g_vk.icd_gipa)
         return;
 
-    if (!g_vk.venus_probed) {
-        g_vk.venus_available = probe_virtio_gpu_venus();
-        g_vk.venus_probed = 1;
-    }
+    if (!g_vk.accel_probed)
+        probe_hw_accelerator_locked();
 
     /* 1. Explicit override via $EDEN_VK_ICD (or legacy $EDEN_VK_ICD_PATH) */
     const char *env_icd = getenv("EDEN_VK_ICD");
     if (!env_icd || !env_icd[0])
         env_icd = getenv("EDEN_VK_ICD_PATH");
     if (env_icd && env_icd[0]) {
-        if (try_open_icd_locked(env_icd, NULL)) {
+        const char *cls = classify_icd_name(env_icd);
+        int env_hw = (strcmp(cls, "lavapipe") != 0 && strcmp(cls, "swiftshader") != 0);
+        if (try_open_icd_locked(env_icd, NULL, env_hw)) {
             g_vk.initialized = 1;
             return;
         }
     }
 
-    /* 2. VirtIO-GPU Venus when CAPSET_VENUS + RESOURCE_BLOB negotiated */
-    if (g_vk.venus_available) {
-        if (try_open_icd_locked(EDEN_ICD_PATH_VENUS, "venus")) {
+    /* 2. Highest-priority hardware ICD from IORegistry EdenGPUAccelerator */
+    if (g_vk.hw_available && !is_gpu_disabled_locked()) {
+        if (try_open_icd_locked(g_vk.hw_accel.icd_path, g_vk.hw_accel.icd_name, 1)) {
             g_vk.initialized = 1;
             return;
         }
     }
 
     /* 3. Mesa Lavapipe software Vulkan 1.3 (if staged) */
-    if (try_open_icd_locked(EDEN_ICD_PATH_LAVAPIPE, "lavapipe")) {
+    if (try_open_icd_locked(EDEN_ICD_PATH_LAVAPIPE, "lavapipe", 0)) {
         g_vk.initialized = 1;
         return;
     }
 
-    /* 4. SwiftShader guaranteed fallback */
-    if (try_open_icd_locked(EDEN_ICD_PATH_SWIFTSHADER, "swiftshader")) {
+    /* 4. SwiftShader guaranteed software fallback */
+    if (try_open_icd_locked(EDEN_ICD_PATH_SWIFTSHADER, "swiftshader", 0)) {
         g_vk.initialized = 1;
         return;
     }
@@ -250,16 +349,45 @@ static PFN_vkGetInstanceProcAddr get_icd_gipa(void)
  * Public EdenOS introspection API
  * ========================================================================= */
 
+EDEN_EXPORT int eden_vk_loader_is_hardware(void)
+{
+    pthread_mutex_lock(&g_vk.lock);
+    ensure_icd_locked();
+    int hw = g_vk.selected_is_hardware;
+    pthread_mutex_unlock(&g_vk.lock);
+    return hw;
+}
+
 EDEN_EXPORT int eden_vk_loader_venus_available(void)
 {
     pthread_mutex_lock(&g_vk.lock);
-    if (!g_vk.venus_probed) {
-        g_vk.venus_available = probe_virtio_gpu_venus();
-        g_vk.venus_probed = 1;
-    }
-    int v = g_vk.venus_available;
+    if (!g_vk.accel_probed)
+        probe_hw_accelerator_locked();
+    int v = g_vk.hw_available;
     pthread_mutex_unlock(&g_vk.lock);
     return v;
+}
+
+EDEN_EXPORT int eden_vk_loader_gpu_disabled(void)
+{
+    pthread_mutex_lock(&g_vk.lock);
+    int d = is_gpu_disabled_locked();
+    pthread_mutex_unlock(&g_vk.lock);
+    return d;
+}
+
+EDEN_EXPORT void eden_vk_loader_set_probe_hooks(eden_vk_accel_probe_fn accel_fn,
+                                                eden_vk_gpu_disabled_fn disabled_fn,
+                                                void *ctx)
+{
+    pthread_mutex_lock(&g_vk.lock);
+    g_vk.probe_fn = accel_fn;
+    g_vk.disabled_fn = disabled_fn;
+    g_vk.probe_ctx = ctx;
+    close_icd_locked();
+    g_vk.initialized = 0;
+    g_vk.accel_probed = 0;
+    pthread_mutex_unlock(&g_vk.lock);
 }
 
 EDEN_EXPORT const char *eden_vk_loader_selected_icd_path(void)
@@ -294,7 +422,7 @@ EDEN_EXPORT int eden_vk_loader_reselect(void)
     pthread_mutex_lock(&g_vk.lock);
     close_icd_locked();
     g_vk.initialized = 0;
-    g_vk.venus_probed = 0;
+    g_vk.accel_probed = 0;
     ensure_icd_locked();
     int ok = (g_vk.icd_gipa != NULL) ? 0 : -1;
     pthread_mutex_unlock(&g_vk.lock);
@@ -409,7 +537,7 @@ vkCreateInstance(const VkInstanceCreateInfo *pCreateInfo,
     pthread_mutex_lock(&g_vk.lock);
     ensure_icd_locked();
     PFN_vkGetInstanceProcAddr gipa = g_vk.icd_gipa;
-    int is_venus = (strcmp(g_vk.icd_name, "venus") == 0);
+    int is_hw = g_vk.selected_is_hardware;
     const char *env_override = getenv("EDEN_VK_ICD");
     int has_override = (env_override && env_override[0]);
     pthread_mutex_unlock(&g_vk.lock);
@@ -424,9 +552,9 @@ vkCreateInstance(const VkInstanceCreateInfo *pCreateInfo,
 
     VkResult res = fn(pCreateInfo, pAllocator, pInstance);
 
-    /* If auto-selected Venus fails to initialize or exposes 0 physical devices,
+    /* If an auto-selected hardware ICD fails to initialize or exposes 0 physical devices,
      * transparently fall back to Lavapipe/SwiftShader (unless explicitly overridden). */
-    if (!has_override && is_venus) {
+    if (!has_override && is_hw) {
         int need_fallback = (res != VK_SUCCESS);
         if (!need_fallback && pInstance && *pInstance != VK_NULL_HANDLE) {
             PFN_vkEnumeratePhysicalDevices enum_pd =
@@ -444,8 +572,8 @@ vkCreateInstance(const VkInstanceCreateInfo *pCreateInfo,
         if (need_fallback) {
             pthread_mutex_lock(&g_vk.lock);
             close_icd_locked();
-            if (!try_open_icd_locked(EDEN_ICD_PATH_LAVAPIPE, "lavapipe"))
-                try_open_icd_locked(EDEN_ICD_PATH_SWIFTSHADER, "swiftshader");
+            if (!try_open_icd_locked(EDEN_ICD_PATH_LAVAPIPE, "lavapipe", 0))
+                try_open_icd_locked(EDEN_ICD_PATH_SWIFTSHADER, "swiftshader", 0);
             g_vk.initialized = 1;
             gipa = g_vk.icd_gipa;
             pthread_mutex_unlock(&g_vk.lock);

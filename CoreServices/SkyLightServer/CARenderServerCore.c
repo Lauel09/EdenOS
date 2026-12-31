@@ -15,6 +15,7 @@
 _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
                "HM_WIN_LEVEL_SHIELD must match CA_SHIELDING_WINDOW_LEVEL");
 #include "SLChromeRender.h"
+#include "SLDisplayBackend.h"
 #include "SLVulkanCompositor.h"
 
 #include <stdio.h>
@@ -47,14 +48,6 @@ _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurfaceRef.h>
-#include <IOKit/IOKitLib.h>
-
-#define kVirtIOGPUSelectorSetMode 1u
-#define kVirtIOGPUSelectorFlush 2u
-#define kVirtIOGPUSelectorUpdateCursor 3u
-#define kVirtIOGPUSelectorMoveCursor 4u
-#define kVirtIOGPUSelectorSetRefreshSuppression 21u
-#define kVirtIOGPUSelectorSetCursorImage 22u
 
 static eden_vblank_page_t *g_vblank_page = NULL;
 
@@ -110,16 +103,32 @@ struct ca_context {
     uint32_t display_id;
     float level;
     ca_layer_node_t *nodes;
+    IOSurfaceRef *node_surfaces;
     uint32_t node_count;
     uint32_t commit_seq;
 };
+
+static void ca_context_clear_nodes_locked(struct ca_context *ctx) {
+    if (ctx == NULL)
+        return;
+    if (ctx->node_surfaces != NULL) {
+        for (uint32_t i = 0; i < ctx->node_count; i++) {
+            if (ctx->node_surfaces[i] != NULL)
+                CFRelease(ctx->node_surfaces[i]);
+        }
+        free(ctx->node_surfaces);
+        ctx->node_surfaces = NULL;
+    }
+    free(ctx->nodes);
+    ctx->nodes = NULL;
+    ctx->node_count = 0;
+}
 
 struct ca_display_state {
     int probed;
     int available;
     int fbfd;
-    io_connect_t gpu_conn;
-    int gpu_probed;
+    sl_display_backend_t display_be;
     uint32_t width;
     uint32_t height;
     uint32_t depth;  /* bits per pixel */
@@ -166,8 +175,7 @@ static pthread_mutex_t g_ca_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct ca_context g_contexts[CA_MAX_CONTEXTS];
 static uint32_t g_next_ctx_id = 1;
 static struct ca_display_state g_disp = {.fbfd = -1,
-                                         .gpu_conn = MACH_PORT_NULL,
-                                         .gpu_probed = 0,
+                                         .display_be = SL_DISPLAY_BACKEND_INIT,
                                          .backing_scale = 1.0f,
                                          .default_scale = 1.0f,
                                          .last_clock_hour = -1,
@@ -472,53 +480,23 @@ int32_t ca_render_server_get_menubar_height(void) {
     return ca_scaled_menubar_h(g_disp.backing_scale);
 }
 
-static io_connect_t virtiogpu_ensure_conn_locked(void) {
-    if (g_disp.gpu_conn != MACH_PORT_NULL)
-        return g_disp.gpu_conn;
-    if (g_disp.gpu_probed)
-        return MACH_PORT_NULL;
-    g_disp.gpu_probed = 1;
-    CFMutableDictionaryRef match = IOServiceMatching("IOVirtIOGPU");
-    if (match == NULL)
-        return MACH_PORT_NULL;
-    io_service_t svc = IOServiceGetMatchingService(kIOMasterPortDefault, match);
-    if (svc == MACH_PORT_NULL)
-        return MACH_PORT_NULL;
-    io_connect_t conn = MACH_PORT_NULL;
-    kern_return_t kr = IOServiceOpen(svc, mach_task_self(), 2, &conn);
-    IOObjectRelease(svc);
-    if (kr == KERN_SUCCESS && conn != MACH_PORT_NULL) {
-        g_disp.gpu_conn = conn;
-        /* Every composite is flushed explicitly. The driver's own refresh timer would also show
-         * frames that are still being drawn, because they are drawn straight into /dev/fb. */
-        uint64_t suppress = 1, prev = 0;
-        uint32_t prev_cnt = 1;
-        kr = IOConnectCallScalarMethod(conn, kVirtIOGPUSelectorSetRefreshSuppression, &suppress, 1,
-                                       &prev, &prev_cnt);
-        if (kr != KERN_SUCCESS)
-            CA_OSLOG_ERROR("cannot suppress virtio-gpu refresh timer kr=0x%x", kr);
+static int display_ensure_open_locked(void) {
+    return sl_display_backend_ensure_open(&g_disp.display_be);
+}
+
+static int display_set_mode_locked(uint32_t w, uint32_t h) {
+    int rc = sl_display_backend_set_mode(&g_disp.display_be, w, h, NULL, NULL, NULL);
+    if (rc != 0 && sl_display_backend_is_firmware_fallback(&g_disp.display_be)) {
+        sl_vk_comp_force_cpu_fallback("modeset-failed");
+        g_disp.hw_cursor_ready = 0;
     }
-    return g_disp.gpu_conn;
+    return rc;
 }
 
-static int virtiogpu_set_mode_locked(uint32_t w, uint32_t h) {
-    io_connect_t conn = virtiogpu_ensure_conn_locked();
-    if (conn == MACH_PORT_NULL)
-        return -1;
-    uint64_t in[2] = {(uint64_t)w, (uint64_t)h};
-    uint64_t out[3] = {0, 0, 0};
-    uint32_t out_cnt = 3;
-    kern_return_t kr =
-        IOConnectCallScalarMethod(conn, kVirtIOGPUSelectorSetMode, in, 2, out, &out_cnt);
-    return (kr == KERN_SUCCESS) ? 0 : -1;
-}
-
-static void virtiogpu_flush_rect_locked(int x, int y, int w, int h) {
-    if (g_disp.gpu_conn == MACH_PORT_NULL || w <= 0 || h <= 0)
+static void display_flush_rect_locked(int x, int y, int w, int h) {
+    if (!sl_display_backend_has_gpu(&g_disp.display_be) || w <= 0 || h <= 0)
         return;
-    uint64_t in[4] = {(uint64_t)(x < 0 ? 0 : x), (uint64_t)(y < 0 ? 0 : y), (uint64_t)w,
-                      (uint64_t)h};
-    (void)IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorFlush, in, 4, NULL, NULL);
+    (void)sl_display_backend_flush_rect(&g_disp.display_be, x, y, w, h);
 }
 
 static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h);
@@ -591,7 +569,7 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
             }
         }
         if (fb.fb_width != (int)target_w || fb.fb_height != (int)target_h) {
-            if (virtiogpu_set_mode_locked(target_w, target_h) == 0) {
+            if (display_set_mode_locked(target_w, target_h) == 0) {
                 memset(&fb, 0, sizeof(fb));
                 stride = 0;
                 if (ioctl(fd, FBIOGTYPE, &fb) < 0 || ioctl(fd, FBIO_GETLINEWIDTH, &stride) < 0) {
@@ -601,7 +579,7 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
                 }
             }
         } else {
-            (void)virtiogpu_ensure_conn_locked();
+            (void)display_ensure_open_locked();
         }
     }
 
@@ -693,7 +671,8 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
     g_disp.hw_cursor_custom = 0;
     g_disp.hw_cursor_hot_x = 0;
     g_disp.hw_cursor_hot_y = 0;
-    if (hwc_allowed && g_disp.gpu_conn != MACH_PORT_NULL) {
+    if (hwc_allowed && sl_display_backend_has_gpu(&g_disp.display_be) &&
+        (sl_display_backend_caps(&g_disp.display_be) & EDEN_GPU_CAP_HW_CURSOR) != 0ULL) {
         g_disp.hw_cursor_ready = 1;
         if (ca_render_server_hw_cursor_set_shape(CA_CURSOR_ARROW, &init_hx, &init_hy) == 0) {
             g_disp.hw_cursor_bitmap_ok = 1;
@@ -704,17 +683,15 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
         ca_hw_cursor_compute_pos((int32_t)(g_disp.width / 2u), (int32_t)(g_disp.height / 2u),
                                  g_disp.hw_cursor_hot_x, g_disp.hw_cursor_hot_y, &init_px,
                                  &init_py);
-        uint64_t cin[5] = {(uint64_t)init_px, (uint64_t)init_py, 0ULL, 0ULL, 1ULL};
-        kern_return_t ckr = IOConnectCallScalarMethod(
-            g_disp.gpu_conn, kVirtIOGPUSelectorUpdateCursor, cin, 5, NULL, NULL);
-        g_disp.hw_cursor_ready = (ckr == KERN_SUCCESS) ? 1 : 0;
+        int crc = sl_display_backend_cursor_update(&g_disp.display_be, init_px, init_py, 0u, 0u, 1);
+        g_disp.hw_cursor_ready = (crc == 0) ? 1 : 0;
     } else {
         g_disp.hw_cursor_ready = 0;
     }
 
-    /* Initialize or resize direct Vulkan 1.3 compositor backend (P8-GPU-4) */
+    /* Initialize or resize direct Vulkan 1.3 compositor backend (P8-GPU-4 / PR 9) */
     if (!g_disp.vk_comp_inited) {
-        (void)sl_vk_comp_init(g_disp.width, g_disp.height, g_disp.gpu_conn);
+        (void)sl_vk_comp_init(g_disp.width, g_disp.height, &g_disp.display_be);
         g_disp.vk_comp_inited = 1;
     } else {
         (void)sl_vk_comp_resize(g_disp.width, g_disp.height);
@@ -752,7 +729,7 @@ int ca_render_server_hw_cursor_available(void) {
 }
 
 void ca_render_server_hw_cursor_move(int32_t x, int32_t y) {
-    if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
+    if (!g_disp.hw_cursor_ready || !sl_display_backend_has_gpu(&g_disp.display_be))
         return;
     if (x < 0)
         x = 0;
@@ -760,9 +737,7 @@ void ca_render_server_hw_cursor_move(int32_t x, int32_t y) {
         y = 0;
     uint32_t pos_x = 0u, pos_y = 0u;
     ca_hw_cursor_compute_pos(x, y, g_disp.hw_cursor_hot_x, g_disp.hw_cursor_hot_y, &pos_x, &pos_y);
-    uint64_t in[2] = {(uint64_t)pos_x, (uint64_t)pos_y};
-    if (IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorMoveCursor, in, 2, NULL,
-                                  NULL) == KERN_SUCCESS) {
+    if (sl_display_backend_cursor_move(&g_disp.display_be, pos_x, pos_y) == 0) {
         __sync_fetch_and_add(&g_disp.hw_cursor_moves, 1ULL);
     }
     if (g_disp.cursor_mirror_fb) {
@@ -781,7 +756,7 @@ void ca_render_server_hw_cursor_move(int32_t x, int32_t y) {
 
 void ca_render_server_hw_cursor_update(int32_t x, int32_t y, int32_t hot_x, int32_t hot_y,
                                        int visible) {
-    if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
+    if (!g_disp.hw_cursor_ready || !sl_display_backend_has_gpu(&g_disp.display_be))
         return;
     if (x < 0)
         x = 0;
@@ -795,9 +770,7 @@ void ca_render_server_hw_cursor_update(int32_t x, int32_t y, int32_t hot_x, int3
     g_disp.hw_cursor_hot_y = hot_y;
     uint32_t pos_x = 0u, pos_y = 0u;
     ca_hw_cursor_compute_pos(x, y, hot_x, hot_y, &pos_x, &pos_y);
-    uint64_t in[5] = {(uint64_t)pos_x, (uint64_t)pos_y, 0ULL, 0ULL, visible ? 1ULL : 0ULL};
-    (void)IOConnectCallScalarMethod(g_disp.gpu_conn, kVirtIOGPUSelectorUpdateCursor, in, 5, NULL,
-                                    NULL);
+    (void)sl_display_backend_cursor_update(&g_disp.display_be, pos_x, pos_y, 0u, 0u, visible);
 }
 
 /* ---- Crisp 4x4 supersampled 1x/2x Harmony Cursor Rasterizer (P0-DESK-2) ---- */
@@ -1018,15 +991,12 @@ int ca_render_server_hw_cursor_set_shape(uint32_t shape, int32_t *out_hx, int32_
         *out_hy = hy;
     g_disp.hw_cursor_hot_x = (hx > 0) ? hx : 0;
     g_disp.hw_cursor_hot_y = (hy > 0) ? hy : 0;
-    if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
+    if (!g_disp.hw_cursor_ready || !sl_display_backend_has_gpu(&g_disp.display_be))
         return -1;
     if (g_disp.hw_cursor_bitmap_ok && !g_disp.hw_cursor_custom && g_disp.hw_cursor_shape == shape &&
         g_disp.hw_cursor_scale == scale)
         return 0;
-    uint64_t in[4] = {64ULL, 64ULL, 0ULL, 0ULL};
-    kern_return_t kr = IOConnectCallMethod(g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage, in, 4,
-                                           buf, sizeof(buf), NULL, NULL, NULL, NULL);
-    if (kr == KERN_SUCCESS) {
+    if (sl_display_backend_cursor_set_image(&g_disp.display_be, buf, 64u, 64u) == 0) {
         g_disp.hw_cursor_bitmap_ok = 1;
         g_disp.hw_cursor_shape = shape;
         g_disp.hw_cursor_scale = scale;
@@ -1038,7 +1008,7 @@ int ca_render_server_hw_cursor_set_shape(uint32_t shape, int32_t *out_hx, int32_
 
 int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels, uint32_t width,
                                           uint32_t height, int32_t hot_x, int32_t hot_y) {
-    if (!g_disp.hw_cursor_ready || g_disp.gpu_conn == MACH_PORT_NULL)
+    if (!g_disp.hw_cursor_ready || !sl_display_backend_has_gpu(&g_disp.display_be))
         return -1;
     if (rgba_pixels == NULL || width == 0 || height == 0 || width > 64u || height > 64u)
         return -1;
@@ -1069,10 +1039,7 @@ int ca_render_server_hw_cursor_set_bitmap(const uint8_t *rgba_pixels, uint32_t w
         hot_y = 0;
     hot_x *= (int32_t)scale;
     hot_y *= (int32_t)scale;
-    uint64_t in[4] = {64ULL, 64ULL, 0ULL, 0ULL};
-    kern_return_t kr = IOConnectCallMethod(g_disp.gpu_conn, kVirtIOGPUSelectorSetCursorImage, in, 4,
-                                           buf, sizeof(buf), NULL, NULL, NULL, NULL);
-    if (kr == KERN_SUCCESS) {
+    if (sl_display_backend_cursor_set_image(&g_disp.display_be, buf, 64u, 64u) == 0) {
         g_disp.hw_cursor_bitmap_ok = 1;
         g_disp.hw_cursor_custom = 1;
         g_disp.hw_cursor_hot_x = hot_x;
@@ -1221,7 +1188,7 @@ int ca_render_server_set_display_mode(uint32_t width, uint32_t height) {
     int recenter = 0;
     uint32_t new_w = 0, new_h = 0;
     pthread_mutex_lock(&g_ca_lock);
-    if (virtiogpu_set_mode_locked(width, height) == 0) {
+    if (display_set_mode_locked(width, height) == 0) {
         ca_display_probe_internal_locked(1);
         if (g_disp.available && g_disp.width > 0 && g_disp.height > 0) {
             new_w = g_disp.width;
@@ -1457,20 +1424,6 @@ static void blit_iosurface_rounded_cropped_opaque_bgra(
     IOSurfaceUnlock(src, kIOSurfaceLockReadOnly, NULL);
 }
 
-static void blit_iosurface_bgra(uint8_t *dst_base, uint32_t dst_stride, struct ca_clip clip,
-                                int rx0, int ry0, int rw, int rh, uint32_t iosurface_id,
-                                float opacity) {
-    if (clip.x0 >= clip.x1 || clip.y0 >= clip.y1 || rw <= 0 || rh <= 0)
-        return;
-    IOSurfaceRef src = IOSurfaceLookup((IOSurfaceID)iosurface_id);
-    if (src == NULL) {
-        fprintf(stderr, "NEON-CA IOSurfaceLookup(%u) returned NULL\n", iosurface_id);
-        return;
-    }
-    blit_iosurface_ref_bgra(dst_base, dst_stride, clip, rx0, ry0, rw, rh, src, opacity);
-    CFRelease(src);
-}
-
 static struct ca_clip clip_intersect(struct ca_clip a, struct ca_clip b) {
     struct ca_clip r;
     r.x0 = a.x0 > b.x0 ? a.x0 : b.x0;
@@ -1480,9 +1433,10 @@ static struct ca_clip clip_intersect(struct ca_clip a, struct ca_clip b) {
     return r;
 }
 
-static uint32_t composite_node_rec(const ca_layer_node_t *nodes, uint32_t count, uint32_t idx,
-                                   float origin_x, float origin_y, float parent_opacity,
-                                   struct ca_clip clip, uint8_t *dst_base, uint32_t dst_stride) {
+static uint32_t composite_node_rec(const ca_layer_node_t *nodes, const IOSurfaceRef *node_surfaces,
+                                   uint32_t count, uint32_t idx, float origin_x, float origin_y,
+                                   float parent_opacity, struct ca_clip clip, uint8_t *dst_base,
+                                   uint32_t dst_stride) {
     if (idx >= count)
         return 0;
     const ca_layer_node_t *n = &nodes[idx];
@@ -1506,9 +1460,9 @@ static uint32_t composite_node_rec(const ca_layer_node_t *nodes, uint32_t count,
         fill_rect_bgra(dst_base, dst_stride, draw_clip, n->bg_r, n->bg_g, n->bg_b,
                        n->bg_a * eff_op);
     }
-    if ((n->flags & CA_NODE_HAS_IOSURFACE) && n->iosurface_id != 0) {
-        blit_iosurface_bgra(dst_base, dst_stride, draw_clip, rx0, ry0, rx1 - rx0, ry1 - ry0,
-                            n->iosurface_id, eff_op);
+    if ((n->flags & CA_NODE_HAS_IOSURFACE) && node_surfaces != NULL && node_surfaces[idx] != NULL) {
+        blit_iosurface_ref_bgra(dst_base, dst_stride, draw_clip, rx0, ry0, rx1 - rx0, ry1 - ry0,
+                                node_surfaces[idx], eff_op);
     }
 
     struct ca_clip child_clip = (n->flags & CA_NODE_MASKS_TO_BOUNDS) ? draw_clip : clip;
@@ -1533,8 +1487,8 @@ static uint32_t composite_node_rec(const ca_layer_node_t *nodes, uint32_t count,
 
     uint32_t rendered = 1;
     for (uint32_t i = 0; i < nchild; i++) {
-        rendered += composite_node_rec(nodes, count, children[i], abs_x, abs_y, eff_op, child_clip,
-                                       dst_base, dst_stride);
+        rendered += composite_node_rec(nodes, node_surfaces, count, children[i], abs_x, abs_y,
+                                       eff_op, child_clip, dst_base, dst_stride);
     }
     return rendered;
 }
@@ -1550,8 +1504,9 @@ static uint32_t composite_context_into_buffer_clipped(const struct ca_context *c
     uint32_t total = 0;
     for (uint32_t i = 0; i < ctx->node_count; i++) {
         if (ctx->nodes[i].parent_index < 0) {
-            total += composite_node_rec(ctx->nodes, ctx->node_count, i, (float)off_x, (float)off_y,
-                                        1.0f, clip, dst_base, dst_stride);
+            total += composite_node_rec(ctx->nodes, ctx->node_surfaces, ctx->node_count, i,
+                                        (float)off_x, (float)off_y, 1.0f, clip, dst_base,
+                                        dst_stride);
         }
     }
     return total;
@@ -1627,7 +1582,7 @@ static int present_iosurface_rect_to_fb_locked(IOSurfaceRef surf, struct ca_clip
         return 0;
     }
 
-    virtiogpu_flush_rect_locked(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    display_flush_rect_locked(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
     vblank_publish_present_locked();
 
     /* Hash cached RAM IOSurface (never uncached VRAM), and skip if dirty rect
@@ -1760,9 +1715,7 @@ static void handle_destroy_context(mach_msg_header_t *h) {
     struct ca_context *ctx = find_ctx_locked(req->context_id);
     if (ctx != NULL) {
         had_nodes = (ctx->node_count > 0);
-        free(ctx->nodes);
-        ctx->nodes = NULL;
-        ctx->node_count = 0;
+        ca_context_clear_nodes_locked(ctx);
         ctx->used = 0;
         rep.status = 0;
     } else {
@@ -1777,6 +1730,27 @@ static void handle_destroy_context(mach_msg_header_t *h) {
     send_reply(&rep.header, h->msgh_remote_port, CA_MSG_DESTROY_CONTEXT, sizeof(rep));
 }
 
+static void release_commit_ool(ca_msg_commit_req_t *req) {
+    if (req->body.msgh_descriptor_count >= 2 && req->surface_ports_ool.address != NULL &&
+        req->surface_ports_ool.count > 0) {
+        mach_port_t *ports = (mach_port_t *)req->surface_ports_ool.address;
+        for (mach_msg_size_t i = 0; i < req->surface_ports_ool.count; i++) {
+            if (ports[i] != MACH_PORT_NULL)
+                mach_port_deallocate(mach_task_self(), ports[i]);
+        }
+        vm_deallocate(mach_task_self(), (vm_address_t)req->surface_ports_ool.address,
+                      (vm_size_t)req->surface_ports_ool.count * sizeof(mach_port_t));
+        req->surface_ports_ool.address = NULL;
+        req->surface_ports_ool.count = 0;
+    }
+    if (req->body.msgh_descriptor_count >= 1 && req->nodes_ool.address != NULL &&
+        req->nodes_ool.size > 0) {
+        vm_deallocate(mach_task_self(), (vm_address_t)req->nodes_ool.address, req->nodes_ool.size);
+        req->nodes_ool.address = NULL;
+        req->nodes_ool.size = 0;
+    }
+}
+
 static void handle_commit_tree(mach_msg_header_t *h) {
     ca_msg_commit_req_t *req = (ca_msg_commit_req_t *)h;
     ca_msg_commit_rep_t rep;
@@ -1784,6 +1758,8 @@ static void handle_commit_tree(mach_msg_header_t *h) {
 
     if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || req->body.msgh_descriptor_count < 1 ||
         req->node_count > CA_MAX_TREE_NODES) {
+        if (h->msgh_bits & MACH_MSGH_BITS_COMPLEX)
+            release_commit_ool(req);
         rep.status = -2;
         send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE, sizeof(rep));
         return;
@@ -1792,9 +1768,27 @@ static void handle_commit_tree(mach_msg_header_t *h) {
     size_t expected_bytes = (size_t)req->node_count * sizeof(ca_layer_node_t);
     if (req->node_count > 0 &&
         (req->nodes_ool.address == NULL || req->nodes_ool.size < expected_bytes)) {
+        release_commit_ool(req);
         rep.status = -3;
         send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE, sizeof(rep));
         return;
+    }
+
+    /* Resolve any OOL IOSurface Mach ports outside g_ca_lock. */
+    IOSurfaceRef resolved_ports[CA_MAX_TREE_NODES];
+    uint32_t resolved_port_count = 0;
+    if (req->body.msgh_descriptor_count >= 2 && req->surface_ports_ool.address != NULL &&
+        req->surface_ports_ool.count > 0) {
+        mach_port_t *ports = (mach_port_t *)req->surface_ports_ool.address;
+        uint32_t nports = req->surface_ports_ool.count;
+        if (nports > CA_MAX_TREE_NODES)
+            nports = CA_MAX_TREE_NODES;
+        for (uint32_t i = 0; i < nports; i++) {
+            resolved_ports[i] = (ports[i] != MACH_PORT_NULL)
+                                    ? IOSurfaceLookupFromMachPort(ports[i])
+                                    : NULL;
+        }
+        resolved_port_count = nports;
     }
 
     pthread_mutex_lock(&g_ca_lock);
@@ -1802,25 +1796,48 @@ static void handle_commit_tree(mach_msg_header_t *h) {
     struct ca_context *ctx = find_ctx_locked(req->context_id);
     if (ctx == NULL) {
         pthread_mutex_unlock(&g_ca_lock);
+        for (uint32_t i = 0; i < resolved_port_count; i++) {
+            if (resolved_ports[i] != NULL)
+                CFRelease(resolved_ports[i]);
+        }
+        release_commit_ool(req);
         rep.status = -1;
         send_reply(&rep.header, h->msgh_remote_port, CA_MSG_COMMIT_TREE, sizeof(rep));
         return;
     }
 
-    free(ctx->nodes);
-    ctx->nodes = NULL;
-    ctx->node_count = 0;
+    ca_context_clear_nodes_locked(ctx);
     if (req->node_count > 0) {
         ctx->nodes = malloc(expected_bytes);
-        if (ctx->nodes != NULL) {
+        ctx->node_surfaces = calloc(req->node_count, sizeof(IOSurfaceRef));
+        if (ctx->nodes != NULL && ctx->node_surfaces != NULL) {
             memcpy(ctx->nodes, req->nodes_ool.address, expected_bytes);
             ctx->node_count = req->node_count;
+            for (uint32_t i = 0; i < req->node_count; i++) {
+                uint32_t pidx = ctx->nodes[i].surface_port_index;
+                if ((ctx->nodes[i].flags & CA_NODE_HAS_IOSURFACE) && pidx < resolved_port_count &&
+                    resolved_ports[pidx] != NULL) {
+                    ctx->node_surfaces[i] = (IOSurfaceRef)CFRetain(resolved_ports[pidx]);
+                }
+            }
+        } else {
+            free(ctx->nodes);
+            free(ctx->node_surfaces);
+            ctx->nodes = NULL;
+            ctx->node_surfaces = NULL;
         }
     }
     ctx->commit_seq++;
 
-    /* Mark damage for committed layer tree and present if requested */
+    /* Release temporary resolved refs and incoming OOL buffers/ports now that ctx owns them. */
     pthread_mutex_unlock(&g_ca_lock);
+    for (uint32_t i = 0; i < resolved_port_count; i++) {
+        if (resolved_ports[i] != NULL)
+            CFRelease(resolved_ports[i]);
+    }
+    release_commit_ool(req);
+
+    /* Mark damage for committed layer tree and present if requested */
     ca_damage_mark_full();
     uint32_t presented = 0;
     uint32_t seq_out = 0, crc_out = 0, dw_out = 0, dh_out = 0;
@@ -1846,14 +1863,29 @@ static void handle_commit_tree(mach_msg_header_t *h) {
 }
 
 static void handle_render_to_surf(mach_msg_header_t *h) {
-    ca_msg_render_req_t *req = (ca_msg_render_req_t *)h;
+    ca_msg_render_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.status = -1;
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF, sizeof(rep));
+}
+
+static void handle_render_to_surf_port(mach_msg_header_t *h) {
+    ca_msg_render_port_req_t *req = (ca_msg_render_port_req_t *)h;
     ca_msg_render_rep_t rep;
     memset(&rep, 0, sizeof(rep));
 
-    IOSurfaceRef target = IOSurfaceLookup((IOSurfaceID)req->target_surface_id);
+    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || req->body.msgh_descriptor_count < 1 ||
+        req->surface_port.name == MACH_PORT_NULL) {
+        rep.status = -1;
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF_PORT, sizeof(rep));
+        return;
+    }
+
+    IOSurfaceRef target = IOSurfaceLookupFromMachPort(req->surface_port.name);
+    mach_port_deallocate(mach_task_self(), req->surface_port.name);
     if (target == NULL) {
         rep.status = -1;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF, sizeof(rep));
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF_PORT, sizeof(rep));
         return;
     }
 
@@ -1861,7 +1893,7 @@ static void handle_render_to_surf(mach_msg_header_t *h) {
     if (IOSurfaceLock(target, 0, &seed) != KERN_SUCCESS) {
         CFRelease(target);
         rep.status = -2;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF, sizeof(rep));
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF_PORT, sizeof(rep));
         return;
     }
 
@@ -1902,34 +1934,13 @@ static void handle_render_to_surf(mach_msg_header_t *h) {
     rep.surface_seed = seed;
     CFRelease(target);
 
-    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF, sizeof(rep));
+    send_reply(&rep.header, h->msgh_remote_port, CA_MSG_RENDER_TO_SURF_PORT, sizeof(rep));
 }
 
 static void handle_present_surf(mach_msg_header_t *h) {
-    ca_msg_present_req_t *req = (ca_msg_present_req_t *)h;
     ca_msg_present_rep_t rep;
     memset(&rep, 0, sizeof(rep));
-
-    IOSurfaceRef surf = IOSurfaceLookup((IOSurfaceID)req->surface_id);
-    if (surf == NULL) {
-        rep.status = -1;
-        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF, sizeof(rep));
-        return;
-    }
-
-    pthread_mutex_lock(&g_ca_lock);
-    uint32_t crc = 0;
-    int ok = present_iosurface_to_fb_locked(surf, &crc);
-    rep.status = ok ? 0 : -2;
-    rep.present_seq = g_disp.present_seq;
-    rep.disp_width = g_disp.width;
-    rep.disp_height = g_disp.height;
-    rep.disp_bpp = g_disp.depth;
-    rep.disp_stride = g_disp.stride;
-    rep.frame_crc = crc;
-    pthread_mutex_unlock(&g_ca_lock);
-
-    CFRelease(surf);
+    rep.status = -1;
     send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF, sizeof(rep));
 }
 
@@ -2690,7 +2701,8 @@ static void vk_render_window_titlebar_cb(uint8_t *dst_bgra, uint32_t dst_stride,
 }
 
 static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t stride,
-                              struct ca_clip clip, const ca_desktop_snapshot_t *desk) {
+                              struct ca_clip clip, const ca_desktop_snapshot_t *desk,
+                              int skip_backdrop) {
     int smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
     int mb_h = ca_scaled_menubar_h(g_disp.backing_scale);
     if ((int)h < mb_h)
@@ -2700,15 +2712,17 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t st
         return;
 
     int dark = (desk != NULL && desk->dark_mode);
-    /* Real separable frosted-glass Menu Bar backdrop blur + vibrancy (P7-VF1) */
-    apply_backdrop_fast_or_blur_bgra(base, w, h, stride, bar, 0xFFFF0001u, 0, 0, (int32_t)w, mb_h,
-                                     SL_BACKDROP_MATERIAL_MENU, dark, 0.0f, 0.0f, -1.0f, 1.0f,
-                                     g_disp.backing_scale);
-    if (mb_h >= 1) {
-        if (dark)
-            fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 255, 255, 255, 30);
-        else
-            fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 0, 0, 0, 26);
+    if (!skip_backdrop) {
+        /* Real separable frosted-glass Menu Bar backdrop blur + vibrancy (P7-VF1) */
+        apply_backdrop_fast_or_blur_bgra(base, w, h, stride, bar, 0xFFFF0001u, 0, 0, (int32_t)w,
+                                         mb_h, SL_BACKDROP_MATERIAL_MENU, dark, 0.0f, 0.0f, -1.0f,
+                                         1.0f, g_disp.backing_scale);
+        if (mb_h >= 1) {
+            if (dark)
+                fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 255, 255, 255, 30);
+            else
+                fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 0, 0, 0, 26);
+        }
     }
 
     /* When SystemUIServer owns the menu bar (has_status_bar == 1), it draws both
@@ -3040,9 +3054,7 @@ uint32_t ca_render_server_reap_dead_contexts(void) {
         if (kill((pid_t)g_contexts[i].client_pid, 0) < 0 && errno == ESRCH) {
             if (g_contexts[i].node_count > 0)
                 had_nodes = 1;
-            free(g_contexts[i].nodes);
-            g_contexts[i].nodes = NULL;
-            g_contexts[i].node_count = 0;
+            ca_context_clear_nodes_locked(&g_contexts[i]);
             g_contexts[i].used = 0;
             reaped++;
         }
@@ -3432,7 +3444,7 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
     /* 4. Top menu bar (26pt -> 26px @ 1x, 52px @ 2x) */
     int shielded = (desk->shield_active || (desk->login_mode && !desk->session_ready));
     if (!shielded && dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
-        draw_menubar_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty, desk);
+        draw_menubar_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty, desk, 0);
     }
 
     /* 4b. SystemUIServer top-right menu bar extras composited over menu bar */
@@ -3666,6 +3678,7 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
             if (base != NULL) {
                 int vk_used = 0;
                 int presented_via_blob = 0;
+                int menubar_rendered = 0;
                 if (sl_vk_comp_is_active()) {
                     sl_vk_comp_stats_t vk_before, vk_after;
                     memset(&vk_before, 0, sizeof(vk_before));
@@ -3678,9 +3691,25 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                         vk_clips[i].x1 = clips[i].x1;
                         vk_clips[i].y1 = clips[i].y1;
                     }
-                    vk_used = sl_vk_comp_composite_frame(base, (uint32_t)bpr, vk_clips, nclips,
-                                                         wins, nwins, &desk, g_disp.backing_scale,
-                                                         &presented_via_blob);
+                    int has_active_ctx = 0;
+                    for (int ci = 0; ci < CA_MAX_CONTEXTS; ci++) {
+                        if (g_contexts[ci].used && g_contexts[ci].node_count > 0) {
+                            has_active_ctx = 1;
+                            break;
+                        }
+                    }
+                    int shielded_now =
+                        (desk.shield_active || (desk.login_mode && !desk.session_ready));
+                    int allow_scanout_blob =
+                        (g_disp.capture_clients == 0 && !has_active_ctx && !desk.min_anim_active &&
+                         !(desk.switcher_active && desk.switcher_count > 0) &&
+                         !desk.drag_overlay_active &&
+                         (!desk.cursor_visible || g_disp.hw_cursor_ready) &&
+                         (shielded_now || desk.has_status_bar) && out_crc == NULL);
+                    vk_used = sl_vk_comp_composite_frame(
+                        base, (uint32_t)bpr, vk_clips, nclips, wins, nwins, &desk,
+                        g_disp.backing_scale, allow_scanout_blob, &presented_via_blob,
+                        &menubar_rendered);
                     if (vk_used) {
                         sl_vk_comp_get_stats(&vk_after);
                         if (vk_after.dirty_pixels_copied >= vk_before.dirty_pixels_copied)
@@ -3689,55 +3718,59 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                         if (vk_after.readback_rects_count >= vk_before.readback_rects_count)
                             g_disp.perf_readback_rects +=
                                 (vk_after.readback_rects_count - vk_before.readback_rects_count);
-                        /* Window titlebars and specular rims were composited in exact Z-order
-                         * inside SLVulkanCompositor; overlay only top-most layer contexts,
-                         * menubar, menubar extras, HUD, and fallback cursor. */
-                        for (int i = 0; i < nclips; i++) {
-                            struct ca_clip dirty = clips[i];
-                            for (int ci = 0; ci < CA_MAX_CONTEXTS; ci++) {
-                                if (g_contexts[ci].used && g_contexts[ci].node_count > 0) {
-                                    composite_context_into_buffer_clipped(
-                                        &g_contexts[ci], base, (uint32_t)bpr, 0, 0, dirty);
-                                }
-                            }
-                            int shielded =
-                                (desk.shield_active || (desk.login_mode && !desk.session_ready));
-                            if (!shielded && dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
-                                draw_menubar_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr,
-                                                  dirty, &desk);
-                            }
-                            if (!shielded) {
-                                for (size_t wi = 0; wi < nwins; wi++) {
-                                    if (!wins[wi].menubar_extra)
-                                        continue;
-                                    struct ca_clip wr = {wins[wi].x, wins[wi].y,
-                                                         wins[wi].x + wins[wi].w,
-                                                         wins[wi].y + wins[wi].h};
-                                    struct ca_clip clip = clip_intersect(dirty, wr);
-                                    if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
-                                        blit_iosurface_ref_bgra(base, (uint32_t)bpr, clip,
-                                                                wins[wi].x, wins[wi].y, wins[wi].w,
-                                                                wins[wi].h, wins[wi].surface,
-                                                                wins[wi].alpha);
+                        /* When presented directly via SET_SCANOUT_BLOB, all GPU layers
+                         * (including menu bar backdrop & extras) are already on screen
+                         * with zero CPU readback. Otherwise overlay remaining CPU items. */
+                        if (!presented_via_blob) {
+                            for (int i = 0; i < nclips; i++) {
+                                struct ca_clip dirty = clips[i];
+                                for (int ci = 0; ci < CA_MAX_CONTEXTS; ci++) {
+                                    if (g_contexts[ci].used && g_contexts[ci].node_count > 0) {
+                                        composite_context_into_buffer_clipped(
+                                            &g_contexts[ci], base, (uint32_t)bpr, 0, 0, dirty);
                                     }
                                 }
-                            }
-                            if (desk.min_anim_active) {
-                                draw_minimize_anim_bgra(base, (uint32_t)bpr, dirty, &desk);
-                            }
-                            if (!shielded && desk.switcher_active && desk.switcher_count > 0) {
-                                draw_app_switcher_bgra(base, g_disp.width, g_disp.height,
-                                                       (uint32_t)bpr, dirty, &desk, lut);
-                            }
-                            if (!shielded && desk.drag_overlay_active) {
-                                draw_drag_overlay_bgra(base, (uint32_t)bpr, dirty, &desk);
-                            }
-                            if (desk.cursor_visible && !g_disp.hw_cursor_ready) {
-                                int cx = desk.cursor_x, cy = desk.cursor_y;
-                                struct ca_clip cb = {cx - 10, cy - 10, cx + 24, cy + 24};
-                                struct ca_clip ci = clip_intersect(dirty, cb);
-                                if (ci.x0 < ci.x1 && ci.y0 < ci.y1)
-                                    draw_cursor_bgra(base, (uint32_t)bpr, dirty, cx, cy, &desk);
+                                int shielded = (desk.shield_active ||
+                                                (desk.login_mode && !desk.session_ready));
+                                if (!shielded &&
+                                    dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
+                                    draw_menubar_bgra(base, g_disp.width, g_disp.height,
+                                                      (uint32_t)bpr, dirty, &desk,
+                                                      menubar_rendered);
+                                }
+                                if (!shielded && !menubar_rendered) {
+                                    for (size_t wi = 0; wi < nwins; wi++) {
+                                        if (!wins[wi].menubar_extra)
+                                            continue;
+                                        struct ca_clip wr = {wins[wi].x, wins[wi].y,
+                                                             wins[wi].x + wins[wi].w,
+                                                             wins[wi].y + wins[wi].h};
+                                        struct ca_clip clip = clip_intersect(dirty, wr);
+                                        if (clip.x0 < clip.x1 && clip.y0 < clip.y1) {
+                                            blit_iosurface_ref_bgra(
+                                                base, (uint32_t)bpr, clip, wins[wi].x, wins[wi].y,
+                                                wins[wi].w, wins[wi].h, wins[wi].surface,
+                                                wins[wi].alpha);
+                                        }
+                                    }
+                                }
+                                if (desk.min_anim_active) {
+                                    draw_minimize_anim_bgra(base, (uint32_t)bpr, dirty, &desk);
+                                }
+                                if (!shielded && desk.switcher_active && desk.switcher_count > 0) {
+                                    draw_app_switcher_bgra(base, g_disp.width, g_disp.height,
+                                                           (uint32_t)bpr, dirty, &desk, lut);
+                                }
+                                if (!shielded && desk.drag_overlay_active) {
+                                    draw_drag_overlay_bgra(base, (uint32_t)bpr, dirty, &desk);
+                                }
+                                if (desk.cursor_visible && !g_disp.hw_cursor_ready) {
+                                    int cx = desk.cursor_x, cy = desk.cursor_y;
+                                    struct ca_clip cb = {cx - 10, cy - 10, cx + 24, cy + 24};
+                                    struct ca_clip ci = clip_intersect(dirty, cb);
+                                    if (ci.x0 < ci.x1 && ci.y0 < ci.y1)
+                                        draw_cursor_bgra(base, (uint32_t)bpr, dirty, cx, cy, &desk);
+                                }
                             }
                         }
                     }
@@ -3754,7 +3787,17 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                     }
                 }
                 clock_gettime(CLOCK_MONOTONIC, &t_comp_end);
-                if (use_direct_fb) {
+                if (vk_used && presented_via_blob) {
+                    presented = 1;
+                    flushed_rects = 1;
+                    vblank_publish_present_locked();
+                    g_disp.present_seq++;
+                    crc = g_disp.last_frame_crc;
+                    if (locked_comp) {
+                        IOSurfaceUnlock(g_disp.comp_surface, 0, NULL);
+                        locked_comp = 0;
+                    }
+                } else if (use_direct_fb) {
                     ca_dirty_rect_t ordered[CA_MAX_DIRTY_RECTS];
                     int nordered = 0;
                     int touched_top_left = 0;
@@ -3777,9 +3820,9 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                                                            g_disp.width, g_disp.height, base, bpr,
                                                            ordered, nordered);
                     for (int i = 0; i < nordered; i++) {
-                        virtiogpu_flush_rect_locked(ordered[i].x0, ordered[i].y0,
-                                                    ordered[i].x1 - ordered[i].x0,
-                                                    ordered[i].y1 - ordered[i].y0);
+                        display_flush_rect_locked(ordered[i].x0, ordered[i].y0,
+                                                  ordered[i].x1 - ordered[i].x0,
+                                                  ordered[i].y1 - ordered[i].y0);
                         presented = 1;
                         flushed_rects++;
                     }
@@ -3974,6 +4017,78 @@ static void handle_capture_client(mach_msg_header_t *h) {
     send_reply(&rep.header, h->msgh_remote_port, CA_MSG_CAPTURE_CLIENT, sizeof(rep));
 }
 
+static void handle_capture_snapshot(mach_msg_header_t *h) {
+    ca_msg_capture_snapshot_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    if (h->msgh_remote_port == MACH_PORT_NULL)
+        return;
+
+    vm_address_t snap_buf = 0;
+    size_t snap_bytes = 0;
+    uint32_t w = 0, hgt = 0, bpr = 0;
+
+    pthread_mutex_lock(&g_ca_lock);
+    const uint8_t *src = NULL;
+    int locked_surf = 0;
+    if (g_disp.comp_surface != NULL &&
+        IOSurfaceLock(g_disp.comp_surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
+        locked_surf = 1;
+        w = (uint32_t)IOSurfaceGetWidth(g_disp.comp_surface);
+        hgt = (uint32_t)IOSurfaceGetHeight(g_disp.comp_surface);
+        bpr = (uint32_t)IOSurfaceGetBytesPerRow(g_disp.comp_surface);
+        src = (const uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
+    } else if (g_disp.fb_map != NULL && g_disp.width > 0 && g_disp.height > 0 &&
+               g_disp.stride >= g_disp.width * 4u) {
+        w = g_disp.width;
+        hgt = g_disp.height;
+        bpr = g_disp.stride;
+        src = g_disp.fb_map;
+    }
+
+    if (src != NULL && w > 0 && hgt > 0 && bpr >= w * 4u &&
+        (size_t)hgt <= (SIZE_MAX / (size_t)bpr)) {
+        snap_bytes = (size_t)bpr * (size_t)hgt;
+        if (vm_allocate(mach_task_self(), &snap_buf, snap_bytes, VM_FLAGS_ANYWHERE) ==
+                KERN_SUCCESS &&
+            snap_buf != 0) {
+            memcpy((void *)snap_buf, src, snap_bytes);
+        } else {
+            snap_buf = 0;
+            snap_bytes = 0;
+        }
+    }
+    if (locked_surf)
+        IOSurfaceUnlock(g_disp.comp_surface, kIOSurfaceLockReadOnly, NULL);
+    pthread_mutex_unlock(&g_ca_lock);
+
+    if (snap_buf != 0 && snap_bytes > 0) {
+        rep.header.msgh_bits =
+            MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+        rep.header.msgh_size = sizeof(rep);
+        rep.header.msgh_remote_port = h->msgh_remote_port;
+        rep.header.msgh_local_port = MACH_PORT_NULL;
+        rep.header.msgh_id = CA_MSG_CAPTURE_SNAPSHOT + 100;
+        rep.body.msgh_descriptor_count = 1;
+        rep.pixels.address = (void *)snap_buf;
+        rep.pixels.size = (mach_msg_size_t)snap_bytes;
+        rep.pixels.deallocate = TRUE;
+        rep.pixels.copy = MACH_MSG_VIRTUAL_COPY;
+        rep.pixels.type = MACH_MSG_OOL_DESCRIPTOR;
+        rep.status = 0;
+        rep.disp_width = w;
+        rep.disp_height = hgt;
+        rep.disp_bpr = bpr;
+        kern_return_t kr = mach_msg(&rep.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(rep), 0,
+                                    MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+        if (kr != KERN_SUCCESS)
+            vm_deallocate(mach_task_self(), snap_buf, snap_bytes);
+    } else {
+        rep.status = -1;
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_CAPTURE_SNAPSHOT, sizeof(rep));
+    }
+}
+
 static void handle_present_surf_port(mach_msg_header_t *h) {
     ca_msg_present_port_req_t *req = (ca_msg_present_port_req_t *)h;
     ca_msg_present_rep_t rep;
@@ -3987,6 +4102,7 @@ static void handle_present_surf_port(mach_msg_header_t *h) {
     }
 
     IOSurfaceRef surf = IOSurfaceLookupFromMachPort(req->surface_port.name);
+    mach_port_deallocate(mach_task_self(), req->surface_port.name);
     if (surf == NULL) {
         rep.status = -1;
         send_reply(&rep.header, h->msgh_remote_port, CA_MSG_PRESENT_SURF_PORT, sizeof(rep));
@@ -4220,6 +4336,9 @@ int ca_render_server_dispatch(mach_msg_header_t *h) {
     case CA_MSG_RENDER_TO_SURF:
         handle_render_to_surf(h);
         return 1;
+    case CA_MSG_RENDER_TO_SURF_PORT:
+        handle_render_to_surf_port(h);
+        return 1;
     case CA_MSG_PRESENT_SURF:
         handle_present_surf(h);
         return 1;
@@ -4240,6 +4359,9 @@ int ca_render_server_dispatch(mach_msg_header_t *h) {
         return 1;
     case CA_MSG_CAPTURE_CLIENT:
         handle_capture_client(h);
+        return 1;
+    case CA_MSG_CAPTURE_SNAPSHOT:
+        handle_capture_snapshot(h);
         return 1;
     default:
         return 0;

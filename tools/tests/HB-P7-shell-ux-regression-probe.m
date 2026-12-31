@@ -164,28 +164,30 @@ static void run_statusitem_child(const char *title, uint32_t bgra, int wr_fd)
     mach_port_insert_right(mach_task_self(), cb, cb, MACH_MSG_TYPE_MAKE_SEND);
 
     IOSurfaceRef icon = make_icon_surface(bgra);
-    uint32_t sid = icon ? IOSurfaceGetID(icon) : 0;
+    mach_port_t sport = icon ? IOSurfaceCreateMachPort(icon) : MACH_PORT_NULL;
 
     mach_port_t reply = MACH_PORT_NULL;
     mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply);
 
-    sui_msg_add_ex_req_t req;
+    sui_msg_add_port_req_t req;
     memset(&req, 0, sizeof(req));
     req.header.msgh_bits = MACH_MSGH_BITS_COMPLEX |
         MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
     req.header.msgh_size = sizeof(req);
     req.header.msgh_remote_port = svc;
     req.header.msgh_local_port = reply;
-    req.header.msgh_id = SUI_MSG_ADD_ITEM_EX;
-    req.body.msgh_descriptor_count = 1;
+    req.header.msgh_id = SUI_MSG_ADD_ITEM_PORT;
+    req.body.msgh_descriptor_count = 2;
     req.callback_port.name = cb;
     req.callback_port.disposition = MACH_MSG_TYPE_COPY_SEND;
     req.callback_port.type = MACH_MSG_PORT_DESCRIPTOR;
+    req.icon_surface_port.name = sport;
+    req.icon_surface_port.disposition = MACH_MSG_TYPE_COPY_SEND;
+    req.icon_surface_port.type = MACH_MSG_PORT_DESCRIPTOR;
     req.pid = (int32_t)getpid();
     req.length = 0.0f;
     req.visible = 1;
     strncpy(req.title, title, SUI_TITLE_MAX - 1);
-    req.icon_surface_id = sid;
 
     uint32_t my_id = 0;
     if (mach_msg(&req.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
@@ -198,6 +200,8 @@ static void run_statusitem_child(const char *title, uint32_t bgra, int wr_fd)
             my_id = rbuf.rep.item_id;
         }
     }
+    if (sport != MACH_PORT_NULL)
+        mach_port_deallocate(mach_task_self(), sport);
     mach_port_destroy(mach_task_self(), reply);
 
     char msg[64];

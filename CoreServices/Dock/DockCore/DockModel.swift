@@ -300,8 +300,11 @@ public enum HarmonyIconIdentifier {
             b.contains("preferences") || b.contains("systemsettings") {
             return "settings"
         }
-        if n.contains("alacritty") || n.contains("terminal") || n.contains("console") ||
+        if n.contains("alacritty") || n.contains("terminal") ||
             p.contains("alacritty") || p.contains("terminal") || b.contains("terminal") {
+            return "terminal"
+        }
+        if n.contains("console") || p.contains("console") || b.contains("console") {
             return "console"
         }
         if n.contains("beacon") || n.contains("browser") || p.contains("beacon") {

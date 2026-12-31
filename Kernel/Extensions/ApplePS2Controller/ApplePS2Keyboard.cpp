@@ -43,6 +43,16 @@ void ApplePS2KeyboardEventService::postHidKey(UInt8 usage, bool down)
     clock_get_uptime((uint64_t *)&now);
     dispatchKeyboardEvent(now, kHIDPage_KeyboardOrKeypad, usage, down ? 1 : 0);
 }
+
+void ApplePS2KeyboardEventService::postConsumerKey(UInt16 usage, bool down)
+{
+    if (usage == 0) {
+        return;
+    }
+    AbsoluteTime now;
+    clock_get_uptime((uint64_t *)&now);
+    dispatchKeyboardEvent(now, kHIDPage_Consumer, usage, down ? 1 : 0);
+}
 #undef super
 
 #define super IOHIKeyboard
@@ -242,16 +252,38 @@ void ApplePS2Keyboard::interruptOccurred(void * target, UInt8 data)
     self->dispatchKeyboardEventWithScancode(data);
 }
 
+static UInt16 ps2ExtendedToConsumerUsage(UInt8 keyCode)
+{
+    switch (keyCode) {
+    case 0x20: /* E0 20: Mute */
+        return 0x00E2;
+    case 0x2E: /* E0 2E: Volume Down */
+        return 0x00EA;
+    case 0x30: /* E0 30: Volume Up */
+        return 0x00E9;
+    default:
+        return 0;
+    }
+}
+
 bool ApplePS2Keyboard::dispatchKeyboardEventWithScancode(UInt8 scanCode)
 {
     bool   goingDown = !(scanCode & kSC_UpBit);
     UInt8  keyCode   = scanCode & ~kSC_UpBit;
     UInt8  adbCode;
     UInt8  hidUsage;
+    UInt16 consumerUsage = 0;
     AbsoluteTime now;
 
     if (_extendCount) {
         _extendCount = false;
+        consumerUsage = ps2ExtendedToConsumerUsage(keyCode);
+        if (consumerUsage != 0) {
+            if (_hidService) {
+                _hidService->postConsumerKey(consumerUsage, goingDown);
+            }
+            return true;
+        }
         adbCode  = PS2ToADBMap[kPS2ScanCodeCount + keyCode];
         hidUsage = PS2ToHIDMap[kPS2ScanCodeCount + keyCode];
     } else {

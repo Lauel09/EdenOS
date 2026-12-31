@@ -8,6 +8,7 @@
 
 #include <IOSurface/IOSurfaceRef.h>
 #include <glib-object.h>
+#include <mach/mach.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <wpe/wpe-platform.h>
@@ -25,6 +26,10 @@ WPEBufferIOSurface *wpe_buffer_iosurface_new(WPEDisplay *display,
 WPEBufferIOSurface *wpe_buffer_iosurface_new_for_id(WPEDisplay *display,
                                                     IOSurfaceID surface_id,
                                                     GError **error);
+
+WPEBufferIOSurface *wpe_buffer_iosurface_new_for_mach_port(WPEDisplay *display,
+                                                           mach_port_t port,
+                                                           GError **error);
 
 IOSurfaceRef wpe_buffer_iosurface_get_iosurface(WPEBufferIOSurface *buffer);
 
