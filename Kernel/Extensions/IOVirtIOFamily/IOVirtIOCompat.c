@@ -1287,7 +1287,11 @@ eden_map_alloc(bus_dma_tag_t dmat, int maxsegs)
 	map->segs = (bus_dma_segment_t *)eden_malloc(
 	    sizeof(bus_dma_segment_t) * (size_t)maxsegs,
 	    M_WAITOK | M_ZERO);
-	if (map->segs == NULL) {
+	map->walk = (struct eden_io_seg *)eden_malloc(
+	    sizeof(*map->walk) * (size_t)maxsegs, M_WAITOK | M_ZERO);
+	if (map->segs == NULL || map->walk == NULL) {
+		eden_free(map->segs);
+		eden_free(map->walk);
 		eden_free(map);
 		return NULL;
 	}
@@ -1301,6 +1305,7 @@ eden_map_free(bus_dmamap_t map)
 		return;
 	if (map->segs != NULL)
 		eden_free(map->segs);
+	eden_free(map->walk);
 	eden_free(map);
 }
 
@@ -1391,21 +1396,13 @@ bus_dmamap_load(bus_dma_tag_t dmat, bus_dmamap_t map, void *buf,
 		map->segs[0].ds_len = buflen > 0 ? buflen : map->mem_size;
 		n = 1;
 	} else {
-		struct eden_io_seg *tmp = (struct eden_io_seg *)
-		    eden_malloc(sizeof(*tmp) * (size_t)map->maxsegs,
-		    M_NOWAIT);
-		if (tmp == NULL)
-			err = ENOMEM;
-		else {
-			err = eden_io_va_segments(buf, (size_t)buflen, tmp,
-			    map->maxsegs, &n);
-			if (err == 0) {
-				for (int i = 0; i < n; i++) {
-					map->segs[i].ds_addr = tmp[i].addr;
-					map->segs[i].ds_len = tmp[i].len;
-				}
+		err = eden_io_va_segments(buf, (size_t)buflen, map->walk,
+		    map->maxsegs, &n);
+		if (err == 0) {
+			for (int i = 0; i < n; i++) {
+				map->segs[i].ds_addr = map->walk[i].addr;
+				map->segs[i].ds_len = map->walk[i].len;
 			}
-			eden_free(tmp);
 		}
 	}
 	if (err != 0)
@@ -1426,13 +1423,7 @@ bus_dmamap_load_bio(bus_dma_tag_t dmat, bus_dmamap_t map, struct bio *bp,
 			callback(callback_arg, NULL, 0, EINVAL);
 		return EINVAL;
 	}
-	struct eden_io_seg *tmp = (struct eden_io_seg *)
-	    eden_malloc(sizeof(*tmp) * (size_t)map->maxsegs, M_NOWAIT);
-	if (tmp == NULL) {
-		if (callback != NULL)
-			callback(callback_arg, NULL, 0, ENOMEM);
-		return ENOMEM;
-	}
+	struct eden_io_seg *tmp = map->walk;
 	int n = 0;
 	int err;
 	if (bp->bio_mem != NULL)
@@ -1449,7 +1440,6 @@ bus_dmamap_load_bio(bus_dma_tag_t dmat, bus_dmamap_t map, struct bio *bp,
 			map->segs[i].ds_len = tmp[i].len;
 		}
 	}
-	eden_free(tmp);
 	if (err != 0)
 		n = 0;
 	map->nsegs = n;
