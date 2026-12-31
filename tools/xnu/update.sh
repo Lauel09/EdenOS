@@ -56,8 +56,14 @@ if [ "$DO_BUILD" = 1 ]; then
   mkdir -p "$OBJ"
   VERSION=${TAG#xnu-}
   cd "$WORK"
-  RC_DARWIN_KERNEL_VERSION="$VERSION" nice -n 10 gmake -j"${JOBS:-4}" \
+  XNU_WORK="$WORK" EDEN_SDKROOT="$ROOT/Developer/EdenOS.sdk" \
+  RC_DARWIN_KERNEL_VERSION="$VERSION" \
+  KEXT_SYMBOLTOOL_REAL="$OBJ/SETUP/kextsymboltool/kextsymboltool" nice -n 10 gmake \
+    MAKEJOBS=--jobs="${JOBS:-3}" \
     SDKROOT="$SDK" PLATFORM=MacOSX ARCH_CONFIGS=ARM64 KERNEL_CONFIGS=RELEASE \
+    MACHINE_CONFIGS=QEMU_VIRT \
+    KEXT_CREATE_SYMBOL_SET="$ROOT/tools/xnu/kextsymboltool-filter.sh" \
+    EDEN_EXPORT_FILTER="python3 -I $ROOT/tools/xnu/filter-exp.py $(xcrun -f nm)" \
     BUILD_LTO=0 BUILD_WERROR=0 DO_CTFMERGE=0 VERBOSE=NO \
     MIGCOM=/Library/Developer/CommandLineTools/usr/libexec/migcom MIG=/usr/bin/mig \
     IIG="$IIG" MIGCC=clang MAKE_SYMBOL_ALIASING="$ROOT/tools/xnu/symalias.sh" \
@@ -65,7 +71,7 @@ if [ "$DO_BUILD" = 1 ]; then
     SRCROOT="$WORK" OBJROOT="$OBJ" DSTROOT="$BUILD/$TAG/dst" SYMROOT="$BUILD/$TAG/sym"
 fi
 if [ "$FILE_REQ" = 1 ]; then
-  KERNEL=$OBJ/RELEASE_ARM64_VMAPPLE/kernel.release.vmapple
+  KERNEL=$OBJ/RELEASE_ARM64_QEMU_VIRT/kernel.release.qemu_virt
   [ -e "$KERNEL" ] || { echo "no kernel at $KERNEL" >&2; exit 1; }
   SHAK=$(shasum -a 256 "$KERNEL" | cut -d' ' -f1)
   mkdir -p "$ROOT/../fleet/test-requests"
@@ -74,7 +80,7 @@ if [ "$FILE_REQ" = 1 ]; then
 \`\`\`req
 ready: yes
 artifacts:
-  System/Library/Kernels/kernel.release.vmapple $SHAK ../build/xnu-$TAG/obj/RELEASE_ARM64_VMAPPLE/kernel.release.vmapple
+  System/Library/Kernels/kernel.release.qemu_virt $SHAK ../build/xnu-$TAG/obj/RELEASE_ARM64_QEMU_VIRT/kernel.release.qemu_virt
 probes:
   uname -a => Darwin
 \`\`\`

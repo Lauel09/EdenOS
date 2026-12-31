@@ -1,0 +1,12 @@
+Filter the KPI export list against the linked objects (EDEN_EXPORT_FILTER).
+
+--- a/makedefs/MakeInc.kernel
++++ b/makedefs/MakeInc.kernel
+@@ -233,6 +233,7 @@
+ else
+ 	@$(LOG_LD) "$(@F)"
+ 	$(_v)$(CAT) $(filter %.filelist,$+) < /dev/null > link.filelist
++	$(_v)if [ -n "$(EDEN_EXPORT_FILTER)" ]; then $(EDEN_EXPORT_FILTER) $(TARGET)/all-kpi.exp link.filelist $(TARGET)/all-alias.exp $(filter %.o,$+); fi
+ 	$(_v)$(LD) $(LDFLAGS_KERNEL) $(LDFLAGS_KERNEL_ONLY) -filelist link.filelist $(filter %.o,$+) -o $@ $(LD_KERNEL_LIBS) $(LD_KERNEL_ARCHIVES)
+ endif
+ 
