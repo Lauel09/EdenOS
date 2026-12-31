@@ -48,6 +48,8 @@
         <string>1.0.0</string>
         <key>com.edenos.iokit.IOGOPFramebuffer</key>
         <string>1.0.0</string>
+        <key>com.edenos.iokit.EdenGPUCore</key>
+        <string>1.0.0</string>
         <key>com.apple.kpi.iokit</key>
         <string>10.0.0d1</string>
         <key>com.apple.kpi.libkern</key>

@@ -20,6 +20,7 @@ CFLAGS = -DPRIVATE=1 -D__PRIVATE_SPI__ -DGRAPHICS_MODE=1 \
 	-I${ROOT_SOURCE_DIR}/include \
 	-I${.CURDIR:H}/IOPCIFamily \
 	-I${.CURDIR:H}/IOVirtIOFamily \
+	-I${.CURDIR:H}/EdenGPUCore \
 	-I${.CURDIR:H}/IOGraphics/IOGraphicsFamily \
 	-I${.CURDIR}/../../xnu/iokit \
 	-I${.CURDIR}/../../xnu/osfmk \

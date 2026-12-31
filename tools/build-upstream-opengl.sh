@@ -323,6 +323,104 @@ vn_renderer_create_eden(struct vn_instance *instance,
     "declare vn_renderer_create_eden in vn_renderer.h",
 )
 
+patch(
+    "src/virtio/vulkan/vn_physical_device.c",
+    """   if (physical_dev->renderer_extensions.EXT_external_memory_dma_buf) {
+      physical_dev->external_memory.renderer_handle_type =
+         VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+
+#if DETECT_OS_ANDROID
+      physical_dev->external_memory.supported_handle_types |=
+         VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+#else  /* DETECT_OS_ANDROID */
+      physical_dev->external_memory.supported_handle_types =
+         VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT |
+         VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+#endif /* DETECT_OS_ANDROID */
+   }""",
+    """   if (physical_dev->renderer_extensions.EXT_external_memory_dma_buf ||
+       physical_dev->instance->renderer->info.has_dma_buf_import) {
+      physical_dev->external_memory.renderer_handle_type =
+         VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+
+#if DETECT_OS_ANDROID
+      physical_dev->external_memory.supported_handle_types |=
+         VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+#else  /* DETECT_OS_ANDROID */
+      physical_dev->external_memory.supported_handle_types =
+         VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT |
+         VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+#endif /* DETECT_OS_ANDROID */
+   }""",
+    "enable external memory handle types for EdenOS Venus on Darwin",
+)
+
+patch(
+    "src/virtio/vulkan/vn_physical_device.c",
+    """   /* see vn_physical_device_init_external_memory */
+   if (physical_dev->external_memory.renderer_handle_type ==
+       VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) {
+      const struct vk_device_extension_table *renderer_exts =
+         &physical_dev->renderer_extensions;
+      return renderer_exts->EXT_image_drm_format_modifier &&
+             renderer_exts->EXT_queue_family_foreign;
+   }""",
+    """   /* see vn_physical_device_init_external_memory */
+   if (physical_dev->external_memory.renderer_handle_type ==
+       VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) {
+      if (physical_dev->instance->renderer->info.has_dma_buf_import)
+         return true;
+      const struct vk_device_extension_table *renderer_exts =
+         &physical_dev->renderer_extensions;
+      return renderer_exts->EXT_image_drm_format_modifier &&
+             renderer_exts->EXT_queue_family_foreign;
+   }""",
+    "enable KHR_external_memory_fd / EXT_external_memory_dma_buf for EdenOS Venus",
+)
+
+patch(
+    "src/virtio/vulkan/vn_device.c",
+    """   if (app_exts->KHR_external_memory_fd ||
+       app_exts->EXT_external_memory_dma_buf || has_wsi) {
+      if (physical_dev->external_memory.renderer_handle_type ==
+          VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) {
+         if (!app_exts->EXT_external_memory_dma_buf) {
+            extra_exts[extra_count++] =
+               VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
+         }
+         if (!app_exts->KHR_external_memory_fd) {
+            extra_exts[extra_count++] =
+               VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+         }
+      }
+   }""",
+    """   if (app_exts->KHR_external_memory_fd ||
+       app_exts->EXT_external_memory_dma_buf || has_wsi) {
+      if (physical_dev->renderer_extensions.EXT_external_memory_dma_buf &&
+          physical_dev->external_memory.renderer_handle_type ==
+          VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) {
+         if (!app_exts->EXT_external_memory_dma_buf) {
+            extra_exts[extra_count++] =
+               VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
+         }
+         if (!app_exts->KHR_external_memory_fd) {
+            extra_exts[extra_count++] =
+               VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+         }
+      } else {
+         if (app_exts->EXT_external_memory_dma_buf) {
+            block_exts[block_count++] =
+               VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
+         }
+         if (app_exts->KHR_external_memory_fd) {
+            block_exts[block_count++] =
+               VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+         }
+      }
+   }""",
+    "block host-absent external_memory_dma_buf/fd on macOS SHM Venus hosts",
+)
+
 patch_any(
     "src/virtio/vulkan/vn_renderer.h",
     [
@@ -432,6 +530,7 @@ build_vulkan_loader_arch() {
         -O2 -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations
         -fPIC
         -I"$sysroot/usr/include"
+        -I"$ROOT/include"
         -I"$ROOT/Libraries/VulkanLoader"
     )
 

@@ -83,6 +83,13 @@ enum {
     kEdenGPUSelectorGetCapabilities       = 23,
     kEdenGPUSelectorPageFlip              = 24,
     kEdenGPUSelectorWaitVBlank            = 25,
+    kEdenGPUSelectorSyncCreate            = 26,
+    kEdenGPUSelectorSyncDestroy           = 27,
+    kEdenGPUSelectorSyncSignal            = 28,
+    kEdenGPUSelectorSyncWait              = 29,
+    kEdenGPUSelectorSyncRead              = 30,
+    kEdenGPUSelectorImportResource        = 31,
+    kEdenGPUSelectorSyncImport            = 32,
 };
 
 typedef struct eden_gpu_capabilities {

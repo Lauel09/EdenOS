@@ -11,6 +11,8 @@
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <libkern/c++/OSContainers.h>
 #include <libkern/c++/OSBoolean.h>
+#include "EdenGPUBuffer.h"
+#include "EdenSyncObj.h"
 #include "W8IOSurfaceABI.h"
 
 #define W8_MAX_ALLOC (512ULL * 1024 * 1024)
@@ -21,7 +23,9 @@ class IOSurfaceKernelSurface : public OSObject
 public:
     uint64_t                  id;
     W8SurfaceInfo             info;
+    EdenGPUBuffer            *gpuBuf;
     IOBufferMemoryDescriptor *mem;
+    EdenSyncObj              *syncObj;
     uint32_t                  refs;
     uint32_t                  globalUse;
     /* P8-GPU-1: VirtIO-GPU zero-copy blob bridge metadata */
@@ -58,12 +62,27 @@ bool IOSurfaceKernelSurface::initWithInfo(uint64_t theID, const W8SurfaceInfo *t
     blob_id = 0;
     host_shm_offset = 0;
     last_fence_seq = 0;
+    gpuBuf = 0;
+    mem = 0;
+    syncObj = 0;
     vm_size_t cap = info.allocSize ? (vm_size_t)info.allocSize : 1;
-    mem = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
-        kIOMemoryKernelUserShared | kIODirectionOutIn, cap);
-    if (!mem) return false;
-    void *va = mem->getBytesNoCopy();
-    if (va) memset(va, 0, cap);
+    gpuBuf = EdenGPUBuffer::withSize((uint64_t)cap, theID);
+    if (!gpuBuf) return false;
+    mem = gpuBuf->memoryDescriptor();
+    if (!mem) {
+        gpuBuf->release();
+        gpuBuf = 0;
+        return false;
+    }
+    mem->retain();
+    syncObj = EdenSyncObj::withInitialValue(0);
+    if (!syncObj) {
+        mem->release();
+        mem = 0;
+        gpuBuf->release();
+        gpuBuf = 0;
+        return false;
+    }
     return true;
 }
 
@@ -85,7 +104,9 @@ void IOSurfaceKernelSurface::free(void)
     blob_id = 0;
     host_shm_offset = 0;
     last_fence_seq = 0;
+    if (syncObj) { syncObj->release(); syncObj = 0; }
     if (mem) { mem->release(); mem = 0; }
+    if (gpuBuf) { gpuBuf->release(); gpuBuf = 0; }
     super::free();
 }
 
@@ -856,7 +877,13 @@ IOReturn IOSurfaceUserClient::mSetVirtIOFence(OSObject *target, void *ref, IOExt
     IOLockLock(root->lock);
     args->scalarOutput[0] = s->last_fence_seq;
     s->last_fence_seq = newSeq;
+    EdenSyncObj *syncObj = s->syncObj;
+    if (syncObj) syncObj->retain();
     IOLockUnlock(root->lock);
+    if (syncObj) {
+        syncObj->signal(newSeq);
+        syncObj->release();
+    }
     s->release();
     return kIOReturnSuccess;
 }
