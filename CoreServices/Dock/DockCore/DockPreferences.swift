@@ -344,6 +344,24 @@ public final class DockPlistStore {
                                                bundleIdentifier: bundle, section: section)
                 let spacer = kind.isSpacerLike || kind == .separator
                 if url == nil && !spacer { continue }
+                if section == .applications, kind == .application, let u = url, u.isFileURL {
+                    let fm = FileManager.default
+                    var resolvedPath = u.path
+                    if !fm.fileExists(atPath: resolvedPath) {
+                        let terminalPaths = [
+                            "/System/Applications/Utilities/Terminal.app",
+                            "/Applications/Alacritty.app",
+                            "/Applications/Terminal.app",
+                        ]
+                        if terminalPaths.contains(resolvedPath),
+                           let fallback = terminalPaths.first(where: { fm.fileExists(atPath: $0) }) {
+                            resolvedPath = fallback
+                            url = URL(fileURLWithPath: fallback)
+                        } else {
+                            continue
+                        }
+                    }
+                }
                 var label = (data["file-label"] as? String) ?? ""
                 if label.isEmpty {
                     if let u = url {
