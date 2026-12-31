@@ -59,39 +59,41 @@ class CheckPrText(unittest.TestCase):
     def test_parity_table_enforced_when_in_template(self):
         tpl = (
             "## What changes\n\n## Tests\n\n"
-            "| Check | Before (EdenOS) | After (EdenOS) | Host (macOS) |\n"
+            "| Test | macOS | EdenOS before | EdenOS after |\n"
             "| --- | --- | --- | --- |\n"
-            "| x | FAIL | PASS | PASS |\n"
+            "| `probe` (1) | 5 / 0 | 5 / 1 | 5 / 0 |\n"
         )
         ok_body = (
-            "## What changes\n\nFix.\n\n## Tests\n\n"
-            "| Check | Before (EdenOS) | After (EdenOS) | Host (macOS) |\n"
+            "## What changes\n\n1. Fix.\n\n## Tests\n\n"
+            "| Test | macOS | EdenOS before | EdenOS after |\n"
             "| --- | --- | --- | --- |\n"
-            "| probe | FAIL | PASS | PASS |\n"
-        )
-        compare_body = (
-            "## What changes\n\nFix.\n\n## Tests\n\n"
-            "| Check | macOS (arm64) | EdenOS before (arm64) | EdenOS after (arm64) | Match |\n"
-            "| --- | --- | --- | --- | --- |\n"
-            "| probe | PASS | FAIL | PASS | YES |\n"
+            "| `probe` (1) | 5 / 0 | 5 / 1 | 5 / 0 |\n"
+            "| `host_unit` (1) | n/a (host-native) | 100 / 2 | 100 / 0 |\n"
+            "| `kmtest` (1) | not run | 10 / 0 | 10 / 0 |\n"
         )
         self.assertEqual(mod.check(ok_body, tpl), [])
-        self.assertEqual(mod.check(compare_body, tpl), [])
         missing = mod.check("## What changes\n\nFix.\n\n## Tests\n\nPASS.\n", tpl)
         self.assertEqual(len(missing), 1)
-        self.assertIn("Before/After/Host", missing[0])
+        self.assertIn("checks / failures", missing[0])
+        vague_prose = (
+            "## What changes\n\nFix.\n\n## Tests\n\n"
+            "| Test | macOS | EdenOS before | EdenOS after |\n"
+            "| --- | --- | --- | --- |\n"
+            "| `probe` (1) | PASS | FAIL | PASS |\n"
+        )
+        self.assertEqual(len(mod.check(vague_prose, tpl)), 1)
         empty_row = (
             "## What changes\n\nFix.\n\n## Tests\n\n"
-            "| Check | Before (EdenOS) | After (EdenOS) | Host (macOS) |\n"
+            "| Test | macOS | EdenOS before | EdenOS after |\n"
             "| --- | --- | --- | --- |\n"
             "| | | | |\n"
         )
         self.assertEqual(len(mod.check(empty_row, tpl)), 1)
         hidden = (
             "## What changes\n\nFix.\n\n## Tests\n\n```\n"
-            "| Check | Before (EdenOS) | After (EdenOS) | Host (macOS) |\n"
+            "| Test | macOS | EdenOS before | EdenOS after |\n"
             "| --- | --- | --- | --- |\n"
-            "| probe | FAIL | PASS | PASS |\n```\n"
+            "| `probe` (1) | 5 / 0 | 5 / 1 | 5 / 0 |\n```\n"
         )
         self.assertEqual(len(mod.check(hidden, tpl)), 1)
 

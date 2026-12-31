@@ -75,8 +75,19 @@ def _is_separator_row(cells):
     return all(re.fullmatch(r":?-{3,}:?", c) for c in cells)
 
 
+_RESULT_CELL_RE = re.compile(
+    r"^(?:\d+\s*/\s*\d+|not\s+run|n/a(?:\s*\([^)]+\))?)$",
+    re.IGNORECASE,
+)
+
+
+def _valid_result_cell(cell):
+    return bool(_RESULT_CELL_RE.match(cell.strip()))
+
+
 def has_parity_table(text):
-    """Return True if text has a Markdown table with Before, After, and Host/macOS columns and >=1 data row."""
+    """Return True if text has a Markdown table with macOS/Host, Before, and After columns
+    where every data row uses `checks / failures`, `not run`, or `n/a (...)`."""
     lines = list(_uncommented_non_code_lines(text))
     for i in range(len(lines) - 2):
         hdr = _split_table_row(lines[i])
@@ -86,13 +97,31 @@ def has_parity_table(text):
         if not sep or len(sep) != len(hdr) or not _is_separator_row(sep):
             continue
         joined = [c.casefold() for c in hdr]
-        has_before = any("before" in c for c in joined)
-        has_after = any("after" in c for c in joined)
-        has_host = any("host" in c or "macos" in c for c in joined)
-        if not (has_before and has_after and has_host):
+        before_cols = [idx for idx, c in enumerate(joined) if "before" in c]
+        after_cols = [idx for idx, c in enumerate(joined) if "after" in c]
+        host_cols = [idx for idx, c in enumerate(joined) if "host" in c or "macos" in c]
+        if not (before_cols and after_cols and host_cols):
             continue
-        row = _split_table_row(lines[i + 2])
-        if row and any(any(ch.isalnum() for ch in c) for c in row):
+        req_cols = {before_cols[0], after_cols[0], host_cols[0]}
+        row_count = 0
+        all_valid = True
+        j = i + 2
+        while j < len(lines):
+            row = _split_table_row(lines[j])
+            if not row or len(row) != len(hdr):
+                break
+            row_count += 1
+            if not any(ch.isalnum() for ch in row[0]):
+                all_valid = False
+                break
+            for col in req_cols:
+                if not _valid_result_cell(row[col]):
+                    all_valid = False
+                    break
+            if not all_valid:
+                break
+            j += 1
+        if row_count >= 1 and all_valid:
             return True
     return False
 
@@ -115,8 +144,8 @@ def check(body, template):
         problems.append("Missing headings: " + ", ".join(f"## {h}" for h in missing))
     if has_parity_table(template) and not has_parity_table(body):
         problems.append(
-            "Missing Before/After/Host Markdown table with at least one data row "
-            "(e.g. | Check | Before (EdenOS) | After (EdenOS) | Host (macOS) |)."
+            "Missing valid | Test | macOS | EdenOS before | EdenOS after | table "
+            "(each result cell must be `checks / failures`, `not run`, or `n/a (...)`)."
         )
     return problems
 
