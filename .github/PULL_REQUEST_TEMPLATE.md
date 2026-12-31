@@ -5,8 +5,8 @@
 
 ## What changes
 
-<!-- One to five short points. Say what changes for the user or developer,
-     not each commit or file. -->
+<!-- Numbered list of what was wrong and what changes (1., 2., ...).
+     Reference these numbers in the Tests table below, e.g. `my_test (1)`. -->
 
 ## Why
 
@@ -21,13 +21,13 @@
 
 ## Tests
 
-<!-- Required: keep this table compact (<= 250 words total for the PR body).
-     Compare the same architecture on EdenOS and macOS; put long logs in one
-     linked PR comment. -->
+<!-- Required: <= 250 words total for the PR body. Use exact `checks / failures`
+     counts (e.g. `16 / 0`), `not run`, or `n/a (...)` in each result column.
+     Put long logs and per-check dumps in one linked PR comment. -->
 
-| Check | Before (EdenOS) | After (EdenOS) | Host (macOS) |
+| Test | macOS | EdenOS before | EdenOS after |
 | --- | --- | --- | --- |
-| `<check>` | `<before>` | `<after>` | `<host>` |
+| `example_test` (1) | 5 / 0 | 5 / 1 | 5 / 0 |
 
 ## Known gaps
 
