@@ -22,6 +22,18 @@
 
 OSDefineMetaClassAndStructors(IOUSBInterface, IOUSBNub)
 
+/* x86_64 pads the vtable; arm64 does not. */
+OSMetaClassDefineReservedUnused(IOUSBInterface, 10);
+OSMetaClassDefineReservedUnused(IOUSBInterface, 11);
+OSMetaClassDefineReservedUnused(IOUSBInterface, 12);
+OSMetaClassDefineReservedUnused(IOUSBInterface, 13);
+OSMetaClassDefineReservedUnused(IOUSBInterface, 14);
+OSMetaClassDefineReservedUnused(IOUSBInterface, 15);
+OSMetaClassDefineReservedUnused(IOUSBInterface, 16);
+OSMetaClassDefineReservedUnused(IOUSBInterface, 17);
+OSMetaClassDefineReservedUnused(IOUSBInterface, 18);
+OSMetaClassDefineReservedUnused(IOUSBInterface, 19);
+
 #define super IOUSBNub
 
 IOUSBInterface *
