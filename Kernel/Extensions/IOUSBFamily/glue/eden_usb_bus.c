@@ -108,9 +108,15 @@ void
 bus_space_write_4(bus_space_tag_t t, bus_space_handle_t h, bus_size_t off,
     uint32_t val)
 {
-	(void)t;
+	struct eden_usb_hw *hw = (struct eden_usb_hw *)t;
+
 	eden_os_dma_sync();
 	*(volatile uint32_t *)(h + off) = val;
+	/* The xHCI doorbell array: 256 registers from DBOFF. */
+	if (hw != NULL && hw->door_off != 0 &&
+	    (uintptr_t)h + off -
+	    ((uintptr_t)hw->regs + hw->door_off) < 1024)
+		__atomic_add_fetch(&hw->doorbells, 1, __ATOMIC_RELAXED);
 }
 
 /* ---- PCI and resources ---- */
@@ -241,9 +247,90 @@ pci_msix_pba_bar(device_t dev)
 	return (-1);
 }
 
+static void
+eden_config_command(struct eden_usb_hw *hw, uint16_t cmd)
+{
+	hw->config_write(hw->ctx, PCIR_COMMAND, cmd, 2);
+}
+
+/*
+ * Maps the memory BAR at "reg" from config space, for a bridge whose devices
+ * carry no platform resources. The BAR is sized with decoding off (PCI 3.0,
+ * 6.2.5.1). One the firmware left at address 0 is placed at the top of the
+ * bridge's window, as firmware allocates from the bottom.
+ */
+static int
+eden_map_bar(struct eden_usb_hw *hw, int reg, volatile uint8_t **base,
+    size_t *size)
+{
+	uint32_t lo, hi = 0, mask_lo, mask_hi = 0xffffffffU;
+	uint64_t addr, mask, len, window, window_size;
+	uint16_t cmd;
+	int is64;
+
+	lo = hw->config_read(hw->ctx, reg, 4);
+	if ((lo & 1) != 0 || lo == 0xffffffffU) {
+		printf("IOUSBFamily: BAR 0x%x is not a memory BAR (0x%08x)\n",
+		    reg, lo);
+		return (ENXIO);
+	}
+	is64 = (lo & 6) == 4;
+	cmd = hw->config_read(hw->ctx, PCIR_COMMAND, 2);
+	eden_config_command(hw, cmd & ~PCIM_CMD_MEMEN);
+	if (is64)
+		hi = hw->config_read(hw->ctx, reg + 4, 4);
+	hw->config_write(hw->ctx, reg, 0xffffffffU, 4);
+	mask_lo = hw->config_read(hw->ctx, reg, 4);
+	hw->config_write(hw->ctx, reg, lo, 4);
+	if (is64) {
+		hw->config_write(hw->ctx, reg + 4, 0xffffffffU, 4);
+		mask_hi = hw->config_read(hw->ctx, reg + 4, 4);
+		hw->config_write(hw->ctx, reg + 4, hi, 4);
+	}
+	mask = ((uint64_t)mask_hi << 32) | (mask_lo & ~0xfU);
+	len = ~mask + 1;
+	/* An xHCI register block is far below 256 MiB. */
+	if ((mask_lo & ~0xfU) == 0 || len > 0x10000000 ||
+	    (len & (len - 1)) != 0) {
+		eden_config_command(hw, cmd);
+		printf("IOUSBFamily: BAR 0x%x has a bad size mask "
+		    "0x%08x:%08x\n", reg, mask_hi, mask_lo);
+		return (ENXIO);
+	}
+	addr = ((uint64_t)hi << 32) | (lo & ~0xfU);
+	if (addr == 0) {
+		if (hw->bridge_window(hw->ctx, &window, &window_size) != 0 ||
+		    len > window_size ||
+		    ((window + window_size - len) & ~(len - 1)) < window) {
+			eden_config_command(hw, cmd);
+			printf("IOUSBFamily: BAR 0x%x is unassigned and the "
+			    "bridge has no window for it\n", reg);
+			return (ENXIO);
+		}
+		addr = (window + window_size - len) & ~(len - 1);
+		hw->config_write(hw->ctx, reg, (uint32_t)addr | (lo & 0xf), 4);
+		if (is64)
+			hw->config_write(hw->ctx, reg + 4,
+			    (uint32_t)(addr >> 32), 4);
+		printf("IOUSBFamily: assigned unset BAR 0x%x at 0x%llx\n",
+		    reg, (unsigned long long)addr);
+	}
+	eden_config_command(hw, cmd | PCIM_CMD_MEMEN);
+	if (hw->phys_map(hw->ctx, addr, (size_t)len, base) != 0) {
+		printf("IOUSBFamily: cannot map BAR 0x%x at 0x%llx+0x%llx\n",
+		    reg, (unsigned long long)addr, (unsigned long long)len);
+		return (ENOMEM);
+	}
+	*size = (size_t)len;
+	printf("IOUSBFamily: BAR 0x%x mapped at 0x%llx+0x%llx\n", reg,
+	    (unsigned long long)addr, (unsigned long long)len);
+	return (0);
+}
+
 struct resource *
 bus_alloc_resource_any(device_t dev, int type, int *rid, unsigned int flags)
 {
+	struct eden_usb_hw *hw = eden_hw(dev);
 	struct resource *r;
 
 	(void)flags;
@@ -252,10 +339,18 @@ bus_alloc_resource_any(device_t dev, int type, int *rid, unsigned int flags)
 		return (NULL);
 	r->type = type;
 	r->rid = *rid;
-	if (type == SYS_RES_MEMORY && eden_hw(dev)->bar_map(eden_hw(dev)->ctx,
-	    *rid, &r->base, &r->size) != 0) {
+	r->hw = hw;
+	if (type != SYS_RES_MEMORY)
+		return (r);
+	if (hw->bar_map(hw->ctx, *rid, &r->base, &r->size) != 0 &&
+	    eden_map_bar(hw, *rid, &r->base, &r->size) != 0) {
 		eden_os_free(r);
 		return (NULL);
+	}
+	/* The register BAR tells where the doorbells are (xHCI 5.3.7). */
+	if (*rid == PCIR_BAR(0) && r->size >= 0x20) {
+		hw->regs = r->base;
+		hw->door_off = *(volatile uint32_t *)(r->base + 0x14) & ~3U;
 	}
 	return (r);
 }
@@ -273,8 +368,7 @@ bus_release_resource(device_t dev, int type, int rid, struct resource *r)
 bus_space_tag_t
 rman_get_bustag(struct resource *r)
 {
-	(void)r;
-	return (NULL);
+	return ((bus_space_tag_t)r->hw);
 }
 
 bus_space_handle_t
@@ -295,16 +389,43 @@ rman_get_rid(struct resource *r)
 	return (r->rid);
 }
 
+/*
+ * A poller calls the handler without an interrupt, so only let it through
+ * while Run/Stop is set: before that the event ring is not set up.
+ */
+static void
+eden_usb_intr(void *arg)
+{
+	struct eden_usb_hw *hw = arg;
+
+	if (hw->polled) {
+		uint32_t oper;
+
+		if (hw->regs == NULL)
+			return;
+		oper = *(volatile uint32_t *)hw->regs & 0xff;	/* CAPLENGTH */
+		if ((*(volatile uint32_t *)(hw->regs + oper) & 1) == 0)
+			return;
+	}
+	hw->handler(hw->handler_arg);
+}
+
 int
 bus_setup_intr(device_t dev, struct resource *r, int flags,
     driver_filter_t *filter, driver_intr_t *handler, void *arg, void **cookiep)
 {
+	struct eden_usb_hw *hw = eden_hw(dev);
+
 	(void)r;
 	(void)flags;
 	if (filter != NULL || handler == NULL)
 		return (EINVAL);
-	if (eden_hw(dev)->irq_set(eden_hw(dev)->ctx, handler, arg) != 0)
+	hw->handler = handler;
+	hw->handler_arg = arg;
+	if (hw->irq_set(hw->ctx, eden_usb_intr, hw) != 0) {
+		printf("IOUSBFamily: no interrupt source and no poll timer\n");
 		return (ENXIO);
+	}
 	*cookiep = dev;
 	return (0);
 }

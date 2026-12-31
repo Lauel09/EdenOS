@@ -11,10 +11,21 @@
 #include "eden_usb_stack.h"
 #include "sim_xhci.h"
 
+/* The simulated registers sit behind a 64-bit BAR of this size. */
+#define BAR_SIZE 0x4000
+#define BAR_ADDR 0x10040000ULL
+#define WINDOW_BASE 0x10000000ULL
+#define WINDOW_SIZE 0x2eff0000ULL
+#define WINDOW_TOP ((WINDOW_BASE + WINDOW_SIZE - BAR_SIZE) & ~(uint64_t)(BAR_SIZE - 1))
+
 static void *registers;
 static uint8_t config[256] = {[0x00] = 0x36, [0x01] = 0x1b, [0x02] = 0x0d,
                               [0x09] = 0x30, [0x0a] = 0x03, [0x0b] = 0x0c};
-static int interrupts;
+static int interrupts, platform_resources, has_window, polled_mode;
+static uint64_t mapped;
+static void (*poll_handler)(void *);
+static void *poll_arg;
+static volatile int poll_run;
 
 static uint32_t config_read(void *ctx, int reg, int width) {
     uint32_t v = 0;
@@ -24,28 +35,77 @@ static uint32_t config_read(void *ctx, int reg, int width) {
     return (v);
 }
 
+/* BAR0 and BAR1 keep only their address bits, as a 64-bit memory BAR does. */
 static void config_write(void *ctx, int reg, uint32_t val, int width) {
     (void)ctx;
+    if (reg == 0x10)
+        val = (val & ~(uint32_t)(BAR_SIZE - 1)) | 4;
     memcpy(config + reg, &val, width);
+}
+
+static void set_bar(uint64_t addr) {
+    config_write(NULL, 0x10, (uint32_t)addr, 4);
+    config_write(NULL, 0x14, (uint32_t)(addr >> 32), 4);
+    config_write(NULL, 0x04, 0, 2);
 }
 
 static int bar_map(void *ctx, int reg, volatile uint8_t **base, size_t *size) {
     (void)ctx;
-    if (reg != 0x10)
+    if (!platform_resources || reg != 0x10)
         return (1);
     *base = registers;
     *size = SIM_XHCI_SIZE;
     return (0);
 }
 
-static int irq_set(void *ctx, void (*handler)(void *), void *arg) {
+static int phys_map(void *ctx, uint64_t pa, size_t size, volatile uint8_t **base) {
     (void)ctx;
-    (void)arg;
-    interrupts = handler != NULL;
+    /* Memory decoding must be on and the BAR must hold the address. */
+    if (size != BAR_SIZE || (config[0x04] & 2) == 0 ||
+        pa != (((uint64_t)config_read(NULL, 0x14, 4) << 32) | (config_read(NULL, 0x10, 4) & ~0xfU)))
+        return (1);
+    mapped = pa;
+    *base = registers;
     return (0);
 }
 
-static struct eden_usb_hw hw = {NULL, config_read, config_write, bar_map, irq_set};
+static int bridge_window(void *ctx, uint64_t *base, uint64_t *size) {
+    (void)ctx;
+    *base = WINDOW_BASE;
+    *size = WINDOW_SIZE;
+    return (!has_window);
+}
+
+static struct eden_usb_hw hw;
+static struct thread *poll_thread;
+
+static void poll_main(void *arg) {
+    (void)arg;
+    while (__atomic_load_n(&poll_run, __ATOMIC_ACQUIRE)) {
+        poll_handler(poll_arg);
+        pause("poll", 1);
+    }
+    __atomic_store_n(&poll_run, -1, __ATOMIC_RELEASE);
+    kthread_exit();
+}
+
+static int irq_set(void *ctx, void (*handler)(void *), void *arg) {
+    (void)ctx;
+    interrupts = handler != NULL;
+    if (!polled_mode)
+        return (0);
+    if (handler != NULL) {
+        hw.polled = 1;
+        poll_handler = handler;
+        poll_arg = arg;
+        poll_run = 1;
+        return (kthread_add(poll_main, NULL, NULL, &poll_thread, 0, 0, "poll"));
+    }
+    __atomic_store_n(&poll_run, 0, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&poll_run, __ATOMIC_ACQUIRE) != -1)
+        pause("stop", 1);
+    return (0);
+}
 
 static int root_hub_attached(void) {
     device_t dev = devclass_get_device(devclass_find("uhub"), 0);
@@ -53,27 +113,64 @@ static int root_hub_attached(void) {
     return (dev != NULL && device_is_attached(dev));
 }
 
-int main(void) {
+/* One attach, root hub enumeration and detach. */
+static int cycle(const char *name, uint64_t bar, uint64_t want_mapped) {
     void *controller;
     int i, failures = 0;
 
-    registers = sim_xhci_start();
-    eden_usb_stack_init();
+    memset(&hw, 0, sizeof(hw));
+    hw.config_read = config_read;
+    hw.config_write = config_write;
+    hw.bar_map = bar_map;
+    hw.phys_map = phys_map;
+    hw.bridge_window = bridge_window;
+    hw.irq_set = irq_set;
+    set_bar(bar);
+    mapped = 0;
     controller = eden_usb_controller_attach(&hw);
     if (controller == NULL) {
-        printf("CHECK xhci_attach: FAIL\n");
+        printf("CHECK %s_attach: FAIL\n", name);
         return (1);
     }
     for (i = 0; i < 500 && !root_hub_attached(); i++)
         pause("t", 10);
-    if (!interrupts || !root_hub_attached()) {
-        printf("CHECK root_hub: FAIL\n");
+    if (!interrupts || !root_hub_attached() || mapped != want_mapped) {
+        printf("CHECK %s_root_hub: FAIL\n", name);
+        failures++;
+    }
+    if (hw.door_off != 0x2000) { /* DBOFF of the simulator */
+        printf("CHECK %s_doorbell_offset: FAIL\n", name);
         failures++;
     }
     if (eden_usb_controller_detach(controller) != 0 || interrupts || root_hub_attached()) {
-        printf("CHECK xhci_detach: FAIL\n");
+        printf("CHECK %s_detach: FAIL\n", name);
         failures++;
     }
+    return (failures);
+}
+
+int main(void) {
+    int failures = 0;
+
+    registers = sim_xhci_start();
+    eden_usb_stack_init();
+
+    platform_resources = 1;
+    failures += cycle("platform_bar", BAR_ADDR, 0);
+    /* A bridge without device resources, and no interrupt controller. */
+    platform_resources = 0;
+    polled_mode = 1;
+    failures += cycle("config_bar", BAR_ADDR, BAR_ADDR);
+    failures += cycle("high_bar", 0x8000004000ULL, 0x8000004000ULL);
+    has_window = 1;
+    failures += cycle("unassigned_bar", 0, WINDOW_TOP);
+    has_window = 0;
+    set_bar(0);
+    if (eden_usb_controller_attach(&hw) != NULL) {
+        printf("CHECK unassigned_without_window: FAIL\n");
+        failures++;
+    }
+
     sim_xhci_stop();
     printf("CHECK usb_stack_host: %s\n", failures ? "FAIL" : "PASS");
     return (failures != 0);

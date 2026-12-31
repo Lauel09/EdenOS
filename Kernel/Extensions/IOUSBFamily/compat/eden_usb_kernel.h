@@ -498,6 +498,7 @@ struct resource {
 	int	rid;
 	volatile uint8_t *base;
 	size_t	size;
+	struct eden_usb_hw *hw;
 };
 
 struct resource_spec {

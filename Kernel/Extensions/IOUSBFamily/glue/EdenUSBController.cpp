@@ -46,6 +46,8 @@ EdenUSBController::start(IOService *provider)
     fHardware.config_read = &EdenUSBController::configRead;
     fHardware.config_write = &EdenUSBController::configWrite;
     fHardware.bar_map = &EdenUSBController::barMap;
+    fHardware.phys_map = &EdenUSBController::physMap;
+    fHardware.bridge_window = &EdenUSBController::bridgeWindow;
     fHardware.irq_set = &EdenUSBController::irqSet;
 
     IOLockLock(gStackLock);
@@ -137,6 +139,49 @@ EdenUSBController::barMap(void *ctx, int reg, volatile uint8_t **base, size_t *s
     return 1;
 }
 
+int
+EdenUSBController::physMap(void *ctx, uint64_t pa, size_t size, volatile uint8_t **base)
+{
+    EdenUSBController *self = static_cast<EdenUSBController *>(ctx);
+
+    for (int i = 0; i < kMaxBars; i++) {
+        if (self->fMaps[i] != NULL)
+            continue;
+        IOMemoryDescriptor *desc = IOMemoryDescriptor::withPhysicalAddress(
+            (IOPhysicalAddress)pa, (IOByteCount)size,
+            kIODirectionNone | kIOMemoryMapperNone);
+        if (desc == NULL)
+            return 1;
+        IOMemoryMap *map = desc->map(kIOMapAnywhere | kIOMapInhibitCache);
+        desc->release();
+        if (map == NULL)
+            return 1;
+        self->fMaps[i] = map;
+        *base = reinterpret_cast<volatile uint8_t *>(map->getVirtualAddress());
+        return 0;
+    }
+    return 1;
+}
+
+int
+EdenUSBController::bridgeWindow(void *ctx, uint64_t *base, uint64_t *size)
+{
+    IORegistryEntry *entry = static_cast<EdenUSBController *>(ctx)->fProvider;
+
+    for (int depth = 0; entry != NULL && depth < 8; depth++) {
+        OSNumber *b = OSDynamicCast(OSNumber, entry->getProperty("ravyn-pci-mmio32-base"));
+        OSNumber *s = OSDynamicCast(OSNumber, entry->getProperty("ravyn-pci-mmio32-size"));
+
+        if (b != NULL && s != NULL && b->unsigned64BitValue() != 0) {
+            *base = b->unsigned64BitValue();
+            *size = s->unsigned64BitValue();
+            return 0;
+        }
+        entry = entry->getParentEntry(gIOServicePlane);
+    }
+    return 1;
+}
+
 void
 EdenUSBController::interruptOccurred(OSObject *owner, IOInterruptEventSource *source, int count)
 {
@@ -149,9 +194,32 @@ EdenUSBController::interruptOccurred(OSObject *owner, IOInterruptEventSource *so
 }
 
 /*
+ * Polling, where the platform has no interrupt controller for the device
+ * (arm64 delivers no shared peripheral interrupts to drivers yet): every
+ * 1 ms for 20 ms after the last doorbell write, every 8 ms when idle.
+ */
+void
+EdenUSBController::pollTimer(OSObject *owner, IOTimerEventSource *source)
+{
+    EdenUSBController *self = static_cast<EdenUSBController *>(owner);
+    uint32_t doorbells;
+    uint64_t now;
+
+    if (self->fHandler != NULL)
+        self->fHandler(self->fHandlerArg);
+    clock_get_uptime(&now);
+    doorbells = __atomic_load_n(&self->fHardware.doorbells, __ATOMIC_RELAXED);
+    if (doorbells != self->fSeenDoorbells) {
+        self->fSeenDoorbells = doorbells;
+        clock_interval_to_deadline(20, kMillisecondScale, &self->fBusyUntil);
+    }
+    source->setTimeoutMS(now < self->fBusyUntil ? 1 : 8);
+}
+
+/*
  * The handler runs on this controller's own work loop. MSI or MSI-X is used
  * when the device offers it, otherwise the (possibly shared) INTx line, which
- * IOKit keeps masked until the handler has returned.
+ * IOKit keeps masked until the handler has returned; with neither, a timer.
  */
 int
 EdenUSBController::irqSet(void *ctx, void (*handler)(void *), void *arg)
@@ -165,10 +233,25 @@ EdenUSBController::irqSet(void *ctx, void (*handler)(void *), void *arg)
             self->fWorkLoop->removeEventSource(self->fInterruptSource);
             OSSafeReleaseNULL(self->fInterruptSource);
         }
+        if (self->fPollSource != NULL) {
+            self->fPollSource->cancelTimeout();
+            self->fWorkLoop->removeEventSource(self->fPollSource);
+            OSSafeReleaseNULL(self->fPollSource);
+        }
         OSSafeReleaseNULL(self->fWorkLoop);
         self->fHandler = NULL;
         return 0;
     }
+
+    if (self->fWorkLoop != NULL)
+        return 1;
+    self->fWorkLoop = IOWorkLoop::workLoop();
+    if (self->fWorkLoop == NULL) {
+        IOLog("IOUSBFamily: no work loop for the xHCI interrupt\n");
+        return 1;
+    }
+    self->fHandler = handler;
+    self->fHandlerArg = arg;
 
     int chosen = -1;
     bool message = false;
@@ -185,24 +268,29 @@ EdenUSBController::irqSet(void *ctx, void (*handler)(void *), void *arg)
         if (chosen < 0)
             chosen = index;
     }
-    if (chosen < 0 || self->fInterruptSource != NULL)
-        return 1;
-
-    self->fHandler = handler;
-    self->fHandlerArg = arg;
-    self->fWorkLoop = IOWorkLoop::workLoop();
-    if (self->fWorkLoop != NULL)
+    if (chosen >= 0) {
         self->fInterruptSource = IOInterruptEventSource::interruptEventSource(
             self, &EdenUSBController::interruptOccurred, self->fProvider, chosen);
-    if (self->fInterruptSource == NULL ||
-        self->fWorkLoop->addEventSource(self->fInterruptSource) != kIOReturnSuccess) {
+        if (self->fInterruptSource != NULL &&
+            self->fWorkLoop->addEventSource(self->fInterruptSource) == kIOReturnSuccess) {
+            self->fInterruptSource->enable();
+            IOLog("IOUSBFamily: xHCI interrupt index %d (%s)\n", chosen,
+                message ? "MSI/MSI-X" : "INTx");
+            return 0;
+        }
         OSSafeReleaseNULL(self->fInterruptSource);
+    }
+
+    self->fPollSource = IOTimerEventSource::timerEventSource(self, &EdenUSBController::pollTimer);
+    if (self->fPollSource == NULL ||
+        self->fWorkLoop->addEventSource(self->fPollSource) != kIOReturnSuccess) {
+        OSSafeReleaseNULL(self->fPollSource);
         OSSafeReleaseNULL(self->fWorkLoop);
         self->fHandler = NULL;
         return 1;
     }
-    self->fInterruptSource->enable();
-    IOLog("IOUSBFamily: xHCI interrupt index %d (%s)\n", chosen,
-        message ? "MSI/MSI-X" : "INTx");
+    self->fHardware.polled = 1;
+    self->fPollSource->setTimeoutMS(1);
+    IOLog("IOUSBFamily: no xHCI interrupt on this platform, polling\n");
     return 0;
 }

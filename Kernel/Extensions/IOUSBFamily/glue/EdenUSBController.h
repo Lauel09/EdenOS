@@ -12,6 +12,7 @@
 #include <IOKit/IOService.h>
 #include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/IOWorkLoop.h>
+#include <IOKit/IOTimerEventSource.h>
 #include <IOKit/pci/IOPCIDevice.h>
 
 #include "eden_usb_stack.h"
@@ -28,6 +29,9 @@ private:
     static uint32_t configRead(void *ctx, int reg, int width);
     static void configWrite(void *ctx, int reg, uint32_t val, int width);
     static int barMap(void *ctx, int reg, volatile uint8_t **base, size_t *size);
+    static int physMap(void *ctx, uint64_t pa, size_t size, volatile uint8_t **base);
+    static int bridgeWindow(void *ctx, uint64_t *base, uint64_t *size);
+    static void pollTimer(OSObject *owner, IOTimerEventSource *source);
     static int irqSet(void *ctx, void (*handler)(void *), void *arg);
     static void interruptOccurred(OSObject *owner, IOInterruptEventSource *source, int count);
 
@@ -42,6 +46,9 @@ private:
     IOInterruptEventSource *fInterruptSource;
     void (*fHandler)(void *);
     void *fHandlerArg;
+    IOTimerEventSource *fPollSource;
+    uint32_t fSeenDoorbells;
+    uint64_t fBusyUntil;
     void *fController;
 };
 
