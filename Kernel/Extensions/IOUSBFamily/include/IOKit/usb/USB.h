@@ -8,7 +8,7 @@
  * feature detection wired up the way a normal app build has it) - the
  * whole header compiled down to nothing. Rather than chase that, this is a
  * small self-contained header with exactly the standard-USB-spec structs
- * and constants IOUSBFamily/EdenXHCIPort actually use. Field layouts are
+ * and constants IOUSBFamily actually uses. Field layouts are
  * the literal USB spec wire format, not something Apple-specific, so
  * there's no fidelity loss versus the real header for what we use.
  */
@@ -235,9 +235,7 @@ typedef struct {
     ((UInt8)(((direction) << 7) | ((type) << 5) | (recipient)))
 
 /* Device speed (bDeviceProtocol-independent "logical speed" used throughout
- * IOUSBFamily/IOUSBCompositeDriver) - values match the real USB spec
- * encoding used everywhere else in this tree (EdenXHCIPort's
- * XHCI_PORTSC_SPEED, etc): 1=low/full-is-implicit-elsewhere, 2=high, 3=super. */
+ * IOUSBFamily/IOUSBCompositeDriver): 0=low, 1=full, 2=high, 3=super. */
 enum {
     kUSBDeviceSpeedLow  = 0,
     kUSBDeviceSpeedFull = 1,
@@ -293,11 +291,8 @@ enum {
 
 /* IOUSBSyncCompletion: IOUSBPipe.cpp's synchronous Read/Write/control-request
  * wrappers take &IOUSBSyncCompletion's own ADDRESS as a completion.action
- * sentinel (the real UIM below is expected to recognize that address and
- * block/signal internally rather than call it as a real async callback).
- * None of our UIMs (EdenXHCIUSBBus) implement real async transfers, so we
- * never dereference/call it - it just needs to exist as a distinct address.
- * Defined (empty body) in IOUSBController.cpp. */
+ * sentinel: the controller recognizes that address and blocks instead of
+ * calling it, so it only needs to be a distinct address. */
 void IOUSBSyncCompletion(void *target, void *parameter, IOReturn status, UInt32 bufferSizeRemaining);
 
 #endif /* !_IOKIT_USB_USB_H */

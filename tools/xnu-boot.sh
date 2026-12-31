@@ -137,7 +137,7 @@
 #                    its own Apple_HFS GPT partition named EDENROOT; the
 #                    loader publishes its unique partition UUID as
 #                    /chosen/boot-uuid and the kernel mounts it through the
-#                    EdenXHCIPort USB storage driver.  Writes persist across
+#                    IOUSBFamily USB storage driver.  Writes persist across
 #                    restarts.  No SATA disk, no fat:rw: folder; 8 GiB RAM,
 #                    4 CPUs, -cpu Skylake-Client unless --cpu is given.  Turns
 #                    off --qcow2/--snapshot.
