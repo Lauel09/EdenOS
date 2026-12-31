@@ -233,6 +233,21 @@ run_qemu_boot "$BOOT2_SER" "$BOOT2_QEMU" \
     "VBLK-BOOT2-DONE" "$TIMEOUT_BOOT2" 0
 
 # 5. Assert all gate invariants
+# Other drivers' kprintf lines can land in the middle of a serial line. Cut
+# those two known messages out and rejoin the line they broke before matching.
+join_split_lines() {
+    awk '{
+        if (match($0, /(IOMediaBSDClient::getWholeMedia:|EdenVirtIONet: )/) && RSTART > 1)
+            printf "%s", substr($0, 1, RSTART - 1)
+        else
+            print
+    }' "$1" > "$2"
+}
+join_split_lines "$BOOT1_SER" "$OUT/boot1-joined.log"
+join_split_lines "$BOOT2_SER" "$OUT/boot2-joined.log"
+BOOT1_SER="$OUT/boot1-joined.log"
+BOOT2_SER="$OUT/boot2-joined.log"
+
 FAIL=0
 check_grep() {
     _file="$1" _pat="$2" _desc="$3"
