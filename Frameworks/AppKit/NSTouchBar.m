@@ -371,7 +371,8 @@ static char kViewCandidateListTouchBarItemKey;
         return;
     }
     [popover showRelativeToRect:[anchor bounds] ofView:anchor preferredEdge:NSMaxYEdge];
-    objc_setAssociatedObject(bar, &kTouchBarVisibleKey, [NSNumber numberWithBool:YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (bar != nil)
+        objc_setAssociatedObject(bar, &kTouchBarVisibleKey, [NSNumber numberWithBool:YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (void)dismissPopover:(id)sender {
@@ -379,7 +380,8 @@ static char kViewCandidateListTouchBarItemKey;
     if (popover != nil)
         [popover performClose:sender];
     objc_setAssociatedObject(self, &kTouchBarPopoverKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(_popoverTouchBar, &kTouchBarVisibleKey, [NSNumber numberWithBool:NO], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (_popoverTouchBar != nil)
+        objc_setAssociatedObject(_popoverTouchBar, &kTouchBarVisibleKey, [NSNumber numberWithBool:NO], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (NSGestureRecognizer *)makeStandardActivatePopoverGestureRecognizer {
@@ -392,6 +394,10 @@ static const void *kNSResponderTouchBarKey = &kNSResponderTouchBarKey;
 static const void *kNSResponderTouchBarSetKey = &kNSResponderTouchBarSetKey;
 
 @implementation NSResponder (NSTouchBarProvider)
+
+- (NSTouchBar *)_existingTouchBar {
+    return objc_getAssociatedObject(self, kNSResponderTouchBarKey);
+}
 
 - (NSTouchBar *)touchBar {
     NSTouchBar *bar = objc_getAssociatedObject(self, kNSResponderTouchBarKey);
@@ -408,13 +414,21 @@ static const void *kNSResponderTouchBarSetKey = &kNSResponderTouchBarSetKey;
 }
 
 - (void)setTouchBar:(NSTouchBar *)touchBar {
+    NSTouchBar *oldBar = objc_getAssociatedObject(self, kNSResponderTouchBarKey);
+    if (oldBar != nil && oldBar != touchBar) {
+        objc_setAssociatedObject(oldBar, &kTouchBarVisibleKey,
+                                 [NSNumber numberWithBool:NO],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     objc_setAssociatedObject(self, kNSResponderTouchBarSetKey, [NSNumber numberWithBool:YES],
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(self, kNSResponderTouchBarKey, touchBar,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(touchBar, &kTouchBarVisibleKey,
-                             [NSNumber numberWithBool:touchBar != nil],
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (touchBar != nil) {
+        objc_setAssociatedObject(touchBar, &kTouchBarVisibleKey,
+                                 [NSNumber numberWithBool:YES],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 
 - (NSTouchBar *)makeTouchBar {

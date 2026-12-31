@@ -61,15 +61,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return;
    if([encoder allowsKeyedCoding]){
       [encoder encodeConditionalObject:_nextResponder forKey:@"NSNextResponder"];
-      if([self respondsToSelector:@selector(touchBar)]){
-         id touchBar=[self performSelector:@selector(touchBar)];
+      if([self respondsToSelector:@selector(_existingTouchBar)]){
+         id touchBar=[self performSelector:@selector(_existingTouchBar)];
          if(touchBar!=nil)
             [encoder encodeObject:touchBar forKey:@"NSTouchBar"];
       }
    } else {
       [encoder encodeConditionalObject:_nextResponder];
-      if([self respondsToSelector:@selector(touchBar)]){
-         id touchBar=[self performSelector:@selector(touchBar)];
+      if([self respondsToSelector:@selector(_existingTouchBar)]){
+         id touchBar=[self performSelector:@selector(_existingTouchBar)];
          if(touchBar!=nil)
             [encoder encodeObject:touchBar];
       }
@@ -82,8 +82,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     
     //; _nextResponder=[keyed decodeObjectForKey:@"NSNextResponder"]; 
     _nextResponder=[coder decodeObjectForKey:@"NSNextResponder"];
-    if([self respondsToSelector:@selector(setTouchBar:)])
-       [self performSelector:@selector(setTouchBar:) withObject:[coder decodeObjectForKey:@"NSTouchBar"]];
+    id decodedTouchBar=[coder decodeObjectForKey:@"NSTouchBar"];
+    if(decodedTouchBar!=nil && [self respondsToSelector:@selector(setTouchBar:)])
+       [self performSelector:@selector(setTouchBar:) withObject:decodedTouchBar];
    } else {
     _nextResponder=[coder decodeObject];
    }
