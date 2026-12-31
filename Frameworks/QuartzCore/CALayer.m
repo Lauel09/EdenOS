@@ -887,6 +887,31 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
    return path;
 }
 
+static void eden_draw_image_for_layer(CALayer *self, CGContextRef context, CGRect rect, CGImageRef img) {
+   if ([self contentsAreFlipped]) {
+      CGContextSaveGState(context);
+      CGContextTranslateCTM(context, 0.0, rect.origin.y * 2.0 + rect.size.height);
+      CGContextScaleCTM(context, 1.0, -1.0);
+      CGContextDrawImage(context, rect, img);
+      CGContextRestoreGState(context);
+   } else {
+      CGContextDrawImage(context, rect, img);
+   }
+}
+
+-(BOOL)contentsAreFlipped {
+   BOOL flipped = NO;
+   CALayer *cur = [self retain];
+   while (cur != nil) {
+      if ([cur isGeometryFlipped])
+         flipped = !flipped;
+      CALayer *parent = [[cur superlayer] retain];
+      [cur release];
+      cur = parent;
+   }
+   return flipped;
+}
+
 -(void)_renderSelfInContext:(CGContextRef)context {
    if (context == NULL || _hidden || _opacity <= 0.0f) return;
    CGContextSaveGState(context);
@@ -914,10 +939,10 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
       CFTypeID (*cgImageTypeID)(void) =
          (CFTypeID (*)(void))dlsym(RTLD_DEFAULT, "CGImageGetTypeID");
       if (o2ImgCls != Nil && [_contents isKindOfClass:o2ImgCls]) {
-         CGContextDrawImage(context, _bounds, (CGImageRef)_contents);
+         eden_draw_image_for_layer(self, context, _bounds, (CGImageRef)_contents);
       } else if (cgImageTypeID != NULL &&
                  CFGetTypeID((CFTypeRef)_contents) == cgImageTypeID()) {
-         CGContextDrawImage(context, _bounds, (CGImageRef)_contents);
+         eden_draw_image_for_layer(self, context, _bounds, (CGImageRef)_contents);
       } else if (CFGetTypeID((CFTypeRef)_contents) == IOSurfaceGetTypeID()) {
          IOSurfaceRef surf = (IOSurfaceRef)_contents;
          if (IOSurfaceLock(surf, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
@@ -939,7 +964,7 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
                      CGColorSpaceRelease(cs);
                      CGDataProviderRelease(prov);
                      if (img != NULL) {
-                        CGContextDrawImage(context, _bounds, img);
+                        eden_draw_image_for_layer(self, context, _bounds, img);
                         CGImageRelease(img);
                      }
                   }
@@ -987,6 +1012,10 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
       CGContextConcatCTM(context, CATransform3DGetAffineTransform(child->_transform));
    CGContextTranslateCTM(context, -child->_anchorPoint.x * child->_bounds.size.width - child->_bounds.origin.x,
                                 -child->_anchorPoint.y * child->_bounds.size.height - child->_bounds.origin.y);
+   if ([child isGeometryFlipped]) {
+      CGContextTranslateCTM(context, 0.0, child->_bounds.origin.y * 2.0 + child->_bounds.size.height);
+      CGContextScaleCTM(context, 1.0, -1.0);
+   }
    [child renderInContext:context];
    CGContextRestoreGState(context);
 }

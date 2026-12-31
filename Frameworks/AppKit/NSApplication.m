@@ -4444,6 +4444,10 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
    return [[_modalStack lastObject] modalWindow];
 }
 
+-(BOOL)_isRunningModal {
+   return [self modalWindow] != nil;
+}
+
 -(NSModalSession)beginModalSessionForWindow:(NSWindow *)window {
    NSModalSessionX *session=[NSModalSessionX sessionWithWindow:window];
 
