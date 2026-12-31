@@ -58,6 +58,7 @@ final class MessageDetailView: FlippedView {
         bodyTextView.backgroundColor = Theme.underPageBackground
         setDetailsTitle(showingDetails ? "Hide" : "Details")
         applyBodyText(currentBody)
+        bodyTextView.needsDisplay = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -180,7 +181,8 @@ final class MessageDetailView: FlippedView {
         // Body
         bodyScroll.translatesAutoresizingMaskIntoConstraints = false
         bodyScroll.hasVerticalScroller = true
-        bodyScroll.autohidesScrollers = true
+        bodyScroll.autohidesScrollers = false
+        bodyScroll.scrollerStyle = .legacy
         bodyScroll.drawsBackground = true
         bodyScroll.backgroundColor = Theme.underPageBackground
         bodyScroll.borderType = .noBorder

@@ -129,8 +129,8 @@ pub fn scan_segment_bytes(data: []u8) -> ScanResult {
 
     mut off := SEG_HEADER_SIZE
     mut valid_end := SEG_HEADER_SIZE
-    mut last_seq := 0
-    mut corrupt := 0
+    mut last_seq := u64(0)
+    mut corrupt := u64(0)
     mut torn := false
 
     for off < data.len {
@@ -209,7 +209,7 @@ pub fn list_segments(dir: string) -> [..]SegmentInfo {
             })
         }
     }
-    sort_by(mut segs, seg_less)
+    sort_stable_alloc_by(mut segs, seg_less)
     return segs
 }
 
