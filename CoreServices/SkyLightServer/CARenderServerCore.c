@@ -8,6 +8,7 @@
  */
 #include "CARenderServerCore.h"
 #include "CARenderProto.h"
+#include "CAContextDamage.h"
 #include <eden/HarmonyMetrics.h>
 #include <eden/EdenDisplayVBlank.h>
 #include "SLBackdropBlur.h"
@@ -104,6 +105,7 @@ struct ca_context {
     float level;
     ca_layer_node_t *nodes;
     IOSurfaceRef *node_surfaces;
+    ca_ctx_surface_meta_t *node_surf_meta;
     uint32_t node_count;
     uint32_t commit_seq;
 };
@@ -119,6 +121,8 @@ static void ca_context_clear_nodes_locked(struct ca_context *ctx) {
         free(ctx->node_surfaces);
         ctx->node_surfaces = NULL;
     }
+    free(ctx->node_surf_meta);
+    ctx->node_surf_meta = NULL;
     free(ctx->nodes);
     ctx->nodes = NULL;
     ctx->node_count = 0;
@@ -1710,11 +1714,16 @@ static void handle_destroy_context(mach_msg_header_t *h) {
     ca_msg_destroy_rep_t rep;
     memset(&rep, 0, sizeof(rep));
 
-    int had_nodes = 0;
+    ca_dirty_rect_t dmg_rects[CA_MAX_DIRTY_RECTS] = {{0}};
+    int dmg_count = 0;
     pthread_mutex_lock(&g_ca_lock);
     struct ca_context *ctx = find_ctx_locked(req->context_id);
     if (ctx != NULL) {
-        had_nodes = (ctx->node_count > 0);
+        if (ctx->node_count > 0 && ctx->nodes != NULL) {
+            ca_ctx_destroy_damage(ctx->nodes, ctx->node_surf_meta, ctx->node_count,
+                                  (int32_t)g_disp.width, (int32_t)g_disp.height, dmg_rects,
+                                  &dmg_count, CA_MAX_DIRTY_RECTS, CA_DIRTY_MERGE_PAD);
+        }
         ca_context_clear_nodes_locked(ctx);
         ctx->used = 0;
         rep.status = 0;
@@ -1722,8 +1731,11 @@ static void handle_destroy_context(mach_msg_header_t *h) {
         rep.status = -1;
     }
     pthread_mutex_unlock(&g_ca_lock);
-    if (had_nodes) {
-        ca_damage_mark_full();
+    if (dmg_count > 0) {
+        for (int i = 0; i < dmg_count; i++) {
+            ca_damage_mark_rect(dmg_rects[i].x0, dmg_rects[i].y0, dmg_rects[i].x1,
+                                dmg_rects[i].y1);
+        }
         ca_damage_notify();
     }
 
@@ -1806,27 +1818,50 @@ static void handle_commit_tree(mach_msg_header_t *h) {
         return;
     }
 
-    ca_context_clear_nodes_locked(ctx);
+    ca_layer_node_t *new_nodes = NULL;
+    IOSurfaceRef *new_surfaces = NULL;
+    ca_ctx_surface_meta_t *new_meta = NULL;
+    uint32_t new_count = 0;
     if (req->node_count > 0) {
-        ctx->nodes = malloc(expected_bytes);
-        ctx->node_surfaces = calloc(req->node_count, sizeof(IOSurfaceRef));
-        if (ctx->nodes != NULL && ctx->node_surfaces != NULL) {
-            memcpy(ctx->nodes, req->nodes_ool.address, expected_bytes);
-            ctx->node_count = req->node_count;
+        new_nodes = malloc(expected_bytes);
+        new_surfaces = calloc(req->node_count, sizeof(IOSurfaceRef));
+        new_meta = calloc(req->node_count, sizeof(ca_ctx_surface_meta_t));
+        if (new_nodes != NULL && new_surfaces != NULL && new_meta != NULL) {
+            memcpy(new_nodes, req->nodes_ool.address, expected_bytes);
+            new_count = req->node_count;
             for (uint32_t i = 0; i < req->node_count; i++) {
-                uint32_t pidx = ctx->nodes[i].surface_port_index;
-                if ((ctx->nodes[i].flags & CA_NODE_HAS_IOSURFACE) && pidx < resolved_port_count &&
+                uint32_t pidx = new_nodes[i].surface_port_index;
+                if ((new_nodes[i].flags & CA_NODE_HAS_IOSURFACE) && pidx < resolved_port_count &&
                     resolved_ports[pidx] != NULL) {
-                    ctx->node_surfaces[i] = (IOSurfaceRef)CFRetain(resolved_ports[pidx]);
+                    IOSurfaceRef s = resolved_ports[pidx];
+                    new_surfaces[i] = (IOSurfaceRef)CFRetain(s);
+                    new_meta[i].has_surface = 1;
+                    new_meta[i].surface_id = IOSurfaceGetID(s);
+                    new_meta[i].surface_ptr = (uintptr_t)s;
+                    new_meta[i].surface_seed = IOSurfaceGetSeed(s);
                 }
             }
         } else {
-            free(ctx->nodes);
-            free(ctx->node_surfaces);
-            ctx->nodes = NULL;
-            ctx->node_surfaces = NULL;
+            free(new_nodes);
+            free(new_surfaces);
+            free(new_meta);
+            new_nodes = NULL;
+            new_surfaces = NULL;
+            new_meta = NULL;
         }
     }
+
+    ca_dirty_rect_t dmg_rects[CA_MAX_DIRTY_RECTS] = {{0}};
+    int dmg_count = 0;
+    ca_ctx_diff_damage(ctx->nodes, ctx->node_surf_meta, ctx->node_count, new_nodes, new_meta,
+                       new_count, (int32_t)g_disp.width, (int32_t)g_disp.height, dmg_rects,
+                       &dmg_count, CA_MAX_DIRTY_RECTS, CA_DIRTY_MERGE_PAD);
+
+    ca_context_clear_nodes_locked(ctx);
+    ctx->nodes = new_nodes;
+    ctx->node_surfaces = new_surfaces;
+    ctx->node_surf_meta = new_meta;
+    ctx->node_count = new_count;
     ctx->commit_seq++;
 
     /* Release temporary resolved refs and incoming OOL buffers/ports now that ctx owns them. */
@@ -1837,14 +1872,18 @@ static void handle_commit_tree(mach_msg_header_t *h) {
     }
     release_commit_ool(req);
 
-    /* Mark damage for committed layer tree and present if requested */
-    ca_damage_mark_full();
+    /* Mark per-node damage for committed layer tree and present if requested */
+    for (int i = 0; i < dmg_count; i++) {
+        ca_damage_mark_rect(dmg_rects[i].x0, dmg_rects[i].y0, dmg_rects[i].x1, dmg_rects[i].y1);
+    }
     uint32_t presented = 0;
     uint32_t seq_out = 0, crc_out = 0, dw_out = 0, dh_out = 0;
     if (req->present_now) {
-        presented =
-            (uint32_t)ca_render_server_composite_dirty(&seq_out, &crc_out, &dw_out, &dh_out);
-    } else {
+        if (dmg_count > 0 || ca_damage_has_pending()) {
+            presented =
+                (uint32_t)ca_render_server_composite_dirty(&seq_out, &crc_out, &dw_out, &dh_out);
+        }
+    } else if (dmg_count > 0) {
         ca_damage_notify();
     }
     pthread_mutex_lock(&g_ca_lock);
@@ -3046,22 +3085,28 @@ int ca_render_server_check_clock_dirty(void) {
 
 uint32_t ca_render_server_reap_dead_contexts(void) {
     uint32_t reaped = 0;
-    int had_nodes = 0;
+    ca_dirty_rect_t dmg_rects[CA_MAX_DIRTY_RECTS] = {{0}};
+    int dmg_count = 0;
     pthread_mutex_lock(&g_ca_lock);
     for (int i = 0; i < CA_MAX_CONTEXTS; i++) {
         if (!g_contexts[i].used || g_contexts[i].client_pid <= 1)
             continue;
         if (kill((pid_t)g_contexts[i].client_pid, 0) < 0 && errno == ESRCH) {
-            if (g_contexts[i].node_count > 0)
-                had_nodes = 1;
+            if (g_contexts[i].node_count > 0 && g_contexts[i].nodes != NULL) {
+                ca_ctx_destroy_damage(g_contexts[i].nodes, g_contexts[i].node_surf_meta,
+                                      g_contexts[i].node_count, (int32_t)g_disp.width,
+                                      (int32_t)g_disp.height, dmg_rects, &dmg_count,
+                                      CA_MAX_DIRTY_RECTS, CA_DIRTY_MERGE_PAD);
+            }
             ca_context_clear_nodes_locked(&g_contexts[i]);
             g_contexts[i].used = 0;
             reaped++;
         }
     }
     pthread_mutex_unlock(&g_ca_lock);
-    if (had_nodes)
-        ca_damage_mark_full();
+    for (int i = 0; i < dmg_count; i++) {
+        ca_damage_mark_rect(dmg_rects[i].x0, dmg_rects[i].y0, dmg_rects[i].x1, dmg_rects[i].y1);
+    }
     return reaped;
 }
 
