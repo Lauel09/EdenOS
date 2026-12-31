@@ -121,6 +121,13 @@ eden_hid_parse(struct eden_hid_input *in, enum hid_kind pass)
 		f->usage = usage;
 		f->logical_min = h.logical_minimum;
 		f->logical_max = h.logical_maximum;
+		/*
+		 * With a minimum of 0 or more the maximum is unsigned: a one
+		 * byte 0xff is 255, as boot keyboards declare their keys.
+		 */
+		if (f->logical_min >= 0 && f->logical_max < f->logical_min)
+			f->logical_max = (int32_t)((uint32_t)f->logical_max &
+			    (h.loc.size < 31 ? (1U << h.loc.size) - 1 : INT32_MAX));
 		f->id = h.report_ID;
 		f->kind = kind;
 		f->relative = (h.flags & HIO_RELATIVE) != 0;

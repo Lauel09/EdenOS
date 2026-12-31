@@ -253,8 +253,12 @@ static struct eden_usb_hid_info hid_info;
 static volatile int hid_added, hid_removed, hid_pressed, hid_released;
 static int hid_nub;
 
+static volatile int hid_events;
+
 static void hid_key(void *ctx, uint32_t page, uint32_t usage, int down) {
     (void)ctx;
+    (void)down;
+    __atomic_add_fetch(&hid_events, 1, __ATOMIC_RELEASE);
     if (page == 7 && usage == 4)
         __atomic_add_fetch(down ? &hid_pressed : &hid_released, 1, __ATOMIC_RELEASE);
 }
@@ -331,6 +335,21 @@ static int keyboard(void) {
     for (i = 0; i < 500 && sim_xhci_leds() != 2; i++)
         pause("t", 10);
     EXPECT("kbd_leds", sim_xhci_leds() == 2);
+    /* Keys typed one after another, Return and a shifted letter among them. */
+    static const uint8_t typed[] = {4, 5, 0x28, 0x2c, 0x65};
+    uint8_t press[8] = {0};
+    int events = hid_events, want;
+
+    for (i = 0; i < (int)sizeof(typed) * 2; i++) {
+        press[2] = (i & 1) ? 0 : typed[i / 2];
+        press[0] = (i & 1) ? 0 : (i == 0 ? 0x02 : 0);
+        want = events + (i == 0 ? 2 : 3 + i);
+        sim_xhci_report(press);
+        for (int t = 0; t < 100 && __atomic_load_n(&hid_events, __ATOMIC_ACQUIRE) < want; t++)
+            pause("t", 1);
+    }
+    /* Ten key changes and Shift down and up. */
+    EXPECT("kbd_typing", __atomic_load_n(&hid_events, __ATOMIC_ACQUIRE) == events + 12);
     hid_pressed = hid_released = 0;
     sim_xhci_report(a_down);
     EXPECT("kbd_key_held", wait_for(&hid_pressed));
