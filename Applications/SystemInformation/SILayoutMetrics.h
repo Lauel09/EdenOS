@@ -7,6 +7,7 @@
 
 #import <Cocoa/Cocoa.h>
 #include <eden/HarmonyMetrics.h>
+#include "SIZoomMetrics.h"
 
 /*
  * Layout geometry and sRGB colour tokens for System Information, measured at 2x
