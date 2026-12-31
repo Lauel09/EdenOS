@@ -25,5 +25,4 @@ Closes the three ABI findings PD5 worked around. CANON Phase 1 (XNU/kext ABI par
 
 ## Files
 - Kernel/xnu/libkern/libkern/c++/OSMetaClass.h
-- tools/tests/PD6-probe/ (PD6Probe kext: OSDynamicCast(IOPlatformExpert) proof), tools/tests/PD6-kc-check.sh
 - Build scripts live in out/PD6/ (scratch).
