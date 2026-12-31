@@ -384,8 +384,8 @@ int scsi_tests(void) {
     return (failures);
 }
 
-/* umass.c on a bulk-only disk; the caller attached the controller. */
-int disk_on_stack(void) {
+/* umass.c on a bulk-only disk; the caller attached the controller and "pull"s it. */
+int disk_on_stack(void (*pull)(void)) {
     uint8_t *disk = sim_xhci_medium();
     int stalls = 0, clears = 0, before, i;
     uint32_t n;
@@ -406,12 +406,13 @@ int disk_on_stack(void) {
           io(0, 0, 3, 200) == EDEN_DISK_OK && memcmp(disk + 3 * 512, user, 200 * 512) == 0);
     check("usb_disk_sync", eden_usb_disk_sync(disks[0]) == EDEN_DISK_OK);
 
+    sim_xhci_disk_counts(&before, &i);
     sim_xhci_disk_fault(SIM_DISK_STALL);
     memset(user, 0, sizeof(user));
     i = io(0, 0, 0, 64);
     sim_xhci_disk_counts(&stalls, &clears);
-    check("usb_disk_stall",
-          i == EDEN_DISK_OK && stalls == 1 && clears >= 1 && memcmp(disk, user, 64 * 512) == 0);
+    check("usb_disk_stall", i == EDEN_DISK_OK && stalls == before + 1 && clears >= 1 &&
+                                memcmp(disk, user, 64 * 512) == 0);
     sim_xhci_disk_fault(SIM_DISK_SHORT);
     memset(user, 0, sizeof(user));
     check("usb_disk_short_read", io(0, 0, 8, 64) == EDEN_DISK_OK && done_bytes == 64 * 512 &&
@@ -424,7 +425,7 @@ int disk_on_stack(void) {
               eden_usb_disk_submit(disks[0], 1, 0, 8, copy, done, user) == EDEN_DISK_OK);
     for (i = 0; i < 1000 && !sim_xhci_disk_hung(); i++)
         eden_os_sleep_ms(10);
-    sim_xhci_unplug();
+    pull();
     check("usb_disk_pulled", i < 1000 && wait_for(&done_count, before + 2) &&
                                  done_error == EDEN_DISK_NODEV && wait_for(&removed, 1));
     check("usb_disk_gone", io(0, 0, 0, 1) == EDEN_DISK_NODEV);

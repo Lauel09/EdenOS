@@ -273,12 +273,18 @@ eden_usb_dev_configured(struct usb_device *udev)
 	struct eden_usb_dev *dev;
 	struct eden_usb_hw *hw;
 
-	if (udev->bus->methods != &eden_methods) {
+	/*
+	 * Every bus has the same methods; copy them once, as another
+	 * controller's thread may be calling through the copy.
+	 */
+	mtx_lock(&eden_dev_list_mtx);
+	if (eden_methods_orig == NULL) {
 		eden_methods_orig = udev->bus->methods;
 		eden_methods = *udev->bus->methods;
 		eden_methods.device_state_change = eden_usb_state_change;
-		udev->bus->methods = &eden_methods;
 	}
+	udev->bus->methods = &eden_methods;
+	mtx_unlock(&eden_dev_list_mtx);
 	if (eden_dev_of(udev) != NULL)
 		return;		/* a later SET_CONFIGURATION */
 	dev = eden_os_alloc(sizeof(*dev));

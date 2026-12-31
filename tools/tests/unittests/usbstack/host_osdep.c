@@ -15,10 +15,18 @@
 
 #include "eden_usb_osdep.h"
 
-/* One condition for every wait channel; sleepers recheck their condition. */
+/*
+ * As in the kernel, a wakeup reaches only the sleepers of its event: the USB
+ * sources take a woken cv_timedwait() to mean that their event happened.
+ */
+struct sleeper {
+    struct sleeper *next;
+    void *event;
+    int woken;
+    pthread_cond_t cond;
+};
 static pthread_mutex_t wake_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t wake_cond = PTHREAD_COND_INITIALIZER;
-static unsigned long wake_seq;
+static struct sleeper *sleepers;
 
 void *eden_os_alloc(size_t n) {
     return calloc(1, n);
@@ -46,11 +54,11 @@ void eden_os_unlock(void *l) {
 }
 
 int eden_os_sleep(void *lock, void *event, uint32_t ms) {
+    struct sleeper self = {.event = event, .cond = PTHREAD_COND_INITIALIZER};
+    struct sleeper **link;
     struct timespec ts;
-    unsigned long seq;
     int error = 0;
 
-    (void)event;
     clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_sec += ms / 1000;
     ts.tv_nsec += (long)(ms % 1000) * 1000000L;
@@ -59,23 +67,34 @@ int eden_os_sleep(void *lock, void *event, uint32_t ms) {
         ts.tv_nsec -= 1000000000L;
     }
     pthread_mutex_lock(&wake_lock);
-    seq = wake_seq;
+    self.next = sleepers;
+    sleepers = &self;
     pthread_mutex_unlock(lock);
-    while (seq == wake_seq && error != ETIMEDOUT)
-        error = ms ? pthread_cond_timedwait(&wake_cond, &wake_lock, &ts)
-                   : pthread_cond_wait(&wake_cond, &wake_lock);
+    while (!self.woken && error != ETIMEDOUT)
+        error = ms ? pthread_cond_timedwait(&self.cond, &wake_lock, &ts)
+                   : pthread_cond_wait(&self.cond, &wake_lock);
+    for (link = &sleepers; *link != &self; link = &(*link)->next)
+        ;
+    *link = self.next;
     pthread_mutex_unlock(&wake_lock);
+    pthread_cond_destroy(&self.cond);
     pthread_mutex_lock(lock);
-    return error == ETIMEDOUT;
+    return !self.woken;
 }
 
 void eden_os_wakeup(void *lock, void *event, int one) {
+    struct sleeper *s;
+
     (void)lock;
-    (void)event;
-    (void)one;
     pthread_mutex_lock(&wake_lock);
-    wake_seq++;
-    pthread_cond_broadcast(&wake_cond);
+    for (s = sleepers; s != NULL; s = s->next) {
+        if (s->event != event || s->woken)
+            continue;
+        s->woken = 1;
+        pthread_cond_signal(&s->cond);
+        if (one)
+            break;
+    }
     pthread_mutex_unlock(&wake_lock);
 }
 

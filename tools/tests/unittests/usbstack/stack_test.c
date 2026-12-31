@@ -5,7 +5,8 @@
  * Year: 2026
  *
  * The whole stack on a simulated xHCI controller: xhci_pci attaches, the root
- * hub is enumerated by uhub, and everything detaches again.
+ * hub is enumerated by uhub, devices come and go on it and behind a hub, and
+ * everything detaches again.
  */
 #include "eden_usb_global.h"
 #include "eden_usb_stack.h"
@@ -38,7 +39,9 @@ static uint32_t config_read(void *ctx, int reg, int width) {
     return (v);
 }
 
-/* BAR0 and BAR1 keep only their address bits, as a 64-bit memory BAR does. */
+/*
+ * BAR0 and BAR1 keep only their address bits, as a 64-bit memory BAR does.
+ */
 static void config_write(void *ctx, int reg, uint32_t val, int width) {
     (void)ctx;
     if (reg == 0x10)
@@ -243,9 +246,9 @@ static int descriptors(void) {
     return (failures);
 }
 
-int hid_tests(void);     /* hid_test.c */
-int scsi_tests(void);    /* scsi_test.c */
-int disk_on_stack(void); /* scsi_test.c */
+int hid_tests(void);                   /* hid_test.c */
+int scsi_tests(void);                  /* scsi_test.c */
+int disk_on_stack(void (*pull)(void)); /* scsi_test.c */
 
 /* What the IOKit side would hold for the simulated keyboard. */
 static struct eden_usb_hid *hid_handle;
@@ -305,7 +308,7 @@ static int keyboard(void) {
 
     set_bar(BAR_ADDR);
     nub_removals = 0;
-    sim_xhci_plug();
+    sim_xhci_plug(SIM_KEYBOARD);
     controller = eden_usb_controller_attach(&hw);
     EXPECT("kbd_attach", controller != NULL && wait_for(&hid_added));
     if (failures != 0)
@@ -370,16 +373,193 @@ static int storage(void) {
     int failures = 0;
 
     set_bar(BAR_ADDR);
-    sim_xhci_plug_disk();
+    sim_xhci_plug(SIM_DISK);
     controller = eden_usb_controller_attach(&hw);
     EXPECT("usb_disk_controller", controller != NULL);
     if (failures != 0)
         return (failures);
-    failures += disk_on_stack();
+    failures += disk_on_stack(sim_xhci_unplug);
     EXPECT("usb_disk_detach", eden_usb_controller_detach(controller) == 0);
     if (nub_dev != NULL)
         eden_usb_dev_release(nub_dev);
     nub_dev = NULL;
+    return (failures);
+}
+
+static int wait_count(volatile int *value, int count) {
+    int i;
+
+    for (i = 0; i < 500 && __atomic_load_n(value, __ATOMIC_ACQUIRE) < count; i++)
+        pause("t", 10);
+    return (__atomic_load_n(value, __ATOMIC_ACQUIRE) == count);
+}
+
+/* Waits for the nub of the device with this idVendor. */
+static int wait_nub(uint16_t vendor, struct eden_usb_dev_info *info) {
+    int i;
+
+    for (i = 0; i < 500; i++) {
+        struct eden_usb_dev *dev = __atomic_load_n(&nub_dev, __ATOMIC_ACQUIRE);
+
+        if (dev != NULL && eden_usb_dev_info(dev, info) == EDEN_USB_OK &&
+            (info->device_desc[8] | info->device_desc[9] << 8) == vendor)
+            return (1);
+        pause("t", 10);
+    }
+    return (0);
+}
+
+static void drop_nub(void) {
+    if (nub_dev != NULL)
+        eden_usb_dev_release(nub_dev);
+    nub_dev = NULL;
+}
+
+static int key_press(void) {
+    static const uint8_t a_down[8] = {0, 0, 4}, a_up[8] = {0};
+    int ok;
+
+    hid_pressed = hid_released = 0;
+    sim_xhci_report(a_down);
+    ok = wait_for(&hid_pressed);
+    sim_xhci_report(a_up);
+    return (wait_for(&hid_released) && ok);
+}
+
+/* A keyboard behind a hub: plugged, pulled, plugged again, then the hub goes. */
+static int hub_keyboard(void) {
+    struct eden_usb_dev_info info;
+    void *controller;
+    int failures = 0, round;
+
+    set_bar(BAR_ADDR);
+    nub_removals = 0;
+    hid_added = hid_removed = 0;
+    sim_xhci_plug_hub();
+    controller = eden_usb_controller_attach(&hw);
+    EXPECT("hub_attach", controller != NULL && wait_nub(0x0409, &info) &&
+                             info.parent_address == 1 && info.device_desc[4] == 9);
+    for (round = 1; round <= 2 && failures == 0; round++) {
+        sim_xhci_hub_plug(SIM_KEYBOARD);
+        EXPECT("hub_kbd_plug", wait_count(&hid_added, round) && wait_nub(0x0627, &info) &&
+                                   info.parent_address > 1 && info.port == 1);
+        if (failures != 0)
+            break;
+        EXPECT("hub_kbd_key", key_press());
+        sim_xhci_hub_unplug();
+        EXPECT("hub_kbd_unplug", wait_count(&hid_removed, round) &&
+                                     wait_count(&nub_removals, round) &&
+                                     eden_usb_dev_info(nub_dev, &info) == EDEN_USB_NODEV);
+        eden_usb_hid_release(hid_handle);
+    }
+    sim_xhci_hub_plug(SIM_KEYBOARD);
+    EXPECT("hub_kbd_third", wait_count(&hid_added, 3));
+    sim_xhci_unplug(); /* the hub, with the keyboard behind it */
+    EXPECT("hub_pulled", wait_count(&hid_removed, 3) && wait_count(&nub_removals, 4));
+    eden_usb_hid_release(hid_handle);
+    EXPECT("hub_detach", eden_usb_controller_detach(controller) == 0);
+    drop_nub();
+    return (failures);
+}
+
+static volatile int pipe_done;
+static int pipe_result;
+
+static void pipe_reader(void *arg) {
+    struct eden_usb_dev *dev = arg;
+    uint8_t data[8];
+    uint32_t actual = 0;
+
+    pipe_result = eden_usb_pipe_transfer(dev, 0x81, eden_usb_pipe_generation(dev, 0x81), data,
+                                         sizeof(data), 0, &actual);
+    __atomic_store_n(&pipe_done, 1, __ATOMIC_RELEASE);
+    kthread_exit();
+}
+
+/* A transfer of a nub's pipe is pending when the device, its hub or the
+ * controller goes. */
+static int unplug_pending(void) {
+    static const char *const names[] = {"pending_unplug", "pending_hub_pulled",
+                                        "pending_controller_detach"};
+    struct eden_usb_dev_info info;
+    struct eden_usb_dev *dev;
+    void *controller;
+    uint8_t data[8];
+    uint32_t actual;
+    int failures = 0, round;
+
+    set_bar(BAR_ADDR);
+    sim_xhci_plug_hub();
+    controller = eden_usb_controller_attach(&hw);
+    for (round = 0; round < 3 && controller != NULL; round++) {
+        struct thread *reader;
+
+        if (round == 2) { /* the pulled hub is back */
+            pause("t", 200);
+            sim_xhci_plug_hub();
+        }
+        if (round != 1 && !wait_nub(0x0409, &info))
+            break;
+        sim_xhci_hub_plug(SIM_VENDOR);
+        if (!wait_nub(0x1234, &info))
+            break;
+        dev = nub_dev;
+        eden_usb_dev_retain(dev);
+        pipe_done = 0;
+        if (eden_usb_pipe_open(dev, 0x81, 0) != EDEN_USB_OK ||
+            kthread_add(pipe_reader, dev, NULL, &reader, 0, 0, "read") != 0)
+            break;
+        pause("t", 50);
+        if (__atomic_load_n(&pipe_done, __ATOMIC_ACQUIRE))
+            break;
+        if (round == 0)
+            sim_xhci_hub_unplug();
+        else if (round == 1)
+            sim_xhci_unplug();
+        else {
+            if (eden_usb_controller_detach(controller) != 0)
+                break;
+            controller = NULL;
+        }
+        EXPECT(names[round],
+               wait_for(&pipe_done) &&
+                   (pipe_result == EDEN_USB_ABORTED || pipe_result == EDEN_USB_NODEV ||
+                    pipe_result == EDEN_USB_IOERR) &&
+                   eden_usb_pipe_transfer(dev, 0x81, 0, data, 8, 100, &actual) == EDEN_USB_NODEV);
+        eden_usb_dev_release(dev);
+    }
+    if (round != 3)
+        printf("round %d done %d result %d\n", round, pipe_done, pipe_result);
+    EXPECT("pending_rounds", round == 3);
+    if (controller != NULL)
+        eden_usb_controller_detach(controller);
+    drop_nub();
+    return (failures);
+}
+
+static void pull_from_hub(void) {
+    sim_xhci_hub_unplug();
+}
+
+/* A disk behind a hub, pulled from it with requests pending, then behind a new hub. */
+static int hub_storage(void) {
+    void *controller;
+    int failures = 0, round;
+
+    set_bar(BAR_ADDR);
+    sim_xhci_plug_hub();
+    controller = eden_usb_controller_attach(&hw);
+    EXPECT("hub_disk_controller", controller != NULL);
+    for (round = 0; round < 3 && failures == 0; round++) {
+        if (round == 2)
+            sim_xhci_plug_hub();
+        sim_xhci_hub_plug(SIM_DISK);
+        /* The second round is a re-attach to the same hub port. */
+        failures += disk_on_stack(round == 1 ? sim_xhci_unplug : pull_from_hub);
+    }
+    if (controller != NULL)
+        EXPECT("hub_disk_detach", eden_usb_controller_detach(controller) == 0);
+    drop_nub();
     return (failures);
 }
 
@@ -405,6 +585,11 @@ int main(void) {
     failures += nubs();
     failures += keyboard();
     failures += storage();
+    platform_resources = 1;
+    failures += hub_keyboard();
+    failures += unplug_pending();
+    failures += hub_storage();
+    platform_resources = 0;
     set_bar(0);
     if (eden_usb_controller_attach(&hw) != NULL) {
         printf("CHECK unassigned_without_window: FAIL\n");
