@@ -3,7 +3,7 @@
 # Contributor name: Siddharth Upadhyay
 # Contributor email: siddharthu333@gmail.com
 # Year: 2026
-# P1-HW-1 (Ticket #3): PureDarwin HID-over-I2C touchpad stack dual-arch kext
+# P1-HW-1 (Ticket #3): HID-over-I2C touchpad stack dual-arch kext
 # verification, Info.plist lint, host ASan/UBSan unit test, and licence audit gate.
 # Compile, host-test, and binary/licence verification ONLY (zero QEMU boots).
 set -eu
@@ -44,7 +44,7 @@ find_kext_bin() {
 }
 
 ARM64_KEXTS=""
-for k in PDI2CFamily PDDesignWareI2C PDI2CHID; do
+for k in PDI2CFamily EdenDesignWareI2C PDI2CHID; do
     if BIN="$(find_kext_bin "$SYSROOT_ARM64" "$k")"; then
         ARM64_KEXTS="$ARM64_KEXTS $BIN"
     else
@@ -62,7 +62,7 @@ if [ -n "$ARM64_KEXTS" ]; then
 fi
 
 AMD64_KEXTS=""
-for k in IOACPIFamily PDI2CFamily PDDesignWareI2C PDI2CHID; do
+for k in IOACPIFamily PDI2CFamily EdenDesignWareI2C PDI2CHID; do
     if BIN="$(find_kext_bin "$SYSROOT_AMD64" "$k")"; then
         AMD64_KEXTS="$AMD64_KEXTS $BIN"
     else
@@ -80,15 +80,15 @@ if [ -n "$AMD64_KEXTS" ]; then
 fi
 
 if IOACPI_AMD64="$(find_kext_bin "$SYSROOT_AMD64" IOACPIFamily)"; then
-    if nm "$IOACPI_AMD64" 2>/dev/null | grep -q 'pd_acpi_publish_i2c_hid'; then
-        check_pass "IOACPIFamily (amd64) links pd_acpi_publish_i2c_hid"
+    if nm "$IOACPI_AMD64" 2>/dev/null | grep -q 'eden_dwiic_acpi_publish'; then
+        check_pass "IOACPIFamily (amd64) links eden_dwiic_acpi_publish"
     else
-        check_fail "IOACPIFamily (amd64) missing pd_acpi_publish_i2c_hid symbol"
+        check_fail "IOACPIFamily (amd64) missing eden_dwiic_acpi_publish symbol"
     fi
 fi
 
 gate_info "[2/5] Lint every Info.plist with plutil -lint"
-for k in PDI2CFamily PDDesignWareI2C PDI2CHID IOACPIFamily; do
+for k in PDI2CFamily EdenDesignWareI2C PDI2CHID IOACPIFamily; do
     PLIST="$GATE_ROOT/Kernel/Extensions/$k/Info.plist"
     if [ ! -f "$PLIST" ]; then
         check_fail "missing $PLIST"
@@ -118,20 +118,28 @@ import os, re, sys
 root = sys.argv[1]
 gpl_pat = re.compile(r"\b(A?GPL|GNU\s+General\s+Public\s+License|GNU\s+Affero|LGPL)\b", re.IGNORECASE)
 header_pat = re.compile(
-    r"(SPDX-License-Identifier:\s*(MPL-2\.0|MIT|BSD-2-Clause|MPL-2\.0 OR BSD-2-Clause)|Mozilla Public[\s*]+License,\s*v\.\s*2\.0)",
+    r"(SPDX-License-Identifier:\s*(MPL-2\.0|MIT|BSD-2-Clause|MPL-2\.0 OR BSD-2-Clause)|Mozilla Public[\s*]+License,\s*v\.\s*2\.0"
+    r"|Permission to use, copy, modify, and/or distribute this software)",
     re.IGNORECASE,
 )
 
 required_files = [
-    "Kernel/Extensions/IOACPIFamily/PDACPII2C.cpp",
+    "Kernel/Extensions/IOACPIFamily/EdenDesignWareI2CACPI.cpp",
     "Kernel/Extensions/PDI2CFamily/Info.plist",
     "Kernel/Extensions/PDI2CFamily/Makefile",
     "Kernel/Extensions/PDI2CFamily/PDI2CController.cpp",
     "Kernel/Extensions/PDI2CFamily/include/PDI2CController.h",
-    "Kernel/Extensions/PDDesignWareI2C/Info.plist",
-    "Kernel/Extensions/PDDesignWareI2C/Makefile",
-    "Kernel/Extensions/PDDesignWareI2C/PDDesignWareI2C.cpp",
-    "Kernel/Extensions/PDDesignWareI2C/PDDesignWareI2C.h",
+    "Kernel/Extensions/EdenDesignWareI2C/Info.plist",
+    "Kernel/Extensions/EdenDesignWareI2C/Makefile",
+    "Kernel/Extensions/EdenDesignWareI2C/EdenDesignWareI2C.cpp",
+    "Kernel/Extensions/EdenDesignWareI2C/EdenDesignWareI2C.h",
+    "Kernel/Extensions/EdenDesignWareI2C/EdenDesignWareI2CData.h",
+    "Kernel/Extensions/EdenDesignWareI2C/EdenDesignWareI2CTransfer.h",
+    "Kernel/Extensions/EdenDesignWareI2C/eden_dwiic_os.h",
+    "Kernel/Extensions/EdenDesignWareI2C/dwiic.c",
+    "Kernel/Extensions/EdenDesignWareI2C/dwiicvar.h",
+    "Kernel/Extensions/EdenDesignWareI2C/dwiicreg.h",
+    "Kernel/Extensions/EdenDesignWareI2C/lpssreg.h",
     "Kernel/Extensions/PDI2CHID/Info.plist",
     "Kernel/Extensions/PDI2CHID/Makefile",
     "Kernel/Extensions/PDI2CHID/PDI2CHIDDevice.cpp",
@@ -152,7 +160,7 @@ for rel in required_files:
     for lineno, line in enumerate(text.splitlines(), 1):
         if gpl_pat.search(line):
             errors.append(f"GPL/AGPL/LGPL hit in {rel}:{lineno}: {line.strip()}")
-    if rel.endswith((".cpp", ".h", "Makefile")):
+    if rel.endswith((".c", ".cpp", ".h", "Makefile")):
         head = "\n".join(text.splitlines()[:12])
         if not header_pat.search(head):
             errors.append(f"missing permissive/MPL-2.0 licence header in {rel}")
@@ -164,8 +172,10 @@ for rel in required_files:
 
 for prov_rel, needle in [
     ("Kernel/_PROVENANCE", "PureDarwin/PureDarwin.git"),
+    ("Kernel/_PROVENANCE", "github.com/openbsd/src"),
     ("LICENSES.md", "PDI2CFamily"),
-    ("Kernel/Extensions/Makefile", "PDI2CFamily PDDesignWareI2C PDI2CHID"),
+    ("LICENSES.md", "EdenDesignWareI2C"),
+    ("Kernel/Extensions/Makefile", "PDI2CFamily EdenDesignWareI2C PDI2CHID"),
 ]:
     p = os.path.join(root, prov_rel)
     if not os.path.isfile(p) or needle not in open(p, "r", encoding="utf-8", errors="ignore").read():
