@@ -219,9 +219,8 @@ void eden_os_dma_free(void *h) {
 
 /* Identity "physical" addresses with a discontiguity after every page. */
 uint64_t eden_os_phys(const void *va, size_t len, size_t *run) {
-    size_t room = 4096 - ((uintptr_t)va & 4095);
-
-    *run = len < room ? len : room;
+    /* Allocations are contiguous, as the kernel's DMA memory is. */
+    *run = len;
     return (uint64_t)(uintptr_t)va & 0xffffffffffffULL;
 }
 

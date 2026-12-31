@@ -130,7 +130,8 @@ IOUSBDevice::start(IOService *provider)
     if (!super::start(provider))
         return false;
     SetProperties();
-    _pipeZero = IOUSBPipe::ToEndpoint(&_endpointZero, this, _controller);
+    _pipeZero = IOUSBPipe::ToEndpoint(&_endpointZero, this, _controller,
+        static_cast<IOUSBInterface *>(NULL));
     return _pipeZero != NULL;
 }
 

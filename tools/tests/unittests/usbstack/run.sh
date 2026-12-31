@@ -27,9 +27,11 @@ for f in "$W"/freebsd/dev/usb/*.c "$W"/freebsd/dev/usb/controller/*.c "$W"/freeb
     "$W"/freebsd/dev/usb/input/*.c "$W"/freebsd/dev/hid/*.c \
     "$W"/glue/*.c "$T/stack_test.c" "$T/hid_test.c"; do
     # Upstream adds offsets to null pointers (usbd_get_iface); nothing reads them.
-    # Its HID sign extension shifts into the sign bit (hid.c, hid_get_data).
+    # HID sign extension and xHCI TRB fields shift into the sign bit.
     case $f in
-    */freebsd/dev/hid/hid.c) X=-fno-sanitize=shift ;;
+    */freebsd/dev/hid/hid.c | */controller/xhci.c) X=-fno-sanitize=shift ;;
+    # sim_xhci.c wraps the register writes.
+    */glue/eden_usb_bus.c) X=-Deden_usb_bsd_bus_space_write_4=eden_usb_real_bus_space_write_4 ;;
     */freebsd/*) X=-fno-sanitize=pointer-overflow ;;
     *) X= ;;
     esac

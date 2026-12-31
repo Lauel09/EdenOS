@@ -245,15 +245,29 @@ static int descriptors(void) {
 
 int hid_tests(void); /* hid_test.c */
 
-/* The simulator has no HID device. */
+/* What the IOKit side would hold for the simulated keyboard. */
+static struct eden_usb_hid *hid_handle;
+static struct eden_usb_hid_info hid_info;
+static volatile int hid_added, hid_removed, hid_pressed, hid_released;
+static int hid_nub;
+
+static void hid_key(void *ctx, uint32_t page, uint32_t usage, int down) {
+    (void)ctx;
+    if (page == 7 && usage == 4)
+        __atomic_add_fetch(down ? &hid_pressed : &hid_released, 1, __ATOMIC_RELEASE);
+}
+
 void *eden_usb_hid_added(struct eden_usb_hid *hid, const struct eden_usb_hid_info *info) {
-    (void)hid;
-    (void)info;
-    return (NULL);
+    hid_handle = hid;
+    hid_info = *info;
+    eden_usb_hid_retain(hid);
+    __atomic_add_fetch(&hid_added, 1, __ATOMIC_RELEASE);
+    return (&hid_nub);
 }
 void eden_usb_hid_sink(void *nub, struct eden_hid_sink *sink) {
     (void)nub;
-    (void)sink;
+    memset(sink, 0, sizeof(*sink));
+    sink->key = hid_key;
 }
 void eden_usb_hid_input(void *nub, const uint8_t *report, size_t length) {
     (void)nub;
@@ -262,6 +276,71 @@ void eden_usb_hid_input(void *nub, const uint8_t *report, size_t length) {
 }
 void eden_usb_hid_removed(void *nub) {
     (void)nub;
+    __atomic_add_fetch(&hid_removed, 1, __ATOMIC_RELEASE);
+}
+
+static int wait_for(volatile int *value) {
+    int i;
+
+    for (i = 0; i < 500 && __atomic_load_n(value, __ATOMIC_ACQUIRE) == 0; i++)
+        pause("t", 10);
+    return (__atomic_load_n(value, __ATOMIC_ACQUIRE) == 1);
+}
+
+/* A keyboard plugged in, used and unplugged. */
+static int keyboard(void) {
+    static const uint8_t get_device[8] = {0x80, 6, 0, 1, 0, 0, 18, 0};
+    static const uint8_t a_down[8] = {0, 0, 4}, a_up[8] = {0};
+    struct eden_usb_dev_info info;
+    uint8_t desc[18];
+    uint32_t actual = 0;
+    void *controller;
+    int failures = 0, i;
+
+    set_bar(BAR_ADDR);
+    nub_removals = 0;
+    sim_xhci_plug();
+    controller = eden_usb_controller_attach(&hw);
+    EXPECT("kbd_attach", controller != NULL && wait_for(&hid_added));
+    if (failures != 0)
+        return (failures);
+    EXPECT("kbd_info", hid_info.vendor == 0x627 && hid_info.product == 1 &&
+                           hid_info.kinds == EDEN_HID_KEYBOARD &&
+                           hid_info.descriptor_length == 63 &&
+                           strcmp(hid_info.name, "vendor 0x0627 Sim keys") == 0);
+    /* The device nub is the keyboard's; the root hub's came first. */
+    for (i = 0; i < 500; i++) {
+        if (nub_dev != NULL && eden_usb_dev_info(nub_dev, &info) == EDEN_USB_OK &&
+            info.device_desc[4] == 0)
+            break;
+        pause("t", 10);
+    }
+    EXPECT("kbd_nub", i < 500);
+    if (i == 500)
+        return (failures);
+    EXPECT("kbd_control",
+           eden_usb_dev_control(nub_dev, get_device, desc, &actual, 1000) == EDEN_USB_OK &&
+               actual == 18 && memcmp(desc, info.device_desc, 18) == 0);
+    sim_xhci_report(a_down);
+    EXPECT("kbd_key_down", wait_for(&hid_pressed));
+    sim_xhci_report(a_up);
+    EXPECT("kbd_key_up", wait_for(&hid_released));
+    eden_usb_hid_set_leds(hid_handle, EDEN_HID_LED_CAPS);
+    for (i = 0; i < 500 && sim_xhci_leds() != 2; i++)
+        pause("t", 10);
+    EXPECT("kbd_leds", sim_xhci_leds() == 2);
+    hid_pressed = hid_released = 0;
+    sim_xhci_report(a_down);
+    EXPECT("kbd_key_held", wait_for(&hid_pressed));
+    sim_xhci_unplug();
+    EXPECT("kbd_unplug", wait_for(&hid_removed) && wait_for(&hid_released));
+    EXPECT("kbd_nub_removed",
+           wait_for(&nub_removals) && eden_usb_dev_info(nub_dev, &info) == EDEN_USB_NODEV);
+    eden_usb_hid_release(hid_handle);
+    EXPECT("kbd_detach", eden_usb_controller_detach(controller) == 0);
+    eden_usb_dev_release(nub_dev);
+    nub_dev = NULL;
+    return (failures);
 }
 
 int main(void) {
@@ -283,6 +362,7 @@ int main(void) {
     failures += cycle("unassigned_bar", 0, WINDOW_TOP);
     has_window = 0;
     failures += nubs();
+    failures += keyboard();
     set_bar(0);
     if (eden_usb_controller_attach(&hw) != NULL) {
         printf("CHECK unassigned_without_window: FAIL\n");

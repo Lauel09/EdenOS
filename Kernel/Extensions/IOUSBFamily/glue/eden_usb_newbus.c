@@ -443,16 +443,14 @@ device_probe_and_attach(device_t dev)
 		}
 
 		dev->dev_module = mod;
-		if (DEVICE_PROBE(dev) <= 0) {
-
-			if (device_allocate_softc(dev) == 0) {
-
-				if (DEVICE_ATTACH(dev) == 0) {
-					/* success */
-					dev->dev_attached = 1;
-					return (0);
-				}
-			}
+		/*
+		 * As in newbus, a probe already has its driver's zeroed softc;
+		 * device_detach() below frees it when the driver does not win.
+		 */
+		if (device_allocate_softc(dev) == 0 && DEVICE_PROBE(dev) <= 0 &&
+		    DEVICE_ATTACH(dev) == 0) {
+			dev->dev_attached = 1;
+			return (0);
 		}
 		/* else try next driver */
 
