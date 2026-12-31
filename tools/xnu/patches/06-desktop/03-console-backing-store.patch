@@ -39,10 +39,10 @@ index 3b6154d..885c8fe 100644
  
  		bzero(&video, sizeof(video));
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
-index f7d9a6d..b01c377 100644
+index 648cb70..76a9c0d 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
-@@ -147,6 +147,40 @@ static unsigned char *gc_buffer_tab_stops;
+@@ -147,6 +147,18 @@ static unsigned char *gc_buffer_tab_stops;
  static uint32_t gc_buffer_columns;
  static uint32_t gc_buffer_rows;
  static uint32_t gc_buffer_size;
@@ -58,7 +58,13 @@ index f7d9a6d..b01c377 100644
 +static unsigned char gc_static_characters[GC_STATIC_BUFFER_CELLS];
 +static unsigned char gc_static_colorcodes[GC_STATIC_BUFFER_CELLS];
 +static unsigned char gc_static_tab_stops[GC_STATIC_BUFFER_COLS];
-+
+ 
+ 
+ LCK_GRP_DECLARE(vconsole_lck_grp, "vconsole");
+@@ -191,6 +203,28 @@ MACRO_END
+ 
+ static unsigned char gc_color_code;
+ 
 +/* The text size that fits the static store, or zero cells. */
 +static void
 +gc_static_geometry(uint32_t *cols, uint32_t *rows)
@@ -80,9 +86,10 @@ index f7d9a6d..b01c377 100644
 +	memset(gc_static_colorcodes, COLOR_CODE_SET(0, COLOR_FOREGROUND, TRUE), cells);
 +	memset(gc_static_tab_stops, 0, cols);
 +}
- 
- 
- LCK_GRP_DECLARE(vconsole_lck_grp, "vconsole");
++
+ /* VT100 state: */
+ #define MAXPARS 16
+ static unsigned int gc_x, gc_y, gc_savex, gc_savey;
 @@ -359,6 +393,8 @@ gc_enable( boolean_t enable )
  
  	VCPUTC_LOCK_LOCK();
@@ -214,7 +221,7 @@ index f7d9a6d..b01c377 100644
  				gc_hanging_cursor = 0;
  			}
  			gc_paint_char(gc_x, gc_y, (ch >= 0x60 && ch <= 0x7f) ? ch + gc_charset[gc_charset_select]
-@@ -1788,70 +1865,19 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
+@@ -1732,70 +1809,19 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
  }
  
  static void
@@ -293,7 +300,7 @@ index f7d9a6d..b01c377 100644
  }
  
  static void
-@@ -2480,7 +2506,7 @@ vc_display_icon( vc_progress_element * desc,
+@@ -2424,7 +2450,7 @@ vc_display_icon( vc_progress_element * desc,
  			x += ((vinfo.v_width - width) / 2);
  			y += ((vinfo.v_height - height) / 2);
  		}
@@ -302,7 +309,7 @@ index f7d9a6d..b01c377 100644
  	}
  }
  
-@@ -2809,8 +2835,24 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
+@@ -2753,8 +2779,24 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
  {
  	VCPUTC_LOCK_LOCK();
  
