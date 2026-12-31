@@ -57,7 +57,35 @@ BOOL FLIsDarkMode(void) {
     return NO;
 }
 
+static NSCache<NSString *, NSImage *> *FLSymbolBaseCache(void) {
+    static NSCache<NSString *, NSImage *> *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [[NSCache alloc] init];
+        cache.countLimit = 64;
+    });
+    return cache;
+}
+
+static NSCache<NSString *, NSImage *> *FLSymbolConfiguredCache(void) {
+    static NSCache<NSString *, NSImage *> *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [[NSCache alloc] init];
+        cache.countLimit = 128;
+    });
+    return cache;
+}
+
+static BOOL gFLLastAppearanceInit = NO;
+static BOOL gFLLastAppearanceDark = NO;
+
 void FLApplyAppearance(BOOL dark, NSWindow *_Nullable window) {
+    if (!gFLLastAppearanceInit || gFLLastAppearanceDark != dark) {
+        gFLLastAppearanceInit = YES;
+        gFLLastAppearanceDark = dark;
+        [FLSymbolConfiguredCache() removeAllObjects];
+    }
     NSAppearance *app =
         [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
     if (!app)
@@ -71,6 +99,39 @@ void FLApplyAppearance(BOOL dark, NSWindow *_Nullable window) {
     }
 }
 
+static NSString *FLSymbolCacheKey(NSString *symbolName, CGFloat pointSize,
+                                  NSColor *_Nullable tintColor) {
+    int halfPt = (int)llround(pointSize * 2.0);
+    int darkBit = 0;
+    NSAppearance *curApp = [NSAppearance currentAppearance];
+    if (curApp && [curApp.name rangeOfString:@"Dark"].location != NSNotFound) {
+        darkBit = 1;
+    } else if (gFLLastAppearanceInit && gFLLastAppearanceDark) {
+        darkBit = 1;
+    }
+
+    if (!tintColor) {
+        return [NSString stringWithFormat:@"%@|%d|%d|none", symbolName, halfPt, darkBit];
+    }
+
+    NSColor *rgb = [tintColor colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+    if (!rgb && [tintColor respondsToSelector:@selector(colorUsingColorSpace:)]) {
+        rgb = [tintColor colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+    }
+    if (rgb) {
+        CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+        [rgb getRed:&r green:&g blue:&b alpha:&a];
+        int ri = (int)llround(r * 255.0);
+        int gi = (int)llround(g * 255.0);
+        int bi = (int)llround(b * 255.0);
+        int ai = (int)llround(a * 255.0);
+        return [NSString stringWithFormat:@"%@|%d|%d|%02x%02x%02x%02x",
+                                          symbolName, halfPt, darkBit, ri, gi, bi, ai];
+    }
+    return [NSString stringWithFormat:@"%@|%d|%d|%lu",
+                                      symbolName, halfPt, darkBit, (unsigned long)[tintColor hash]];
+}
+
 NSImage *_Nullable FLSystemSymbolImage(NSString *symbolName, CGFloat pointSize,
                                        NSColor *_Nullable tintColor) {
     if (!symbolName || symbolName.length == 0)
@@ -79,36 +140,21 @@ NSImage *_Nullable FLSystemSymbolImage(NSString *symbolName, CGFloat pointSize,
             respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)]) {
         return nil;
     }
-
-    static NSCache<NSString *, NSImage *> *sSymbolCache = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        sSymbolCache = [[NSCache alloc] init];
-        [sSymbolCache setCountLimit:256];
-    });
-
-    NSColor *rgb = tintColor ? [tintColor colorUsingColorSpace:[NSColorSpace sRGBColorSpace]] : nil;
-    uint32_t rgbaKey = 0;
-    if (rgb) {
-        unsigned int r = (unsigned int)llround(fmax(0.0, fmin(1.0, rgb.redComponent)) * 255.0);
-        unsigned int g = (unsigned int)llround(fmax(0.0, fmin(1.0, rgb.greenComponent)) * 255.0);
-        unsigned int b = (unsigned int)llround(fmax(0.0, fmin(1.0, rgb.blueComponent)) * 255.0);
-        unsigned int a = (unsigned int)llround(fmax(0.0, fmin(1.0, rgb.alphaComponent)) * 255.0);
-        rgbaKey = (r << 24) | (g << 16) | (b << 8) | a;
-    }
-    NSString *appName = [[NSAppearance currentAppearance] name] ?: @"";
-    BOOL isDark = ([appName rangeOfString:@"Dark" options:NSCaseInsensitiveSearch].location != NSNotFound);
-    NSString *cacheKey = [NSString stringWithFormat:@"%@|%.1f|%08x|%d", symbolName,
-                                                    (double)pointSize, rgbaKey, (int)isDark];
-    NSImage *cached = [sSymbolCache objectForKey:cacheKey];
+    NSString *key = FLSymbolCacheKey(symbolName, pointSize, tintColor);
+    NSCache<NSString *, NSImage *> *cfgCache = FLSymbolConfiguredCache();
+    NSImage *cached = [cfgCache objectForKey:key];
     if (cached)
         return cached;
 
-    NSImage *base = [NSImage imageWithSystemSymbolName:symbolName
-                              accessibilityDescription:symbolName];
-    if (!base)
-        return nil;
-
+    NSCache<NSString *, NSImage *> *baseCache = FLSymbolBaseCache();
+    NSImage *base = [baseCache objectForKey:symbolName];
+    if (!base) {
+        base = [NSImage imageWithSystemSymbolName:symbolName
+                         accessibilityDescription:symbolName];
+        if (!base)
+            return nil;
+        [baseCache setObject:base forKey:symbolName];
+    }
     NSImage *result = base;
     if ([base respondsToSelector:@selector(imageWithSymbolConfiguration:)]) {
         NSImageSymbolConfiguration *cfg =
@@ -140,9 +186,7 @@ NSImage *_Nullable FLSystemSymbolImage(NSString *symbolName, CGFloat pointSize,
         if (configured)
             result = configured;
     }
-    if (result) {
-        [sSymbolCache setObject:result forKey:cacheKey];
-    }
+    [cfgCache setObject:result forKey:key];
     return result;
 }
 
