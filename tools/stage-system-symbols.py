@@ -863,6 +863,7 @@ EDEN_APP_ICONS = (
     "beacon",
     "pulse",
     "settings",
+    "terminal",
     "console",
     "disk-utility",
     "system-information",

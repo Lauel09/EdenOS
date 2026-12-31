@@ -64,6 +64,7 @@ build-arch:
 	$(CLANG) $(TARGET_FLAGS) $(COMMON_CFLAGS) $(ARCH_CFLAGS) $(SRCS) $(FRAMEWORKS) \
 		-o "$(APP_OUT)/Contents/MacOS/$(APP_NAME)"
 	cp -f Resources/Info.plist "$(APP_OUT)/Contents/Info.plist"
+	cp -f Resources/AppIcon.icns "$(APP_OUT)/Contents/Resources/AppIcon.icns"
 	printf 'APPL????' > "$(APP_OUT)/Contents/PkgInfo"
 	codesign --force --deep --sign - "$(APP_OUT)" >/dev/null 2>&1 || true
 
