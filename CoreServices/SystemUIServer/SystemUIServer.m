@@ -44,6 +44,7 @@
 #include <servers/bootstrap.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include "SUIScreenshot.h"
+#include "SUIEdenEmblem.h"
 #include <IOSurface/IOSurface.h>
 #include <IOKit/hid/IOHIDEvent.h>
 #include <IOKit/hid/IOHIDEventTypes.h>
@@ -1527,20 +1528,27 @@ static void sui_draw_menubar_text_pt(uint8_t *base, size_t bpr, int W_px, int H_
     [pool release];
 }
 
-/* Draw Eden geometric leaf/diamond emblem centered inside [x..x+w, 0..SUI_STRIP_H] */
+/* Draw solid EdenOS fig-leaf emblem centered inside [x..x+w, 0..SUI_STRIP_H].
+ * Uses pre-rasterized 16x16 (@1x) and 32x32 (@2x) anti-aliased alpha masks,
+ * tinted dynamically to the menu bar foreground color (white in dark mode,
+ * black in light mode). */
 static void sui_draw_eden_emblem_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int cx_pt,
                                     int cy_pt, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    if (sui_draw_symbol_pt(base, bpr, W_px, H_px, cx_pt, cy_pt, "leaf.fill", 14.0, r, g, b, a))
-        return;
-    /* Crisp geometric diamond-leaf fallback (12x12 pt, Harmony identity, zero Apple artwork) */
-    int sc = g_sui.scale_i;
-    int cx = cx_pt * sc;
-    int cy = cy_pt * sc;
-    int rad = 6 * sc;
-    for (int dy = -rad; dy <= rad; dy++) {
-        int span = rad - abs(dy);
-        for (int dx = -span; dx <= span; dx++)
-            sui_put_px(base, bpr, W_px, H_px, cx + dx, cy + dy, r, g, b, a);
+    int sc = (g_sui.scale_i >= 2) ? 2 : 1;
+    const uint8_t *mask = (sc >= 2) ? kSUIEdenEmblem2x : kSUIEdenEmblem1x;
+    int dim = (sc >= 2) ? SUI_EDEN_EMBLEM_2X_DIM : SUI_EDEN_EMBLEM_1X_DIM;
+    int ox = cx_pt * g_sui.scale_i - dim / 2;
+    int oy = cy_pt * g_sui.scale_i - dim / 2;
+    for (int y = 0; y < dim; y++) {
+        for (int x = 0; x < dim; x++) {
+            uint8_t ma = mask[y * dim + x];
+            if (ma == 0)
+                continue;
+            uint8_t ea = (uint8_t)(((unsigned)a * (unsigned)ma + 127u) / 255u);
+            if (ea == 0)
+                continue;
+            sui_put_px(base, bpr, W_px, H_px, ox + x, oy + y, r, g, b, ea);
+        }
     }
 }
 

@@ -288,6 +288,10 @@ typedef NS_ENUM(NSInteger, MTLCaptureDestination) {
 + (MTLSharedEventListener *)sharedListener;
 @end
 
+@interface MTLSharedEventHandle : NSObject <NSSecureCoding>
+@property (nullable, readonly) NSString *label;
+@end
+
 @protocol MTLSharedEvent;
 typedef void (^MTLSharedEventNotificationBlock)(id<MTLSharedEvent> event, uint64_t value);
 
@@ -295,6 +299,7 @@ typedef void (^MTLSharedEventNotificationBlock)(id<MTLSharedEvent> event, uint64
 - (void)notifyListener:(MTLSharedEventListener *)listener
                atValue:(uint64_t)value
                  block:(MTLSharedEventNotificationBlock)block;
+- (nullable MTLSharedEventHandle *)newSharedEventHandle;
 - (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)milliseconds;
 @property (readwrite) uint64_t signaledValue;
 @end
@@ -447,6 +452,8 @@ id<MTLIndirectCommandBuffer> _Nullable _EdenMTLCreateIndirectCommandBuffer(
     MTLResourceOptions options);
 id<MTLEvent> _Nonnull _EdenMTLCreateEvent(id<MTLDevice> _Nonnull device);
 id<MTLSharedEvent> _Nonnull _EdenMTLCreateSharedEvent(id<MTLDevice> _Nonnull device);
+id<MTLSharedEvent> _Nullable _EdenMTLCreateSharedEventWithHandle(id<MTLDevice> _Nonnull device,
+                                                                 MTLSharedEventHandle * _Nullable handle);
 #ifdef __cplusplus
 }
 #endif

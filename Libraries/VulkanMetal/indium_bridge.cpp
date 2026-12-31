@@ -230,7 +230,8 @@ struct eden_vkm_blit_enc {
 struct eden_vkm_event {
     std::shared_ptr<Indium::Event> ev;
     std::shared_ptr<Indium::SharedEvent> shared;
-    uint32_t eden_sync_id = 0;
+    std::shared_ptr<std::atomic<uint32_t>> eden_sync_id = std::make_shared<std::atomic<uint32_t>>(0);
+    bool owns_eden_sync = false;
 };
 
 namespace {
@@ -242,6 +243,9 @@ struct EdenVkBridgeFns {
     VkResult (*sync_to)(VkDevice, VkQueue, VkCommandPool, EdenVkIOSurfaceImage *, uint64_t) = nullptr;
     void (*destroy_surf)(VkDevice, EdenVkIOSurfaceImage *) = nullptr;
     int (*mk_dmabuf_fd)(uint32_t, uint64_t) = nullptr;
+    uint32_t (*sync_create)(uint64_t) = nullptr;
+    int (*sync_import)(uint32_t, uint64_t *) = nullptr;
+    void (*sync_destroy)(uint32_t) = nullptr;
     int (*sync_signal)(uint32_t, uint64_t) = nullptr;
     int (*sync_wait)(uint32_t, uint64_t, uint32_t, uint64_t *) = nullptr;
     int (*sync_read)(uint32_t, uint64_t *) = nullptr;
@@ -267,6 +271,9 @@ const EdenVkBridgeFns &get_vk_bridge() {
             g_vk_bridge.sync_to      = reinterpret_cast<decltype(g_vk_bridge.sync_to)>(dlsym(vkh, "eden_vk_iosurface_sync_to_surface"));
             g_vk_bridge.destroy_surf = reinterpret_cast<decltype(g_vk_bridge.destroy_surf)>(dlsym(vkh, "eden_vk_iosurface_destroy"));
             g_vk_bridge.mk_dmabuf_fd = reinterpret_cast<decltype(g_vk_bridge.mk_dmabuf_fd)>(dlsym(vkh, "eden_vk_iosurface_create_dmabuf_fd"));
+            g_vk_bridge.sync_create  = reinterpret_cast<decltype(g_vk_bridge.sync_create)>(dlsym(vkh, "eden_vk_sync_create"));
+            g_vk_bridge.sync_import  = reinterpret_cast<decltype(g_vk_bridge.sync_import)>(dlsym(vkh, "eden_vk_sync_import"));
+            g_vk_bridge.sync_destroy = reinterpret_cast<decltype(g_vk_bridge.sync_destroy)>(dlsym(vkh, "eden_vk_sync_destroy"));
             g_vk_bridge.sync_signal  = reinterpret_cast<decltype(g_vk_bridge.sync_signal)>(dlsym(vkh, "eden_vk_sync_signal"));
             g_vk_bridge.sync_wait    = reinterpret_cast<decltype(g_vk_bridge.sync_wait)>(dlsym(vkh, "eden_vk_sync_wait"));
             g_vk_bridge.sync_read    = reinterpret_cast<decltype(g_vk_bridge.sync_read)>(dlsym(vkh, "eden_vk_sync_read"));
@@ -1285,6 +1292,17 @@ eden_vkm_cmdbuf_encode_signal_event(eden_vkm_cmd_buf_t *cb, eden_vkm_event_t *ev
     }
     try {
         cb->cb->encodeSignalEvent(ev->ev, value);
+        if (ev->shared && ev->eden_sync_id) {
+            auto syncIdCell = ev->eden_sync_id;
+            cb->cb->addCompletedHandler([syncIdCell, value](std::shared_ptr<Indium::CommandBuffer>) {
+                const uint32_t sid = syncIdCell->load(std::memory_order_acquire);
+                if (sid != 0) {
+                    const auto &b = get_vk_bridge();
+                    if (b.sync_signal)
+                        (void)b.sync_signal(sid, value);
+                }
+            });
+        }
         return 0;
     } catch (const std::exception &e) {
         set_err(err_buf, err_cap, e.what());
@@ -1305,6 +1323,42 @@ eden_vkm_cmdbuf_encode_wait_event(eden_vkm_cmd_buf_t *cb, eden_vkm_event_t *ev, 
         return -1;
     }
     try {
+        if (ev->shared && ev->eden_sync_id) {
+            const uint32_t sid = ev->eden_sync_id->load(std::memory_order_acquire);
+            if (sid != 0 && ev->shared->signaledValue() < value) {
+                const auto &b = get_vk_bridge();
+                if (b.sync_read) {
+                    uint64_t completed = 0;
+                    if (b.sync_read(sid, &completed) == 0 && completed > ev->shared->signaledValue()) {
+                        ev->shared->setSignaledValue(completed);
+                    }
+                }
+                if (ev->shared->signaledValue() < value && b.sync_wait && b.sync_import && b.sync_destroy) {
+                    uint64_t importedCompleted = 0;
+                    if (b.sync_import(sid, &importedCompleted) == 0) {
+                        if (importedCompleted >= value) {
+                            if (importedCompleted > ev->shared->signaledValue())
+                                ev->shared->setSignaledValue(importedCompleted);
+                            b.sync_destroy(sid);
+                        } else {
+                            std::weak_ptr<Indium::SharedEvent> weak_se = ev->shared;
+                            std::thread([weak_se, sid, value]() {
+                                const auto &br = get_vk_bridge();
+                                uint64_t completed = 0;
+                                if (br.sync_wait && br.sync_wait(sid, value, 0x7fffffffu, &completed) == 0) {
+                                    if (auto se = weak_se.lock()) {
+                                        if (completed > se->signaledValue())
+                                            se->setSignaledValue(completed);
+                                    }
+                                }
+                                if (br.sync_destroy)
+                                    br.sync_destroy(sid);
+                            }).detach();
+                        }
+                    }
+                }
+            }
+        }
         cb->cb->encodeWaitForEvent(ev->ev, value);
         return 0;
     } catch (const std::exception &e) {
@@ -1349,35 +1403,57 @@ eden_vkm_shared_event_create(eden_vkm_device_t *dev) {
 
 void
 eden_vkm_event_destroy(eden_vkm_event_t *ev) {
+    if (ev && ev->owns_eden_sync && ev->eden_sync_id) {
+        const uint32_t sid = ev->eden_sync_id->exchange(0, std::memory_order_acq_rel);
+        if (sid != 0) {
+            const auto &b = get_vk_bridge();
+            if (b.sync_destroy)
+                b.sync_destroy(sid);
+        }
+    }
     delete ev;
 }
 
 uint64_t
 eden_vkm_shared_event_get_value(eden_vkm_event_t *ev) {
     if (!ev || !ev->shared) return 0;
-    return ev->shared->signaledValue();
+    uint64_t localVal = ev->shared->signaledValue();
+    const uint32_t sid = ev->eden_sync_id ? ev->eden_sync_id->load(std::memory_order_acquire) : 0;
+    if (sid != 0) {
+        const auto &b = get_vk_bridge();
+        if (b.sync_read) {
+            uint64_t completed = 0;
+            if (b.sync_read(sid, &completed) == 0 && completed > localVal) {
+                ev->shared->setSignaledValue(completed);
+                return completed;
+            }
+        }
+    }
+    return localVal;
 }
 
 void
 eden_vkm_shared_event_set_value(eden_vkm_event_t *ev, uint64_t value) {
     if (!ev || !ev->shared) return;
     ev->shared->setSignaledValue(value);
-    if (ev->eden_sync_id != 0) {
+    const uint32_t sid = ev->eden_sync_id ? ev->eden_sync_id->load(std::memory_order_acquire) : 0;
+    if (sid != 0) {
         const auto &b = get_vk_bridge();
         if (b.sync_signal)
-            (void)b.sync_signal(ev->eden_sync_id, value);
+            (void)b.sync_signal(sid, value);
     }
 }
 
 int
 eden_vkm_shared_event_wait(eden_vkm_event_t *ev, uint64_t value, uint64_t timeout_ms) {
     if (!ev || !ev->shared) return 0;
-    if (ev->eden_sync_id != 0) {
+    const uint32_t sid = ev->eden_sync_id ? ev->eden_sync_id->load(std::memory_order_acquire) : 0;
+    if (sid != 0) {
         const auto &b = get_vk_bridge();
         if (b.sync_wait) {
             uint64_t completed = 0;
             uint32_t tms = (timeout_ms > 0xffffffffULL) ? 0xffffffffu : static_cast<uint32_t>(timeout_ms);
-            if (b.sync_wait(ev->eden_sync_id, value, tms, &completed) == 0) {
+            if (b.sync_wait(sid, value, tms, &completed) == 0) {
                 if (completed > ev->shared->signaledValue())
                     ev->shared->setSignaledValue(completed);
                 return 1;
@@ -1390,19 +1466,97 @@ eden_vkm_shared_event_wait(eden_vkm_event_t *ev, uint64_t value, uint64_t timeou
 
 void
 eden_vkm_shared_event_bind_eden_sync(eden_vkm_event_t *ev, uint32_t sync_id) {
-    if (!ev) return;
-    ev->eden_sync_id = sync_id;
+    if (!ev || !ev->eden_sync_id) return;
+    ev->eden_sync_id->store(sync_id, std::memory_order_release);
 }
 
 uint32_t
 eden_vkm_shared_event_get_eden_sync_id(eden_vkm_event_t *ev) {
-    return ev ? ev->eden_sync_id : 0;
+    return (ev && ev->eden_sync_id) ? ev->eden_sync_id->load(std::memory_order_acquire) : 0;
+}
+
+uint32_t
+eden_vkm_shared_event_export_sync_id(eden_vkm_event_t *ev) {
+    if (!ev || !ev->shared || !ev->eden_sync_id) return 0;
+    uint32_t sid = ev->eden_sync_id->load(std::memory_order_acquire);
+    if (sid != 0) return sid;
+    const auto &b = get_vk_bridge();
+    if (!b.sync_create) return 0;
+    sid = b.sync_create(ev->shared->signaledValue());
+    if (sid == 0) return 0;
+    uint32_t expected = 0;
+    if (ev->eden_sync_id->compare_exchange_strong(expected, sid, std::memory_order_acq_rel)) {
+        ev->owns_eden_sync = true;
+        return sid;
+    }
+    if (b.sync_destroy)
+        b.sync_destroy(sid);
+    return expected;
+}
+
+eden_vkm_event_t *
+eden_vkm_shared_event_import(eden_vkm_device_t *dev, uint32_t sync_id) {
+    if (!dev || !dev->dev || sync_id == 0) return nullptr;
+    const auto &b = get_vk_bridge();
+    if (!b.sync_import) return nullptr;
+    uint64_t completed = 0;
+    if (b.sync_import(sync_id, &completed) != 0)
+        return nullptr;
+    try {
+        auto se = dev->dev->newSharedEvent();
+        if (!se) {
+            if (b.sync_destroy) b.sync_destroy(sync_id);
+            return nullptr;
+        }
+        if (completed > 0)
+            se->setSignaledValue(completed);
+        auto *w = new eden_vkm_event();
+        w->shared = se;
+        w->ev = std::move(se);
+        w->eden_sync_id->store(sync_id, std::memory_order_release);
+        w->owns_eden_sync = true;
+        return w;
+    } catch (...) {
+        if (b.sync_destroy) b.sync_destroy(sync_id);
+        return nullptr;
+    }
 }
 
 void
 eden_vkm_shared_event_notify(eden_vkm_event_t *ev, uint64_t value,
                              eden_vkm_event_notify_cb_t cb, void *ctx) {
     if (!ev || !ev->shared || !cb) return;
+    const uint32_t sid = ev->eden_sync_id ? ev->eden_sync_id->load(std::memory_order_acquire) : 0;
+    if (sid != 0) {
+        const auto &b = get_vk_bridge();
+        if (b.sync_wait && b.sync_import && b.sync_destroy) {
+            uint64_t importedCompleted = 0;
+            if (b.sync_import(sid, &importedCompleted) == 0) {
+                if (importedCompleted >= value) {
+                    if (importedCompleted > ev->shared->signaledValue())
+                        ev->shared->setSignaledValue(importedCompleted);
+                    b.sync_destroy(sid);
+                    cb(ctx, importedCompleted);
+                    return;
+                }
+                std::weak_ptr<Indium::SharedEvent> weak_se = ev->shared;
+                std::thread([weak_se, sid, value, cb, ctx]() {
+                    const auto &br = get_vk_bridge();
+                    uint64_t completed = 0;
+                    if (br.sync_wait && br.sync_wait(sid, value, 0x7fffffffu, &completed) == 0) {
+                        if (auto se = weak_se.lock()) {
+                            if (completed > se->signaledValue())
+                                se->setSignaledValue(completed);
+                        }
+                        cb(ctx, completed);
+                    }
+                    if (br.sync_destroy)
+                        br.sync_destroy(sid);
+                }).detach();
+                return;
+            }
+        }
+    }
     std::weak_ptr<Indium::SharedEvent> weak_se = ev->shared;
     ev->shared->notify(value, [weak_se, value, cb, ctx]() {
         uint64_t reached = value;
@@ -1678,6 +1832,26 @@ eden_vkm_render_enc_draw_indexed(eden_vkm_render_enc_t *enc, eden_vkm_prim_t pri
         : Indium::IndexType::UInt16;
     enc->enc->drawIndexedPrimitives(to_prim(prim), index_count, it, index_buf->buf,
                                     index_offset, instance_count ? instance_count : 1, base_vertex, base_instance);
+}
+
+void
+eden_vkm_render_enc_draw_indirect(eden_vkm_render_enc_t *enc, eden_vkm_prim_t prim,
+                                  eden_vkm_buffer_t *indirect_buf, size_t indirect_offset) {
+    if (!enc || !enc->enc || !indirect_buf || !indirect_buf->buf) return;
+    enc->enc->drawPrimitives(to_prim(prim), indirect_buf->buf, indirect_offset);
+}
+
+void
+eden_vkm_render_enc_draw_indexed_indirect(eden_vkm_render_enc_t *enc, eden_vkm_prim_t prim,
+                                          eden_vkm_index_type_t index_type,
+                                          eden_vkm_buffer_t *index_buf, size_t index_offset,
+                                          eden_vkm_buffer_t *indirect_buf, size_t indirect_offset) {
+    if (!enc || !enc->enc || !index_buf || !index_buf->buf || !indirect_buf || !indirect_buf->buf) return;
+    auto it = (index_type == EDEN_VKM_INDEX_UINT32)
+        ? Indium::IndexType::UInt32
+        : Indium::IndexType::UInt16;
+    enc->enc->drawIndexedPrimitives(to_prim(prim), it, index_buf->buf, index_offset,
+                                    indirect_buf->buf, indirect_offset);
 }
 
 void

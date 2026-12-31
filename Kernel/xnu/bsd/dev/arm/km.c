@@ -152,7 +152,11 @@ kmopen(dev_t dev, int flag, __unused int devtype, proc_t pp)
 		tty_unlock(tp);         /* XXX race window */
 
 		if (flag & O_POPUP) {
-			PE_initialize_console(0, kPETextScreen);
+			uint32_t _v = 0;
+			if (PE_parse_boot_argn("-v", &_v, sizeof(_v)) ||
+			    PE_parse_boot_argn("-s", &_v, sizeof(_v))) {
+				PE_initialize_console(0, kPETextScreen);
+			}
 		}
 
 		bzero(&video, sizeof(video));
