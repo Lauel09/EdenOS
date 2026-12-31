@@ -4033,6 +4033,78 @@ static void handle_capture_client(mach_msg_header_t *h) {
     send_reply(&rep.header, h->msgh_remote_port, CA_MSG_CAPTURE_CLIENT, sizeof(rep));
 }
 
+static void handle_capture_snapshot(mach_msg_header_t *h) {
+    ca_msg_capture_snapshot_rep_t rep;
+    memset(&rep, 0, sizeof(rep));
+
+    if (h->msgh_remote_port == MACH_PORT_NULL)
+        return;
+
+    vm_address_t snap_buf = 0;
+    size_t snap_bytes = 0;
+    uint32_t w = 0, hgt = 0, bpr = 0;
+
+    pthread_mutex_lock(&g_ca_lock);
+    const uint8_t *src = NULL;
+    int locked_surf = 0;
+    if (g_disp.comp_surface != NULL &&
+        IOSurfaceLock(g_disp.comp_surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
+        locked_surf = 1;
+        w = (uint32_t)IOSurfaceGetWidth(g_disp.comp_surface);
+        hgt = (uint32_t)IOSurfaceGetHeight(g_disp.comp_surface);
+        bpr = (uint32_t)IOSurfaceGetBytesPerRow(g_disp.comp_surface);
+        src = (const uint8_t *)IOSurfaceGetBaseAddress(g_disp.comp_surface);
+    } else if (g_disp.fb_map != NULL && g_disp.width > 0 && g_disp.height > 0 &&
+               g_disp.stride >= g_disp.width * 4u) {
+        w = g_disp.width;
+        hgt = g_disp.height;
+        bpr = g_disp.stride;
+        src = g_disp.fb_map;
+    }
+
+    if (src != NULL && w > 0 && hgt > 0 && bpr >= w * 4u &&
+        (size_t)hgt <= (SIZE_MAX / (size_t)bpr)) {
+        snap_bytes = (size_t)bpr * (size_t)hgt;
+        if (vm_allocate(mach_task_self(), &snap_buf, snap_bytes, VM_FLAGS_ANYWHERE) ==
+                KERN_SUCCESS &&
+            snap_buf != 0) {
+            memcpy((void *)snap_buf, src, snap_bytes);
+        } else {
+            snap_buf = 0;
+            snap_bytes = 0;
+        }
+    }
+    if (locked_surf)
+        IOSurfaceUnlock(g_disp.comp_surface, kIOSurfaceLockReadOnly, NULL);
+    pthread_mutex_unlock(&g_ca_lock);
+
+    if (snap_buf != 0 && snap_bytes > 0) {
+        rep.header.msgh_bits =
+            MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+        rep.header.msgh_size = sizeof(rep);
+        rep.header.msgh_remote_port = h->msgh_remote_port;
+        rep.header.msgh_local_port = MACH_PORT_NULL;
+        rep.header.msgh_id = CA_MSG_CAPTURE_SNAPSHOT + 100;
+        rep.body.msgh_descriptor_count = 1;
+        rep.pixels.address = (void *)snap_buf;
+        rep.pixels.size = (mach_msg_size_t)snap_bytes;
+        rep.pixels.deallocate = TRUE;
+        rep.pixels.copy = MACH_MSG_VIRTUAL_COPY;
+        rep.pixels.type = MACH_MSG_OOL_DESCRIPTOR;
+        rep.status = 0;
+        rep.disp_width = w;
+        rep.disp_height = hgt;
+        rep.disp_bpr = bpr;
+        kern_return_t kr = mach_msg(&rep.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(rep), 0,
+                                    MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+        if (kr != KERN_SUCCESS)
+            vm_deallocate(mach_task_self(), snap_buf, snap_bytes);
+    } else {
+        rep.status = -1;
+        send_reply(&rep.header, h->msgh_remote_port, CA_MSG_CAPTURE_SNAPSHOT, sizeof(rep));
+    }
+}
+
 static void handle_present_surf_port(mach_msg_header_t *h) {
     ca_msg_present_port_req_t *req = (ca_msg_present_port_req_t *)h;
     ca_msg_present_rep_t rep;
@@ -4303,6 +4375,9 @@ int ca_render_server_dispatch(mach_msg_header_t *h) {
         return 1;
     case CA_MSG_CAPTURE_CLIENT:
         handle_capture_client(h);
+        return 1;
+    case CA_MSG_CAPTURE_SNAPSHOT:
+        handle_capture_snapshot(h);
         return 1;
     default:
         return 0;
