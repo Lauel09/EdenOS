@@ -426,6 +426,8 @@ bool EdenXHCIHIDDriver::start(IOService *provider)
 void EdenXHCIHIDDriver::stop(IOService *provider)
 {
     fPollRunning = false;
+    if (fIntrPipe)
+        fIntrPipe->Abort();
     if (fInterface && fInterface->isOpen(this))
         fInterface->close(this);
     super::stop(provider);
@@ -434,6 +436,8 @@ void EdenXHCIHIDDriver::stop(IOService *provider)
 bool EdenXHCIHIDDriver::willTerminate(IOService *provider, IOOptionBits options)
 {
     fPollRunning = false;
+    if (fIntrPipe)
+        fIntrPipe->Abort();
     return super::willTerminate(provider, options);
 }
 

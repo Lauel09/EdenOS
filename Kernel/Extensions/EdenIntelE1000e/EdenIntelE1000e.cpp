@@ -32,7 +32,7 @@
 #define E1000_MAX_FRAME_LEN     1518
 #define E1000_POLL_FAST_US      200
 #define E1000_POLL_IDLE_US      5000
-#define E1000_POLL_IRQ_US       50000
+#define E1000_POLL_IRQ_US       1000000
 
 enum {
     kE1000MediumAuto = 0,
