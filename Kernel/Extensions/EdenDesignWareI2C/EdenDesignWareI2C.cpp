@@ -20,6 +20,7 @@
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/pci/IOPCIDevice.h>
+#include <IOKit/pwr_mgt/RootDomain.h>
 #include <pexpert/pexpert.h>
 
 #include "EdenDesignWareI2C.h"
@@ -27,8 +28,8 @@
 #include "EdenDesignWareI2CTransfer.h"
 #include "lpssreg.h"
 
-#define super PDI2CController
-OSDefineMetaClassAndStructors(EdenDesignWareI2C, PDI2CController);
+#define super EdenI2CController
+OSDefineMetaClassAndStructors(EdenDesignWareI2C, EdenI2CController);
 
 static EdenDesignWareI2C *
 controllerOf(struct dwiic_softc *sc)
@@ -133,7 +134,22 @@ EdenDesignWareI2C::start(IOService *provider)
           fSoftc.tx_fifo_depth, fSoftc.rx_fifo_depth, fSoftc.ss_hcnt, fSoftc.ss_lcnt, fSoftc.fs_hcnt,
           fSoftc.fs_lcnt, fSoftc.sda_hold_time, fSoftc.sc_poll ? "polling" : "interrupt");
 
-    publishHIDDevices();
+    static IOPMPowerState states[] = {
+        { kIOPMPowerStateVersion1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { kIOPMPowerStateVersion1, kIOPMPowerOn | kIOPMDeviceUsable, kIOPMPowerOn, kIOPMPowerOn,
+          0, 0, 0, 0, 0, 0, 0, 0 },
+    };
+    PMinit();
+    provider->joinPMtree(this);
+    registerPowerDriver(this, states, 2);
+    makeUsable();
+
+    OSArray *devices = fData != NULL ? OSDynamicCast(OSArray, fData->getObject(kEdenDWIICDevicesKey))
+                                     : NULL;
+    UInt32 count = publishDevices(devices);
+    if (count != 0) {
+        IOLog("%s: %u device(s) on the bus\n", fSoftc.sc_name, count);
+    }
     return true;
 }
 
@@ -142,6 +158,7 @@ EdenDesignWareI2C::attachPCI(IOPCIDevice *pci)
 {
     uint8_t pm = 0;
 
+    fPCI = pci;
     /* power state D0 */
     if (pci->findPCICapability(kIOPCIPowerManagementCapability, &pm) != 0 && pm != 0) {
         UInt16 csr = pci->configRead16(pm + 4);
@@ -270,53 +287,30 @@ EdenDesignWareI2C::interruptAction(IOInterruptEventSource *, int)
     IOLockUnlock(fIntrLock);
 }
 
-/* A device tree child per ACPI HID over I2C device, for publishDevices() */
-void
-EdenDesignWareI2C::publishHIDDevices(void)
-{
-    OSArray *devices = fData != NULL ? OSDynamicCast(OSArray, fData->getObject(kEdenDWIICDevicesKey)) : NULL;
-    if (devices == NULL) {
-        return;
-    }
-    IORegistryEntry *bus = OSTypeAlloc(IORegistryEntry);
-    if (bus == NULL || !bus->init()) {
-        OSSafeReleaseNULL(bus);
-        return;
-    }
-    OSArray *children = OSArray::withCapacity(devices->getCount());
-    for (unsigned i = 0; children != NULL && i < devices->getCount(); i++) {
-        OSDictionary *properties = OSDynamicCast(OSDictionary, devices->getObject(i));
-        IORegistryEntry *child = properties != NULL ? OSTypeAlloc(IORegistryEntry) : NULL;
-        if (child != NULL && child->init(OSDictionary::withDictionary(properties))) {
-            child->setName("hid", gIODTPlane);
-            if (child->attachToParent(bus, gIODTPlane)) {
-                children->setObject(child);
-            }
-        }
-        OSSafeReleaseNULL(child);
-    }
-
-    IOLog("%s: %u device(s) on the bus\n", fSoftc.sc_name, publishDevices(bus));
-
-    for (unsigned i = 0; children != NULL && i < children->getCount(); i++) {
-        ((IORegistryEntry *)children->getObject(i))->detachFromParent(bus, gIODTPlane);
-    }
-    OSSafeReleaseNULL(children);
-    bus->release();
-}
-
 IOReturn
-EdenDesignWareI2C::transferLocked(UInt8 addr, const UInt8 *tx, UInt32 txLen, UInt8 *rx, UInt32 rxLen,
-                                  UInt32, IOOptionBits options)
+EdenDesignWareI2C::execute(i2c_op_t op, UInt8 addr, const UInt8 *cmd, size_t cmdlen, UInt8 *buf,
+                           size_t len)
 {
+    enum eden_dwiic_result result;
     IOReturn ret;
 
-    switch (eden_dwiic_transfer(&fSoftc, addr, tx, txLen, rx, rxLen)) {
+    if (fAsleep) {
+        return kIOReturnNotReady;
+    }
+    if (I2C_OP_READ_P(op)) {
+        result = eden_dwiic_transfer(&fSoftc, addr, cmd, (uint32_t)cmdlen, buf, (uint32_t)len);
+    } else if (cmdlen == 0 || len == 0) {
+        result = eden_dwiic_transfer(&fSoftc, addr, cmdlen != 0 ? cmd : buf,
+                                     (uint32_t)(cmdlen != 0 ? cmdlen : len), NULL, 0);
+    } else {
+        return kIOReturnUnsupported;
+    }
+    switch (result) {
     case EDEN_DWIIC_OK:
         return kIOReturnSuccess;
     case EDEN_DWIIC_NO_DEVICE:
-        ret = kIOReturnNotResponding;
-        break;
+        /* a declared device that is not fitted: not worth a line */
+        return kIOReturnNotResponding;
     case EDEN_DWIIC_ABORTED:
         ret = kIOReturnIOError;
         break;
@@ -327,16 +321,61 @@ EdenDesignWareI2C::transferLocked(UInt8 addr, const UInt8 *tx, UInt32 txLen, UIn
         ret = kIOReturnTimeout;
         break;
     }
-    if (!(options & kPDI2CTransferQuiet)) {
+    /* a polled device can fail many times a second */
+    if (fFailures < 16) {
+        fFailures++;
         IOLog("%s: 0x%02x failed (0x%x), abort source 0x%x\n", fSoftc.sc_name, addr, ret,
               fSoftc.sc_i2c_xfer.abort_source);
     }
     return ret;
 }
 
+/* The block loses its state with its power: set it up again as start() did. */
+void
+EdenDesignWareI2C::resume(void)
+{
+    if (fPCI != NULL) {
+        uint8_t pm = 0;
+        if (fPCI->findPCICapability(kIOPCIPowerManagementCapability, &pm) != 0 && pm != 0) {
+            UInt16 csr = fPCI->configRead16(pm + 4);
+            if ((csr & 0x3) != 0) {
+                fPCI->configWrite16(pm + 4, csr & ~0x3);
+                IOSleep(10);
+            }
+        }
+        fPCI->setMemoryEnable(true);
+        regWrite(LPSS_RESETS, (LPSS_RESETS_FUNC | LPSS_RESETS_IDMA));
+    }
+    if (dwiic_init(&fSoftc) != 0) {
+        IOLog("%s: failed to resume\n", fSoftc.sc_name);
+        return;
+    }
+    dwiic_write(&fSoftc, DW_IC_INTR_MASK, 0);
+    dwiic_enable(&fSoftc, 0);
+    dwiic_read(&fSoftc, DW_IC_CLR_INTR);
+    fAsleep = false;
+}
+
+IOReturn
+EdenDesignWareI2C::setPowerState(unsigned long state, IOService *)
+{
+    /* the bus lock keeps a transfer from running across the change */
+    lockBus();
+    if (state == 0 && !fAsleep) {
+        fAsleep = true;
+        dwiic_write(&fSoftc, DW_IC_INTR_MASK, 0);
+        dwiic_enable(&fSoftc, 0);
+    } else if (state != 0 && fAsleep) {
+        resume();
+    }
+    unlockBus();
+    return IOPMAckImplied;
+}
+
 void
 EdenDesignWareI2C::stop(IOService *provider)
 {
+    PMstop();
     if (fInterrupt != NULL) {
         fInterrupt->disable();
         fIntrLoop->removeEventSource(fInterrupt);

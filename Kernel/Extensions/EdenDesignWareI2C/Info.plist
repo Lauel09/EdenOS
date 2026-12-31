@@ -53,7 +53,7 @@
 	<dict>
 		<key>com.apple.iokit.IOPCIFamily</key>
 		<string>1.0.0</string>
-		<key>org.puredarwin.iokit.PDI2CFamily</key>
+		<key>com.edenos.iokit.EdenI2C</key>
 		<string>1.0.0</string>
 		<key>com.apple.kpi.iokit</key>
 		<string>8.0.0</string>

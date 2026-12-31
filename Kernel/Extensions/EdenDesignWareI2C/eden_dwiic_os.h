@@ -14,16 +14,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* transfer operations: bit 0 asks for STOP, bit 1 is a write, bit 2 a block read */
-#define I2C_OP_READ_WITH_STOP	1
-#define I2C_OP_WRITE_WITH_STOP	3
-#define I2C_OP_READ_P(x)	(!((x) & 2))
-#define I2C_OP_WRITE_P(x)	((x) & 2)
-#define I2C_OP_STOP_P(x)	((x) & 1)
-#define I2C_OP_BLKMODE_P(x)	((x) & 4)
-
-/* transfer flags */
-#define I2C_F_POLL		0x01
+/* transfer operations and flags */
+#include "../EdenI2C/i2cvar.h"
 
 #ifdef __cplusplus
 extern "C" {

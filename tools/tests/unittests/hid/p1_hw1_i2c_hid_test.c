@@ -6,11 +6,9 @@
  * p1_hw1_i2c_hid_test.c -- Host ASan/UBSan unit test for the HID-over-I2C
  * touchpad stack (P1-HW-1, Ticket #3).
  *
- * Exercises real production headers and inline protocol/bounds helpers from:
- *   - Kernel/Extensions/PDI2CFamily/include/PDI2CController.h
- *   - Kernel/Extensions/PDI2CHID/PDI2CHIDDevice.h
- * and runs the DesignWare controller code (EdenDesignWareI2C/dwiic.c) over a
- * simulated register block.
+ * Runs the production C code: EdenDesignWareI2C/dwiic.c over a simulated
+ * register block, and EdenI2C + EdenI2CHID (ihidev.c, hid.c, hidms.c,
+ * eden_hidptr.c) over a simulated HID device.
  */
 
 #include <limits.h>
@@ -22,10 +20,36 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../../../../Kernel/Extensions/PDI2CFamily/include/PDI2CController.h"
-#include "../../../../Kernel/Extensions/PDI2CHID/PDI2CHIDDevice.h"
+#define _I2C_PRIVATE
+#define EDEN_IHIDEV_HOST
+#define EXT "../../../../Kernel/Extensions/"
+
+#include "../../../../Kernel/Extensions/EdenI2C/eden_i2c_os.h"
 #include "../../../../Kernel/Extensions/EdenDesignWareI2C/EdenDesignWareI2CTransfer.h"
 #include "../../../../Kernel/Extensions/EdenDesignWareI2C/dwiic.c"
+#undef DPRINTF
+
+static void *host_alloc(size_t n) {
+    return calloc(1, n ? n : 1);
+}
+static void host_free(void *p) {
+    free(p);
+}
+static void quiet(const char *format, ...) {
+    (void)format;
+}
+
+#define printf quiet
+#include "../../../../Kernel/Extensions/EdenI2C/i2c_exec.c"
+#include "../../../../Kernel/Extensions/EdenI2CHID/hid.c"
+#undef DPRINTF
+#include "../../../../Kernel/Extensions/EdenI2CHID/hidms.c"
+#undef DPRINTF
+#include "../../../../Kernel/Extensions/EdenI2CHID/ihidev.c"
+#include "../../../../Kernel/Extensions/EdenI2CHID/eden_hidptr.c"
+#undef printf
+#undef malloc
+#undef free
 
 static int g_failures = 0;
 static int g_checks = 0;
@@ -44,37 +68,23 @@ static void put_le16(uint8_t *buf, size_t off, uint16_t val) {
     buf[off + 1] = (uint8_t)((val >> 8) & 0xffu);
 }
 
-static void test_i2c_controller_validation(void) {
+static void test_transfer_arguments(void) {
     uint8_t tx[4] = {1, 2, 3, 4};
     uint8_t rx[4] = {0};
 
-    CHECK(pd_i2c_addr_valid(0x00u), "7-bit addr 0x00 valid");
-    CHECK(pd_i2c_addr_valid(0x15u), "7-bit addr 0x15 valid");
-    CHECK(pd_i2c_addr_valid(0x7fu), "7-bit addr 0x7f valid");
-    CHECK(!pd_i2c_addr_valid(0x80u), "addr 0x80 rejected");
-    CHECK(!pd_i2c_addr_valid(0x3ffu), "10-bit addr rejected");
-    CHECK(!pd_i2c_addr_valid(UINT32_MAX), "UINT32_MAX addr rejected");
-
-    CHECK(pd_i2c_transfer_args_valid(0x15u, tx, 2, NULL, 0), "write-only valid");
-    CHECK(pd_i2c_transfer_args_valid(0x15u, NULL, 0, rx, 2), "read-only valid");
-    CHECK(pd_i2c_transfer_args_valid(0x15u, tx, 2, rx, 4), "write+read valid");
-
-    CHECK(!pd_i2c_transfer_args_valid(0x15u, NULL, 0, NULL, 0), "empty transfer rejected");
-    CHECK(!pd_i2c_transfer_args_valid(0x80u, tx, 2, NULL, 0), "non-7bit transfer addr rejected");
-    CHECK(!pd_i2c_transfer_args_valid(0x15u, NULL, 2, NULL, 0), "NULL tx with txLen>0 rejected");
-    CHECK(!pd_i2c_transfer_args_valid(0x15u, NULL, 0, NULL, 2), "NULL rx with rxLen>0 rejected");
-    CHECK(!pd_i2c_transfer_args_valid(0x15u, tx, UINT32_MAX, rx, 1),
-          "txLen + rxLen uint32 overflow rejected");
-    CHECK(!pd_i2c_transfer_args_valid(0x15u, tx, 0x80000000u, rx, 0x80000001u),
-          "large txLen + rxLen overflow rejected");
-
-    CHECK(pd_i2c_transfer_timeout_us(0, 0) == 10000u, "base timeout 10000us");
-    CHECK(pd_i2c_transfer_timeout_us(2, 30) == 11500u, "timeout uses max(tx, rx)");
-    CHECK(pd_i2c_transfer_timeout_us(100, 10) == 15000u, "timeout uses tx when larger");
-    CHECK(pd_i2c_transfer_timeout_us(UINT32_MAX, 0) == UINT32_MAX,
-          "timeout saturates at UINT32_MAX without UB");
-    CHECK(pd_i2c_transfer_timeout_us(0, 0x10000000u) == UINT32_MAX,
-          "large rx timeout saturates cleanly");
+    CHECK(eden_i2c_args_ok(0x00u, tx, 2, NULL, 0), "7-bit addr 0x00 valid");
+    CHECK(eden_i2c_args_ok(0x15u, tx, 2, NULL, 0), "7-bit addr 0x15 valid");
+    CHECK(eden_i2c_args_ok(0x7fu, tx, 2, NULL, 0), "7-bit addr 0x7f valid");
+    CHECK(!eden_i2c_args_ok(0x80u, tx, 2, NULL, 0), "addr 0x80 rejected");
+    CHECK(!eden_i2c_args_ok(0x3ffu, tx, 2, NULL, 0), "10-bit addr rejected");
+    CHECK(!eden_i2c_args_ok(UINT32_MAX, tx, 2, NULL, 0), "UINT32_MAX addr rejected");
+    CHECK(eden_i2c_args_ok(0x15u, NULL, 0, rx, 2), "read-only valid");
+    CHECK(eden_i2c_args_ok(0x15u, tx, 2, rx, 4), "write+read valid");
+    CHECK(!eden_i2c_args_ok(0x15u, NULL, 0, NULL, 0), "empty transfer rejected");
+    CHECK(!eden_i2c_args_ok(0x15u, NULL, 2, NULL, 0), "NULL command rejected");
+    CHECK(!eden_i2c_args_ok(0x15u, NULL, 0, NULL, 2), "NULL buffer rejected");
+    CHECK(!eden_i2c_args_ok(0x15u, tx, SIZE_MAX, rx, 1), "huge command rejected");
+    CHECK(!eden_i2c_args_ok(0x15u, tx, 1, rx, SIZE_MAX), "huge read rejected");
 }
 
 /*
@@ -394,16 +404,12 @@ static void test_designware_transfers(int poll) {
         CHECK(g_sim.sleeps > 0 && g_sim.irqs > 0, "interrupt mode sleeps and is woken");
     }
 
-    /* a HID descriptor read, as PDI2CHID does it */
+    /* a HID descriptor read, as ihidev makes it */
     sim_setup(&sc, 32, poll);
-    memset(g_sim.slave_tx, 0, PD_I2C_HID_DESC_LENGTH);
-    put_le16(g_sim.slave_tx, 0, PD_I2C_HID_DESC_LENGTH);
-    put_le16(g_sim.slave_tx, 4, 240u);
-    put_le16(tx, 0, 0x0001u);
-    pd_i2c_hid_desc_t desc;
-    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 2, rx, PD_I2C_HID_DESC_LENGTH) == EDEN_DWIIC_OK &&
-              pd_i2c_hid_parse_desc(rx, &desc) && desc.rdesc_length == 240u,
-          "HID descriptor read and parsed");
+    put_le16(tx, 0, 0x0020u);
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 2, rx, sizeof(struct i2c_hid_desc)) == EDEN_DWIIC_OK &&
+              memcmp(rx, g_sim.slave_tx, sizeof(struct i2c_hid_desc)) == 0,
+          "30-byte HID descriptor read");
 }
 
 static void test_designware_errors(int poll) {
@@ -483,170 +489,554 @@ static void test_pci_match_list(void) {
     CHECK(strstr(text, "0x34e81022") == NULL, "other vendor not matched");
 }
 
-static void test_hid_descriptor_parsing(void) {
-    uint8_t raw[PD_I2C_HID_DESC_LENGTH];
-    pd_i2c_hid_desc_t desc;
+/*
+ * A HID over I2C device behind an i2c_controller, so that the requests go
+ * through iic_exec as they do in the kernel.
+ */
+#define REG_DESC 0x20u
+#define REG_RDESC 0x21u
+#define REG_COMMAND 0x22u
+#define REG_DATA 0x23u
 
-    memset(raw, 0, sizeof(raw));
-    put_le16(raw, 0, PD_I2C_HID_DESC_LENGTH);
-    put_le16(raw, 2, 0x0100u);
-    put_le16(raw, 4, 240u);     /* wReportDescLength */
-    put_le16(raw, 6, 0x0002u);  /* wReportDescRegister */
-    put_le16(raw, 8, 0x0003u);  /* wInputRegister */
-    put_le16(raw, 10, 64u);     /* wMaxInputLength */
-    put_le16(raw, 16, 0x0005u); /* wCommandRegister */
-    put_le16(raw, 18, 0x0006u); /* wDataRegister */
-    put_le16(raw, 20, 0x04f3u); /* wVendorID (ELAN) */
-    put_le16(raw, 22, 0x311cu); /* wProductID */
-    put_le16(raw, 24, 0x0102u); /* wVersionID */
+static const uint8_t kMouseRdesc[] = {
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x01, 0x09, 0x01, 0xA1, 0x00, 0x05, 0x09,
+    0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x05, 0x81, 0x01, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38,
+    0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06, 0xC0, 0xC0};
 
-    memset(&desc, 0, sizeof(desc));
-    CHECK(pd_i2c_hid_parse_desc(raw, &desc), "valid 30-byte HID descriptor parses");
-    CHECK(desc.rdesc_length == 240u, "rdesc_length parsed");
-    CHECK(desc.rdesc_register == 0x0002u, "rdesc_register parsed");
-    CHECK(desc.max_input == 64u, "max_input parsed");
-    CHECK(desc.command_register == 0x0005u, "command_register parsed");
-    CHECK(desc.data_register == 0x0006u, "data_register parsed");
-    CHECK(desc.vendor_id == 0x04f3u, "vendor_id parsed");
-    CHECK(desc.product_id == 0x311cu, "product_id parsed");
-    CHECK(desc.version_id == 0x0102u, "version_id parsed");
+/* one finger touch screen: tip switch, 16 bit X 0..4095 and Y 0..2047 */
+static const uint8_t kTouchRdesc[] = {0x05, 0x0D, 0x09, 0x04, 0xA1, 0x01, 0x85, 0x04, 0x09, 0x22,
+                                      0xA1, 0x02, 0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01,
+                                      0x95, 0x01, 0x81, 0x02, 0x75, 0x07, 0x81, 0x03, 0x05, 0x01,
+                                      0x26, 0xFF, 0x0F, 0x75, 0x10, 0x95, 0x01, 0x09, 0x30, 0x81,
+                                      0x02, 0x26, 0xFF, 0x07, 0x09, 0x31, 0x81, 0x02, 0xC0, 0xC0};
 
-    /* Exact upper bound accepted */
-    put_le16(raw, 4, PD_I2C_HID_MAX_RDESC);
-    CHECK(pd_i2c_hid_parse_desc(raw, &desc), "rdesc_length == 4096 accepted");
+struct fake {
+    struct i2c_controller tag;
+    uint8_t desc[30];
+    uint8_t rdesc[IHIDEV_MAX_DESCRIPTOR];
+    uint8_t input[64]; /* the next packet, handed out once */
+    int input_len;
+    uint8_t reply[64]; /* GET_REPORT answer */
+    int reply_len;
+    uint8_t written[64]; /* last SET_REPORT or GET_REPORT command */
+    size_t written_len;
+    int absent, fail_rdesc, fail_reset, fail_input, never_reset;
+    int powered, resets, pending_reset, get_reports, depth, violations;
+};
 
-    /* Oversized report descriptor rejected */
-    put_le16(raw, 4, PD_I2C_HID_MAX_RDESC + 1u);
-    CHECK(!pd_i2c_hid_parse_desc(raw, &desc), "rdesc_length == 4097 rejected");
+static struct fake g_dev;
+static unsigned long g_slept;
+static int g_live, g_allocs, g_fail_alloc;
+static size_t g_live_bytes;
 
-    /* Zero report descriptor rejected */
-    put_le16(raw, 4, 0u);
-    CHECK(!pd_i2c_hid_parse_desc(raw, &desc), "rdesc_length == 0 rejected");
-
-    /* Bad descriptor length rejected */
-    put_le16(raw, 4, 240u);
-    put_le16(raw, 0, 29u);
-    CHECK(!pd_i2c_hid_parse_desc(raw, &desc), "wHIDDescLength == 29 rejected");
-    put_le16(raw, 0, 31u);
-    CHECK(!pd_i2c_hid_parse_desc(raw, &desc), "wHIDDescLength == 31 rejected");
-    put_le16(raw, 0, 0xffffu);
-    CHECK(!pd_i2c_hid_parse_desc(raw, &desc), "wHIDDescLength == 0xffff rejected");
+void *eden_ihid_alloc(size_t n) {
+    if (++g_allocs == g_fail_alloc) {
+        return NULL;
+    }
+    g_live++;
+    g_live_bytes += n;
+    return host_alloc(n);
 }
 
-static void test_hid_input_and_report_bounds(void) {
-    uint8_t pkt[64];
-    uint8_t cmd[8];
-    uint32_t n;
-
-    CHECK(pd_i2c_hid_input_read_len(0u, PD_I2C_HID_MAX_REPORT) == PD_I2C_HID_MAX_REPORT,
-          "max_input=0 falls back to buffer cap");
-    CHECK(pd_i2c_hid_input_read_len(1u, PD_I2C_HID_MAX_REPORT) == PD_I2C_HID_MAX_REPORT,
-          "max_input=1 falls back to buffer cap");
-    CHECK(pd_i2c_hid_input_read_len(2u, PD_I2C_HID_MAX_REPORT) == 2u, "max_input=2 preserved");
-    CHECK(pd_i2c_hid_input_read_len(64u, PD_I2C_HID_MAX_REPORT) == 64u, "max_input=64 preserved");
-    CHECK(pd_i2c_hid_input_read_len(512u, PD_I2C_HID_MAX_REPORT) == PD_I2C_HID_MAX_REPORT,
-          "max_input>cap clamped to buffer cap");
-
-    memset(pkt, 0, sizeof(pkt));
-    put_le16(pkt, 0, 0u);
-    CHECK(pd_i2c_hid_input_payload_len(pkt, sizeof(pkt)) == 0u, "idle length 0 yields 0 payload");
-    put_le16(pkt, 0, 2u);
-    CHECK(pd_i2c_hid_input_payload_len(pkt, sizeof(pkt)) == 0u, "length 2 yields 0 payload");
-    put_le16(pkt, 0, 10u);
-    CHECK(pd_i2c_hid_input_payload_len(pkt, sizeof(pkt)) == 8u, "length 10 yields 8-byte payload");
-    put_le16(pkt, 0, 300u);
-    CHECK(pd_i2c_hid_input_payload_len(pkt, sizeof(pkt)) == 62u,
-          "oversized packet length clamped to read window");
-
-    /* Short report ID (< 15): 6-byte command */
-    memset(cmd, 0, sizeof(cmd));
-    n = pd_i2c_hid_encode_report_cmd(cmd, 0x0005u, 0x0006u, PD_I2C_HID_OP_GET_REPORT, 2u, 3u);
-    CHECK(n == 6u, "id < 15 encodes 6-byte command");
-    CHECK(cmd[0] == 0x05u && cmd[1] == 0x00u, "cmd_reg LE16");
-    CHECK(cmd[2] == 0x33u && cmd[3] == PD_I2C_HID_OP_GET_REPORT,
-          "feature type(3) | id(3) + opcode");
-    CHECK(cmd[4] == 0x06u && cmd[5] == 0x00u, "data_reg LE16");
-
-    /* Extended report ID (>= 15): 7-byte command */
-    memset(cmd, 0, sizeof(cmd));
-    n = pd_i2c_hid_encode_report_cmd(cmd, 0x0105u, 0x0206u, PD_I2C_HID_OP_SET_REPORT, 1u, 0x1cu);
-    CHECK(n == 7u, "id >= 15 encodes 7-byte command");
-    CHECK(cmd[0] == 0x05u && cmd[1] == 0x01u, "cmd_reg LE16 ext");
-    CHECK(cmd[2] == 0x2fu && cmd[3] == PD_I2C_HID_OP_SET_REPORT, "output type(2) | 0x0f + opcode");
-    CHECK(cmd[4] == 0x1cu, "extended report id byte");
-    CHECK(cmd[5] == 0x06u && cmd[6] == 0x02u, "data_reg LE16 ext");
-
-    /* Invalid report type rejected */
-    CHECK(pd_i2c_hid_encode_report_cmd(cmd, 0x0005u, 0x0006u, PD_I2C_HID_OP_GET_REPORT, 3u, 1u) ==
-              0u,
-          "report_type > 2 rejected");
-
-    /* SET_REPORT buffer fit + integer overflow regression (Defect #2) */
-    CHECK(pd_i2c_hid_set_report_fits(6u, 24u, PD_I2C_HID_SET_REPORT_BUF), "6+2+24 == 32 fits");
-    CHECK(!pd_i2c_hid_set_report_fits(6u, 25u, PD_I2C_HID_SET_REPORT_BUF), "6+2+25 > 32 rejected");
-    CHECK(pd_i2c_hid_set_report_fits(7u, 23u, PD_I2C_HID_SET_REPORT_BUF), "7+2+23 == 32 fits");
-    CHECK(!pd_i2c_hid_set_report_fits(7u, 24u, PD_I2C_HID_SET_REPORT_BUF), "7+2+24 > 32 rejected");
-    CHECK(!pd_i2c_hid_set_report_fits(6u, 0u, PD_I2C_HID_SET_REPORT_BUF), "len=0 rejected");
-    CHECK(!pd_i2c_hid_set_report_fits(6u, SIZE_MAX - 5u, PD_I2C_HID_SET_REPORT_BUF),
-          "SIZE_MAX-5 wrap-around rejected");
-    CHECK(!pd_i2c_hid_set_report_fits(7u, SIZE_MAX, PD_I2C_HID_SET_REPORT_BUF),
-          "SIZE_MAX wrap-around rejected");
+void eden_ihid_free(void *p, size_t n) {
+    g_live--;
+    g_live_bytes -= n;
+    host_free(p);
 }
 
-static void test_touchpad_reports(void) {
-    /* Default mouse-mode I2C touchpad descriptor (Report ID 1: 3 buttons + rel X/Y + wheel) */
-    static const uint8_t kMouseRdesc[] = {0x05, 0x01, /* Usage Page (Generic Desktop) */
-                                          0x09, 0x02, /* Usage (Mouse) */
-                                          0xA1, 0x01, /* Collection (Application) */
-                                          0x85, 0x01, /*   Report ID (1) */
-                                          0x09, 0x01, /*   Usage (Pointer) */
-                                          0xA1, 0x00, /*   Collection (Physical) */
-                                          0x05, 0x09, /*     Usage Page (Button) */
-                                          0x19, 0x01, /*     Usage Min (1) */
-                                          0x29, 0x03, /*     Usage Max (3) */
-                                          0x15, 0x00, /*     Log Min (0) */
-                                          0x25, 0x01, /*     Log Max (1) */
-                                          0x95, 0x03, /*     Report Count (3) */
-                                          0x75, 0x01, /*     Report Size (1) */
-                                          0x81, 0x02, /*     Input (Data, Var, Abs) */
-                                          0x95, 0x01, /*     Report Count (1) */
-                                          0x75, 0x05, /*     Report Size (5) */
-                                          0x81, 0x01, /*     Input (Const) */
-                                          0x05, 0x01, /*     Usage Page (Generic Desktop) */
-                                          0x09, 0x30, /*     Usage (X) */
-                                          0x09, 0x31, /*     Usage (Y) */
-                                          0x09, 0x38, /*     Usage (Wheel) */
-                                          0x15, 0x81, /*     Log Min (-127) */
-                                          0x25, 0x7F, /*     Log Max (127) */
-                                          0x75, 0x08, /*     Report Size (8) */
-                                          0x95, 0x03, /*     Report Count (3) */
-                                          0x81, 0x06, /*     Input (Data, Var, Rel) */
-                                          0xC0, 0xC0};
-    pd_i2c_hid_ptr_layout_t lay;
-    pd_i2c_hid_parse_rdesc(kMouseRdesc, sizeof(kMouseRdesc), &lay);
-    CHECK(lay.has_mouse && lay.mouse_report_id == 1u, "mouse report ID 1 parsed");
-    CHECK(lay.mouse_btn_off == 0u && lay.mouse_btn_cnt == 3u, "mouse buttons offset/count");
-    CHECK(lay.mouse_x_off == 8u && lay.mouse_y_off == 16u && lay.mouse_w_off == 24u,
-          "mouse X/Y/Wheel offsets");
+void eden_ihid_sleep(unsigned int ms) {
+    g_slept += ms;
+}
+void eden_ihid_log(const char *format, ...) {
+    (void)format;
+}
 
-    const uint8_t rpt[5] = {0x01u, 0x01u, 0x0Au, 0xFBu, 0xFFu}; /* btn1, dx=+10, dy=-5, dz=-1 */
-    pd_i2c_hid_ptr_event_t ev = pd_i2c_hid_decode_ptr(&lay, rpt, sizeof(rpt));
-    CHECK(ev.valid, "mouse report decoded");
-    CHECK(ev.dx == 10 && ev.dy == -5 && ev.dz == -1 && ev.buttons == 1u,
-          "mouse dx/dy/dz/buttons match");
+static int fake_acquire(void *cookie, int flags) {
+    struct fake *d = (struct fake *)cookie;
+    (void)flags;
+    d->violations += d->depth++ != 0;
+    return 0;
+}
+
+static void fake_release(void *cookie, int flags) {
+    struct fake *d = (struct fake *)cookie;
+    (void)flags;
+    d->violations += --d->depth != 0;
+}
+
+static void fake_answer(uint8_t *buf, size_t len, const uint8_t *data, size_t n) {
+    memset(buf, 0, len);
+    memcpy(buf, data, n < len ? n : len);
+}
+
+static int fake_exec(void *cookie, i2c_op_t op, i2c_addr_t addr, const void *vcmd, size_t cmdlen,
+                     void *vbuf, size_t len, int flags) {
+    struct fake *d = (struct fake *)cookie;
+    const uint8_t *cmd = (const uint8_t *)vcmd;
+    uint8_t *buf = (uint8_t *)vbuf;
+    (void)flags;
+
+    d->violations += d->depth != 1 || !eden_i2c_args_ok(addr, vcmd, cmdlen, vbuf, len);
+    if (d->absent || addr != 0x2c) {
+        return 1;
+    }
+    if (cmdlen == 0) { /* input register */
+        if (d->pending_reset) {
+            fake_answer(buf, len, (const uint8_t *)"", 0);
+            if (d->never_reset) {
+                memset(buf, 0xff, len);
+            } else {
+                d->pending_reset = 0;
+            }
+            return 0;
+        }
+        if (d->fail_input) {
+            return 1;
+        }
+        fake_answer(buf, len, d->input, (size_t)d->input_len);
+        d->input_len = 0;
+        return 0;
+    }
+    unsigned reg = cmd[0] | (unsigned)cmd[1] << 8;
+    if (reg == REG_DESC && cmdlen == 2) {
+        fake_answer(buf, len, d->desc, sizeof(d->desc));
+    } else if (reg == REG_RDESC && cmdlen == 2) {
+        if (d->fail_rdesc) {
+            return 1;
+        }
+        fake_answer(buf, len, d->rdesc, sizeof(d->rdesc));
+    } else if (reg == REG_COMMAND && cmdlen >= 4) {
+        if (cmd[3] == 0x08) {
+            d->powered = cmd[2] == 0;
+        } else if (cmd[3] == 0x01) {
+            if (d->fail_reset) {
+                return 1;
+            }
+            d->resets++;
+            d->pending_reset = 1;
+        } else {
+            memcpy(d->written, cmd, cmdlen < sizeof(d->written) ? cmdlen : sizeof(d->written));
+            d->written_len = cmdlen;
+            if (cmd[3] == 0x02) {
+                d->get_reports++;
+                fake_answer(buf, len, d->reply, (size_t)d->reply_len);
+            }
+        }
+    } else {
+        d->violations++;
+    }
+    (void)op;
+    return 0;
+}
+
+struct report_log {
+    int calls, releases, id;
+    unsigned raw_len, len;
+    uint8_t data[64];
+};
+
+static struct report_log g_log;
+static struct eden_hidptr g_ptr;
+static struct eden_ptr_event g_event;
+static int g_events;
+
+static void on_input(void *cookie, const u_char *raw, u_int raw_len, int id, u_char *data,
+                     u_int len) {
+    struct report_log *log = (struct report_log *)cookie;
+    log->calls++;
+    log->releases += raw == NULL;
+    log->id = id;
+    log->raw_len = raw_len;
+    log->len = len;
+    memcpy(log->data, data, len < sizeof(log->data) ? len : sizeof(log->data));
+    g_events += eden_hidptr_input(&g_ptr, id, data, len, &g_event);
+}
+
+static void fake_setup(struct ihidev_softc *sc, const uint8_t *rdesc, size_t rdesc_len) {
+    memset(&g_dev, 0, sizeof(g_dev));
+    memset(&g_log, 0, sizeof(g_log));
+    memset(&g_ptr, 0, sizeof(g_ptr));
+    g_events = 0;
+    g_slept = 0;
+    g_allocs = 0;
+    g_fail_alloc = 0;
+    g_dev.tag.ic_cookie = &g_dev;
+    g_dev.tag.ic_acquire_bus = fake_acquire;
+    g_dev.tag.ic_release_bus = fake_release;
+    g_dev.tag.ic_exec = fake_exec;
+    put_le16(g_dev.desc, 0, 30);
+    put_le16(g_dev.desc, 2, 0x0100);
+    put_le16(g_dev.desc, 4, (uint16_t)rdesc_len);
+    put_le16(g_dev.desc, 6, REG_RDESC);
+    put_le16(g_dev.desc, 8, 0x24);
+    put_le16(g_dev.desc, 10, 16);
+    put_le16(g_dev.desc, 16, REG_COMMAND);
+    put_le16(g_dev.desc, 18, REG_DATA);
+    put_le16(g_dev.desc, 20, 0x04f3);
+    put_le16(g_dev.desc, 22, 0x311c);
+    memcpy(g_dev.rdesc, rdesc, rdesc_len);
+    memset(sc, 0, sizeof(*sc));
+    strcpy(sc->sc_name, "ihidev");
+    sc->sc_tag = &g_dev.tag;
+    sc->sc_addr = 0x2c;
+    sc->sc_hid_desc_addr = REG_DESC;
+    sc->sc_cookie = &g_log;
+    sc->sc_input = on_input;
+}
+
+static void finish(struct ihidev_softc *sc) {
+    ihidev_detach(sc);
+    ihidev_free(sc);
+}
+
+/* attach must refuse, keep no memory and leave no bus held */
+static int refused(struct ihidev_softc *sc) {
+    int r = ihidev_attach(sc) != 0 && g_live == 0 && g_live_bytes == 0 && g_dev.depth == 0 &&
+            g_dev.violations == 0;
+    if (!r) {
+        finish(sc);
+    }
+    return r;
+}
+
+static void test_hid_attach(void) {
+    struct ihidev_softc sc;
+
+    fake_setup(&sc, kMouseRdesc, sizeof(kMouseRdesc));
+    CHECK(ihidev_attach(&sc) == 0, "mouse-mode touchpad attaches");
+    CHECK(g_dev.powered && g_dev.resets == 1, "powered on and reset");
+    CHECK(sc.sc_reportlen == (int)sizeof(kMouseRdesc) &&
+              memcmp(sc.sc_report, kMouseRdesc, sizeof(kMouseRdesc)) == 0,
+          "report descriptor read");
+    CHECK(sc.sc_nrepid == 2 && sc.sc_repsizes[1] == 4 && sc.sc_isize == 16, "report sizes");
+    finish(&sc);
+    CHECK(!g_dev.powered && g_live == 0 && g_live_bytes == 0 && g_dev.violations == 0,
+          "detach powers off and frees everything");
+
+    fake_setup(&sc, kMouseRdesc, sizeof(kMouseRdesc));
+    g_dev.absent = 1;
+    CHECK(refused(&sc) && g_slept == 0, "absent device: refused at once");
+
+    static const struct {
+        int off;
+        uint16_t value;
+        const char *what;
+    } bad[] = {
+        {0, 0, "wHIDDescLength 0"},         {0, 29, "wHIDDescLength 29"},
+        {0, 31, "wHIDDescLength 31"},       {0, 0xffff, "wHIDDescLength 0xffff"},
+        {2, 0x0200, "bcdVersion 2.0"},      {4, 0, "report descriptor length 0"},
+        {4, 4097, "descriptor 4097"},       {4, 0xffff, "descriptor 65535"},
+        {10, 0, "wMaxInputLength 0"},       {10, 1, "wMaxInputLength 1"},
+        {10, 4097, "wMaxInputLength 4097"}, {10, 0xffff, "wMaxInputLength 65535"},
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        fake_setup(&sc, kMouseRdesc, sizeof(kMouseRdesc));
+        put_le16(g_dev.desc, (size_t)bad[i].off, bad[i].value);
+        CHECK(refused(&sc) && g_dev.resets == 0 && !g_dev.powered, bad[i].what);
+    }
+
+    fake_setup(&sc, kMouseRdesc, sizeof(kMouseRdesc));
+    put_le16(g_dev.desc, 4, IHIDEV_MAX_DESCRIPTOR);
+    CHECK(ihidev_attach(&sc) == 0, "4096 byte report descriptor accepted");
+    finish(&sc);
+
+    fake_setup(&sc, kMouseRdesc, sizeof(kMouseRdesc));
+    g_dev.never_reset = 1;
+    CHECK(refused(&sc), "reset that never completes is refused");
+    CHECK(g_slept >= 5000 && g_slept <= 5200, "reset wait ends after five seconds");
+
+    fake_setup(&sc, kMouseRdesc, sizeof(kMouseRdesc));
+    g_dev.fail_reset = 1;
+    CHECK(refused(&sc) && !g_dev.powered, "failed reset command powers off");
+
+    fake_setup(&sc, kMouseRdesc, sizeof(kMouseRdesc));
+    g_dev.fail_rdesc = 1;
+    CHECK(refused(&sc) && !g_dev.powered, "report descriptor read failure powers off");
+
+    int leak_free = 1, failures = 0;
+    for (int n = 1; n < 32; n++) {
+        fake_setup(&sc, kMouseRdesc, sizeof(kMouseRdesc));
+        g_fail_alloc = n;
+        if (ihidev_attach(&sc) != 0) {
+            failures++;
+        }
+        finish(&sc);
+        leak_free = leak_free && g_live == 0 && g_live_bytes == 0;
+    }
+    CHECK(leak_free && failures > 0, "every allocation failure is survived without a leak");
+}
+
+static void test_hid_report_descriptors(void) {
+    struct ihidev_softc sc;
+    int clean = 1;
+
+    /* cut off after every byte */
+    for (size_t n = 1; n < sizeof(kMouseRdesc); n++) {
+        fake_setup(&sc, kMouseRdesc, n);
+        if (ihidev_attach(&sc) == 0) {
+            eden_hidptr_setup(&g_ptr, sc.sc_name, sc.sc_report, sc.sc_reportlen, sc.sc_nrepid);
+            finish(&sc);
+        }
+        clean = clean && g_live == 0;
+    }
+    CHECK(clean, "short report descriptors are safe");
+
+    static const uint8_t huge[] = {0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x09, 0x30, 0x77, 0xFF, 0xFF,
+                                   0xFF, 0xFF, 0x97, 0xFF, 0xFF, 0xFF, 0xFF, 0x81, 0x06, 0xC0};
+    fake_setup(&sc, huge, sizeof(huge));
+    CHECK(refused(&sc), "report longer than memory rejected");
+    CHECK(hid_report_size(huge, sizeof(huge), hid_input, 0) == -1, "report size does not wrap");
+
+    static const uint8_t wide_id[] = {0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x86, 0x2C, 0x01,
+                                      0x09, 0x30, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, 0xC0};
+    fake_setup(&sc, wide_id, sizeof(wide_id));
+    CHECK(refused(&sc), "report ID 300 rejected");
+
+    static const uint8_t nothing[] = {0x00, 0x00, 0x00, 0x00};
+    fake_setup(&sc, nothing, sizeof(nothing));
+    CHECK(refused(&sc), "descriptor without items rejected");
+
+    /* random and mutated descriptors, then a report into whatever came out */
+    uint32_t seed = 1;
+    uint8_t rdesc[sizeof(kTouchRdesc) > sizeof(kMouseRdesc) ? sizeof(kTouchRdesc)
+                                                            : sizeof(kMouseRdesc)];
+    for (int round = 0; round < 6000; round++) {
+        const uint8_t *from = (round & 1) ? kTouchRdesc : kMouseRdesc;
+        size_t n = (round & 1) ? sizeof(kTouchRdesc) : sizeof(kMouseRdesc);
+        memcpy(rdesc, from, n);
+        int flips = (round % 3 == 2) ? (int)n : 1 + round % 4;
+        for (int f = 0; f < flips; f++) {
+            seed = seed * 1103515245u + 12345u;
+            rdesc[(seed >> 16) % n] = (uint8_t)(seed >> 3);
+        }
+        fake_setup(&sc, rdesc, n);
+        if (ihidev_attach(&sc) == 0) {
+            eden_hidptr_setup(&g_ptr, sc.sc_name, sc.sc_report, sc.sc_reportlen, sc.sc_nrepid);
+            for (int id = 0; id < sc.sc_nrepid; id++) {
+                uint8_t *data = (uint8_t *)host_alloc(1 + (size_t)(round % 7));
+                memset(data, 0x80, 1 + (size_t)(round % 7));
+                eden_hidptr_input(&g_ptr, id, data, 1 + (u_int)(round % 7), &g_event);
+                host_free(data);
+            }
+            finish(&sc);
+        }
+        clean = clean && g_live == 0 && g_dev.depth == 0;
+    }
+    CHECK(clean, "mutated descriptors and reports are safe");
+}
+
+static void packet(const uint8_t *bytes, int n, int claimed) {
+    memset(g_dev.input, 0, sizeof(g_dev.input));
+    put_le16(g_dev.input, 0, (uint16_t)claimed);
+    memcpy(g_dev.input + 2, bytes, (size_t)n);
+    g_dev.input_len = n + 2;
+}
+
+static void test_hid_input(void) {
+    struct ihidev_softc sc;
+
+    fake_setup(&sc, kMouseRdesc, sizeof(kMouseRdesc));
+    CHECK(ihidev_attach(&sc) == 0, "attach");
+    CHECK(eden_hidptr_setup(&g_ptr, sc.sc_name, sc.sc_report, sc.sc_reportlen, sc.sc_nrepid) == 1 &&
+              g_ptr.reportid[0] == 1 && !eden_hidptr_absolute(&g_ptr),
+          "one relative pointer report");
+
+    const uint8_t move[] = {0x01, 0x01, 0x0A, 0xFB, 0xFF}; /* left, x +10, y -5, wheel -1 */
+    packet(move, 5, 7);
+    CHECK(ihidev_intr(&sc) == 1, "input read");
+    CHECK(g_log.calls == 1 && g_log.id == 1 && g_log.raw_len == 5 && g_log.len == 4,
+          "raw report keeps its ID, data does not");
+    CHECK(g_events == 1 && !g_event.absolute && g_event.dx == 10 && g_event.dy == -5 &&
+              g_event.scroll_v == -1 && g_event.scroll_h == 0 && g_event.buttons == 1,
+          "relative motion, wheel and left button");
+    CHECK(sc.sc_fastpoll, "moving device is polled fast");
+
+    const uint8_t right[] = {0x01, 0x02, 0, 0, 0}, middle[] = {0x01, 0x04, 0, 0, 0};
+    packet(right, 5, 7);
+    ihidev_intr(&sc);
+    CHECK(g_event.buttons == 2, "right button");
+    packet(middle, 5, 7);
+    ihidev_intr(&sc);
+    CHECK(g_event.buttons == 4, "middle button");
+
+    static const int empty[] = {0, 1, 2};
+    for (size_t i = 0; i < 3; i++) {
+        packet(move, 0, empty[i]);
+        int calls = g_log.calls;
+        CHECK(ihidev_intr(&sc) == 0 && g_log.calls == calls, "length without a report ignored");
+    }
+
+    packet(move, 5, 17);
+    int calls = g_log.calls;
+    CHECK(ihidev_intr(&sc) == 0 && g_log.calls == calls, "length past the buffer ignored");
+    packet(move, 5, 16);
+    CHECK(ihidev_intr(&sc) == 1 && g_log.len == 4 && g_log.raw_len == 14,
+          "long length clamped to the declared report");
+    packet(move, 2, 4);
+    CHECK(ihidev_intr(&sc) == 1 && g_log.len == 4 && g_log.data[1] == 0 && g_log.data[3] == 0,
+          "short report padded with zeros");
+    packet(move, 1, 3);
+    CHECK(ihidev_intr(&sc) == 1 && g_log.raw_len == 1 && g_log.data[0] == 0,
+          "ID alone gives a zero report");
+    const uint8_t unknown[] = {0x09, 1, 1, 1, 1};
+    packet(unknown, 5, 7);
+    calls = g_log.calls;
+    CHECK(ihidev_intr(&sc) == 0 && g_log.calls == calls, "unknown report ID dropped");
+    packet(move, 5, 7);
+    g_dev.fail_input = 1;
+    CHECK(ihidev_intr(&sc) == 0 && g_log.calls == calls, "failed read delivers nothing");
+    g_dev.fail_input = 0;
+
+    /* interrupt mode: silence is silence */
+    packet(move, 5, 7);
+    ihidev_intr(&sc);
+    ihidev_intr(&sc);
+    CHECK(g_log.releases == 0, "no release without polling");
+    sc.sc_poll = 1;
+    packet(move, 5, 7);
+    ihidev_intr(&sc);
+    ihidev_intr(&sc);
+    ihidev_intr(&sc);
+    CHECK(g_log.releases == 1 && !sc.sc_fastpoll, "polled silence releases once, then slows");
+
+    CHECK(ihidev_suspend(&sc) == 0 && !g_dev.powered, "suspend powers off");
+    packet(move, 5, 7);
+    calls = g_log.calls;
+    CHECK(ihidev_intr(&sc) == 0 && g_log.calls == calls, "nothing is read while suspended");
+    CHECK(ihidev_resume(&sc) == 0 && g_dev.powered && ihidev_intr(&sc) == 1, "resume");
+    finish(&sc);
+    CHECK(g_dev.violations == 0, "bus held once around each request");
+}
+
+static void test_touch_screen(void) {
+    struct ihidev_softc sc;
+
+    fake_setup(&sc, kTouchRdesc, sizeof(kTouchRdesc));
+    CHECK(ihidev_attach(&sc) == 0, "touch screen attaches");
+    CHECK(eden_hidptr_setup(&g_ptr, sc.sc_name, sc.sc_report, sc.sc_reportlen, sc.sc_nrepid) == 1 &&
+              eden_hidptr_absolute(&g_ptr),
+          "absolute pointer");
+    sc.sc_poll = 1;
+
+    const uint8_t down[] = {0x04, 0x01, 0xFF, 0x0F, 0x00, 0x00};
+    packet(down, 6, 8);
+    ihidev_intr(&sc);
+    CHECK(g_event.absolute && g_event.x == EDEN_HIDPTR_ABS_MAX && g_event.y == 0 &&
+              g_event.buttons == 1,
+          "position scaled to the logical range, tip is the button");
+    ihidev_intr(&sc);
+    CHECK(g_log.releases == 1 && g_event.buttons == 0 && g_event.x == EDEN_HIDPTR_ABS_MAX,
+          "finger up releases without moving");
+
+    const uint8_t outside[] = {0x04, 0x01, 0xFF, 0xFF, 0xFF, 0xFF};
+    packet(outside, 6, 8);
+    ihidev_intr(&sc);
+    CHECK(g_event.x >= 0 && g_event.x <= EDEN_HIDPTR_ABS_MAX && g_event.y >= 0 &&
+              g_event.y <= EDEN_HIDPTR_ABS_MAX,
+          "values outside the logical range are clamped");
+    finish(&sc);
+
+    uint8_t flat[sizeof(kTouchRdesc)];
+    memcpy(flat, kTouchRdesc, sizeof(flat));
+    for (size_t i = 0; i + 2 < sizeof(flat); i++) {
+        if (flat[i] == 0x26) {
+            flat[i + 1] = flat[i + 2] = 0;
+        }
+    }
+    fake_setup(&sc, flat, sizeof(flat));
+    CHECK(ihidev_attach(&sc) == 0 && eden_hidptr_setup(&g_ptr, sc.sc_name, sc.sc_report,
+                                                       sc.sc_reportlen, sc.sc_nrepid) == 0,
+          "empty logical range: no pointer");
+    finish(&sc);
+}
+
+static void test_hid_get_set_report(void) {
+    struct ihidev_softc sc;
+    uint8_t buf[40];
+    u_int len;
+
+    fake_setup(&sc, kMouseRdesc, sizeof(kMouseRdesc));
+    CHECK(ihidev_attach(&sc) == 0, "attach");
+
+    const uint8_t reply[] = {6, 0, 3, 0xAA, 0xBB, 0xCC};
+    memcpy(g_dev.reply, reply, sizeof(reply));
+    g_dev.reply_len = sizeof(reply);
+    memset(buf, 0x11, sizeof(buf));
+    len = 8;
+    CHECK(ihidev_get_report(&sc, I2C_HID_REPORT_TYPE_FEATURE, 3, buf, &len) == 0 && len == 3 &&
+              buf[0] == 0xAA && buf[2] == 0xCC && buf[3] == 0 && buf[8] == 0x11,
+          "short answer: its bytes, the rest zero, nothing past the buffer");
+    CHECK(g_dev.written_len == 6 && g_dev.written[2] == 0x33 && g_dev.written[3] == 0x02 &&
+              g_dev.written[4] == REG_DATA,
+          "GET_REPORT command");
+    len = 2;
+    CHECK(ihidev_get_report(&sc, I2C_HID_REPORT_TYPE_FEATURE, 3, buf, &len) == 0 && len == 2,
+          "long answer truncated");
+    len = 8;
+    CHECK(ihidev_get_report(&sc, I2C_HID_REPORT_TYPE_FEATURE, 4, buf, &len) != 0,
+          "answer for another report rejected");
+    g_dev.reply[0] = g_dev.reply[1] = 0;
+    CHECK(ihidev_get_report(&sc, I2C_HID_REPORT_TYPE_FEATURE, 3, buf, &len) != 0,
+          "empty answer rejected");
+    g_dev.reply[0] = g_dev.reply[1] = 0xff;
+    CHECK(ihidev_get_report(&sc, I2C_HID_REPORT_TYPE_FEATURE, 3, buf, &len) == 0 && len <= 8,
+          "answer claiming 65535 bytes is bounded");
+
+    memset(g_dev.reply, 0, sizeof(g_dev.reply));
+    g_dev.reply[0] = 4;
+    g_dev.reply[2] = 0x5A;
+    len = 8;
+    CHECK(ihidev_get_report(&sc, I2C_HID_REPORT_TYPE_FEATURE, 0, buf, &len) == 0 && len == 2 &&
+              buf[0] == 0x5A,
+          "report without an ID starts after the length");
+
+    len = 0;
+    CHECK(ihidev_get_report(&sc, 3, 3, buf, &len) != 0, "no room rejected");
+    len = IHIDEV_MAX_REPORT + 1;
+    CHECK(ihidev_get_report(&sc, 3, 3, buf, &len) != 0, "oversized read rejected");
+    len = 8;
+    CHECK(ihidev_get_report(&sc, 3, 256, buf, &len) != 0, "ID 256 rejected");
+
+    const uint8_t out[] = {0x10, 0x20};
+    CHECK(ihidev_set_report(&sc, I2C_HID_REPORT_TYPE_FEATURE, 3, out, 2) == 0, "SET_REPORT");
+    static const uint8_t wire[] = {REG_COMMAND, 0, 0x33, 0x03, REG_DATA, 0, 5, 0, 3, 0x10, 0x20};
+    CHECK(g_dev.written_len == sizeof(wire) && memcmp(g_dev.written, wire, sizeof(wire)) == 0,
+          "SET_REPORT bytes");
+    CHECK(ihidev_set_report(&sc, I2C_HID_REPORT_TYPE_OUTPUT, 0x1c, out, 2) == 0 &&
+              g_dev.written[2] == 0x2f && g_dev.written[4] == 0x1c && g_dev.written_len == 12,
+          "report ID 15 and above takes a third byte");
+    CHECK(ihidev_set_report(&sc, I2C_HID_REPORT_TYPE_FEATURE, 0, out, 2) == 0 &&
+              g_dev.written_len == 10 && g_dev.written[6] == 4 && g_dev.written[8] == 0x10,
+          "report without an ID sends none");
+    CHECK(ihidev_set_report(&sc, 3, 3, out, IHIDEV_MAX_REPORT + 1) != 0,
+          "oversized write rejected");
+
+    g_dev.reply_len = 0;
+    put_le16(g_dev.desc, 20, 0);
+    sc.sc_quirks = IHIDEV_QUIRK_RETRY_GET_REPORT;
+    g_dev.get_reports = 0;
+    len = 8;
+    CHECK(ihidev_get_report(&sc, I2C_HID_REPORT_TYPE_FEATURE, 3, buf, &len) != 0 &&
+              g_dev.get_reports == 5,
+          "quirky device is asked five times, then given up on");
+    finish(&sc);
+    CHECK(g_live == 0 && g_live_bytes == 0 && g_dev.violations == 0, "no leak, bus released");
 }
 
 int main(void) {
-    test_i2c_controller_validation();
+    test_transfer_arguments();
     test_designware_init();
     for (int poll = 1; poll >= 0; poll--) {
         test_designware_transfers(poll);
         test_designware_errors(poll);
     }
     test_pci_match_list();
-    test_hid_descriptor_parsing();
-    test_hid_input_and_report_bounds();
-    test_touchpad_reports();
+    test_hid_attach();
+    test_hid_report_descriptors();
+    test_hid_input();
+    test_touch_screen();
+    test_hid_get_set_report();
 
     if (g_failures != 0) {
         fprintf(stderr, "FAIL: p1_hw1_i2c_hid_test (%d failure(s))\n", g_failures);

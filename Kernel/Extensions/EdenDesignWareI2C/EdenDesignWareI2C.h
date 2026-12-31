@@ -22,18 +22,19 @@
 
 #include <IOKit/IOFilterInterruptEventSource.h>
 
-#include "PDI2CController.h"
+#include "EdenI2CController.h"
 #include "dwiicvar.h"
 
 class IOPCIDevice;
 
-class EdenDesignWareI2C : public PDI2CController {
+class EdenDesignWareI2C : public EdenI2CController {
     OSDeclareDefaultStructors(EdenDesignWareI2C);
 
 public:
     virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
     virtual void stop(IOService *provider) APPLE_KEXT_OVERRIDE;
     virtual void free(void) APPLE_KEXT_OVERRIDE;
+    virtual IOReturn setPowerState(unsigned long state, IOService *device) APPLE_KEXT_OVERRIDE;
 
     /* used by the eden_dwiic_* functions that dwiic.c calls */
     uint32_t regRead(int offset) const { return *(volatile uint32_t *)(fRegs + offset); }
@@ -41,15 +42,15 @@ public:
     IOLock *intrLock(void) const { return fIntrLock; }
 
 protected:
-    virtual IOReturn transferLocked(UInt8 addr, const UInt8 *tx, UInt32 txLen, UInt8 *rx,
-                                    UInt32 rxLen, UInt32 timeoutUs, IOOptionBits options) APPLE_KEXT_OVERRIDE;
+    virtual IOReturn execute(i2c_op_t op, UInt8 addr, const UInt8 *cmd, size_t cmdlen, UInt8 *buf,
+                             size_t len) APPLE_KEXT_OVERRIDE;
 
 private:
     bool attachPCI(IOPCIDevice *pci);
     bool attachACPI(IOService *nub);
     void setTimings(OSDictionary *data);
     void attachInterrupt(IOService *provider);
-    void publishHIDDevices(void);
+    void resume(void);
     bool interruptFilter(IOFilterInterruptEventSource *source);
     void interruptAction(IOInterruptEventSource *source, int count);
 
@@ -60,6 +61,9 @@ private:
     IOWorkLoop *fIntrLoop;
     IOFilterInterruptEventSource *fInterrupt;
     OSDictionary *fData;
+    IOPCIDevice *fPCI;
+    UInt32 fFailures;
+    bool fAsleep;
 };
 
 #endif
