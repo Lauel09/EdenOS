@@ -4,10 +4,6 @@
  * filtering, text/JSON formatting, and stats live in strict Denim (tools/clt/log/src/).
  */
 
-#define main denim_log_cli_standalone_main
-#include "log_cli_denim.c"
-#undef main
-
 #include <errno.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -21,6 +17,10 @@
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+
+#define main denim_log_cli_standalone_main
+#include "log_cli_denim.c"
+#undef main
 
 static uint64_t cli_now_wall_ns(void) {
     struct timespec ts;
