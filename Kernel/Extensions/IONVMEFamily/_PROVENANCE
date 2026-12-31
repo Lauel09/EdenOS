@@ -1,0 +1,48 @@
+Upstream: FreeBSD src/sys/dev/nvme (ported for issue #159)
+Repository: https://github.com/freebsd/freebsd-src
+Commit: 23ad750008374f8906f1afb68acc1d2a2a24a5c5
+License: BSD-2-Clause (copyright and SPDX notices kept in every copied file)
+
+Copied unchanged (BSD-2-Clause):
+  nvme.c
+  nvme_ctrlr_cmd.c
+  nvme_ns.c
+  nvme_ns_cmd.c
+  nvme_util.c
+  nvme_linux.h
+
+Copied and modified for EdenOS recovery (BSD-2-Clause):
+  nvme.h         - cast sv to uint32_t before shifting by 31 in
+                   nvme_admin_set_feature_cmd().
+  nvme_ctrlr.c   - exported nvme_ctrlr_fail(), quiesce the IOKit device
+                   before completing failed requests, and bound the
+                   controller reset restart phase with reset_deadline.
+  nvme_qpair.c   - detach the tracker and request before invoking the
+                   completion callback, complete failed requests outside
+                   the qpair lock, drain queued requests after completion
+                   and reset enable, and fail a stuck reset from the qpair
+                   timeout.  Test-hook calls and #ifdef NVME_EDEN_TEST_HOOK
+                   lines are compiled only in the test kext build.
+  nvme_private.h - add reset_deadline, fail_lock and the nvme_ctrlr_fail()
+                   prototype.
+
+Left out of the copy:
+  nvme_pci.c     - replaced by the EdenOS IOKit PCI/BAR/DMA/IRQ layer
+                   (IONVMEHost.cpp, IONVMEBlockDevice.cpp, nvme_os.cpp,
+                   nvme_eden_bridge.c).
+  nvme_if.m      - generated newbus interface; nvme_if.h supplies no-op
+                   notification macros because IOKit publishes the disks.
+  nvme_sysctl.c  - host sysctl module is not built; nvme_os.cpp provides
+                   the FreeBSD compatibility helpers the driver needs.
+  nvme_test.c    - FreeBSD nvmecontrol test hooks are not used.
+  nvme_sim.c, nvme_ahci.c - CAM and AHCI front ends, as requested.
+
+EdenOS-original files (MPL-2.0, Contributor: Siddharth Upadhyay, 2026):
+  IONVMEHost.h, IONVMEHost.cpp
+  IONVMEBlockDevice.h, IONVMEBlockDevice.cpp
+  nvme_os.cpp, nvme_os_api.h, nvme_bsd_compat.h, nvme_eden_bridge.c
+  nvme_if.h
+  compat/ (FreeBSD header include wrappers for the C driver sources)
+  nvme_test_hook.h, nvme_test_hook.c - test-only completion stall/abort
+      hook, compiled only when NVME_EDEN_TEST_HOOK=1; the shipped kext
+      does not contain it.
