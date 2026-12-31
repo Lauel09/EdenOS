@@ -629,7 +629,7 @@ static BOOL plReadSystemDiskCounters(uint64_t *outReadBytes,
 - (void)_collectProcessesDirectInto:(NSMutableArray<PLProcessInfo *> *)procs
                               dtSec:(double)dtSec
                         nextPrevCPU:(NSMutableDictionary<NSNumber *, NSValue *> *)nextPrev
-                   kernelWiredBytes:(uint64_t)kernelWiredBytes {
+                    compressorBytes:(uint64_t)compressorBytes {
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };
     size_t bufSize = 0;
     if (sysctl(mib, 4, NULL, &bufSize, NULL, 0) != 0 || bufSize == 0) return;
@@ -705,9 +705,19 @@ static BOOL plReadSystemDiskCounters(uint64_t *outReadBytes,
             }
         }
 
-        if (pid == 0 && kernelWiredBytes > 0) {
-            if (p.rssBytes == 0) p.rssBytes = kernelWiredBytes;
-            if (p.physFootprintBytes == 0) p.physFootprintBytes = kernelWiredBytes;
+        if (pid == 0 && p.rssBytes > 0) {
+            /* Match XNU's kernel_task accounting: use kernel_pmap resident
+             * size minus VM compressor pages held for user tasks, rather than
+             * attributing system-wide wired memory (IOSurface/framebuffer/mlock)
+             * to kernel_task. */
+            uint64_t kernBytes = (p.rssBytes > compressorBytes)
+                ? (p.rssBytes - compressorBytes) : p.rssBytes;
+            p.rssBytes = kernBytes;
+            if (p.physFootprintBytes == 0) p.physFootprintBytes = kernBytes;
+            if (p.privateBytes == 0) {
+                p.privateBytes = kernBytes;
+                p.hasMemoryDetail = YES;
+            }
             p.hasTaskInfo = YES;
         }
 
@@ -766,7 +776,7 @@ static BOOL plReadSystemDiskCounters(uint64_t *outReadBytes,
     NSMutableArray<PLProcessInfo *> *procs = [NSMutableArray array];
     NSMutableDictionary<NSNumber *, NSValue *> *nextPrevCPU = [NSMutableDictionary dictionary];
     if (![self _collectProcessesViaSysmondInto:procs dtSec:dtSec nextPrevCPU:nextPrevCPU]) {
-        [self _collectProcessesDirectInto:procs dtSec:dtSec nextPrevCPU:nextPrevCPU kernelWiredBytes:snap.memWiredBytes];
+        [self _collectProcessesDirectInto:procs dtSec:dtSec nextPrevCPU:nextPrevCPU compressorBytes:snap.memCompressedBytes];
     }
     _prevProcCPU = nextPrevCPU;
 

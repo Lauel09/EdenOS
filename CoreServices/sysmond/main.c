@@ -152,8 +152,9 @@ static void handle_snapshot(int cfd) {
     mach_timebase_info_data_t tb = { 1, 1 };
     mach_timebase_info(&tb);
 
-    /* Query wired memory once for PID 0 (kernel_task) fallback if proc_pidinfo omits resident size */
-    uint64_t kernelWiredBytes = 0;
+    /* Query VM compressor bytes once so PID 0 (kernel_task) can subtract
+     * compressor pages held in kernel VA on behalf of user tasks. */
+    uint64_t compressorBytes = 0;
     {
         vm_size_t pageSize = 4096;
         host_page_size(mach_host_self(), &pageSize);
@@ -161,7 +162,7 @@ static void handle_snapshot(int cfd) {
         memset(&vmstat, 0, sizeof(vmstat));
         mach_msg_type_number_t vmc = HOST_VM_INFO64_COUNT;
         if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vmstat, &vmc) == KERN_SUCCESS) {
-            kernelWiredBytes = (uint64_t)vmstat.wire_count * (uint64_t)pageSize;
+            compressorBytes = (uint64_t)vmstat.compressor_page_count * (uint64_t)pageSize;
         }
     }
 
@@ -249,9 +250,20 @@ static void handle_snapshot(int cfd) {
 
         if (pid > 0) {
             fill_task_memory_and_ports(pid, r);
-        } else if (pid == 0 && kernelWiredBytes > 0) {
-            if (r->rss_bytes == 0) r->rss_bytes = kernelWiredBytes;
-            if (r->phys_footprint_bytes == 0) r->phys_footprint_bytes = kernelWiredBytes;
+        } else if (pid == 0 && r->rss_bytes > 0) {
+            /* Match XNU's kernel_task accounting (task.c): use kernel_pmap
+             * resident size minus VM compressor pages held for user tasks.
+             * Never substitute system-wide wire_count (which includes user
+             * mlock, IOSurface, and framebuffer pages). */
+            uint64_t kernBytes = (r->rss_bytes > compressorBytes)
+                ? (r->rss_bytes - compressorBytes) : r->rss_bytes;
+            r->rss_bytes = kernBytes;
+            if (r->phys_footprint_bytes == 0)
+                r->phys_footprint_bytes = kernBytes;
+            if (r->private_bytes == 0) {
+                r->private_bytes = kernBytes;
+                r->valid_mask |= SYSMOND_VALID_MEMORY_DETAIL;
+            }
             r->valid_mask |= SYSMOND_VALID_TASKINFO;
         }
     }
