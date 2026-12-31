@@ -58,37 +58,27 @@ int main(void) {
         check_eq_str("orient bottom", [SSBackend normalizeDockOrientation:@"bottom"], @"bottom");
         check_eq_str("orient unknown", [SSBackend normalizeDockOrientation:@"top"], @"bottom");
 
-        /* Battery status formatting */
-        SSBatteryInfo *noBat = [[SSBatteryInfo alloc] init];
-        noBat.hasBattery = NO;
-        check_eq_str("battery none", [SSBackend formatBatteryStatus:noBat],
-                     @"AC Power (Desktop / VM)");
-        check_eq_str("battery nil", [SSBackend formatBatteryStatus:nil],
-                     @"AC Power (Desktop / VM)");
-
-        SSBatteryInfo *charging = [[SSBatteryInfo alloc] init];
-        charging.hasBattery = YES;
-        charging.percentage = 64;
-        charging.isCharging = YES;
-        charging.externalConnected = YES;
-        check_eq_str("battery charging", [SSBackend formatBatteryStatus:charging],
-                     @"64% • Charging");
-
-        SSBatteryInfo *discharging = [[SSBatteryInfo alloc] init];
-        discharging.hasBattery = YES;
-        discharging.percentage = 42;
-        discharging.isCharging = NO;
-        discharging.externalConnected = NO;
-        check_eq_str("battery discharging", [SSBackend formatBatteryStatus:discharging],
-                     @"42% • On Battery");
-
-        SSBatteryInfo *full = [[SSBatteryInfo alloc] init];
-        full.hasBattery = YES;
-        full.percentage = 100;
-        full.isCharging = NO;
-        full.externalConnected = YES;
-        check_eq_str("battery full", [SSBackend formatBatteryStatus:full],
-                     @"100% • Charged (AC Power)");
+        /* Dock plist persistence round-trip (preserving unrelated keys) */
+        const char *tmpDock = "/tmp/test_ss_dock.plist";
+        unlink(tmpDock);
+        setenv("EDEN_DOCK_PLIST", tmpDock, 1);
+        NSDictionary *seed = @{@"persistent-apps" : @[ @"/Applications/Atlas.app" ]};
+        [seed writeToFile:[NSString stringWithUTF8String:tmpDock] atomically:YES];
+        SSBackend *be = [SSBackend sharedBackend];
+        check_bool("dock setTileSize", [be setDockTileSize:64]);
+        check_eq_int("dock readTileSize", [be dockTileSize], 64);
+        check_bool("dock setOrientation left", [be setDockOrientation:@"left"]);
+        check_eq_str("dock readOrientation left", [be dockOrientation], @"left");
+        check_bool("dock setAutoHide", [be setDockAutoHideEnabled:YES]);
+        check_bool("dock readAutoHide", [be isDockAutoHideEnabled]);
+        check_bool("dock setMag false", [be setDockMagnificationEnabled:NO]);
+        check_bool("dock readMag false", ![be isDockMagnificationEnabled]);
+        NSDictionary *reloaded =
+            [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithUTF8String:tmpDock]];
+        check_bool("dock preserves persistent-apps",
+                   [reloaded[@"persistent-apps"] isEqualToArray:@[ @"/Applications/Atlas.app" ]]);
+        unlink(tmpDock);
+        unsetenv("EDEN_DOCK_PLIST");
 
         /* Clock sample formatting (2026-01-03 14:05:09 UTC -> Sat) */
         NSDate *fixed = [NSDate dateWithTimeIntervalSince1970:1767449109];
@@ -121,11 +111,6 @@ int main(void) {
                                                       date:fixed
                                                   timeZone:utc],
                      @"2:05:09 PM");
-
-        /* Common time zones list sanity */
-        NSArray<NSString *> *tzs = [[SSBackend sharedBackend] commonTimeZoneNames];
-        check_bool("commonTimeZoneNames non-empty", tzs.count >= 5);
-        check_bool("commonTimeZoneNames includes UTC", [tzs containsObject:@"UTC"]);
 
         printf("test_settings_panes: %d checks, %d failures\n", g_checks, g_failures);
     }

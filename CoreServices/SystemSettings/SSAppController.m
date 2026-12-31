@@ -619,20 +619,6 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     pDock.groupIndex = 0;
     pDock.iconKind = SSIconKindDock;
 
-    SSPaneDescriptor *pBattery = [[SSPaneDescriptor alloc] init];
-    pBattery.identifier = @"battery";
-    pBattery.title = @"Battery & Power";
-    pBattery.symbolName = @"battery.100";
-    pBattery.iconGlyph = @"B";
-    pBattery.iconTint = [NSColor colorWithSRGBRed:0.196 green:0.659 blue:0.357 alpha:1.0];
-    pBattery.keywords = @[
-        @"battery", @"power", @"energy", @"sleep", @"charging", @"adapter", @"cycle", @"health",
-        @"lid", @"dim", @"brightness"
-    ];
-    pBattery.controllerClass = [SSPowerPaneController class];
-    pBattery.groupIndex = 1;
-    pBattery.iconKind = SSIconKindBattery;
-
     SSPaneDescriptor *pDateTime = [[SSPaneDescriptor alloc] init];
     pDateTime.identifier = @"datetime";
     pDateTime.title = @"Date & Time";
@@ -648,7 +634,7 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     pDateTime.iconKind = SSIconKindDateTime;
 
     self.allPanes =
-        @[ pAbout, pAppear, pPrivacy, pDock, pDisp, pSound, pKB, pBattery, pNet, pUsers, pDateTime ];
+        @[ pAbout, pAppear, pPrivacy, pDock, pDisp, pSound, pKB, pNet, pUsers, pDateTime ];
 }
 
 - (NSString *)_normalizePaneID:(NSString *)raw {
@@ -682,9 +668,6 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         [s containsString:@"telemetry"] || [s containsString:@"location"] ||
         [s containsString:@"cloud"])
         return @"privacy";
-    if ([s containsString:@"battery"] || [s containsString:@"power"] ||
-        [s containsString:@"energy"])
-        return @"battery";
     if ([s containsString:@"datetime"] || [s containsString:@"date"] ||
         [s containsString:@"time"] || [s containsString:@"clock"] ||
         [s containsString:@"timezone"])

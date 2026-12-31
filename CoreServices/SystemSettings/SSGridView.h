@@ -23,7 +23,6 @@ typedef NS_ENUM(NSInteger, SSIconKind) {
     SSIconKindNetwork,     /* jade signal arcs */
     SSIconKindUsers,       /* olive person bust */
     SSIconKindDock,        /* sky dock bar + app tiles */
-    SSIconKindBattery,     /* green battery + charge bar */
     SSIconKindDateTime,    /* slate/red analog clock face */
 };
 

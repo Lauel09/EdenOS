@@ -1552,24 +1552,6 @@ static int sui_clock_pref_bool(CFStringRef key, int default_val) {
 void sui_refresh_clock_only(void) {
     CFPreferencesSynchronize(CFSTR("com.apple.menuextra.clock"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
-    CFPropertyListRef tz_pv =
-        CFPreferencesCopyValue(CFSTR("TimeZoneName"), CFSTR("com.apple.menuextra.clock"),
-                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    if (tz_pv != NULL) {
-        if (CFGetTypeID(tz_pv) == CFStringGetTypeID()) {
-            char tz_pref[64];
-            if (CFStringGetCString((CFStringRef)tz_pv, tz_pref, sizeof(tz_pref),
-                                   kCFStringEncodingUTF8) &&
-                tz_pref[0] != '\0') {
-                const char *cur_tz = getenv("TZ");
-                if (!cur_tz || strcmp(cur_tz, tz_pref) != 0) {
-                    setenv("TZ", tz_pref, 1);
-                    tzset();
-                }
-            }
-        }
-        CFRelease(tz_pv);
-    }
 
     int show_24h = sui_clock_pref_bool(CFSTR("Show24Hour"), 0);
     int show_sec = sui_clock_pref_bool(CFSTR("ShowSeconds"), 0);

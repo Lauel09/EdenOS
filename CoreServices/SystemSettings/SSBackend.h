@@ -68,19 +68,6 @@
 @property (nonatomic, copy) NSString *loginShell;
 @end
 
-/* ---- 9. Battery & Power ---- */
-@interface SSBatteryInfo : NSObject
-@property (nonatomic, assign) BOOL hasBattery;
-@property (nonatomic, assign) NSInteger currentCapacity;
-@property (nonatomic, assign) NSInteger maxCapacity;
-@property (nonatomic, assign) NSInteger percentage;
-@property (nonatomic, assign) BOOL isCharging;
-@property (nonatomic, assign) BOOL externalConnected;
-@property (nonatomic, assign) NSInteger cycleCount;
-@property (nonatomic, assign) NSInteger healthPercent;
-@property (nonatomic, copy) NSString *powerSourceName;
-@end
-
 @interface SSBackend : NSObject
 
 + (instancetype)sharedBackend;
@@ -172,14 +159,7 @@
 - (BOOL)isCloudSyncEnabled;
 - (BOOL)setCloudSyncEnabled:(BOOL)enabled;
 
-/* 9. Battery & Power (IOKit IOPMPowerSource / AppleSmartBattery) */
-- (SSBatteryInfo *)readBatteryInfo;
-+ (NSString *)formatBatteryStatus:(SSBatteryInfo *)info;
-
-/* 10. Date & Time (com.apple.menuextra.clock + timezone) */
-- (NSString *)currentTimeZoneName;
-- (NSArray<NSString *> *)commonTimeZoneNames;
-- (BOOL)setTimeZoneName:(NSString *)tzName error:(NSString **)outError;
+/* 9. Date & Time (com.apple.menuextra.clock) */
 - (BOOL)isClock24HourEnabled;
 - (BOOL)setClock24HourEnabled:(BOOL)enabled;
 - (BOOL)isClockShowSecondsEnabled;
@@ -192,7 +172,7 @@
                                     date:(NSDate *)date
                                 timeZone:(NSTimeZone *)tz;
 
-/* 11. Dock & Menu Bar (com.apple.dock) */
+/* 10. Dock & Menu Bar (~/Library/Preferences/com.apple.dock.plist) */
 + (NSInteger)clampDockTileSize:(NSInteger)tileSize;
 + (NSString *)normalizeDockOrientation:(NSString *)orientation;
 - (NSInteger)dockTileSize;

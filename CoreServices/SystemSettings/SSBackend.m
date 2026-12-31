@@ -188,9 +188,6 @@ static NSArray<NSString *> *SSNSStringArrayFromCF(CFArrayRef cfArr) {
 @implementation SSUserInfo
 @end
 
-@implementation SSBatteryInfo
-@end
-
 /* ---- CoreAudio chime & listener state ---- */
 
 typedef struct {
@@ -2481,206 +2478,10 @@ static int SSRunEdenAuth(NSArray<NSString *> *args, NSString *stdinPassword, NSS
 }
 
 /* ========================================================================= */
-/* 9. Battery & Power (IOKit IOPMPowerSource / AppleSmartBattery)            */
-/* ========================================================================= */
-
-static NSInteger SSDictInteger(NSDictionary *dict, NSString *key, NSInteger defVal) {
-    id val = dict[key];
-    if ([val isKindOfClass:[NSNumber class]]) {
-        return [(NSNumber *)val integerValue];
-    }
-    return defVal;
-}
-
-- (SSBatteryInfo *)readBatteryInfo {
-    SSBatteryInfo *info = [[SSBatteryInfo alloc] init];
-    info.hasBattery = NO;
-    info.currentCapacity = 0;
-    info.maxCapacity = 0;
-    info.percentage = -1;
-    info.isCharging = NO;
-    info.externalConnected = YES;
-    info.cycleCount = 0;
-    info.healthPercent = 0;
-    info.powerSourceName = @"AC Power (Desktop / VM)";
-
-    const char *classes[] = {"AppleSmartBattery", "IOPMPowerSource"};
-    for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); i++) {
-        CFMutableDictionaryRef matching = IOServiceMatching(classes[i]);
-        if (!matching)
-            continue;
-        io_service_t svc = IOServiceGetMatchingService(kIOMasterPortDefault, matching);
-        if (svc == IO_OBJECT_NULL)
-            continue;
-
-        CFMutableDictionaryRef props = NULL;
-        kern_return_t kr =
-            IORegistryEntryCreateCFProperties(svc, &props, kCFAllocatorDefault, kNilOptions);
-        IOObjectRelease(svc);
-        if (kr != KERN_SUCCESS || !props) {
-            if (props)
-                CFRelease(props);
-            continue;
-        }
-
-        NSDictionary *dict = (__bridge_transfer NSDictionary *)props;
-        id installedObj = dict[@"BatteryInstalled"];
-        BOOL installed =
-            installedObj ? [installedObj boolValue] : (dict[@"CurrentCapacity"] != nil);
-        if (!installed) {
-            continue;
-        }
-
-        info.hasBattery = YES;
-        info.powerSourceName = @"Internal Battery";
-        info.currentCapacity = SSDictInteger(dict, @"CurrentCapacity", 0);
-        info.maxCapacity = SSDictInteger(dict, @"MaxCapacity", 100);
-        if (info.maxCapacity > 0) {
-            NSInteger pct =
-                (NSInteger)llround((double)info.currentCapacity * 100.0 / (double)info.maxCapacity);
-            if (pct < 0)
-                pct = 0;
-            if (pct > 100)
-                pct = 100;
-            info.percentage = pct;
-        } else {
-            info.percentage = info.currentCapacity;
-        }
-        info.isCharging = [dict[@"IsCharging"] boolValue];
-        info.externalConnected = [dict[@"ExternalConnected"] boolValue];
-        info.cycleCount = SSDictInteger(dict, @"CycleCount", 0);
-
-        NSInteger designCap = SSDictInteger(dict, @"DesignCapacity", 0);
-        NSInteger rawMaxCap = SSDictInteger(dict, @"AppleRawMaxCapacity", 0);
-        if (designCap > 0 && rawMaxCap > 0) {
-            NSInteger hp = (NSInteger)llround((double)rawMaxCap * 100.0 / (double)designCap);
-            if (hp > 100)
-                hp = 100;
-            if (hp < 0)
-                hp = 0;
-            info.healthPercent = hp;
-        }
-        break;
-    }
-
-    return info;
-}
-
-+ (NSString *)formatBatteryStatus:(SSBatteryInfo *)info {
-    if (!info || !info.hasBattery) {
-        return @"AC Power (Desktop / VM)";
-    }
-    NSInteger pct = info.percentage;
-    if (pct < 0)
-        pct = 0;
-    if (pct > 100)
-        pct = 100;
-    if (info.isCharging) {
-        return [NSString stringWithFormat:@"%ld%% • Charging", (long)pct];
-    }
-    if (info.externalConnected && pct >= 99) {
-        return [NSString stringWithFormat:@"%ld%% • Charged (AC Power)", (long)pct];
-    }
-    if (info.externalConnected) {
-        return [NSString stringWithFormat:@"%ld%% • Power Adapter", (long)pct];
-    }
-    return [NSString stringWithFormat:@"%ld%% • On Battery", (long)pct];
-}
-
-/* ========================================================================= */
-/* 10. Date & Time (com.apple.menuextra.clock + timezone)                    */
+/* 9. Date & Time (com.apple.menuextra.clock)                                */
 /* ========================================================================= */
 
 static CFStringRef const kSSClockDomain = CFSTR("com.apple.menuextra.clock");
-
-- (NSString *)currentTimeZoneName {
-    /* First honor explicit preference if user selected one in Settings without root. */
-    CFPreferencesSynchronize(kSSClockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPropertyListRef pv = CFPreferencesCopyValue(CFSTR("TimeZoneName"), kSSClockDomain,
-                                                  kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    if (pv) {
-        if (CFGetTypeID(pv) == CFStringGetTypeID()) {
-            NSString *prefTZ = SSNSStringFromCF((CFStringRef)pv);
-            CFRelease(pv);
-            if (prefTZ.length > 0 && [NSTimeZone timeZoneWithName:prefTZ] != nil) {
-                return prefTZ;
-            }
-        } else {
-            CFRelease(pv);
-        }
-    }
-
-    char linkBuf[PATH_MAX];
-    ssize_t len = readlink("/etc/localtime", linkBuf, sizeof(linkBuf) - 1);
-    if (len > 0) {
-        linkBuf[len] = '\0';
-        NSString *target = [NSString stringWithUTF8String:linkBuf];
-        NSRange range = [target rangeOfString:@"zoneinfo/"];
-        if (range.location != NSNotFound) {
-            NSString *tz = [target substringFromIndex:NSMaxRange(range)];
-            if (tz.length > 0)
-                return tz;
-        }
-    }
-
-    NSTimeZone *sys = [NSTimeZone systemTimeZone];
-    return sys.name ?: @"UTC";
-}
-
-- (NSArray<NSString *> *)commonTimeZoneNames {
-    NSArray<NSString *> *preferred = @[
-        @"UTC", @"America/Los_Angeles", @"America/Denver", @"America/Chicago", @"America/New_York",
-        @"America/Toronto", @"America/Sao_Paulo", @"Europe/London", @"Europe/Paris",
-        @"Europe/Berlin", @"Europe/Zurich", @"Europe/Amsterdam", @"Asia/Dubai", @"Asia/Kolkata",
-        @"Asia/Singapore", @"Asia/Tokyo", @"Asia/Seoul", @"Asia/Shanghai", @"Australia/Sydney",
-        @"Pacific/Auckland"
-    ];
-    NSSet<NSString *> *known = [NSSet setWithArray:[NSTimeZone knownTimeZoneNames]];
-    NSMutableArray<NSString *> *out = [NSMutableArray array];
-    for (NSString *name in preferred) {
-        if (known.count == 0 || [known containsObject:name] || [name isEqualToString:@"UTC"]) {
-            [out addObject:name];
-        }
-    }
-    NSString *cur = [self currentTimeZoneName];
-    if (cur.length > 0 && ![out containsObject:cur]) {
-        [out insertObject:cur atIndex:0];
-    }
-    if (out.count == 0) {
-        [out addObject:@"UTC"];
-    }
-    return out;
-}
-
-- (BOOL)setTimeZoneName:(NSString *)tzName error:(NSString **)outError {
-    if (!tzName || tzName.length == 0 || ![NSTimeZone timeZoneWithName:tzName]) {
-        if (outError)
-            *outError = @"Invalid time zone identifier.";
-        return NO;
-    }
-
-    /* Persist user preference in com.apple.menuextra.clock. */
-    CFStringRef cfTZ = (__bridge CFStringRef)tzName;
-    CFPreferencesSetValue(CFSTR("TimeZoneName"), cfTZ, kSSClockDomain, kCFPreferencesCurrentUser,
-                          kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(kSSClockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-
-    /* Attempt atomic /etc/localtime symlink update when running with sufficient privilege. */
-    NSString *zonePath = [NSString stringWithFormat:@"/usr/share/zoneinfo/%@", tzName];
-    if (access([zonePath fileSystemRepresentation], R_OK) == 0) {
-        NSString *tmpLink = @"/etc/.localtime.eden.tmp";
-        unlink([tmpLink fileSystemRepresentation]);
-        if (symlink([zonePath fileSystemRepresentation], [tmpLink fileSystemRepresentation]) == 0) {
-            if (rename([tmpLink fileSystemRepresentation], "/etc/localtime") != 0) {
-                unlink([tmpLink fileSystemRepresentation]);
-            }
-        }
-    }
-
-    notify_post("com.apple.system.timezone");
-    notify_post("com.apple.system.clock_set");
-    return YES;
-}
 
 - (BOOL)_clockBoolForKey:(CFStringRef)key defaultValue:(BOOL)defVal {
     CFPreferencesSynchronize(kSSClockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -2705,6 +2506,8 @@ static CFStringRef const kSSClockDomain = CFSTR("com.apple.menuextra.clock");
     CFPreferencesSetValue(key, b, kSSClockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     BOOL ok =
         CFPreferencesSynchronize(kSSClockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    /* org.edenos.system.clockChanged is unprivileged (com.apple.system.* is root-only in notifyd). */
+    notify_post("org.edenos.system.clockChanged");
     notify_post("com.apple.system.clock_set");
     return ok;
 }
@@ -2749,10 +2552,8 @@ static CFStringRef const kSSClockDomain = CFSTR("com.apple.menuextra.clock");
 }
 
 /* ========================================================================= */
-/* 11. Dock & Menu Bar (com.apple.dock)                                      */
+/* 10. Dock & Menu Bar (~/Library/Preferences/com.apple.dock.plist)          */
 /* ========================================================================= */
-
-static CFStringRef const kSSDockDomain = CFSTR("com.apple.dock");
 
 + (NSInteger)clampDockTileSize:(NSInteger)tileSize {
     if (tileSize < 32)
@@ -2773,99 +2574,111 @@ static CFStringRef const kSSDockDomain = CFSTR("com.apple.dock");
     return @"bottom";
 }
 
-- (NSInteger)dockTileSize {
-    CFPreferencesSynchronize(kSSDockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPropertyListRef pv = CFPreferencesCopyValue(CFSTR("tilesize"), kSSDockDomain,
-                                                  kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    NSInteger sz = 48;
-    if (pv) {
-        if (CFGetTypeID(pv) == CFNumberGetTypeID()) {
-            CFNumberGetValue((CFNumberRef)pv, kCFNumberNSIntegerType, &sz);
-        }
-        CFRelease(pv);
+/* CoreServices/Dock reads ~/Library/Preferences/com.apple.dock.plist directly
+ * via [NSDictionary dictionaryWithContentsOfFile:] on com.apple.dock.prefschanged,
+ * so read/merge/write that plist atomically while preserving pinned/recent apps. */
+- (NSString *)_dockPlistPath {
+    const char *overridePath = getenv("EDEN_DOCK_PLIST");
+    if (overridePath && overridePath[0] != '\0') {
+        return [NSString stringWithUTF8String:overridePath];
     }
+    const char *home = getenv("HOME");
+    NSString *homeDir = (home && home[0] != '\0') ? [NSString stringWithUTF8String:home]
+                                                  : (NSHomeDirectory() ?: @"/tmp");
+    return [homeDir stringByAppendingPathComponent:@"Library/Preferences/com.apple.dock.plist"];
+}
+
+- (NSMutableDictionary *)_readDockPlist {
+    NSString *path = [self _dockPlistPath];
+    NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:path];
+    if ([dict isKindOfClass:[NSDictionary class]]) {
+        return [dict mutableCopy];
+    }
+    return [NSMutableDictionary dictionary];
+}
+
+- (BOOL)_writeDockPlistValue:(id)value forKey:(NSString *)key {
+    if (!key || !value)
+        return NO;
+    NSString *path = [self _dockPlistPath];
+    NSString *dir = [path stringByDeletingLastPathComponent];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    NSMutableDictionary *dict = [self _readDockPlist];
+    dict[key] = value;
+
+    NSData *xmlData = [NSPropertyListSerialization dataWithPropertyList:dict
+                                                                 format:NSPropertyListXMLFormat_v1_0
+                                                                options:0
+                                                                  error:nil];
+    if (!xmlData)
+        return NO;
+
+    const char *cpath = [path fileSystemRepresentation];
+    if (!cpath)
+        return NO;
+    char tmpPath[1024];
+    snprintf(tmpPath, sizeof(tmpPath), "%s.tmp.%d", cpath, (int)getpid());
+    FILE *fp = fopen(tmpPath, "wb");
+    if (!fp)
+        return NO;
+    size_t nw = fwrite(xmlData.bytes, 1, xmlData.length, fp);
+    int ferr = ferror(fp);
+    fflush(fp);
+    fsync(fileno(fp));
+    fclose(fp);
+    if (nw != xmlData.length || ferr != 0 || rename(tmpPath, cpath) != 0) {
+        unlink(tmpPath);
+        return NO;
+    }
+    notify_post("com.apple.dock.prefschanged");
+    return YES;
+}
+
+- (NSInteger)dockTileSize {
+    NSDictionary *dict = [self _readDockPlist];
+    id val = dict[@"tilesize"];
+    NSInteger sz = [val respondsToSelector:@selector(integerValue)] ? [val integerValue] : 48;
     return [SSBackend clampDockTileSize:sz];
 }
 
 - (BOOL)setDockTileSize:(NSInteger)tileSize {
     NSInteger clamped = [SSBackend clampDockTileSize:tileSize];
-    CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberNSIntegerType, &clamped);
-    if (!num)
-        return NO;
-    CFPreferencesSetValue(CFSTR("tilesize"), num, kSSDockDomain, kCFPreferencesCurrentUser,
-                          kCFPreferencesAnyHost);
-    BOOL ok =
-        CFPreferencesSynchronize(kSSDockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFRelease(num);
-    notify_post("com.apple.dock.prefschanged");
-    return ok;
-}
-
-- (BOOL)_dockBoolForKey:(CFStringRef)key defaultValue:(BOOL)defVal {
-    CFPreferencesSynchronize(kSSDockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPropertyListRef pv =
-        CFPreferencesCopyValue(key, kSSDockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    BOOL val = defVal;
-    if (pv) {
-        if (CFGetTypeID(pv) == CFBooleanGetTypeID()) {
-            val = CFBooleanGetValue((CFBooleanRef)pv) ? YES : NO;
-        } else if (CFGetTypeID(pv) == CFNumberGetTypeID()) {
-            int n = 0;
-            CFNumberGetValue((CFNumberRef)pv, kCFNumberIntType, &n);
-            val = (n != 0);
-        }
-        CFRelease(pv);
-    }
-    return val;
-}
-
-- (BOOL)_setDockBool:(BOOL)enabled forKey:(CFStringRef)key {
-    CFBooleanRef b = enabled ? kCFBooleanTrue : kCFBooleanFalse;
-    CFPreferencesSetValue(key, b, kSSDockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    BOOL ok =
-        CFPreferencesSynchronize(kSSDockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    notify_post("com.apple.dock.prefschanged");
-    return ok;
+    return [self _writeDockPlistValue:@((double)clamped) forKey:@"tilesize"];
 }
 
 - (BOOL)isDockAutoHideEnabled {
-    return [self _dockBoolForKey:CFSTR("autohide") defaultValue:NO];
+    NSDictionary *dict = [self _readDockPlist];
+    id val = dict[@"autohide"];
+    return [val respondsToSelector:@selector(boolValue)] ? [val boolValue] : NO;
 }
 
 - (BOOL)setDockAutoHideEnabled:(BOOL)enabled {
-    return [self _setDockBool:enabled forKey:CFSTR("autohide")];
+    return [self _writeDockPlistValue:@(enabled) forKey:@"autohide"];
 }
 
 - (BOOL)isDockMagnificationEnabled {
-    return [self _dockBoolForKey:CFSTR("magnification") defaultValue:YES];
+    NSDictionary *dict = [self _readDockPlist];
+    id val = dict[@"magnification"];
+    return [val respondsToSelector:@selector(boolValue)] ? [val boolValue] : YES;
 }
 
 - (BOOL)setDockMagnificationEnabled:(BOOL)enabled {
-    return [self _setDockBool:enabled forKey:CFSTR("magnification")];
+    return [self _writeDockPlistValue:@(enabled) forKey:@"magnification"];
 }
 
 - (NSString *)dockOrientation {
-    CFPreferencesSynchronize(kSSDockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPropertyListRef pv = CFPreferencesCopyValue(CFSTR("orientation"), kSSDockDomain,
-                                                  kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    NSString *orient = @"bottom";
-    if (pv) {
-        if (CFGetTypeID(pv) == CFStringGetTypeID()) {
-            orient = SSNSStringFromCF((CFStringRef)pv);
-        }
-        CFRelease(pv);
-    }
+    NSDictionary *dict = [self _readDockPlist];
+    id val = dict[@"orientation"];
+    NSString *orient = [val isKindOfClass:[NSString class]] ? (NSString *)val : @"bottom";
     return [SSBackend normalizeDockOrientation:orient];
 }
 
 - (BOOL)setDockOrientation:(NSString *)orientation {
     NSString *norm = [SSBackend normalizeDockOrientation:orientation];
-    CFPreferencesSetValue(CFSTR("orientation"), (__bridge CFStringRef)norm, kSSDockDomain,
-                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    BOOL ok =
-        CFPreferencesSynchronize(kSSDockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    notify_post("com.apple.dock.prefschanged");
-    return ok;
+    return [self _writeDockPlistValue:norm forKey:@"orientation"];
 }
 
 @end

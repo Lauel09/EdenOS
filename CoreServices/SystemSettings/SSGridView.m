@@ -681,34 +681,6 @@ void SSDrawSettingsIcon(NSRect iconRect, SSIconKind kind, NSColor *tint) {
         SSIconFillSolidGradient(screen, light, deep, -45.0);
         break;
     }
-    case SSIconKindBattery: {
-        /* Horizontal battery body + terminal nub + bright green charge fill. */
-        NSBezierPath *body =
-            [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x0 + 6.0, y0 + 16.0, 40.0, 24.0)
-                                            xRadius:5.0
-                                            yRadius:5.0];
-        SSIconFillBody(body, SSIconRGB(0.38, 0.42, 0.46, 1.0),
-                       NSMakeRect(x0 + 6.0, y0 + 16.0, 40.0, 24.0), dark);
-        NSBezierPath *nub =
-            [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x0 + 46.0, y0 + 23.0, 4.5, 10.0)
-                                            xRadius:2.0
-                                            yRadius:2.0];
-        SSIconFillSolidGradient(nub, SSIconRGB(0.68, 0.72, 0.76, 1.0),
-                                SSIconRGB(0.38, 0.42, 0.46, 1.0), -45.0);
-        NSBezierPath *inner =
-            [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x0 + 9.5, y0 + 19.5, 33.0, 17.0)
-                                            xRadius:3.0
-                                            yRadius:3.0];
-        [SSIconRGB(0.14, 0.16, 0.18, 1.0) setFill];
-        [inner fill];
-        NSBezierPath *charge =
-            [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x0 + 11.0, y0 + 21.0, 24.0, 14.0)
-                                            xRadius:2.2
-                                            yRadius:2.2];
-        SSIconFillSolidGradient(charge, SSIconMix(base, white, dark ? 0.36 : 0.28),
-                                SSIconMix(base, black, dark ? 0.18 : 0.22), -45.0);
-        break;
-    }
     case SSIconKindDateTime: {
         /* Analog clock bezel, light face, filled hour & minute hands, center dot. */
         NSBezierPath *bezel =
