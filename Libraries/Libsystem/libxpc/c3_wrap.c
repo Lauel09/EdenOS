@@ -1,5 +1,5 @@
-/* C3: forwarders for symbols libxpc exports on macOS but ravynOS keeps
- * in liblaunch.dylib. RTLD_NEXT finds liblaunch impl (ravyn dyld
+/* C3: forwarders for symbols libxpc exports on macOS but EdenOS keeps
+ * in liblaunch.dylib. RTLD_NEXT finds liblaunch impl (Eden dyld
  * supports RTLD_NEXT, Libraries/dyld/dyld3/APIs.cpp). */
 #include <stddef.h>
 #include <string.h>

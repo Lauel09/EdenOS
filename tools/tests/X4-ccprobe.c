@@ -1,6 +1,6 @@
 /* X4-ccprobe.c - host-vs-guest CommonCrypto digest parity probe.
  *
- * Compiled and run on the host (Apple libSystem) and in the ravynOS guest
+ * Compiled and run on the host (Apple libSystem) and in the EdenOS guest
  * (libSystem.B re-exporting our libcommonCrypto.dylib).  Output must match
  * byte for byte.  Uses only Apple's public <CommonCrypto/CommonDigest.h>.
  *

@@ -1,4 +1,4 @@
-/* ravynOS NSOrderedCollectionDifference: API per macOS SDK
+/* EdenOS NSOrderedCollectionDifference: API per macOS SDK
    Foundation/NSOrderedCollectionDifference.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSRange.h>

@@ -3,8 +3,8 @@
  *
  * Built on the macOS host with Apple's own SDK and toolchain for x86_64:
  *   clang -arch x86_64 -isysroot $SDK -mmacos-version-min=10.15 ...
- * and copied into the ravynOS guest UNCHANGED.  Nothing here is built with
- * the ravyn SDK.  The program deliberately exercises the C primitives that
+ * and copied into the EdenOS guest UNCHANGED.  Nothing here is built with
+ * the Eden SDK.  The program deliberately exercises the C primitives that
  * an unmodified Mac command-line tool depends on: printf, malloc, file I/O,
  * getenv and time.  Every line it prints is prefixed "Y9C:" so a serial
  * gate can extract exactly the program output.

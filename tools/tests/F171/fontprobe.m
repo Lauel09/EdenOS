@@ -2,7 +2,7 @@
 /* F171 font probe: resolves macOS system font aliases through CoreText and
    renders multi-weight Latin and UTF-8 text offscreen into a bitmap, printing
    per-check verdicts, ink statistics and a PNG64 of each image. Stock SDK
-   only, so the same source builds on the host and runs in ravynOS. */
+   only, so the same source builds on the host and runs in EdenOS. */
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreText/CoreText.h>

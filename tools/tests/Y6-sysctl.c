@@ -1,7 +1,7 @@
 /*
  * Y6-sysctl.c -- kernel sysctl name/type/size parity probe.
  *
- * Compiled unchanged for the macOS host and the ravynOS guest.  For a fixed
+ * Compiled unchanged for the macOS host and the EdenOS guest.  For a fixed
  * set of sysctl names that real applications use, print existence, type and
  * size class.  Type is obtained the same way the Apple `sysctl` tool does it
  * (sysctl.4.oidfmt / {0,4}+mib -> u_int kind followed by a fmt string).

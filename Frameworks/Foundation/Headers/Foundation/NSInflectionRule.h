@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* ravynOS NSInflectionRule: API per macOS SDK Foundation/NSInflectionRule.h. */
+/* EdenOS NSInflectionRule: API per macOS SDK Foundation/NSInflectionRule.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSMorphology.h>
 

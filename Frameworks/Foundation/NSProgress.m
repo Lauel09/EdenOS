@@ -1,4 +1,4 @@
-/* ravynOS NSProgress, clean-room from the public Foundation/NSProgress.h
+/* EdenOS NSProgress, clean-room from the public Foundation/NSProgress.h
    interface and host behaviour probes (tools/tests/diff-cf). */
 #import <Foundation/NSProgress.h>
 #import <Foundation/NSDictionary.h>

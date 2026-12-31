@@ -1,7 +1,7 @@
 /* Y3-fprobe.m -- Foundation parity probes for sprint 4 Y3.
  *
  * Same source compiled against the host SDK (Apple Foundation = spec) and the
- * ravyn SDK.  Output is ASCII-escaped because the QEMU serial line is 7-bit.
+ * Eden SDK.  Output is ASCII-escaped because the QEMU serial line is 7-bit.
  */
 #ifdef Y3_HOST
 #import <Foundation/Foundation.h>
@@ -33,7 +33,7 @@
 #endif
 
 /* Apple's NSURL resource keys are string constants; declare locally so the
- * probe compiles against the ravyn SDK, which does not ship the modern NSURL
+ * probe compiles against the Eden SDK, which does not ship the modern NSURL
  * resource-key header. */
 static NSString * const Y3URLNameKey = @"NSURLNameKey";
 static NSString * const Y3URLIsDirectoryKey = @"NSURLIsDirectoryKey";

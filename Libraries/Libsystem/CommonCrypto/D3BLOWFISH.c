@@ -189,7 +189,7 @@ static const uint32_t d3_bf_s0[4][256] = {
 },
 };
 
-/* Blowfish, Bruce Schneier's published algorithm (1993).  ravyn-original
+/* Blowfish, Bruce Schneier's published algorithm (1993).  EdenOS-original
  * code; sources are the public algorithm description and the published pi
  * constants.  No Apple or third-party implementation was copied. */
 #include <stddef.h>

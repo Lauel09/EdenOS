@@ -4,7 +4,7 @@
 #include <sys/types.h>
 #include <time.h>
 
-/* Minimal Linux timerfd API for libinput's event loop.  ravynOS does not
+/* Minimal Linux timerfd API for libinput's event loop.  EdenOS does not
  * implement timerfds yet; the shim in libepoll returns ENOSYS. */
 #define TFD_CLOEXEC	0x001
 #define TFD_NONBLOCK	0x002

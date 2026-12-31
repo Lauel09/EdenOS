@@ -3,8 +3,8 @@
 
 .include <bsd.compat.pre.mk>
 
-RAVYNOS_VERSION != sed -e '1q;d' ${.CURDIR}/../version.txt
-RAVYNOS_CODENAME != sed -e '2q;d' ${.CURDIR}/../version.txt
+EDENOS_VERSION != sed -e '1q;d' ${.CURDIR}/../version.txt
+EDENOS_CODENAME != sed -e '2q;d' ${.CURDIR}/../version.txt
 FILES+= ${.CURDIR}/bootstrap
 FILESDIR= /etc
 FILESMODE= 0755
@@ -75,8 +75,8 @@ distribution:
 .for f in adduser.conf launchd_user.env motd.template pci.ids shells zprofile zshrc profile services hosts protocols resolv.conf
 	${INSTALL} -m 0444 -o root -g wheel ${.CURDIR}/$f ${DESTDIR}/etc/
 .endfor
-	sed -i_ -e "s/__VERSION__/${RAVYNOS_VERSION}/" \
-		-e "s/__CODENAME__/${RAVYNOS_CODENAME}/" ${DESTDIR}/etc/motd.template
+	sed -i_ -e "s/__VERSION__/${EDENOS_VERSION}/" \
+		-e "s/__CODENAME__/${EDENOS_CODENAME}/" ${DESTDIR}/etc/motd.template
 	rm -f ${DESTDIR}/etc/motd.template_
 	${INSTALL} -m 0555 -o root -g wheel ${.CURDIR}/bootstrap ${DESTDIR}/etc/
 .if ${MK_UNBOUND} != "no"

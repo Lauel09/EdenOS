@@ -1,5 +1,5 @@
 /*
- * Y5 test helper: minimal logger(1) for the ravynOS syslog round-trip gate.
+ * Y5 test helper: minimal logger(1) for the EdenOS syslog round-trip gate.
  * The guest userland has no logger binary; this uses the Apple syslog(3)
  * API (libSystem -> ASL -> syslogd) with logger's -p facility.level and -t
  * tag, so the /var/log/system.log line format is the host's BSD format.

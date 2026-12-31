@@ -275,7 +275,7 @@ static const uint32_t d3_cast_s[8][256] = {
 },
 };
 
-/* CAST-128 (CAST5), RFC 2144 section 2 and Appendix B.  ravyn-original code;
+/* CAST-128 (CAST5), RFC 2144 section 2 and Appendix B.  EdenOS-original code;
  * only the public RFC algorithm description, S-box tables and test vectors
  * were used.  The word-based notations x0x1x2x3 / z0z1z2z3 are interpreted
  * as 32-bit words whose component bytes are numbered from the least

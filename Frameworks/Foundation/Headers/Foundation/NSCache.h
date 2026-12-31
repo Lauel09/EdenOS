@@ -1,4 +1,4 @@
-/* ravynOS NSCache: API per macOS SDK Foundation/NSCache.h. */
+/* EdenOS NSCache: API per macOS SDK Foundation/NSCache.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 

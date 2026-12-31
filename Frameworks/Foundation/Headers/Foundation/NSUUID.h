@@ -1,4 +1,4 @@
-/* ravynOS NSUUID: API per macOS SDK Foundation/NSUUID.h (macOS 10.8+). */
+/* EdenOS NSUUID: API per macOS SDK Foundation/NSUUID.h (macOS 10.8+). */
 #import <Foundation/NSObject.h>
 
 @interface NSUUID : NSObject <NSCopying, NSSecureCoding>

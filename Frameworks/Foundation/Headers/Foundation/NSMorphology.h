@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* ravynOS NSMorphology: API per macOS SDK Foundation/NSMorphology.h. */
+/* EdenOS NSMorphology: API per macOS SDK Foundation/NSMorphology.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSArray.h>

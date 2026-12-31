@@ -1,5 +1,5 @@
 /*
- * libxkbcommon-stub.c: Minimal xkbcommon stub for ravynOS
+ * libxkbcommon-stub.c: Minimal xkbcommon stub for EdenOS
  *
  * Provides just enough of the libxkbcommon API for WindowServer to
  * compile and run.  Keyboard input will not produce correct keysyms;

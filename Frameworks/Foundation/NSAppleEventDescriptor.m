@@ -3,7 +3,7 @@
 //
 // NSAppleEventDescriptor: object wrapper around an AEDesc.
 //
-// The AE.framework C API is not implemented in ravynOS yet, so this class
+// The AE.framework C API is not implemented in EdenOS yet, so this class
 // owns its descriptors itself: data handles are malloc'd blocks with a size
 // header, and list/record/event contents are packed into the handle in a
 // self-describing format so -data and initWithDescriptorType:data: round-trip.

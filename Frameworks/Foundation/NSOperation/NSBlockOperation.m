@@ -1,4 +1,4 @@
-/* ravynOS NSBlockOperation, clean-room from the public Foundation/NSOperation.h
+/* EdenOS NSBlockOperation, clean-room from the public Foundation/NSOperation.h
    interface and host behaviour probes. */
 #import <Foundation/NSOperation.h>
 #import <Foundation/NSArray.h>

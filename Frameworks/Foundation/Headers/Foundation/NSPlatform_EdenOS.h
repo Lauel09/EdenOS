@@ -29,7 +29,7 @@
 #import <Foundation/NSPlatform.h>
 #import <Foundation/NSPlatform_posix.h>
 
-@interface NSPlatform_ravynOS : NSPlatform_posix {
+@interface NSPlatform_EdenOS : NSPlatform_posix {
 }
 
 - (NSString *)hostName;

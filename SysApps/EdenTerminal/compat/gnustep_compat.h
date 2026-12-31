@@ -8,13 +8,13 @@
  *
  * GNUstep's Foundation/NSObjCRuntime.h provides the manual-retain/release
  * macros used by the terminal sources; Apple's Foundation does not. This
- * header supplies them for both the ravynOS SDK and the host macOS SDK so
+ * header supplies them for both the EdenOS SDK and the host macOS SDK so
  * the same vendored sources build unchanged against either.
  *
  * Not part of any framework; terminal-app build only.
  */
-#ifndef RAVYN_GNUSTEP_COMPAT_H
-#define RAVYN_GNUSTEP_COMPAT_H
+#ifndef EDEN_GNUSTEP_COMPAT_H
+#define EDEN_GNUSTEP_COMPAT_H
 #import <Foundation/Foundation.h>
 
 #ifndef RETAIN
@@ -48,10 +48,10 @@
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #endif
 
-/* The ravynOS AppKit snapshot does not declare this notification constant
+/* The EdenOS AppKit snapshot does not declare this notification constant
  * yet (host AppKit does). The vendored view observes it for redraw-on-expose;
- * define it only for the ravynOS build to avoid colliding with real AppKit. */
-#ifdef TERMINAL_RAVYN_APPKIT
+ * define it only for the EdenOS build to avoid colliding with real AppKit. */
+#ifdef TERMINAL_EDEN_APPKIT
 static NSString * const NSWindowDidExposeNotification = @"NSWindowDidExposeNotification";
 #endif
 

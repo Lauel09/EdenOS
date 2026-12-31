@@ -1,5 +1,5 @@
 /*
- * mount - minimal Apple-style mount dispatcher for ravynOS.
+ * mount - minimal Apple-style mount dispatcher for EdenOS.
  *
  * launchctl's do_potential_fsck() finishes with "mount -uw /" to upgrade the
  * read-only root to read-write once fsck succeeds, and the multi-user path

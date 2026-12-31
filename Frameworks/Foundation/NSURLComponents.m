@@ -1,4 +1,4 @@
-/* ravynOS NSURLComponents/NSURLQueryItem, clean-room from the public
+/* EdenOS NSURLComponents/NSURLQueryItem, clean-room from the public
    Foundation/NSURL.h interface (RFC 3986) and host behaviour probes. */
 #import <Foundation/NSURLComponents.h>
 #import <Foundation/NSURL.h>

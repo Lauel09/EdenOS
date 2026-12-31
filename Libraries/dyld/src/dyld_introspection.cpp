@@ -12,7 +12,7 @@
  */
 
 #include <mach/mach.h>
-/* ravynOS's mach/task.h predates the task_read_t spelling used by Apple's
+/* EdenOS's mach/task.h predates the task_read_t spelling used by Apple's
  * dyld_introspection.h; it is the same mach_port_t right. */
 typedef mach_port_t task_read_t;
 #include <mach-o/dyld_introspection.h>
@@ -188,7 +188,7 @@ freeImage(dyld_image_t image)
 extern "C" {
 
 /* dyld-owned export gap: Apple's libdyld exports these two version symbols
- * (declared in dyld_priv.h).  ravynOS's uncompiled missing_symbol_stubs.c
+ * (declared in dyld_priv.h).  EdenOS's uncompiled missing_symbol_stubs.c
  * carried stale placeholder values; host probe shows Apple's exact values.
  * host probe: dlsym(RTLD_DEFAULT, ...) -> 1323.3 and the @(#) string. */
 double dyldVersionNumber = 1323.3;
@@ -304,7 +304,7 @@ dyld_process_snapshot_create_from_data(void* buffer, size_t size,
                                        void* reserved1, size_t reserved2)
 {
     (void)buffer; (void)size; (void)reserved1; (void)reserved2;
-    /* Serialized process-info blobs are not produced by ravynOS yet. */
+    /* Serialized process-info blobs are not produced by EdenOS yet. */
     return NULL;
 }
 

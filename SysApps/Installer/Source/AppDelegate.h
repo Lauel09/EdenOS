@@ -23,8 +23,8 @@
 #import <Cocoa/Cocoa.h>
 #include <pthread.h>
 
-#ifndef RAVYNOS_VERSION
-#define RAVYNOS_VERSION "0.1.2a"
+#ifndef EDENOS_VERSION
+#define EDENOS_VERSION "0.1.2a"
 #endif
 
 void appendLog(NSData *data);

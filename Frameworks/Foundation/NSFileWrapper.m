@@ -1,4 +1,4 @@
-/* ravynOS NSFileWrapper, clean-room from the public Foundation/NSFileWrapper.h
+/* EdenOS NSFileWrapper, clean-room from the public Foundation/NSFileWrapper.h
    interface and host behaviour probes (tools/tests/diff-cf). */
 #import <Foundation/NSFileWrapper.h>
 #import <Foundation/NSDictionary.h>

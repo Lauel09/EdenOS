@@ -1,6 +1,6 @@
 # Build Apple's CommonCrypto dylib at its install path, on top of the
 # corecrypto digest API in libSystem (corecrypto_stubs.c).  The digest bridge
-# is ravyn-original glue (X4CommonDigest.c) implementing Apple's public ABI.
+# is EdenOS-original glue (X4CommonDigest.c) implementing Apple's public ABI.
 #
 # Apple: MacOSX.sdk/usr/lib/system/libcommonCrypto.tbd -> install-name
 #        /usr/lib/system/libcommonCrypto.dylib, re-exported by libSystem.B.

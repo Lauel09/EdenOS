@@ -215,7 +215,7 @@ bool CGPDFArrayGetStream(CGPDFArrayRef array, size_t index, CGPDFStreamRef *valu
 size_t CGPDFDictionaryGetCount(CGPDFDictionaryRef dict) {
     if (dict == NULL)
         return 0;
-    /* O2PDFDictionary exposes no count; its NSMapTable ivar does, but ravyn's
+    /* O2PDFDictionary exposes no count; its NSMapTable ivar does, but Eden's
        NSMapTable has a count ivar and no -count method, so count the keys. */
     Ivar iv = class_getInstanceVariable([O2PDFDictionary class], "_table");
     if (iv == NULL)

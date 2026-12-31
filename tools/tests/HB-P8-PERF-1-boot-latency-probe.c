@@ -376,9 +376,9 @@ int main(void) {
     pid_t self_pid = getpid();
     pid_t parent_pid = getppid();
 
-    /* Wait briefly for one-shot ravyn-ifnamer to complete if still exiting */
+    /* Wait briefly for one-shot eden-ifnamer to complete if still exiting */
     for (int i = 0; i < 60; i++) {
-        if (find_proc_by_comm("ravyn-ifnamer") <= 0) break;
+        if (find_proc_by_comm("eden-ifnamer") <= 0) break;
         usleep(50000);
     }
 

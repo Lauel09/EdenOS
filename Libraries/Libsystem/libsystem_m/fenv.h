@@ -1,5 +1,5 @@
 /*
- * <fenv.h> for ravynOS x86_64 with macOS's ABI: fenv_t is 16 bytes
+ * <fenv.h> for EdenOS x86_64 with macOS's ABI: fenv_t is 16 bytes
  * (x87 control/status words, MXCSR, 8 reserved bytes) and FE_DFL_ENV points
  * at the exported _FE_DFL_ENV, so binaries built against macOS headers work.
  */

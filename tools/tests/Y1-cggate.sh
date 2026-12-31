@@ -1,7 +1,7 @@
 #!/bin/sh
 # Y1 gate (item 5): public CGEvent surface must match the host Mac.
 # Compiles Y1-cgprobe.c for the host (ApplicationServices) and for the guest
-# (ravyn CoreGraphics) and compares the deterministic lines.
+# (Eden CoreGraphics) and compares the deterministic lines.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=$ROOT/../build

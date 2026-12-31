@@ -1,5 +1,5 @@
 /*
- * ncurses.h stub for ravynOS SDK.
+ * ncurses.h stub for EdenOS SDK.
  *
  * See curses.h stub for rationale.
  */

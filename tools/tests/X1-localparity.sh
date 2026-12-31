@@ -1,7 +1,7 @@
 #!/bin/sh
 # X1-localparity.sh -- fast host-side parity check without a QEMU boot.
 # Runs each NAME|COMMAND line from a w3-parity-cmds file twice: once with the
-# normal host PATH, once with the private ravynOS sysroot /usr/bin prepended
+# normal host PATH, once with the private EdenOS sysroot /usr/bin prepended
 # (the newly ported Mach-O tools run directly on the macOS host).  Output and
 # exit status must match.  This is a *pre-flight* gate only; the authoritative
 # gate is the in-guest w3-cmdparity.sh boot.
