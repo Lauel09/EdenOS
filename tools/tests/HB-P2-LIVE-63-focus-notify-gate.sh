@@ -122,7 +122,7 @@ build_and_stage_all() {
 
         # 2. Compile and stage SkyLightServer.
         _sl_dir="$GATE_ROOT/CoreServices/SkyLightServer"
-        for _src in SkyLightServer.c CARenderServerCore.c SLBackdropBlur.c SLChromeRender.c SLVulkanCompositor.c; do
+        for _src in SkyLightServer.c CARenderServerCore.c SLBackdropBlur.c SLChromeRender.c SLDisplayBackend.c SLVulkanCompositor.c; do
             # shellcheck disable=SC2086
             "$_clang" $_arch_flags --sysroot="$_sdk" -mmacos-version-min=10.15 -O2 -std=gnu17 \
                 -I"$_sl_dir" -I"$GATE_ROOT/include" -I"$GATE_ROOT/Frameworks" \
@@ -143,6 +143,7 @@ build_and_stage_all() {
             "$_tmp/CARenderServerCore.o" \
             "$_tmp/SLBackdropBlur.o" \
             "$_tmp/SLChromeRender.o" \
+            "$_tmp/SLDisplayBackend.o" \
             "$_tmp/SLVulkanCompositor.o" \
             -lSystem -lpthread -lvulkan.1 -framework IOKit -framework CoreFoundation \
             -framework IOSurface -framework CoreGraphics -framework CoreText -framework CoreUI || {

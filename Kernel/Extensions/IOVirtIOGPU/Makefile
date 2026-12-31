@@ -17,6 +17,7 @@ CFLAGS = -DPRIVATE=1 -D__PRIVATE_SPI__ -DGRAPHICS_MODE=1 \
 	-Wno-undef-prefix -Wno-shorten-64-to-32 -Wno-unused-variable \
 	-Wno-unused-function -Wno-cast-qual \
 	-I${.CURDIR} \
+	-I${ROOT_SOURCE_DIR}/include \
 	-I${.CURDIR:H}/IOPCIFamily \
 	-I${.CURDIR:H}/IOVirtIOFamily \
 	-I${.CURDIR:H}/IOGraphics/IOGraphicsFamily \
