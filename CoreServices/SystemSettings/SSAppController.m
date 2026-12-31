@@ -605,20 +605,6 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     pUsers.groupIndex = 3;
     pUsers.iconKind = SSIconKindUsers;
 
-    SSPaneDescriptor *pDock = [[SSPaneDescriptor alloc] init];
-    pDock.identifier = @"dock";
-    pDock.title = @"Dock & Menu Bar";
-    pDock.symbolName = @"dock.rectangle";
-    pDock.iconGlyph = @"M";
-    pDock.iconTint = [NSColor colorWithSRGBRed:0.220 green:0.490 blue:0.780 alpha:1.0];
-    pDock.keywords = @[
-        @"dock", @"menu bar", @"menubar", @"tile", @"size", @"autohide", @"magnification",
-        @"position", @"orientation", @"bottom", @"left", @"right"
-    ];
-    pDock.controllerClass = [SSDockPaneController class];
-    pDock.groupIndex = 0;
-    pDock.iconKind = SSIconKindDock;
-
     SSPaneDescriptor *pDateTime = [[SSPaneDescriptor alloc] init];
     pDateTime.identifier = @"datetime";
     pDateTime.title = @"Date & Time";
@@ -634,7 +620,7 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     pDateTime.iconKind = SSIconKindDateTime;
 
     self.allPanes =
-        @[ pAbout, pAppear, pPrivacy, pDock, pDisp, pSound, pKB, pNet, pUsers, pDateTime ];
+        @[ pAbout, pAppear, pPrivacy, pDisp, pSound, pKB, pNet, pUsers, pDateTime ];
 }
 
 - (NSString *)_normalizePaneID:(NSString *)raw {
@@ -672,9 +658,6 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         [s containsString:@"time"] || [s containsString:@"clock"] ||
         [s containsString:@"timezone"])
         return @"datetime";
-    if ([s containsString:@"dock"] || [s containsString:@"menubar"] ||
-        [s containsString:@"menu bar"])
-        return @"dock";
     return @"about";
 }
 

@@ -73,6 +73,3 @@ extern void SSAddKeyValueRow(NSView *card, CGFloat y, CGFloat cardW, NSString *k
 
 @interface SSDateTimePaneController : SSBasePaneController
 @end
-
-@interface SSDockPaneController : SSBasePaneController
-@end

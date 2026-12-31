@@ -172,16 +172,4 @@
                                     date:(NSDate *)date
                                 timeZone:(NSTimeZone *)tz;
 
-/* 10. Dock & Menu Bar (~/Library/Preferences/com.apple.dock.plist) */
-+ (NSInteger)clampDockTileSize:(NSInteger)tileSize;
-+ (NSString *)normalizeDockOrientation:(NSString *)orientation;
-- (NSInteger)dockTileSize;
-- (BOOL)setDockTileSize:(NSInteger)tileSize;
-- (BOOL)isDockAutoHideEnabled;
-- (BOOL)setDockAutoHideEnabled:(BOOL)enabled;
-- (BOOL)isDockMagnificationEnabled;
-- (BOOL)setDockMagnificationEnabled:(BOOL)enabled;
-- (NSString *)dockOrientation;
-- (BOOL)setDockOrientation:(NSString *)orientation;
-
 @end

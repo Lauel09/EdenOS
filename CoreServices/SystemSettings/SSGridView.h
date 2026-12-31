@@ -22,7 +22,6 @@ typedef NS_ENUM(NSInteger, SSIconKind) {
     SSIconKindKeyboard,    /* slate keyboard keys */
     SSIconKindNetwork,     /* jade signal arcs */
     SSIconKindUsers,       /* olive person bust */
-    SSIconKindDock,        /* sky dock bar + app tiles */
     SSIconKindDateTime,    /* slate/red analog clock face */
 };
 
