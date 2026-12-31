@@ -24,6 +24,29 @@ layout(location = 1) in vec2 v_local;
 layout(location = 0) out vec4 out_color;
 
 void main() {
+    if (pc.extra.x > 0.5) {
+        // Dual-Kawase 8-tap tent upsample
+        // uv_off = (src_w, src_h, inv_src_tex_w, inv_src_tex_h)
+        // color  = (inv_dst_roi_w, inv_dst_roi_h, offset, 0)
+        vec2 inv_tex = pc.uv_off.zw;
+        vec2 uv_min = vec2(0.5) * inv_tex;
+        vec2 uv_max = (pc.uv_off.xy - vec2(0.5)) * inv_tex;
+        vec2 uv = (v_local * pc.color.xy) * (pc.uv_off.xy * inv_tex);
+        uv = clamp(uv, uv_min, uv_max);
+        vec2 hp = inv_tex * pc.color.z;
+
+        vec3 sum = texture(u_tex, clamp(uv + vec2(-hp.x * 2.0, 0.0), uv_min, uv_max)).rgb;
+        sum += texture(u_tex, clamp(uv + vec2(-hp.x, hp.y), uv_min, uv_max)).rgb * 2.0;
+        sum += texture(u_tex, clamp(uv + vec2(0.0, hp.y * 2.0), uv_min, uv_max)).rgb;
+        sum += texture(u_tex, clamp(uv + vec2(hp.x, hp.y), uv_min, uv_max)).rgb * 2.0;
+        sum += texture(u_tex, clamp(uv + vec2(hp.x * 2.0, 0.0), uv_min, uv_max)).rgb;
+        sum += texture(u_tex, clamp(uv + vec2(hp.x, -hp.y), uv_min, uv_max)).rgb * 2.0;
+        sum += texture(u_tex, clamp(uv + vec2(0.0, -hp.y * 2.0), uv_min, uv_max)).rgb;
+        sum += texture(u_tex, clamp(uv + vec2(-hp.x, -hp.y), uv_min, uv_max)).rgb * 2.0;
+        out_color = vec4(sum / 12.0, 1.0);
+        return;
+    }
+
     ivec2 p = ivec2(floor(v_local));
     int w = int(pc.uv_off.x + 0.5);
     int h = int(pc.uv_off.y + 0.5);

@@ -64,6 +64,11 @@ typedef struct EdenIOSurfaceAPI {
     int (*lock)(void *surf, uint32_t options, uint32_t *seed);
     int (*unlock)(void *surf, uint32_t options, uint32_t *seed);
     void *(*get_base)(void *surf);
+    size_t (*get_plane_count)(void *surf);
+    size_t (*get_plane_width)(void *surf, size_t plane);
+    size_t (*get_plane_height)(void *surf, size_t plane);
+    size_t (*get_plane_bpr)(void *surf, size_t plane);
+    void *(*get_plane_base)(void *surf, size_t plane);
     int (*get_virtio_info)(void *surf, EdenIOSurfaceVirtIOInfo *out_info);
     int (*set_virtio_info)(void *surf, const EdenIOSurfaceVirtIOInfo *info);
     int (*set_virtio_fence)(void *surf, uint64_t fence_seq);
@@ -116,6 +121,11 @@ static int ensure_iosurface_api(void)
     g_ios.lock             = (int (*)(void *, uint32_t, uint32_t *))dlsym(sym_handle, "IOSurfaceLock");
     g_ios.unlock           = (int (*)(void *, uint32_t, uint32_t *))dlsym(sym_handle, "IOSurfaceUnlock");
     g_ios.get_base         = (void *(*)(void *))dlsym(sym_handle, "IOSurfaceGetBaseAddress");
+    g_ios.get_plane_count  = (size_t (*)(void *))dlsym(sym_handle, "IOSurfaceGetPlaneCount");
+    g_ios.get_plane_width  = (size_t (*)(void *, size_t))dlsym(sym_handle, "IOSurfaceGetWidthOfPlane");
+    g_ios.get_plane_height = (size_t (*)(void *, size_t))dlsym(sym_handle, "IOSurfaceGetHeightOfPlane");
+    g_ios.get_plane_bpr    = (size_t (*)(void *, size_t))dlsym(sym_handle, "IOSurfaceGetBytesPerRowOfPlane");
+    g_ios.get_plane_base   = (void *(*)(void *, size_t))dlsym(sym_handle, "IOSurfaceGetBaseAddressOfPlane");
     g_ios.get_virtio_info  = (int (*)(void *, EdenIOSurfaceVirtIOInfo *))dlsym(sym_handle, "IOSurfaceGetVirtIOBlobInfo");
     g_ios.set_virtio_info  = (int (*)(void *, const EdenIOSurfaceVirtIOInfo *))dlsym(sym_handle, "IOSurfaceSetVirtIOBlobInfo");
     g_ios.set_virtio_fence = (int (*)(void *, uint64_t))dlsym(sym_handle, "IOSurfaceSetVirtIOFenceSeq");
@@ -243,9 +253,17 @@ static VkFormat iosurface_pixfmt_to_vk(uint32_t pixfmt)
         return VK_FORMAT_B8G8R8A8_UNORM;
     case 0x52474241u: /* 'RGBA' */
         return VK_FORMAT_R8G8B8A8_UNORM;
+    case 0x34323076u: /* '420v' (NV12 video range) */
+    case 0x34323066u: /* '420f' (NV12 full range) */
+        return VK_FORMAT_G8_B8R8_2PLANE_420_UNORM;
     default:
         return VK_FORMAT_B8G8R8A8_UNORM;
     }
+}
+
+static int is_nv12_vk_format(VkFormat fmt)
+{
+    return (fmt == VK_FORMAT_G8_B8R8_2PLANE_420_UNORM);
 }
 
 static uint32_t find_memory_type(VkPhysicalDevice phys_dev,
@@ -294,8 +312,22 @@ EDEN_EXPORT VkResult eden_vk_iosurface_import(
     uint32_t h = (uint32_t)g_ios.get_height(iosurface_ref);
     uint32_t bpr = (uint32_t)g_ios.get_bpr(iosurface_ref);
     uint32_t pixfmt = g_ios.get_pixfmt ? g_ios.get_pixfmt(iosurface_ref) : 0x42475241u;
-    if (w == 0 || h == 0 || bpr < w * 4u)
+    VkFormat vk_fmt = iosurface_pixfmt_to_vk(pixfmt);
+    if (w == 0 || h == 0)
         return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if (is_nv12_vk_format(vk_fmt)) {
+        if ((w & 1u) != 0u || (h & 1u) != 0u)
+            return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        size_t ybpr = (g_ios.get_plane_bpr && g_ios.get_plane_count &&
+                       g_ios.get_plane_count(iosurface_ref) >= 2u)
+                          ? g_ios.get_plane_bpr(iosurface_ref, 0)
+                          : (size_t)bpr;
+        if (ybpr < (size_t)w)
+            return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        bpr = (uint32_t)ybpr;
+    } else if (bpr < w * 4u) {
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    }
 
     EdenIOSurfaceVirtIOInfo vinfo;
     memset(&vinfo, 0, sizeof(vinfo));
@@ -303,7 +335,6 @@ EDEN_EXPORT VkResult eden_vk_iosurface_import(
         (void)g_ios.get_virtio_info(iosurface_ref, &vinfo);
 
     int is_hw = eden_vk_loader_is_hardware();
-    VkFormat vk_fmt = iosurface_pixfmt_to_vk(pixfmt);
     VkImageUsageFlags eff_usage = usage ? usage
         : (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
@@ -563,13 +594,57 @@ EDEN_EXPORT VkResult eden_vk_iosurface_sync_from_surface(
     if (!img->mapped_ptr)
         return VK_ERROR_INITIALIZATION_FAILED;
 
+    if (g_ios.lock(img->iosurface_ref, 1u /* kIOSurfaceLockReadOnly */, NULL) != 0)
+        return VK_ERROR_DEVICE_LOST;
+
+    if (is_nv12_vk_format(img->format)) {
+        VkImageSubresource sub_y = { VK_IMAGE_ASPECT_PLANE_0_BIT, 0, 0 };
+        VkImageSubresource sub_uv = { VK_IMAGE_ASPECT_PLANE_1_BIT, 0, 0 };
+        VkSubresourceLayout lay_y, lay_uv;
+        memset(&lay_y, 0, sizeof(lay_y));
+        memset(&lay_uv, 0, sizeof(lay_uv));
+        vkGetImageSubresourceLayout(device, img->image, &sub_y, &lay_y);
+        vkGetImageSubresourceLayout(device, img->image, &sub_uv, &lay_uv);
+
+        const uint8_t *src_y = NULL;
+        const uint8_t *src_uv = NULL;
+        size_t src_ybpr = img->bytes_per_row;
+        size_t src_uvbpr = img->bytes_per_row;
+        if (g_ios.get_plane_count && g_ios.get_plane_count(img->iosurface_ref) >= 2u &&
+            g_ios.get_plane_base && g_ios.get_plane_bpr) {
+            src_y = (const uint8_t *)g_ios.get_plane_base(img->iosurface_ref, 0);
+            src_uv = (const uint8_t *)g_ios.get_plane_base(img->iosurface_ref, 1);
+            src_ybpr = g_ios.get_plane_bpr(img->iosurface_ref, 0);
+            src_uvbpr = g_ios.get_plane_bpr(img->iosurface_ref, 1);
+        } else {
+            src_y = (const uint8_t *)g_ios.get_base(img->iosurface_ref);
+            if (src_y)
+                src_uv = src_y + (size_t)img->height * src_ybpr;
+        }
+        if (src_y && src_uv) {
+            uint8_t *dst_y = (uint8_t *)img->mapped_ptr + lay_y.offset;
+            uint8_t *dst_uv = (uint8_t *)img->mapped_ptr + lay_uv.offset;
+            for (uint32_t y = 0; y < img->height; y++) {
+                memcpy(dst_y + (size_t)y * (size_t)lay_y.rowPitch,
+                       src_y + (size_t)y * src_ybpr,
+                       (size_t)img->width);
+            }
+            for (uint32_t y = 0; y < img->height / 2u; y++) {
+                memcpy(dst_uv + (size_t)y * (size_t)lay_uv.rowPitch,
+                       src_uv + (size_t)y * src_uvbpr,
+                       (size_t)img->width);
+            }
+            img->cpu_copy_count++;
+        }
+        g_ios.unlock(img->iosurface_ref, 1u, NULL);
+        return VK_SUCCESS;
+    }
+
     VkImageSubresource sub = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0 };
     VkSubresourceLayout layout;
     memset(&layout, 0, sizeof(layout));
     vkGetImageSubresourceLayout(device, img->image, &sub, &layout);
 
-    if (g_ios.lock(img->iosurface_ref, 1u /* kIOSurfaceLockReadOnly */, NULL) != 0)
-        return VK_ERROR_DEVICE_LOST;
     const uint8_t *src = (const uint8_t *)g_ios.get_base(img->iosurface_ref);
     uint8_t *dst = (uint8_t *)img->mapped_ptr + layout.offset;
     size_t row_bytes = (size_t)img->width * 4u;
