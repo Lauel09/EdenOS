@@ -526,9 +526,20 @@ static NSString *_KTAxisNameForTag(uint32_t tag) {
    return [(O2Font *)_font inkBoundsForGlyph:glyph];
 }
 
--(CGPathRef)createPathForGlyph:(CGGlyph)glyph transform:(CGAffineTransform *)xform {
-   O2InvalidAbstractInvocation();
-   return nil;
+-(CGPathRef)createPathForGlyph:(CGGlyph)glyph transform:(const CGAffineTransform *)xform {
+   if (_font == NULL || _unitsPerEm <= 0)
+    return NULL;
+   CGFloat scale = _size / _unitsPerEm;
+   O2AffineTransform t = O2AffineTransformMake(
+     _matrix.a * scale, _matrix.b * scale,
+     _matrix.c * scale, _matrix.d * scale,
+     0.0, 0.0);
+   if (xform != NULL) {
+    O2AffineTransform extra = O2AffineTransformMake(
+      xform->a, xform->b, xform->c, xform->d, xform->tx, xform->ty);
+    t = O2AffineTransformConcat(t, extra);
+   }
+   return (CGPathRef)[(O2Font *)_font createPathForGlyph:glyph transform:&t];
 }
 
 /* Apple: default line height is ascent + descent + leading for the font. */
