@@ -655,6 +655,34 @@ void SSDrawSettingsIcon(NSRect iconRect, SSIconKind kind, NSColor *tint) {
         SSIconFillBody(frontBust, frontBase, NSMakeRect(x0 + 6.0, y0 + 7.0, 31.0, 15.0), dark);
         break;
     }
+    case SSIconKindDateTime: {
+        /* Analog clock bezel, light face, filled hour & minute hands, center dot. */
+        NSBezierPath *bezel =
+            [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x0 + 6.0, y0 + 6.0, 44.0, 44.0)];
+        SSIconFillBody(bezel, base, NSMakeRect(x0 + 6.0, y0 + 6.0, 44.0, 44.0), dark);
+        NSBezierPath *face =
+            [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x0 + 10.5, y0 + 10.5, 35.0, 35.0)];
+        SSIconFillSolidGradient(face, SSIconRGB(0.98, 0.98, 0.99, 1.0),
+                                SSIconRGB(0.84, 0.87, 0.91, 1.0), -45.0);
+        NSPoint c = NSMakePoint(x0 + 28.0, y0 + 28.0);
+        NSBezierPath *hourHand =
+            SSIconCapsule(c, NSMakePoint(c.x - 6.5, c.y + 7.5), 1.9);
+        [SSIconRGB(0.16, 0.19, 0.24, 1.0) setFill];
+        [hourHand fill];
+        NSBezierPath *minHand =
+            SSIconCapsule(c, NSMakePoint(c.x + 9.0, c.y + 9.0), 1.4);
+        [SSIconRGB(0.16, 0.19, 0.24, 1.0) setFill];
+        [minHand fill];
+        NSBezierPath *secHand =
+            SSIconCapsule(c, NSMakePoint(c.x + 2.0, c.y - 11.0), 0.9);
+        [SSIconRGB(0.86, 0.22, 0.22, 1.0) setFill];
+        [secHand fill];
+        NSBezierPath *hub =
+            [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(c.x - 2.6, c.y - 2.6, 5.2, 5.2)];
+        [SSIconRGB(0.16, 0.19, 0.24, 1.0) setFill];
+        [hub fill];
+        break;
+    }
     }
 }
 

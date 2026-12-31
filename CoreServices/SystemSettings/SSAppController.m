@@ -605,7 +605,22 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     pUsers.groupIndex = 3;
     pUsers.iconKind = SSIconKindUsers;
 
-    self.allPanes = @[ pAbout, pAppear, pPrivacy, pDisp, pSound, pKB, pNet, pUsers ];
+    SSPaneDescriptor *pDateTime = [[SSPaneDescriptor alloc] init];
+    pDateTime.identifier = @"datetime";
+    pDateTime.title = @"Date & Time";
+    pDateTime.symbolName = @"clock";
+    pDateTime.iconGlyph = @"T";
+    pDateTime.iconTint = [NSColor colorWithSRGBRed:0.365 green:0.396 blue:0.510 alpha:1.0];
+    pDateTime.keywords = @[
+        @"date", @"time", @"clock", @"timezone", @"time zone", @"24-hour", @"seconds", @"weekday",
+        @"calendar"
+    ];
+    pDateTime.controllerClass = [SSDateTimePaneController class];
+    pDateTime.groupIndex = 3;
+    pDateTime.iconKind = SSIconKindDateTime;
+
+    self.allPanes =
+        @[ pAbout, pAppear, pPrivacy, pDisp, pSound, pKB, pNet, pUsers, pDateTime ];
 }
 
 - (NSString *)_normalizePaneID:(NSString *)raw {
@@ -639,6 +654,10 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         [s containsString:@"telemetry"] || [s containsString:@"location"] ||
         [s containsString:@"cloud"])
         return @"privacy";
+    if ([s containsString:@"datetime"] || [s containsString:@"date"] ||
+        [s containsString:@"time"] || [s containsString:@"clock"] ||
+        [s containsString:@"timezone"])
+        return @"datetime";
     return @"about";
 }
 

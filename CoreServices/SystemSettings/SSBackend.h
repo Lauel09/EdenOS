@@ -106,6 +106,7 @@
 /* 4. Sound (CoreAudio HAL) */
 - (NSArray<SSAudioDeviceInfo *> *)outputAudioDevices;
 - (AudioDeviceID)defaultOutputAudioDevice;
+- (BOOL)setDefaultOutputAudioDevice:(AudioDeviceID)deviceID;
 - (float)masterVolumeScalar;
 - (float)masterVolumeDecibels;
 - (BOOL)setMasterVolumeScalar:(float)scalar;
@@ -157,5 +158,18 @@
 - (BOOL)setDiagnosticsTelemetryEnabled:(BOOL)enabled;
 - (BOOL)isCloudSyncEnabled;
 - (BOOL)setCloudSyncEnabled:(BOOL)enabled;
+
+/* 9. Date & Time (com.apple.menuextra.clock) */
+- (BOOL)isClock24HourEnabled;
+- (BOOL)setClock24HourEnabled:(BOOL)enabled;
+- (BOOL)isClockShowSecondsEnabled;
+- (BOOL)setClockShowSecondsEnabled:(BOOL)enabled;
+- (BOOL)isClockShowDayOfWeekEnabled;
+- (BOOL)setClockShowDayOfWeekEnabled:(BOOL)enabled;
++ (NSString *)formatClockSampleFor24Hour:(BOOL)is24Hour
+                             showSeconds:(BOOL)showSeconds
+                           showDayOfWeek:(BOOL)showDay
+                                    date:(NSDate *)date
+                                timeZone:(NSTimeZone *)tz;
 
 @end
