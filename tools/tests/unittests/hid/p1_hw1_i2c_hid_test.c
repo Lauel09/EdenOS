@@ -3,30 +3,36 @@
 // Contributor email: siddharthu333@gmail.com
 // Year: 2026
 /*
- * p1_hw1_i2c_hid_test.c -- Host ASan/UBSan unit test for the PureDarwin
- * HID-over-I2C touchpad stack (P1-HW-1, Ticket #3).
+ * p1_hw1_i2c_hid_test.c -- Host ASan/UBSan unit test for the HID-over-I2C
+ * touchpad stack (P1-HW-1, Ticket #3).
  *
  * Exercises real production headers and inline protocol/bounds helpers from:
  *   - Kernel/Extensions/PDI2CFamily/include/PDI2CController.h
- *   - Kernel/Extensions/PDDesignWareI2C/PDDesignWareI2C.h
  *   - Kernel/Extensions/PDI2CHID/PDI2CHIDDevice.h
+ * and runs the DesignWare controller code (EdenDesignWareI2C/dwiic.c) over a
+ * simulated register block.
  */
 
 #include <limits.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../../../../Kernel/Extensions/PDI2CFamily/include/PDI2CController.h"
-#include "../../../../Kernel/Extensions/PDDesignWareI2C/PDDesignWareI2C.h"
 #include "../../../../Kernel/Extensions/PDI2CHID/PDI2CHIDDevice.h"
+#include "../../../../Kernel/Extensions/EdenDesignWareI2C/EdenDesignWareI2CTransfer.h"
+#include "../../../../Kernel/Extensions/EdenDesignWareI2C/dwiic.c"
 
 static int g_failures = 0;
+static int g_checks = 0;
 
 #define CHECK(cond, msg)                                                                           \
     do {                                                                                           \
+        g_checks++;                                                                                \
         if (!(cond)) {                                                                             \
             fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, (msg));                      \
             g_failures++;                                                                          \
@@ -71,31 +77,410 @@ static void test_i2c_controller_validation(void) {
           "large rx timeout saturates cleanly");
 }
 
-static void test_designware_fifo_helpers(void) {
-    uint32_t tx_depth = 0;
-    uint32_t rx_depth = 0;
+/*
+ * A DesignWare master with one slave behind it.  The bus moves one command
+ * from the TX FIFO each time a status register is read or time passes.
+ */
+#define SIM_REGS 0x100
+#define SIM_FIFO_MAX 64
+#define SIM_DATA_MAX 1024
+#define SIM_VERSION 0x3230312Au
 
-    CHECK(PD_DW_I2C_COMP_TYPE_VALUE == 0x44570140u, "DW comp type magic matches");
+struct sim {
+    uint32_t reg[SIM_REGS / 4];
+    uint16_t tx[SIM_FIFO_MAX];
+    uint8_t rx[SIM_FIFO_MAX];
+    int tx_count, rx_count, depth;
+    uint32_t raw, abort_source;
+    int enabled;
 
-    pd_dw_i2c_fifo_depth((31u << 16) | (15u << 8), &tx_depth, &rx_depth);
-    CHECK(tx_depth == 32u && rx_depth == 16u, "COMP_PARAM_1 decodes 32/16 FIFO");
+    uint16_t slave_addr;
+    uint8_t slave_tx[SIM_DATA_MAX]; /* what the slave returns */
+    uint8_t slave_rx[SIM_DATA_MAX]; /* what the slave received */
+    int tx_pos, rx_pos;
+    int starts, restarts, stops, in_transfer, last_was_read;
 
-    pd_dw_i2c_fifo_depth(0u, &tx_depth, &rx_depth);
-    CHECK(tx_depth == 16u && rx_depth == 16u, "zero COMP_PARAM_1 falls back to 16/16");
+    int stuck;        /* the bus makes no progress */
+    int busy;         /* the bus never goes idle */
+    int nack_data_at; /* NACK this written byte, -1 for never */
+    int lose_irq;     /* interrupts never arrive */
 
-    pd_dw_i2c_fifo_depth((0u << 16) | (7u << 8), &tx_depth, &rx_depth);
-    CHECK(tx_depth == 16u && rx_depth == 16u, "depth < 2 falls back to 16/16");
+    int violations; /* FIFO overflow or underflow, or a lock misused */
+    int locked, woken, irqs, sleeps;
+    const volatile void *sleeping_on;
+};
 
-    /* TX phase: allowed while tx_flr < tx_depth */
-    CHECK(pd_dw_i2c_can_queue_cmd(0, 2, 0, 0, 16, 16), "TX queue allowed when FIFO empty");
-    CHECK(!pd_dw_i2c_can_queue_cmd(0, 2, 0, 16, 16, 16), "TX queue blocked when FIFO full");
+static struct sim g_sim;
 
-    /* RX phase: in-flight reads (queued - tx_len - got) must stay < rx_depth */
-    CHECK(pd_dw_i2c_can_queue_cmd(17, 2, 0, 0, 32, 16),
-          "15 in-flight reads allowed for rx_depth=16");
-    CHECK(!pd_dw_i2c_can_queue_cmd(18, 2, 0, 0, 32, 16),
-          "16 in-flight reads blocked for rx_depth=16");
-    CHECK(pd_dw_i2c_can_queue_cmd(18, 2, 1, 0, 32, 16), "draining 1 byte unblocks RX queue");
+static void sim_abort(struct sim *s, uint32_t source) {
+    s->raw |= DW_IC_INTR_TX_ABRT | DW_IC_INTR_STOP_DET;
+    s->abort_source = source;
+    s->tx_count = 0;
+    s->in_transfer = 0;
+}
+
+static void sim_tick(struct sim *s) {
+    if (s->stuck || !s->enabled || s->tx_count == 0) {
+        return;
+    }
+    uint16_t cmd = s->tx[0];
+    int is_read = (cmd & DW_IC_DATA_CMD_READ) != 0;
+    if (is_read && s->rx_count >= s->depth) {
+        return; /* the master holds the clock until there is room */
+    }
+    memmove(s->tx, s->tx + 1, (size_t)(s->tx_count - 1) * sizeof(s->tx[0]));
+    s->tx_count--;
+
+    if (!s->in_transfer) {
+        s->starts++;
+        s->in_transfer = 1;
+        if (s->reg[DW_IC_TAR / 4] != s->slave_addr) {
+            sim_abort(s, 1u << ABRT_7B_ADDR_NOACK);
+            return;
+        }
+    } else if (cmd & DW_IC_DATA_CMD_RESTART) {
+        s->restarts++;
+    } else if (is_read != s->last_was_read) {
+        s->violations++; /* direction change without RESTART */
+    }
+    s->last_was_read = is_read;
+
+    if (is_read) {
+        s->rx[s->rx_count++] = s->slave_tx[s->tx_pos++ % SIM_DATA_MAX];
+    } else if (s->rx_pos == s->nack_data_at) {
+        sim_abort(s, 1u << ABRT_TXDATA_NOACK);
+        return;
+    } else {
+        s->slave_rx[s->rx_pos++ % SIM_DATA_MAX] = (uint8_t)cmd;
+    }
+    if (cmd & DW_IC_DATA_CMD_STOP) {
+        s->stops++;
+        s->in_transfer = 0;
+        s->raw |= DW_IC_INTR_STOP_DET;
+    }
+}
+
+static uint32_t sim_raw(struct sim *s) {
+    uint32_t raw = s->raw;
+    if (s->rx_count > (int)s->reg[DW_IC_RX_TL / 4]) {
+        raw |= DW_IC_INTR_RX_FULL;
+    }
+    if (s->enabled && s->tx_count <= (int)s->reg[DW_IC_TX_TL / 4]) {
+        raw |= DW_IC_INTR_TX_EMPTY;
+    }
+    return raw;
+}
+
+uint32_t eden_dwiic_reg_read(struct dwiic_softc *sc, int off) {
+    struct sim *s = (struct sim *)sc->sc_os;
+    uint32_t v;
+
+    switch (off) {
+    case DW_IC_DATA_CMD:
+        if (s->rx_count == 0) {
+            s->violations++;
+            return 0;
+        }
+        v = s->rx[0];
+        memmove(s->rx, s->rx + 1, (size_t)(--s->rx_count));
+        return v;
+    case DW_IC_TXFLR:
+        sim_tick(s);
+        return (uint32_t)s->tx_count;
+    case DW_IC_RXFLR:
+        sim_tick(s);
+        return (uint32_t)s->rx_count;
+    case DW_IC_RAW_INTR_STAT:
+        sim_tick(s);
+        return sim_raw(s);
+    case DW_IC_INTR_STAT:
+        return sim_raw(s) & s->reg[DW_IC_INTR_MASK / 4];
+    case DW_IC_TX_ABRT_SOURCE:
+        return s->abort_source;
+    case DW_IC_CLR_INTR:
+        s->raw = 0;
+        s->abort_source = 0;
+        return 0;
+    case DW_IC_CLR_TX_ABRT:
+        s->raw &= ~(uint32_t)DW_IC_INTR_TX_ABRT;
+        s->abort_source = 0;
+        return 0;
+    case DW_IC_CLR_STOP_DET:
+        s->raw &= ~(uint32_t)DW_IC_INTR_STOP_DET;
+        return 0;
+    case DW_IC_STATUS:
+        return s->busy ? DW_IC_STATUS_ACTIVITY : 0;
+    case DW_IC_ENABLE:
+    case DW_IC_ENABLE_STATUS:
+        return (uint32_t)s->enabled;
+    default:
+        return s->reg[off / 4];
+    }
+}
+
+void eden_dwiic_reg_write(struct dwiic_softc *sc, int off, uint32_t val) {
+    struct sim *s = (struct sim *)sc->sc_os;
+
+    switch (off) {
+    case DW_IC_DATA_CMD:
+        if (s->raw & DW_IC_INTR_TX_ABRT) {
+            return; /* the TX FIFO stays flushed until the abort is cleared */
+        }
+        if (!s->enabled || s->tx_count >= s->depth) {
+            s->violations++;
+            return;
+        }
+        s->tx[s->tx_count++] = (uint16_t)val;
+        return;
+    case DW_IC_ENABLE:
+        s->enabled = (int)(val & 1);
+        if (!s->enabled) {
+            s->tx_count = s->rx_count = 0;
+            s->in_transfer = 0;
+        }
+        return;
+    default:
+        s->reg[off / 4] = val;
+        return;
+    }
+}
+
+void eden_dwiic_delay_us(unsigned int us) {
+    (void)us;
+    sim_tick(&g_sim);
+}
+
+void eden_dwiic_intr_lock(struct dwiic_softc *sc) {
+    struct sim *s = (struct sim *)sc->sc_os;
+    s->violations += s->locked++ != 0;
+}
+
+void eden_dwiic_intr_unlock(struct dwiic_softc *sc) {
+    struct sim *s = (struct sim *)sc->sc_os;
+    s->violations += --s->locked != 0;
+}
+
+void eden_dwiic_wakeup(struct dwiic_softc *sc, const volatile void *chan) {
+    struct sim *s = (struct sim *)sc->sc_os;
+    if (chan == s->sleeping_on) {
+        s->woken = 1;
+    }
+}
+
+int eden_dwiic_sleep(struct dwiic_softc *sc, const volatile void *chan, unsigned int ms) {
+    struct sim *s = (struct sim *)sc->sc_os;
+    (void)ms;
+    s->violations += s->locked != 1;
+    s->sleeps++;
+    s->sleeping_on = chan;
+    s->woken = 0;
+    for (int i = 0; i < 4 * SIM_FIFO_MAX && !s->woken; i++) {
+        sim_tick(s);
+        if (!s->lose_irq && (sim_raw(s) & s->reg[DW_IC_INTR_MASK / 4])) {
+            s->irqs++;
+            dwiic_intr(sc);
+        }
+    }
+    return !s->woken;
+}
+
+void eden_dwiic_log(const char *format, ...) {
+    (void)format; /* failures are expected here */
+}
+
+static void sim_setup(struct dwiic_softc *sc, int depth, int poll) {
+    struct sim *s = &g_sim;
+
+    memset(s, 0, sizeof(*s));
+    memset(sc, 0, sizeof(*sc));
+    s->depth = depth;
+    s->slave_addr = 0x2c;
+    s->nack_data_at = -1;
+    for (int i = 0; i < SIM_DATA_MAX; i++) {
+        s->slave_tx[i] = (uint8_t)(i * 7 + 3);
+    }
+    s->reg[DW_IC_COMP_TYPE / 4] = DW_IC_COMP_TYPE_VALUE;
+    s->reg[DW_IC_COMP_VERSION / 4] = SIM_VERSION;
+    s->reg[DW_IC_COMP_PARAM_1 / 4] = (uint32_t)(depth - 1) << 16 | (uint32_t)(depth - 1) << 8;
+    s->reg[DW_IC_SS_SCL_HCNT / 4] = 0x1f0;
+    s->reg[DW_IC_SS_SCL_LCNT / 4] = 0x23f;
+    s->reg[DW_IC_FS_SCL_HCNT / 4] = 0x72;
+    s->reg[DW_IC_FS_SCL_LCNT / 4] = 0xa0;
+    s->reg[DW_IC_SDA_HOLD / 4] = 0x1c;
+    sc->sc_os = s;
+    sc->sc_poll = poll;
+    CHECK(dwiic_init(sc) == 0, "dwiic_init accepts a DesignWare block");
+}
+
+static void test_designware_init(void) {
+    struct dwiic_softc sc;
+
+    sim_setup(&sc, 16, 1);
+    CHECK(sc.tx_fifo_depth == 16 && sc.rx_fifo_depth == 16, "FIFO depth from COMP_PARAM_1");
+    CHECK(sc.ss_hcnt == 0x1f0 && sc.ss_lcnt == 0x23f && sc.fs_hcnt == 0x72 && sc.fs_lcnt == 0xa0 &&
+              sc.sda_hold_time == 0x1c,
+          "timings default to what the hardware holds");
+    CHECK(g_sim.reg[DW_IC_CON / 4] == (DW_IC_CON_MASTER | DW_IC_CON_SLAVE_DISABLE |
+                                       DW_IC_CON_RESTART_EN | DW_IC_CON_SPEED_FAST),
+          "configured as fast mode master");
+
+    sim_setup(&sc, 64, 1);
+    CHECK(sc.tx_fifo_depth == 32 && sc.rx_fifo_depth == 32, "FIFO depth capped at 32");
+
+    sim_setup(&sc, 16, 1);
+    sc.ss_hcnt = 0x210;
+    sc.ss_lcnt = 0x280;
+    sc.fs_hcnt = 0x80;
+    sc.fs_lcnt = 0xb0;
+    sc.sda_hold_time = 0x30;
+    CHECK(dwiic_init(&sc) == 0, "init with ACPI timings");
+    CHECK(g_sim.reg[DW_IC_SS_SCL_HCNT / 4] == 0x210 && g_sim.reg[DW_IC_SS_SCL_LCNT / 4] == 0x280 &&
+              g_sim.reg[DW_IC_FS_SCL_HCNT / 4] == 0x80 &&
+              g_sim.reg[DW_IC_FS_SCL_LCNT / 4] == 0xb0 && g_sim.reg[DW_IC_SDA_HOLD / 4] == 0x30,
+          "SSCN/FMCN values written to the controller");
+
+    g_sim.reg[DW_IC_COMP_VERSION / 4] = DW_IC_SDA_HOLD_MIN_VERS - 1;
+    sc.sda_hold_time = 0x44;
+    CHECK(dwiic_init(&sc) == 0 && g_sim.reg[DW_IC_SDA_HOLD / 4] == 0x30,
+          "old block: SDA hold not written");
+
+    g_sim.reg[DW_IC_COMP_TYPE / 4] = 0x12345678u;
+    CHECK(dwiic_init(&sc) != 0, "other component type rejected");
+}
+
+static void test_designware_transfers(int poll) {
+    struct dwiic_softc sc;
+    uint8_t tx[300], rx[300];
+
+    for (int i = 0; i < 300; i++) {
+        tx[i] = (uint8_t)(i ^ 0x5a);
+    }
+
+    sim_setup(&sc, 16, poll);
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 4, NULL, 0) == EDEN_DWIIC_OK, "write");
+    CHECK(g_sim.rx_pos == 4 && memcmp(g_sim.slave_rx, tx, 4) == 0, "slave got the written bytes");
+    CHECK(g_sim.starts == 1 && g_sim.stops == 1 && g_sim.restarts == 0, "write: one START, STOP");
+
+    sim_setup(&sc, 16, poll);
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, NULL, 0, rx, 6) == EDEN_DWIIC_OK, "read");
+    CHECK(memcmp(rx, g_sim.slave_tx, 6) == 0, "read data");
+    CHECK(g_sim.tx_pos == 6 && g_sim.stops == 1 && g_sim.restarts == 0, "read: exact length, STOP");
+
+    sim_setup(&sc, 16, poll);
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 2, rx, 30) == EDEN_DWIIC_OK, "combined");
+    CHECK(g_sim.rx_pos == 2 && memcmp(g_sim.slave_rx, tx, 2) == 0 &&
+              memcmp(rx, g_sim.slave_tx, 30) == 0,
+          "combined data");
+    CHECK(g_sim.starts == 1 && g_sim.restarts == 1 && g_sim.stops == 1,
+          "combined: repeated START, one STOP");
+
+    sim_setup(&sc, 8, poll);
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 200, NULL, 0) == EDEN_DWIIC_OK,
+          "write longer than the FIFO");
+    CHECK(g_sim.rx_pos == 200 && memcmp(g_sim.slave_rx, tx, 200) == 0 && g_sim.stops == 1,
+          "long write data");
+    CHECK(g_sim.violations == 0, "long write never overflows");
+
+    sim_setup(&sc, 8, poll);
+    memset(rx, 0, sizeof(rx));
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 2, rx, 300) == EDEN_DWIIC_OK,
+          "read longer than the FIFO");
+    CHECK(memcmp(rx, g_sim.slave_tx, 300) == 0 && g_sim.tx_pos == 300 && g_sim.stops == 1,
+          "long read data");
+    CHECK(g_sim.violations == 0, "long read never overflows or underflows");
+    if (poll) {
+        CHECK(g_sim.sleeps == 0 && g_sim.irqs == 0, "polling never sleeps");
+    } else {
+        CHECK(g_sim.sleeps > 0 && g_sim.irqs > 0, "interrupt mode sleeps and is woken");
+    }
+
+    /* a HID descriptor read, as PDI2CHID does it */
+    sim_setup(&sc, 32, poll);
+    memset(g_sim.slave_tx, 0, PD_I2C_HID_DESC_LENGTH);
+    put_le16(g_sim.slave_tx, 0, PD_I2C_HID_DESC_LENGTH);
+    put_le16(g_sim.slave_tx, 4, 240u);
+    put_le16(tx, 0, 0x0001u);
+    pd_i2c_hid_desc_t desc;
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 2, rx, PD_I2C_HID_DESC_LENGTH) == EDEN_DWIIC_OK &&
+              pd_i2c_hid_parse_desc(rx, &desc) && desc.rdesc_length == 240u,
+          "HID descriptor read and parsed");
+}
+
+static void test_designware_errors(int poll) {
+    struct dwiic_softc sc;
+    uint8_t tx[64] = {1, 2, 3, 4}, rx[64];
+
+    /* nothing answers the address */
+    sim_setup(&sc, 16, poll);
+    CHECK(eden_dwiic_transfer(&sc, 0x15, tx, 2, NULL, 0) == EDEN_DWIIC_NO_DEVICE, "NACK on write");
+    CHECK(!g_sim.enabled && g_sim.reg[DW_IC_INTR_MASK / 4] == 0, "NACK leaves the block disabled");
+    CHECK(eden_dwiic_transfer(&sc, 0x15, NULL, 0, rx, 4) == EDEN_DWIIC_NO_DEVICE, "NACK on read");
+    CHECK(eden_dwiic_transfer(&sc, 0x15, tx, 2, rx, 30) == EDEN_DWIIC_NO_DEVICE,
+          "NACK on combined");
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 2, rx, 4) == EDEN_DWIIC_OK, "next transfer works");
+
+    /* the slave gives up in the middle */
+    sim_setup(&sc, 16, poll);
+    g_sim.nack_data_at = 3;
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 40, NULL, 0) == EDEN_DWIIC_ABORTED, "data abort");
+    CHECK(sc.sc_i2c_xfer.abort_source == 1u << ABRT_TXDATA_NOACK, "abort source kept");
+    CHECK(!g_sim.enabled, "abort leaves the block disabled");
+    g_sim.nack_data_at = -1;
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 4, NULL, 0) == EDEN_DWIIC_OK, "abort recovery");
+
+    /* clock held for ever */
+    sim_setup(&sc, 16, poll);
+    g_sim.stuck = 1;
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 2, NULL, 0) == EDEN_DWIIC_TIMEOUT, "write timeout");
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 2, rx, 8) == EDEN_DWIIC_TIMEOUT, "read timeout");
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 40, NULL, 0) == EDEN_DWIIC_TIMEOUT,
+          "full FIFO timeout");
+    CHECK(!g_sim.enabled && g_sim.tx_count == 0, "timeout resets the FIFOs");
+    g_sim.stuck = 0;
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 2, rx, 8) == EDEN_DWIIC_OK, "timeout recovery");
+
+    g_sim.busy = 1;
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 2, NULL, 0) == EDEN_DWIIC_TIMEOUT, "bus never idle");
+    g_sim.busy = 0;
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 2, NULL, 0) == EDEN_DWIIC_OK, "bus idle again");
+
+    CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 17, rx, 1) == EDEN_DWIIC_TOO_LONG,
+          "write before a read longer than the FIFO rejected");
+
+    if (!poll) {
+        sim_setup(&sc, 16, poll);
+        g_sim.lose_irq = 1;
+        CHECK(eden_dwiic_transfer(&sc, 0x2c, tx, 2, NULL, 0) == EDEN_DWIIC_TIMEOUT &&
+                  g_sim.locked == 0,
+              "lost interrupts end the transfer and release the lock");
+    }
+    CHECK(g_sim.violations == 0, "no FIFO or lock misuse");
+}
+
+/* The PCI personality must match the Ice Lake LPSS I2C functions (8086:34xx) */
+static void test_pci_match_list(void) {
+    char path[1024];
+    static char text[16384];
+    const char *here = __FILE__;
+    const char *cut = strstr(here, "tools/tests/");
+
+    snprintf(path, sizeof(path), "%.*sKernel/Extensions/EdenDesignWareI2C/Info.plist",
+             (int)(cut != NULL ? cut - here : 0), here);
+    FILE *f = fopen(path, "r");
+    CHECK(f != NULL, "Info.plist readable");
+    if (f == NULL) {
+        return;
+    }
+    text[fread(text, 1, sizeof(text) - 1, f)] = '\0';
+    fclose(f);
+
+    static const char *const icl[] = {"0x34e88086", "0x34e98086", "0x34ea8086",
+                                      "0x34eb8086", "0x34c58086", "0x34c68086"};
+    for (size_t i = 0; i < sizeof(icl) / sizeof(icl[0]); i++) {
+        CHECK(strstr(text, icl[i]) != NULL, "Ice Lake LPSS I2C ID matched");
+    }
+    CHECK(strstr(text, "0x12348086") == NULL, "other Intel ID not matched");
+    CHECK(strstr(text, "0x34e81022") == NULL, "other vendor not matched");
 }
 
 static void test_hid_descriptor_parsing(void) {
@@ -208,17 +593,7 @@ static void test_hid_input_and_report_bounds(void) {
           "SIZE_MAX wrap-around rejected");
 }
 
-static void test_icl_lpss_pci_and_touchpad_reports(void) {
-    /* Ice Lake LPSS I2C PCI IDs: 8086:34E8..34EB, 34C5, 34C6 */
-    CHECK(pd_dw_i2c_is_icl_lpss_pci(0x8086u, 0x34E8u), "ICL I2C0 8086:34E8 matched");
-    CHECK(pd_dw_i2c_is_icl_lpss_pci(0x8086u, 0x34E9u), "ICL I2C1 8086:34E9 matched");
-    CHECK(pd_dw_i2c_is_icl_lpss_pci(0x8086u, 0x34EAu), "ICL I2C2 8086:34EA matched");
-    CHECK(pd_dw_i2c_is_icl_lpss_pci(0x8086u, 0x34EBu), "ICL I2C3 8086:34EB matched");
-    CHECK(pd_dw_i2c_is_icl_lpss_pci(0x8086u, 0x34C5u), "ICL I2C4 8086:34C5 matched");
-    CHECK(pd_dw_i2c_is_icl_lpss_pci(0x8086u, 0x34C6u), "ICL I2C5 8086:34C6 matched");
-    CHECK(!pd_dw_i2c_is_icl_lpss_pci(0x8086u, 0x1234u), "non-ICL Intel ID rejected");
-    CHECK(!pd_dw_i2c_is_icl_lpss_pci(0x1022u, 0x34E8u), "non-Intel vendor rejected");
-
+static void test_touchpad_reports(void) {
     /* Default mouse-mode I2C touchpad descriptor (Report ID 1: 3 buttons + rel X/Y + wheel) */
     static const uint8_t kMouseRdesc[] = {0x05, 0x01, /* Usage Page (Generic Desktop) */
                                           0x09, 0x02, /* Usage (Mouse) */
@@ -263,15 +638,20 @@ static void test_icl_lpss_pci_and_touchpad_reports(void) {
 
 int main(void) {
     test_i2c_controller_validation();
-    test_designware_fifo_helpers();
+    test_designware_init();
+    for (int poll = 1; poll >= 0; poll--) {
+        test_designware_transfers(poll);
+        test_designware_errors(poll);
+    }
+    test_pci_match_list();
     test_hid_descriptor_parsing();
     test_hid_input_and_report_bounds();
-    test_icl_lpss_pci_and_touchpad_reports();
+    test_touchpad_reports();
 
     if (g_failures != 0) {
         fprintf(stderr, "FAIL: p1_hw1_i2c_hid_test (%d failure(s))\n", g_failures);
         return 1;
     }
-    printf("PASS: p1_hw1_i2c_hid_test (all assertions passed)\n");
+    printf("PASS: p1_hw1_i2c_hid_test (%d checks, 0 failures)\n", g_checks);
     return 0;
 }
