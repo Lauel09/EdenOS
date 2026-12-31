@@ -13,6 +13,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <pthread.h>
@@ -1365,7 +1366,13 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
     PFN_IOSurfaceGetBytesPerRowOfPlane fn_bpr =
         (PFN_IOSurfaceGetBytesPerRowOfPlane)dlsym(RTLD_DEFAULT, "IOSurfaceGetBytesPerRowOfPlane");
     PFN_IOSurfaceGetVirtIOInfo fn_vio =
-        (PFN_IOSurfaceGetVirtIOInfo)dlsym(RTLD_DEFAULT, "IOSurfaceGetVirtIOInfo");
+        (PFN_IOSurfaceGetVirtIOInfo)dlsym(RTLD_DEFAULT, "IOSurfaceGetVirtIOBlobInfo");
+    if (!fn_vio) {
+        void *ios_h = dlopen("/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface",
+                             RTLD_LAZY | RTLD_GLOBAL);
+        if (ios_h)
+            fn_vio = (PFN_IOSurfaceGetVirtIOInfo)dlsym(ios_h, "IOSurfaceGetVirtIOBlobInfo");
+    }
     PFN_glTexImage2D fn_tex2d = (PFN_glTexImage2D)_eden_gl_resolve("glTexImage2D");
     PFN_glPixelStorei fn_ps = (PFN_glPixelStorei)_eden_gl_resolve("glPixelStorei");
     PFN_glGetIntegerv fn_getiv = (PFN_glGetIntegerv)_eden_gl_resolve("glGetIntegerv");
@@ -1419,31 +1426,56 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
                     bpr = fn_bpr_single(ioSurface);
                 if (bpr == 0)
                     bpr = (size_t)width * eden_gl_bytes_per_pixel(format, type);
-                const EGLint attrs[] = {
-                    EGL_WIDTH, width,
-                    EGL_HEIGHT, height,
-                    0x3271 /* EGL_LINUX_DRM_FOURCC_EXT */, dmabuf_fourcc,
-                    0x3272 /* EGL_DMA_BUF_PLANE0_FD_EXT */, (EGLint)vinfo.virtio_res_id,
-                    0x3273 /* EGL_DMA_BUF_PLANE0_OFFSET_EXT */, 0,
-                    0x3274 /* EGL_DMA_BUF_PLANE0_PITCH_EXT */, (EGLint)bpr,
-                    EGL_NONE
-                };
-                EGLImage img = fn_create_img(ectx->egl_dpy, EGL_NO_CONTEXT,
-                                             EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
-                if (img != EGL_NO_IMAGE) {
-                    fn_egl_tex(target, img);
-                    fn_destroy_img(ectx->egl_dpy, img);
-                    g_last_iosurface_zero_copy = 1;
-                    if (switched_ctx) {
-                        if (prev_ctx)
-                            eglMakeCurrent(prev_ctx->egl_dpy, prev_ctx->egl_surface,
-                                           prev_ctx->egl_surface, prev_ctx->egl_ctx);
-                        else
-                            eglMakeCurrent(ectx->egl_dpy, EGL_NO_SURFACE,
-                                           EGL_NO_SURFACE, EGL_NO_CONTEXT);
+
+                /* Resolve shared EdenGPUBuffer fd helper & EdenSyncObj wait from libvulkan.1.dylib */
+                typedef int (*PFN_create_dmabuf_fd)(uint32_t, uint64_t);
+                typedef int (*PFN_sync_wait)(uint32_t, uint64_t, uint32_t, uint64_t *);
+                static void *s_vk_bridge_h = NULL;
+                if (!s_vk_bridge_h)
+                    s_vk_bridge_h = dlopen("/usr/lib/libvulkan.1.dylib", RTLD_LAZY | RTLD_LOCAL);
+                PFN_create_dmabuf_fd fn_mkfd = s_vk_bridge_h
+                    ? (PFN_create_dmabuf_fd)dlsym(s_vk_bridge_h, "eden_vk_iosurface_create_dmabuf_fd")
+                    : NULL;
+                PFN_sync_wait fn_swait = s_vk_bridge_h
+                    ? (PFN_sync_wait)dlsym(s_vk_bridge_h, "eden_vk_sync_wait")
+                    : NULL;
+
+                /* Synchronize timeline EdenSyncObj before sampling zero-copy surface */
+                if (fn_swait && vinfo.blob_id != 0 && vinfo.last_fence_seq != 0) {
+                    uint64_t completed = 0;
+                    (void)fn_swait((uint32_t)vinfo.blob_id, vinfo.last_fence_seq, 2000, &completed);
+                }
+
+                uint64_t alloc_bytes = (uint64_t)bpr * (uint64_t)height;
+                int dmabuf_fd = fn_mkfd ? fn_mkfd(vinfo.virtio_res_id, alloc_bytes) : -1;
+                if (dmabuf_fd >= 0) {
+                    const EGLint attrs[] = {
+                        EGL_WIDTH, width,
+                        EGL_HEIGHT, height,
+                        0x3271 /* EGL_LINUX_DRM_FOURCC_EXT */, dmabuf_fourcc,
+                        0x3272 /* EGL_DMA_BUF_PLANE0_FD_EXT */, (EGLint)dmabuf_fd,
+                        0x3273 /* EGL_DMA_BUF_PLANE0_OFFSET_EXT */, 0,
+                        0x3274 /* EGL_DMA_BUF_PLANE0_PITCH_EXT */, (EGLint)bpr,
+                        EGL_NONE
+                    };
+                    EGLImage img = fn_create_img(ectx->egl_dpy, EGL_NO_CONTEXT,
+                                                 EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
+                    close(dmabuf_fd);
+                    if (img != EGL_NO_IMAGE) {
+                        fn_egl_tex(target, img);
+                        fn_destroy_img(ectx->egl_dpy, img);
+                        g_last_iosurface_zero_copy = 1;
+                        if (switched_ctx) {
+                            if (prev_ctx)
+                                eglMakeCurrent(prev_ctx->egl_dpy, prev_ctx->egl_surface,
+                                               prev_ctx->egl_surface, prev_ctx->egl_ctx);
+                            else
+                                eglMakeCurrent(ectx->egl_dpy, EGL_NO_SURFACE,
+                                               EGL_NO_SURFACE, EGL_NO_CONTEXT);
+                        }
+                        pthread_mutex_unlock(&ectx->lock);
+                        return kCGLNoError;
                     }
-                    pthread_mutex_unlock(&ectx->lock);
-                    return kCGLNoError;
                 }
             }
         }
