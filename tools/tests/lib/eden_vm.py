@@ -38,7 +38,8 @@ FATAL_RE = re.compile(
     r"panic\(|[Kk]ernel [Pp]anic|Debugger called|SIGSEGV|Segmentation fault|Abort trap|EXC_BAD_ACCESS|"
     r"EXC_BAD_INSTRUCTION|EXC_CRASH|EXC_CORPSE_NOTIFY|corpse|EDEN_ASSERT_FAIL|ReportCrash: (?:wrote|crash)"
 )
-DESKTOP_READY = ("/tmp/systemuiserver.ready", "/tmp/dock.ready")
+# gate_vm_image installs eden_dock_window (dock_window.c): the Dock runs and has a window on screen.
+DESKTOP_READY = "test -f /tmp/systemuiserver.ready && /usr/local/bin/eden_dock_window"
 
 
 class VMError(RuntimeError):
@@ -106,9 +107,15 @@ class EdenVM:
         if not self.serial.wait_for(r"root@localhost[^\n]*# |[#$] \s*$", 30, lookback=8192):
             raise VMError("no root shell after login")
         self.serial.send_command("exec /bin/sh")
-        ready = " && ".join(f"test -f {p}" for p in DESKTOP_READY)
-        if not self.wait_until(lambda: self.run(ready)[0] == 0, 60):
-            raise VMError("the desktop did not become ready")
+        last = ""
+
+        def ready() -> bool:
+            nonlocal last
+            rc, last = self.run(DESKTOP_READY)
+            return rc == 0
+
+        if not self.wait_until(ready, 60):
+            raise VMError(f"the desktop did not become ready: {last[-800:]}")
         # Autologin opens a terminal window that would cover the test window.
         self.run("killall -9 alacritty 2>/dev/null")
         self.serial.pump(0.8)

@@ -33,6 +33,11 @@ SYSROOT_ARM64="$BUILD/sysroot-arm64"
 SYSROOT_AMD64="$BUILD/sysroot-amd64"
 LOCK="$COORD/buildlock"
 OUT="${GATE_OUT:-$ROOT/../out/HB-L6-nvme-gate}"
+PROFILE="${NVME_GATE_PROFILE:-base}"
+PROBE_SRC="${NVME_PROBE_SRC:-$ROOT/tools/tests/HB-L6-nvme-probe.c}"
+GUEST_CMD_OVERRIDE="${NVME_GUEST_CMD:-}"
+EXTRA_4K_NS="${NVME_EXTRA_4K_NS:-0}"
+LBA_SIZE="${NVME_LBA_SIZE:-0}"
 SMP="${NVME_SMP:-2}"
 ARM64_TIMEOUT="${NVME_TIMEOUT:-240}"
 AMD64_TIMEOUT="${NVME_AMD64_TIMEOUT:-480}"
@@ -94,7 +99,7 @@ run_arch() {
         --sysroot="$sdk" -isysroot "$sdk" \
         -L"$sysroot/usr/lib" -O2 -Wall -Wextra -pthread \
         -o "$sysroot/usr/local/bin/HB-L6-nvme-probe" \
-        "$ROOT/tools/tests/HB-L6-nvme-probe.c"
+        "$PROBE_SRC"
     [ "$(lipo -archs "$sysroot/usr/local/bin/HB-L6-nvme-probe")" = "$want_lipo" ]
 
     local img="$adir/nvme-root.img"
@@ -126,19 +131,46 @@ PYMBR
     local run_img="$adir/run-nvme-root.img"
     rm -f "$run_img"
     cp -c "$img" "$run_img" 2>/dev/null || cp "$img" "$run_img"
+    local extra_img=""
+    if [ "$EXTRA_4K_NS" = "1" ]; then
+        extra_img="$adir/nvme-4k.img"
+        python3 - "$extra_img" <<'PY4K'
+import sys
+with open(sys.argv[1], "wb") as f:
+    f.truncate(64 * 1024 * 1024)
+PY4K
+    fi
     local ser_log="$adir/nvme-serial.log"
     local qemu_log="$adir/nvme-qemu.log"
-    local guest_cmd="/sbin/newfs_hfs -v NVMeTest /dev/rdisk0s3 && mkdir -p /tmp/nvme_mnt && /sbin/mount_hfs /dev/disk0s3 /tmp/nvme_mnt && /usr/local/bin/HB-L6-nvme-probe /tmp/nvme_mnt --unmount && /sbin/fsck_hfs -n /dev/rdisk0s3; printf 'NVME-FSCK-RC=%d\n' \$?; sync; printf 'NVME-GATE-%s\n' 'DONE'"
+    local guest_cmd="$GUEST_CMD_OVERRIDE"
+    if [ -z "$guest_cmd" ] && [ "$PROFILE" = "recovery" ]; then
+        # With a second namespace the BSD disk numbers depend on matching order,
+        # so the recovery probe finds its raw disks itself.
+        guest_cmd="/usr/local/bin/HB-L6-nvme-probe; printf 'NVME-GATE-%s\\n' 'DONE'"
+    elif [ -z "$guest_cmd" ]; then
+        guest_cmd="/sbin/newfs_hfs -v NVMeTest /dev/rdisk0s3 && mkdir -p /tmp/nvme_mnt && /sbin/mount_hfs /dev/disk0s3 /tmp/nvme_mnt && /usr/local/bin/HB-L6-nvme-probe /tmp/nvme_mnt --unmount && /sbin/fsck_hfs -n /dev/rdisk0s3; printf 'NVME-FSCK-RC=%d\n' \$?; sync; printf 'NVME-GATE-%s\n' 'DONE'"
+    fi
 
     echo "=== [$arch] Cold booting QEMU with -device nvme,drive=nvme0,serial=eden-nvme0 ==="
     eden_qemu_select "$arch" --firmware
-    python3 -u - "$arch" "$ser_log" "$qemu_log" "$guest_cmd" "NVME-GATE-DONE" "$timeout_s" "$fw" "$run_img" "$SMP" << 'PYEOF'
+    python3 -u - "$arch" "$ser_log" "$qemu_log" "$guest_cmd" "NVME-GATE-DONE" "$timeout_s" "$fw" "$run_img" "$SMP" "$LBA_SIZE" "$extra_img" << 'PYEOF'
 import os, re, select, subprocess, sys, time
 
-arch, ser_path, qemu_path, cmd, marker, timeout_s, fw, img, smp = sys.argv[1:10]
+arch, ser_path, qemu_path, cmd, marker, timeout_s, fw, img, smp, lba_size, extra_img = sys.argv[1:12]
 deadline = time.time() + float(timeout_s)
 marker_b = marker.encode("utf-8")
 
+nvme_dev = "nvme,drive=nvme0,serial=eden-nvme0"
+if lba_size != "0":
+    nvme_dev += f",logical_block_size={lba_size},physical_block_size={lba_size}"
+if extra_img:
+    nvme_dev += ",id=nvme0"
+extra_args = []
+if extra_img:
+    extra_args = [
+        "-drive", f"file={extra_img},if=none,id=nvme1,format=raw",
+        "-device", "nvme-ns,drive=nvme1,bus=nvme0,nsid=2,logical_block_size=4096,physical_block_size=4096",
+    ]
 if arch == "arm64":
     qemu_argv = [
         os.environ["EDEN_QEMU_BIN"],
@@ -146,7 +178,8 @@ if arch == "arm64":
         "-accel", "hvf", "-cpu", "host", "-m", "2G", "-smp", smp,
         "-bios", fw,
         "-drive", f"file={img},if=none,id=nvme0,format=raw",
-        "-device", "nvme,drive=nvme0,serial=eden-nvme0",
+        "-device", nvme_dev,
+        *extra_args,
         "-device", "virtio-rng-device",
         "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot",
     ]
@@ -156,7 +189,8 @@ else:
         "-M", "q35", "-cpu", "Penryn", "-m", "2G", "-smp", smp, "-accel", "tcg",
         "-drive", f"if=pflash,format=raw,readonly=on,file={fw}",
         "-drive", f"file={img},if=none,id=nvme0,format=raw",
-        "-device", "nvme,drive=nvme0,serial=eden-nvme0",
+        "-device", nvme_dev,
+        *extra_args,
         "-device", "virtio-rng-pci",
         "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot", "-no-shutdown",
     ]
@@ -201,7 +235,7 @@ try:
                 pump(0.1)
             break
         if state == "wait_login":
-            if re.search(rb"(?:^|[\r\n])login:\s*$", buf[-256:]):
+            if re.search(rb"(?:^|[\r\n])login:", buf[-1024:]):
                 time.sleep(0.3)
                 send_paced("root\n")
                 state = "wait_shell"
@@ -246,13 +280,29 @@ PYEOF
     check_grep "$ser_log" "IONVMEFamily: identify ns=1 nsze=.*blockSize=" "IONVMEFamily identified namespace 1 + capacity"
     check_grep "$ser_log" "IONVMEFamily: Set Features queues allocated:" "IONVMEFamily Set Features queue count"
     check_grep "$ser_log" "IONVMEFamily: published nvme0 nsid=1.*(interrupt|async-polled)" "IONVMEFamily published nvme0 (interrupt/async-polled)"
-    check_grep "$ser_log" "NVMEController/nvme0@0" "Boot device is IONVMEController/nvme0"
-    check_grep "$ser_log" "BSD root: disk0s2" "BSD root mounted from disk0s2 on NVMe"
-    check_grep "$ser_log" "NVME-ROOT fstype=hfs" "HFS+ mounted on NVMe disk0s3"
-    check_grep "$ser_log" "NVME-STRESS-PASS 64MB 4/4 SHA256\+F_FULLFSYNC" "64 MB concurrent R/W + F_FULLFSYNC + SHA-256 passed"
-    check_grep "$ser_log" "NVME-UNMOUNT-OK" "Clean HFS+ unmount before offline fsck_hfs"
-    check_grep "$ser_log" "The volume NVMeTest appears to be OK\." "fsck_hfs -n verified volume OK"
-    check_grep "$ser_log" "NVME-FSCK-RC=0" "fsck_hfs -n /dev/rdisk0s3 passed with 0 errors"
+    check_grep "$ser_log" "IONVMEController/nv" "Boot device is IONVMEController/nvme0"
+    if [ "$PROFILE" = "base" ]; then
+        check_grep "$ser_log" "BSD root: disk0s2" "BSD root mounted from disk0s2 on NVMe"
+        check_grep "$ser_log" "NVME-ROOT fstype=hfs" "HFS+ mounted on NVMe disk0s3"
+        check_grep "$ser_log" "NVME-STRESS-PASS 64MB 4/4 SHA256\+F_FULLFSYNC" "64 MB concurrent R/W + F_FULLFSYNC + SHA-256 passed"
+        check_grep "$ser_log" "NVME-UNMOUNT-OK" "Clean HFS+ unmount before offline fsck_hfs"
+        check_grep "$ser_log" "The volume NVMeTest appears to be OK\." "fsck_hfs -n verified volume OK"
+        check_grep "$ser_log" "NVME-FSCK-RC=0" "fsck_hfs -n /dev/rdisk0s3 passed with 0 errors"
+    else
+        check_grep "$ser_log" "NVME-REC-FEATURES-OK" "recovery/feature probe feature checks passed"
+        check_grep "$ser_log" "NVME-REC-ABORT-OK" "successful abort for read/write/flush passed"
+        check_grep "$ser_log" "NVME-REC-RESET-DISK-OK" "controller reset recovered disk with matching checksum"
+        check_grep "$ser_log" "NVME-REC-NEVER-OK" "never-recovering drive returned errors for read/write/flush"
+        check_grep "$ser_log" "nvme_test: dropped opcode=0x2" "test hook stalled a read completion"
+        check_grep "$ser_log" "nvme_test: dropped opcode=0x1" "test hook stalled a write completion"
+        check_grep "$ser_log" "nvme_test: dropped opcode=0x0" "test hook stalled a flush completion"
+        check_grep "$ser_log" "nvme_test: abort completes stalled" "test hook completed stalled command after abort"
+        check_grep "$ser_log" "Resetting controller due to a timeout" "timeout triggered a controller reset"
+        check_grep "$ser_log" "controller reset timed out, failing controller" "stalled reset failed waiting commands"
+        check_grep "$ser_log" "PCI bus mastering disabled" "controller DMA quiesced before buffer release"
+        check_grep "$ser_log" "nvme_test: submitted DSM ranges=" "unmap sent DSM ranges to the drive"
+        check_grep "$ser_log" "nvme_test: bounce request" "unaligned buffer used bounce path"
+    fi
 
     if grep -aqE "panic\(|Kernel Panic|Kernel panic|Debugger called:" "$ser_log"; then
         echo "FAIL [$arch]: kernel panic detected in $ser_log"

@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
 # HB-GUI-interact-gate.sh -- Builds every UI program from the working tree, then boots the real
-# desktop once on arm64 and drives it by terminal commands (no mouse, no keyboard, no screenshot).
+# desktop once on arm64 and drives it by terminal commands (no mouse, no keyboard, no screenshot
+# check). One screenshot is saved to ../build/gui-gate/desktop.png for a person to look at.
 #
 # Checks, all by terminal: login reaches the desktop, no panic or crash report, the desktop
 # programs are running, SkyLightServer returns after `kill -9`, test apps start and stay alive
@@ -22,6 +23,8 @@
 # On a failure the test directory and its serial log stay under /tmp/eden-gui-gate.*. Environment:
 #   EDEN_BREAK_SKYLIGHT=1 unload WindowServer so `kill -9` cannot restart it (to show the check)
 #   EDEN_BREAK_PANIC=1    make the guest panic once the desktop is up (to show the check)
+#   EDEN_PROVE_DOCK=1     also show that the Dock window check fails: take the window off screen
+#                         and restore it, then kill the Dock (in the same boot)
 set -eu
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
@@ -43,7 +46,7 @@ while [ $# -gt 0 ]; do
         *) die "unknown option $1" ;;
     esac
 done
-if [ -n "${EDEN_BREAK_SKYLIGHT:-}" ] || [ -n "${EDEN_BREAK_PANIC:-}" ]; then FORCE=1; fi
+if [ -n "${EDEN_BREAK_SKYLIGHT:-}${EDEN_BREAK_PANIC:-}${EDEN_PROVE_DOCK:-}" ]; then FORCE=1; fi
 cd "$ROOT"
 mkdir -p "$W" "$COORD"
 
@@ -338,10 +341,13 @@ step "Build guest test programs"
 mkdir -p "$SYS/usr/local/bin"
 PSDK=$SDK
 [ -d "$PSDK" ] || PSDK=$CSDK
-for p in guigate_idle guigate_app guigate_panic; do
+for p in guigate_idle guigate_app guigate_panic eden_dock_window; do
+    src="$ROOT/tools/tests/unittests/gui/$p.c"
+    [ "$p" != eden_dock_window ] || src="$ROOT/tools/tests/lib/dock_window.c"
     "$TC/usr/bin/clang" --target=aarch64-apple-darwin --sysroot="$PSDK" \
         -mmacosx-version-min=10.15 -O2 -Wno-incompatible-sysroot \
-        -o "$T/$p" "$ROOT/tools/tests/unittests/gui/$p.c" -lSystem \
+        -I"$ROOT/CoreServices/SkyLightServer" -I"$ROOT/CoreServices/Dock" \
+        -o "$T/$p" "$src" -lSystem \
         > "$T/build-$p.log" 2>&1 || {
         grep -aE 'error:|Undefined' "$T/build-$p.log" | head -8 || true
         die "guest test program $p does not build"
@@ -445,10 +451,13 @@ echo "gui-interact $$ boot" > "$COORD/bootslot.$SLOT/owner"
 
 step "Boot arm64, then check by terminal commands"
 export EDEN_SYSROOT_ARM64="$SYS"
+export EDEN_GATE_SHOT="$W/desktop.png"
+rm -f "$EDEN_GATE_SHOT"
 set +e
 /usr/bin/python3 - "$ROOT/tools/tests/lib" "$T" "$IMG" <<'PY'
 import os
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -460,11 +469,25 @@ from eden_vm import EdenVM  # noqa: E402
 SHELL = ("SkyLightServer", "Dock", "SystemUIServer", "hidd")
 BREAK_SKY = os.environ.get("EDEN_BREAK_SKYLIGHT", "") == "1"
 BREAK_PANIC = os.environ.get("EDEN_BREAK_PANIC", "") == "1"
+PROVE_DOCK = os.environ.get("EDEN_PROVE_DOCK", "") == "1"
+DOCK_WINDOW = "/usr/local/bin/eden_dock_window"
+DOCK = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
 
 
 def ps_text(vm, args="command"):
     _, text = vm.run(f"ps -axo {args} 2>/dev/null")
     return text
+
+
+def dock_edges(image, text):
+    """Sharp colour steps along the middle of the Dock shelf. The wallpaper there is smooth, so
+    an undrawn Dock gives 0; the shelf border and the tiles give many."""
+    m = re.search(r"shelf=(\d+),(\d+),(\d+),(\d+)", text)
+    if not m:
+        return 0
+    x, y, w, h = map(int, m.groups())
+    row = [image.pixel(i, y + h // 2) for i in range(max(0, x - 20), min(image.width, x + w + 20))]
+    return sum(max(abs(p - q) for p, q in zip(a, b)) >= 16 for a, b in zip(row, row[1:]))
 
 
 def skylight_pid(vm):
@@ -474,9 +497,31 @@ def skylight_pid(vm):
 
 
 with EdenVM(img, out) as vm:
-    # 1. Login reached the desktop (EdenVM already waited for the ready files).
-    rc, ready = vm.run("test -f /tmp/systemuiserver.ready && test -f /tmp/dock.ready && echo DESKTOP-READY")
-    vm.check("login-desktop", rc == 0 and "DESKTOP-READY" in ready, f"rc={rc}")
+    # 1. Login reached the desktop (EdenVM already waited for SystemUIServer and the Dock window).
+    rc, ready = vm.run(f"test -f /tmp/systemuiserver.ready && {DOCK_WINDOW}")
+    vm.check("login-desktop", rc == 0 and "DOCK-WINDOW OK" in ready, ready)
+    if PROVE_DOCK:
+        rc, text = vm.run(f"{DOCK_WINDOW} --test-offscreen")
+        vm.check("dock-check-fails-offscreen", rc == 0 and "rejected=1 restored=1" in text, text)
+    # The window can exist with nothing drawn in it, so look at the picture too.
+    drawn = vm.wait_screen("desktop.png", lambda image: dock_edges(image, ready) >= 4)
+    vm.check("dock-drawn", drawn, f"edges={dock_edges(vm.screenshot('desktop.png'), ready)} min=4")
+    shot = os.environ["EDEN_GATE_SHOT"]
+    shutil.copyfile(Path(out) / "pngs" / "desktop.png", shot)
+    print(f"screenshot: {shot}", flush=True)
+    if PROVE_DOCK:
+        # loginwindow restarts a killed Dock at once, so move its program away first.
+        try:
+            vm.run(f"mv {DOCK} {DOCK}.off && killall -9 Dock")
+            vm.wait_until(lambda: "no Dock process" in vm.run(DOCK_WINDOW)[1])
+            rc, text = vm.run(DOCK_WINDOW)
+            vm.check("dock-check-fails-killed", rc != 0 and "no Dock process" in text, text)
+            # The window matched above went away with the Dock, so it was the Dock's.
+            vm.check("dock-window-gone-with-dock", "fullscreen_windows=0" in text, text)
+        finally:
+            vm.run(f"mv {DOCK}.off {DOCK}")
+        back = vm.wait_until(lambda: vm.run(DOCK_WINDOW)[0] == 0, 60)
+        vm.check("dock-returns-after-kill", bool(back), vm.run(DOCK_WINDOW)[1])
 
     # 2. Desktop programs running.
     procs = ps_text(vm)
@@ -533,6 +578,9 @@ with EdenVM(img, out) as vm:
     vm.check("idle-cpu", rc == 0 and m is not None and 0.0 <= avg <= 2.0,
              f"avg_pct={avg} limit=2.0")
 
+    # The desktop after the window server restart, for the log. Not a check: see step 1 for the Dock.
+    print(f"Dock window after the server restart: {vm.run(DOCK_WINDOW)[1]}", flush=True)
+
     # 6. Optional negative check: panic the kernel and let serial_clean catch it.
     if BREAK_PANIC:
         vm.run("/usr/local/bin/guigate_panic 1 >/tmp/guigate-panic.log 2>&1 </dev/null & echo PID=$!")
@@ -549,6 +597,8 @@ with EdenVM(img, out) as vm:
 PY
 rc=$?
 set -e
+# The proof moves the Dock program inside the image: rebuild the image on the next run.
+[ -z "${EDEN_PROVE_DOCK:-}" ] || rm -f "${IREF:?}"
 
 if [ $rc != 0 ]; then
     stop_vms
