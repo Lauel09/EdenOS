@@ -2355,6 +2355,15 @@ IOVirtIOGPU::createBlob(void *ownerClient, uint32_t blobMem, uint32_t blobFlags,
 
     uint32_t resId = fNextResourceId++;
     uint64_t fenceId = fNextFenceId++;
+    uint32_t ctxId = 0;
+    if (fContexts && ownerClient) {
+        for (uint32_t i = 0; i < kMaxTrackedContexts; i++) {
+            if (fContexts[i].inUse && fContexts[i].ownerClient == ownerClient) {
+                ctxId = fContexts[i].ctxId;
+                break;
+            }
+        }
+    }
     bool ok = false;
 
     uint32_t entriesBytes = segCount * (uint32_t)sizeof(struct virtio_gpu_mem_entry);
@@ -2368,6 +2377,7 @@ IOVirtIOGPU::createBlob(void *ownerClient, uint32_t blobMem, uint32_t blobFlags,
         req->hdr.type     = VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB;
         req->hdr.flags    = VIRTIO_GPU_FLAG_FENCE;
         req->hdr.fence_id = fenceId;
+        req->hdr.ctx_id   = ctxId;
         req->resource_id  = resId;
         req->blob_mem     = blobMem;
         req->blob_flags   = blobFlags;
@@ -2422,6 +2432,7 @@ IOVirtIOGPU::createBlob(void *ownerClient, uint32_t blobMem, uint32_t blobFlags,
                 req->hdr.type     = VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB;
                 req->hdr.flags    = VIRTIO_GPU_FLAG_FENCE;
                 req->hdr.fence_id = fenceId;
+                req->hdr.ctx_id   = ctxId;
                 req->resource_id  = resId;
                 req->blob_mem     = blobMem;
                 req->blob_flags   = blobFlags;
@@ -2724,6 +2735,18 @@ IOVirtIOGPU::copyResourceMemory(uint32_t resId, IOMemoryDescriptor **outMemory)
 
     IOLockLock(fCmdLock);
     VirtIOGPUResourceEntry *entry = findResourceLocked(resId);
+    if (entry && entry->mapped && fHasShm && fShmPhys != 0 &&
+        entry->size > 0 && entry->shmOffset + entry->size <= fShmSize) {
+        uint64_t phys = fShmPhys + entry->shmOffset;
+        uint64_t sz   = entry->size;
+        IOLockUnlock(fCmdLock);
+        IOMemoryDescriptor *shmDesc = IOMemoryDescriptor::withPhysicalAddress(
+            (IOPhysicalAddress)phys, (IOByteCount)sz, kIODirectionInOut);
+        if (!shmDesc)
+            return kIOReturnNoMemory;
+        *outMemory = shmDesc;
+        return kIOReturnSuccess;
+    }
     IOBufferMemoryDescriptor *mem = (entry && entry->backingMem) ? entry->backingMem : NULL;
     if (mem)
         mem->retain();
@@ -3295,7 +3318,8 @@ IOReturn
 IOVirtIOGPUAccelUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options,
                                                 IOMemoryDescriptor **memory)
 {
-    (void)options;
+    if (options)
+        *options = kIOMapCopybackCache;
     IOVirtIOGPU *gpu = fAccel ? fAccel->gpu() : NULL;
     if (!gpu || type == 0)
         return kIOReturnNotFound;
