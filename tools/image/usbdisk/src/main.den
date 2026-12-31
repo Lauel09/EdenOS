@@ -92,7 +92,7 @@ fn print_help_level(level: int) {
         print("  --esp-dir ESP_DIR")
         print("  --root-img ROOT_IMG")
         print("  --loader LOADER      BOOTX64.EFI to use in place of the ESP dir's")
-        print("  --ramdisk            keep the RAM-disk layout (ravyn/root.img in the ESP,")
+        print("  --ramdisk            keep the RAM-disk layout (eden/root.img in the ESP,")
         print("                       rd=md0)")
         print("  --extra-mb EXTRA_MB  free space left on the ESP for logs (default 64)")
         print("  -o, --output OUTPUT")
@@ -1388,8 +1388,8 @@ fn write_gpt_stream(path: string, st: io.Output, total_sectors: u64
     if has_root && root_end > last_usable {
         return Err(fail("root partition does not fit in the disk"))
     }
-    disk_guid := det_guid_le("RAVYNUSB:disk")
-    part_guid := det_guid_le("RAVYNUSB:esp")
+    disk_guid := det_guid_le("EDENUSB:disk")
+    part_guid := det_guid_le("EDENUSB:esp")
     entries := gpt_entries_u(2048, part_end, part_guid.clone(), has_root,
         root_start, root_end)
     crc := crc32_of(entries.clone())
@@ -1432,8 +1432,8 @@ fn stage_build(esp: string, tmp: string, root_path: string
     close_out(own st)
     dev := "{tmp}@@1048576"
     _ := run_tool([..]string{"mformat", "-i", dev.clone(), "-F", "-T",
-        dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "RAVYNUSB",
-        "-N", "52564e55", "::"})?
+        dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "EDENUSB",
+        "-N", "4544454e", "::"})?
     mut names := [..]string{}
     switch fs.list(esp.clone()) {
         case Ok(v):
@@ -1458,9 +1458,9 @@ fn stage_build(esp: string, tmp: string, root_path: string
             loader.clone(), "::/EFI/BOOT/BOOTX64.EFI"})?
     }
     if ramdisk {
-        _ := run_tool([..]string{"mmd", "-i", dev.clone(), "::/ravyn"})?
+        _ := run_tool([..]string{"mmd", "-i", dev.clone(), "::/eden"})?
         _ := run_tool([..]string{"mcopy", "-i", dev.clone(), "-Q",
-            root_path.clone(), "::/ravyn/root.img"})?
+            root_path.clone(), "::/eden/root.img"})?
     }
     return
 }
@@ -1592,8 +1592,8 @@ fn stage_data(tmp: string, part_sectors: u64, total_bytes: u64
     close_out(own st)
     dev := "{tmp}@@1048576"
     _ := run_tool([..]string{"mformat", "-i", dev.clone(), "-F", "-T",
-        dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "RAVYNDATA",
-        "-N", "52564e55", "::"})?
+        dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "EDENDATA",
+        "-N", "4544454e", "::"})?
     for i in 0..files.len {
         spec := files[i].clone()
         ci := colon_index(spec.clone())
@@ -1785,26 +1785,26 @@ fn do_verify(a: Args) -> Result[int, Fail] {
         dev := "{img}@@{dec_u64(math.sat_mul(esp_start, u64(512)))}"
         if ramdisk {
             r := run_capture("mdir", [..]string{"-i", dev.clone(), "-b",
-                "::/ravyn/root.img"}, false)?
+                "::/eden/root.img"}, false)?
             if proc_exit_code(r.exit.clone()) != 0 {
-                errs.push("ESP lacks ravyn/root.img")
+                errs.push("ESP lacks eden/root.img")
             }
             rr := run_capture("mtype", [..]string{"-i", dev.clone(),
-                "::/ravyn/root.img"}, false)?
+                "::/eden/root.img"}, false)?
             outb := owned_bytes(rr.stdout.clone())
             rsize := len_u64(outb.len)
             if proc_exit_code(rr.exit.clone()) != 0 || rsize < u64(2048) {
-                errs.push("cannot read ravyn/root.img from ESP")
+                errs.push("cannot read eden/root.img from ESP")
             } else {
                 sig := slice_b(outb.clone(), 1024, 1026)
                 if !is_hfs_sig(sig.clone()) {
-                    errs.push("ravyn/root.img is not a bare HFS+ volume (md0 needs one)")
+                    errs.push("eden/root.img is not a bare HFS+ volume (md0 needs one)")
                 }
                 if rsize % u64(4096) != u64(0) {
-                    errs.push("ravyn/root.img size {dec_u64(rsize)} is not 4096-byte aligned")
+                    errs.push("eden/root.img size {dec_u64(rsize)} is not 4096-byte aligned")
                 }
                 if rsize > u64(0x3C000000) {
-                    errs.push("ravyn/root.img is {dec_u64(rsize >> 20)} MiB > 960 MiB XNU_BOOT_DATA_MAX_END limit")
+                    errs.push("eden/root.img is {dec_u64(rsize >> 20)} MiB > 960 MiB XNU_BOOT_DATA_MAX_END limit")
                 }
             }
             if !bytes_zero(slice_b(entries.clone(), 128, 144)) {
@@ -1834,8 +1834,8 @@ fn do_verify(a: Args) -> Result[int, Fail] {
                     }
                 }
                 name := nb.finish()
-                if name != "RAVYNROOT" {
-                    errs.push("root partition name is {py_repr(name.clone())}, expected 'RAVYNROOT'")
+                if name != "EDENROOT" {
+                    errs.push("root partition name is {py_repr(name.clone())}, expected 'EDENROOT'")
                 }
                 root_start = le64_at(ent.clone(), 32)
                 root_end := le64_at(ent.clone(), 40)
@@ -1865,7 +1865,7 @@ fn do_verify(a: Args) -> Result[int, Fail] {
         return 1
     }
     if ramdisk {
-        print("usbdisk: OK {img} (GPT, FAT32 ESP at LBA 2048, loader, kernel, boot-args rd=md0, ravyn/root.img)")
+        print("usbdisk: OK {img} (GPT, FAT32 ESP at LBA 2048, loader, kernel, boot-args rd=md0, eden/root.img)")
     } else {
         print("usbdisk: OK {img} (GPT, FAT32 ESP at LBA 2048, loader, kernel, Apple_HFS root partition at LBA {dec_u64(root_start)}, unique partition UUID, no rd=md0)")
     }

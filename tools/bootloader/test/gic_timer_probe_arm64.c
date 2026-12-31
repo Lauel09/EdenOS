@@ -782,7 +782,7 @@ static int smp_phase(u64 boot_mpidr)
     puts_(" pings="); putdec(g_percpu[0].pings_seen);
     puts_(" reply_sent="); putdec(g_percpu[0].reply_sent ? 1 : 0);
     puts_(" sgi_cnt="); putdec(g_sgi_cnt); putc_('\n');
-    if (ping_ok && reply_ok) puts_("RAVYNOS-SMP-OK64\n");
+    if (ping_ok && reply_ok) puts_("EDENOS-SMP-OK64\n");
     return (ping_ok && reply_ok) ? 1 : 0;
 }
 
@@ -847,7 +847,7 @@ void probe_main(u64 boot_args_phys)
         puts_("GICPROBE svc-selftest sync_cnt="); putdec(g_sync_cnt);
         puts_(" before="); putdec(before);
         puts_(" ok="); putdec(g_sync_cnt == before + 1 ? 1 : 0); putc_('\n');
-        if (g_sync_cnt == before + 1) puts_("RAVYNOS-VECTOR-SYNC-OK64\n");
+        if (g_sync_cnt == before + 1) puts_("EDENOS-VECTOR-SYNC-OK64\n");
     }
     /* Quiesce any EDK2-leftover CNTP/CNTV deadlines before GIC setup,
      * so no stale PPI27/30 is pending during distributor init. */
@@ -1114,7 +1114,7 @@ void probe_main(u64 boot_args_phys)
         puts_(" intid="); putdec(g_last_intid); putc_('\n');
     }
     if (!ok1) { puts_("GICPROBE FAIL no timer interrupt\n"); park(); }
-    puts_("RAVYNOS-GIC-TIMER-OK64\n");
+    puts_("EDENOS-GIC-TIMER-OK64\n");
 
     /* --- timer tick 2 via TVAL (kernel decrementer shape), IRQs still
      * MASKED: proves CNTP_TVAL arms the deadline and the GIC sees PPI30
@@ -1155,7 +1155,7 @@ void probe_main(u64 boot_args_phys)
         puts_("GICPROBE tick2_tval ok="); putdec(ok3 ? 1 : 0);
         puts_(" delta_ticks="); putdec(t1 - t0);
         puts_(" intid="); putdec(iar & 0xffffffULL); putc_('\n');
-        if (ok3) puts_("RAVYNOS-GIC-TVAL-OK64\n");
+        if (ok3) puts_("EDENOS-GIC-TVAL-OK64\n");
     }
 
     /* --- SGI0 to self via ICC_SGI1R_EL1: routing vs vector delivery --- */
@@ -1239,7 +1239,7 @@ void probe_main(u64 boot_args_phys)
         if (ok2) sgi_win = v;
     }
     puts_("GICPROBE sgi winner="); putdec(sgi_win); putc_('\n');
-    if (ok2) puts_("RAVYNOS-GIC-SGI-OK64\n");
+    if (ok2) puts_("EDENOS-GIC-SGI-OK64\n");
     smp_phase(mpidr);
     puts_("GICPROBE-DONE64\n");
     park();

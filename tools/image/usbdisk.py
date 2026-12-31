@@ -3,10 +3,10 @@
 
 Layout: protective MBR + GPT with two partitions: a FAT32 EFI System
 Partition at 1 MiB, and (by default) a second Apple_HFS partition named
-RAVYNROOT holding the bare HFS+ root volume.  The ESP holds what the firmware
+EDENROOT holding the bare HFS+ root volume.  The ESP holds what the firmware
 and kernel boot from:
 
-    EFI/BOOT/BOOTX64.EFI          ravynOS UEFI loader (removable-media path,
+    EFI/BOOT/BOOTX64.EFI          EdenOS UEFI loader (removable-media path,
                                   UEFI spec 3.5.1.1)
     System/Library/Kernels/kernel
     System/Library/Extensions/    booter kexts
@@ -18,7 +18,7 @@ AppleFileSystemDriver's boot-uuid-media resource, so the USB stick stays
 writable across restarts and is limited only by its own size.
 
 ``--ramdisk`` keeps the old boot option: the root volume is copied into the
-ESP as ravyn/root.img and loaded into RAM by the loader (boot-args carries
+ESP as eden/root.img and loaded into RAM by the loader (boot-args carries
 rd=md0, limited to 960 MiB, changes lost on restart).
 
 FAT32 rather than fat.py's FAT16: root.img alone can be over 2 GiB.  The disk
@@ -28,7 +28,7 @@ image syntax), so a multi-GiB image never has to fit in Python memory.
     usbdisk.py build --esp-dir out/X/fat --root-img out/X/root.img -o usb.img
         [--loader PATH/BOOTX64.EFI] [--ramdisk]
     usbdisk.py verify usb.img
-    usbdisk.py read usb.img ravyn/loader.log
+    usbdisk.py read usb.img eden/loader.log
 
 A second, removable data disk (MBR + FAT32, type 0x0C) for the guest to
 mount and write a log to is built and read back with:
@@ -59,15 +59,15 @@ import fat  # noqa: E402  (protective_mbr, gpt_header, gpt_entries, GUIDs)
 SECTOR = fat.SECTOR
 MIB_SECTORS = (1 << 20) // SECTOR
 PART_START = MIB_SECTORS                  # 1 MiB alignment
-LABEL = "RAVYNUSB"
-ROOT_PART_NAME = "RAVYNROOT"
+LABEL = "EDENUSB"
+ROOT_PART_NAME = "EDENROOT"
 HFS_TYPE_GUID = uuid.UUID("48465300-0000-11AA-AA11-00306543ECAC")
-RAMDISK_REL = "ravyn/root.img"
+RAMDISK_REL = "eden/root.img"
 # uefi_stub.c XNU_BOOT_DATA_MAX_END (960 MiB): XNU's static map covers NKPT*2M.
 RAMDISK_MAX_BYTES = 0x3C000000
 # MBR data disk: one FAT32 LBA partition (0x0C) at 1 MiB.  IOFDiskPartitionScheme
 # maps type 0x0C to DOS_FAT_32, which msdosfs mounts (Info.plist Content Table).
-DATA_LABEL = "RAVYNDATA"
+DATA_LABEL = "EDENDATA"
 DATA_TYPE = 0x0C
 DATA_START = MIB_SECTORS
 
@@ -220,13 +220,13 @@ def cmd_build(a: argparse.Namespace) -> int:
         root_start = write_gpt(tmp, total_sectors, part_sectors, root_sectors)
         dev = f"{tmp}@@{PART_START * SECTOR}"
         run(["mformat", "-i", dev, "-F", "-T", str(part_sectors),
-             "-h", "64", "-s", "32", "-v", LABEL, "-N", "52564e55", "::"])
+             "-h", "64", "-s", "32", "-v", LABEL, "-N", "4544454e", "::"])
         names = sorted(os.listdir(esp))
         run(["mcopy", "-i", dev, "-s", "-Q", "-m"] + [str(esp / n) for n in names] + ["::/"])
         if a.loader:
             run(["mcopy", "-i", dev, "-o", "-Q", str(loader), "::/EFI/BOOT/BOOTX64.EFI"])
         if a.ramdisk:
-            run(["mmd", "-i", dev, "::/ravyn"])
+            run(["mmd", "-i", dev, "::/eden"])
             run(["mcopy", "-i", dev, "-Q", str(root_img), "::/" + RAMDISK_REL])
         else:
             with open(root_img, "rb") as src, open(tmp, "r+b") as dst:
@@ -331,14 +331,14 @@ def cmd_verify(a: argparse.Namespace) -> int:
                                capture_output=True)
             rsize = len(r.stdout)
             if r.returncode != 0 or rsize < 2048:
-                errs.append("cannot read ravyn/root.img from ESP")
+                errs.append("cannot read eden/root.img from ESP")
             else:
                 if r.stdout[1024:1026] not in (b"H+", b"HX"):
-                    errs.append("ravyn/root.img is not a bare HFS+ volume (md0 needs one)")
+                    errs.append("eden/root.img is not a bare HFS+ volume (md0 needs one)")
                 if rsize % 4096 != 0:
-                    errs.append(f"ravyn/root.img size {rsize} is not 4096-byte aligned")
+                    errs.append(f"eden/root.img size {rsize} is not 4096-byte aligned")
                 if rsize > RAMDISK_MAX_BYTES:
-                    errs.append(f"ravyn/root.img is {rsize >> 20} MiB > "
+                    errs.append(f"eden/root.img is {rsize >> 20} MiB > "
                                 f"{RAMDISK_MAX_BYTES >> 20} MiB XNU_BOOT_DATA_MAX_END limit")
             if entries[128:144] != b"\0" * 16:
                 errs.append("ramdisk image has an unexpected second GPT partition")
@@ -385,7 +385,7 @@ def cmd_verify(a: argparse.Namespace) -> int:
         return 1
     if ramdisk:
         print(f"usbdisk: OK {img} (GPT, FAT32 ESP at LBA {PART_START}, loader, "
-              "kernel, boot-args rd=md0, ravyn/root.img)")
+              "kernel, boot-args rd=md0, eden/root.img)")
     else:
         print(f"usbdisk: OK {img} (GPT, FAT32 ESP at LBA {PART_START}, loader, "
               f"kernel, Apple_HFS root partition at LBA {root_start}, "
@@ -438,7 +438,7 @@ def cmd_data(a: argparse.Namespace) -> int:
         write_data_mbr(tmp, part_sectors)
         dev = f"{tmp}@@{DATA_START * SECTOR}"
         run(["mformat", "-i", dev, "-F", "-T", str(part_sectors),
-             "-h", "64", "-s", "32", "-v", DATA_LABEL, "-N", "52564e55", "::"])
+             "-h", "64", "-s", "32", "-v", DATA_LABEL, "-N", "4544454e", "::"])
         for spec in a.file:
             if ":" not in spec:
                 raise ValueError(f"data file {spec!r} must be HOST:PATH")
@@ -475,7 +475,7 @@ def main(argv: list[str]) -> int:
     b.add_argument("--root-img", required=True)
     b.add_argument("--loader", help="BOOTX64.EFI to use in place of the ESP dir's")
     b.add_argument("--ramdisk", action="store_true",
-                   help="keep the RAM-disk layout (ravyn/root.img in the ESP, rd=md0)")
+                   help="keep the RAM-disk layout (eden/root.img in the ESP, rd=md0)")
     b.add_argument("--extra-mb", type=int, default=64,
                    help="free space left on the ESP for logs (default 64)")
     b.add_argument("-o", "--output", required=True)

@@ -1,4 +1,4 @@
-; RAVYNOS boot smoke-test stub (El Torito "no emulation" boot image).
+; EDENOS boot smoke-test stub (El Torito "no emulation" boot image).
 ; Proves the portable mkimage -> QEMU -> serial-verdict loop before the real
 ; bootloader exists. Prints a marker to COM1 (115200 8N1) and halts.
 ;
@@ -54,7 +54,7 @@ abs_start:
     hlt
     jmp .halt
 
-msg: db "RAVYNOS-BOOTCHECK-STUB-OK", 13, 10, 0
+msg: db "EDENOS-BOOTCHECK-STUB-OK", 13, 10, 0
 
 ; El Torito no-emulation load size is 4 sectors (2048 bytes)
 times 2048-($-$$) db 0

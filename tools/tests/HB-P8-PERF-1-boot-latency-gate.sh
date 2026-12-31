@@ -354,7 +354,7 @@ def pump(wait=0.02):
             buf.extend(chunk)
             ser_f.write(chunk)
             ser_f.flush()
-            if t_kernel is None and (b"Darwin Kernel Version" in buf or b"RAVYNOS-KERNEL-LOAD" in buf):
+            if t_kernel is None and (b"Darwin Kernel Version" in buf or b"EDENOS-KERNEL-LOAD" in buf):
                 t_kernel = now
             if t_bsd_root is None and b"BSD root:" in buf:
                 t_bsd_root = now

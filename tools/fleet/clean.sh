@@ -171,12 +171,12 @@ has_persistent_vm() {
     fi
 }
 
-# True when a file sits inside a staging root tree (e.g. .stage-root.*, ravynos-stage.*,
+# True when a file sits inside a staging root tree (e.g. .stage-root.*, edenos-stage.*,
 # sysroot-stage). Copies there keep old source mtimes (such as test_apfs.img fixtures)
 # and must not be deleted by image sweeps while a build may still need them.
 is_staging_root() {
     case "$1" in
-        *stage-root*/*|*/ravynos-stage.*/*|*/sysroot-stage/*) return 0 ;;
+        *stage-root*/*|*/edenos-stage.*/*|*/ravynos-stage.*/*|*/sysroot-stage/*) return 0 ;;
     esac
     return 1
 }
@@ -253,7 +253,7 @@ quick_sweep() {
         rmv "$f"
     done
     # ctime, not mtime: staging copies keep the old mtime of their sources
-    for d in "$user_tmp"/ravynos-stage.* "$user_tmp"/hb-* "$user_tmp"/HB-*; do
+    for d in "$user_tmp"/edenos-stage.* "$user_tmp"/ravynos-stage.* "$user_tmp"/hb-* "$user_tmp"/HB-*; do
         [ -d "$d" ] && [ ! -L "$d" ] || continue
         has_persistent_vm "$d" && continue
         [ -z "$(find "$d" -cmin -"${STAGE_AGE_MIN:-30}" -print -quit 2>/dev/null)" ] || continue

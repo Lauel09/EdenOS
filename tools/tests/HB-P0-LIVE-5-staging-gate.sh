@@ -23,8 +23,8 @@ gate_verify_code "$GATE_ROOT/tools/qemu/eden-desktop.sh" "$GATE_ROOT/tools/mkima
 gate_info "P1-LIVE-5: mkimage.sh default volume label is EdenOS and RAVYNOS-*-OK markers intact"
 grep -q '^VOLUME_ID=EdenOS$' "$GATE_ROOT/tools/mkimage.sh" || gate_die "VOLUME_ID is not EdenOS"
 grep -q '^FAT_LABEL=EdenOS$' "$GATE_ROOT/tools/mkimage.sh" || gate_die "FAT_LABEL is not EdenOS"
-grep -q 'RAVYNOS-USERSPACE-OK' "$GATE_ROOT/tools/mkimage.sh" || gate_die "RAVYNOS-USERSPACE-OK marker missing"
-grep -q 'RAVYNOS-BOOTCHECK-STUB-OK' "$GATE_ROOT/tools/mkimage.sh" || gate_die "RAVYNOS-BOOTCHECK-STUB-OK marker missing"
+grep -q 'EDENOS-USERSPACE-OK' "$GATE_ROOT/tools/mkimage.sh" || gate_die "EDENOS-USERSPACE-OK marker missing"
+grep -q 'EDENOS-BOOTCHECK-STUB-OK' "$GATE_ROOT/tools/mkimage.sh" || gate_die "EDENOS-BOOTCHECK-STUB-OK marker missing"
 
 for _arch in $GATE_ARCHES; do
     gate_arch_vars "$_arch"

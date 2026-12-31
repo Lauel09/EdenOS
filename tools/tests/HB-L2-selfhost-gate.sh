@@ -311,13 +311,13 @@ check_r() {
     if grep -a -q -E "$2" "$SERIAL" 2>/dev/null; then echo "R-CHECK $1 PASS"
     else echo "R-CHECK $1 FAIL"; R_FAILS=$((R_FAILS + 1)); fi
 }
-check_r R1 'RAVYNOS-LOADER-OK64'
-if command -v mcopy >/dev/null 2>&1 && mcopy -i "$ESP_IMG" '::/ravyn/loader.log' "$OUT/loader.log" >/dev/null 2>&1 && [ -s "$OUT/loader.log" ]; then
+check_r R1 'EDENOS-LOADER-OK64'
+if command -v mcopy >/dev/null 2>&1 && mcopy -i "$ESP_IMG" '::/eden/loader.log' "$OUT/loader.log" >/dev/null 2>&1 && [ -s "$OUT/loader.log" ]; then
     echo "R-CHECK R2 PASS"
 else
     echo "R-CHECK R2 FAIL"; R_FAILS=$((R_FAILS + 1))
 fi
-check_r R3 'RAVYNOS-KERNEL-LOAD64'
+check_r R3 'EDENOS-KERNEL-LOAD64'
 check_r R4 'Darwin Kernel Version|kernel_bootstrap:'
 check_r R5 'pe_arm_map_interrupt_controller: found interrupt-controller'
 check_r R6 'corecrypto loaded|Starting pthread kext'

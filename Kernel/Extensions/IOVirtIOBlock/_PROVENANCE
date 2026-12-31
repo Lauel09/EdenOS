@@ -10,7 +10,8 @@ Copied under freebsd/dev/virtio/block/:
 Changes from upstream: virtio_blk.c includes IOVirtIOCompat.h before
 system headers and adds vtblk_get_disk(), vtblk_poll_device(),
 vtblk_reset_device(), vtblk_get_queue_size() and vtblk_get_slot_count()
-hooks used by the EdenOS IOKit bridge.
+hooks used by the EdenOS IOKit bridge. vtblk_enable_intr() keeps
+interrupts off while the device is polled.
 Left out: other VirtIO drivers.
 
 IOVirtIOBlock*.{h,cpp}, IOVirtIOBlockCompat.{h,c} and

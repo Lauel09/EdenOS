@@ -330,8 +330,8 @@ PYEOF
     }
 
     if [ "$arch" = "arm64" ]; then
-        check_re "R1 loader OK64"        "RAVYNOS-LOADER-OK64"
-        check_re "R3 kernel handoff"     "RAVYNOS-KERNEL-LOAD64"
+        check_re "R1 loader OK64"        "EDENOS-LOADER-OK64"
+        check_re "R3 kernel handoff"     "EDENOS-KERNEL-LOAD64"
         check_re "R5 GIC/timer"          "pe_arm_map_interrupt_controller"
     else
         check_re "R1-R4 XNU x86_64"      "RELEASE_X86_64|Darwin Kernel Version"

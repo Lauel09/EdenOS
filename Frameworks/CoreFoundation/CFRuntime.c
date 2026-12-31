@@ -985,6 +985,11 @@ CF_PRIVATE uintptr_t _CFRuntimeFaceForTypeID(CFTypeID t) {
             else if (t == CFWriteStreamGetTypeID()) name = "__NSCFOutputStream";
             else if (t == CFRunLoopTimerGetTypeID()) name = "__NSCFTimer";
             if (name) cls = (uintptr_t)objc_lookUpClass(name);
+            /* CFAllocator compares _cfisa against __CFISAForTypeID(__kCFAllocatorTypeID)
+             * to distinguish static CFAllocators (initialized before Foundation loads)
+             * from malloc_zone_t pointers, so keep its raw CFRuntimeClass isa. */
+            if (!cls && t > 0 && t != CFAllocatorGetTypeID())
+                cls = (uintptr_t)objc_lookUpClass("__NSCFType");
             if (cls) __CFRuntimeObjCClassTable[t] = cls;
             registering = 0;
         }

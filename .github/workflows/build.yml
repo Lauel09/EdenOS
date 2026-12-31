@@ -235,8 +235,8 @@ jobs:
             echo "mkimage mode: ${{ steps.source.outputs.mode }}"
             # shellcheck disable=SC2086
             tools/mkimage.sh ${{ steps.source.outputs.mode }} --format both \
-              -o "$TMPDIR/out/ravynos" --verify \
-              --json "$TMPDIR/out/ravynos.json" 2>&1
+              -o "$TMPDIR/out/edenos" --verify \
+              --json "$TMPDIR/out/edenos.json" 2>&1
             ls -l "$TMPDIR/out"
           } | tee "$TMPDIR/image.log"
 
@@ -255,7 +255,7 @@ jobs:
             find "$TMPDIR/out" -maxdepth 1 -type f -printf '%f %s bytes\n' 2>/dev/null ||
               find "$TMPDIR/out" -maxdepth 1 -type f -exec ls -l {} \;
             echo '```'
-            [ -f "$TMPDIR/out/ravynos.json" ] && cat "$TMPDIR/out/ravynos.json"
+            [ -f "$TMPDIR/out/edenos.json" ] && cat "$TMPDIR/out/edenos.json"
           } >> "$GITHUB_STEP_SUMMARY"
         env:
           TMPDIR: ${{ runner.temp }}
@@ -265,8 +265,8 @@ jobs:
         with:
           name: image-${{ matrix.label }}
           path: |
-            ${{ runner.temp }}/out/ravynos.iso
-            ${{ runner.temp }}/out/ravynos.img
+            ${{ runner.temp }}/out/edenos.iso
+            ${{ runner.temp }}/out/edenos.img
             ${{ runner.temp }}/out/*.json
             ${{ runner.temp }}/out/*.manifest.txt
             ${{ runner.temp }}/out/*.sha256
@@ -301,16 +301,16 @@ jobs:
           BOOTCHECK_TIMEOUT: "180"
         run: |
           set -euo pipefail
-          iso="$TMPDIR/image/ravynos.iso"
+          iso="$TMPDIR/image/edenos.iso"
           # Accept either the stub marker (image built without a sysroot) or
           # the full milestone chain (real image), so the job is meaningful
           # before and after M1 without being rewritten.
           tools/bootcheck.sh "$iso" --expect-any \
-            --expect RAVYNOS-BOOTCHECK-STUB-OK \
-            --expect RAVYNOS-LOADER-OK \
+            --expect EDENOS-BOOTCHECK-STUB-OK \
+            --expect EDENOS-LOADER-OK \
             --expect RAVYNOS-KERNEL-OK \
-            --expect RAVYNOS-ROOT-MOUNT-OK \
-            --expect RAVYNOS-USERSPACE-OK \
+            --expect EDENOS-ROOT-MOUNT-OK \
+            --expect EDENOS-USERSPACE-OK \
             --screenshot \
             --outdir "$TMPDIR/boot" --json "$TMPDIR/boot/verdict.json"
 

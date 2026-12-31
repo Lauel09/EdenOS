@@ -79,7 +79,7 @@ class IsoWriterTests(TempDirTest):
         boot = kwargs.pop("boot_image", None)
         epoch = kwargs.pop("epoch", EPOCH)
         img = iso9660.IsoImage(
-            iso9660.build_tree(stage, 2, epoch), "RAVYNOS-TEST", epoch,
+            iso9660.build_tree(stage, 2, epoch), "EDENOS-TEST", epoch,
             boot_image=boot, **kwargs)
         data = img.build()
         target = self.path(out)
@@ -90,7 +90,7 @@ class IsoWriterTests(TempDirTest):
     def test_minimal_iso_verifies(self) -> None:
         out = self.build({"HELLO.TXT": b"hello\n"})
         info = verify.verify_iso(out)
-        self.assertEqual(info["volume_id"], "RAVYNOS-TEST")
+        self.assertEqual(info["volume_id"], "EDENOS-TEST")
         self.assertEqual({f["path"] for f in info["files"]}, {"HELLO.TXT"})
         self.assertIsNone(info["boot"])
 
@@ -236,7 +236,7 @@ class FatWriterTests(TempDirTest):
         os.makedirs(stage, exist_ok=True)
         write_tree(stage, files)
         tree = fatmod.scan_tree(stage)
-        data, meta = fatmod.build_disk_image(tree, epoch=EPOCH, label="RAVYNOS",
+        data, meta = fatmod.build_disk_image(tree, epoch=EPOCH, label="EDENOS",
                                              **kwargs)
         target = self.path(out)
         with open(target, "wb") as fh:
@@ -384,10 +384,10 @@ class FatWriterTests(TempDirTest):
 class BootStubTests(TempDirTest):
     def test_size_and_markers(self) -> None:
         import bootstub
-        image = bootstub.build_image(["RAVYNOS-ONE-OK", "RAVYNOS-TWO-OK"])
+        image = bootstub.build_image(["EDENOS-ONE-OK", "EDENOS-TWO-OK"])
         self.assertEqual(len(image), 2048)
-        self.assertIn(b"RAVYNOS-ONE-OK", image)
-        self.assertIn(b"RAVYNOS-TWO-OK", image)
+        self.assertIn(b"EDENOS-ONE-OK", image)
+        self.assertIn(b"EDENOS-TWO-OK", image)
 
     def test_deterministic(self) -> None:
         import bootstub
@@ -509,7 +509,7 @@ class CommandLineTests(TempDirTest):
         out = self.path("wrapped.img")
         result = self.run_tool(sys.executable, os.path.join(IMAGE, "fat.py"),
                                "wrap", "--fat", fat, "-o", out,
-                               "--offset-sectors", "2048", "--label", "RAVYNOS")
+                               "--offset-sectors", "2048", "--label", "EDENOS")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 

@@ -264,8 +264,8 @@ static void test_desktop_and_usb_mirror(void) {
     char home[PATH_MAX], vols[PATH_MAX], usb[PATH_MAX], usb_alt[PATH_MAX];
     snprintf(home, sizeof(home), "%s/home", root);
     snprintf(vols, sizeof(vols), "%s/Volumes", root);
-    snprintf(usb, sizeof(usb), "%s/RAVYNUSB", vols);
-    snprintf(usb_alt, sizeof(usb_alt), "%s/my-ravynusb-ext", vols);
+    snprintf(usb, sizeof(usb), "%s/EDENUSB", vols);
+    snprintf(usb_alt, sizeof(usb_alt), "%s/my-edenusb-ext", vols);
 
     char found[PATH_MAX];
     check_cond(SUIScreenshotFindUSBDir(vols, found, sizeof(found)) == -1,
@@ -273,17 +273,17 @@ static void test_desktop_and_usb_mirror(void) {
 
     check_cond(SUIScreenshotEnsureDir(usb_alt) == 0, "create alt USB dir");
     check_cond(SUIScreenshotFindUSBDir(vols, found, sizeof(found)) == 0,
-               "find USB matches case-insensitive RAVYNUSB");
+               "find USB matches case-insensitive EDENUSB");
     char expect_alt[PATH_MAX];
     snprintf(expect_alt, sizeof(expect_alt), "%s/Screenshots", usb_alt);
     check_cond(strcmp(found, expect_alt) == 0, "find USB alt path exact");
 
-    check_cond(SUIScreenshotEnsureDir(usb) == 0, "create preferred RAVYNUSB dir");
+    check_cond(SUIScreenshotEnsureDir(usb) == 0, "create preferred EDENUSB dir");
     check_cond(SUIScreenshotFindUSBDir(vols, found, sizeof(found)) == 0,
-               "find USB matches preferred RAVYNUSB");
+               "find USB matches preferred EDENUSB");
     char expect_pref[PATH_MAX];
     snprintf(expect_pref, sizeof(expect_pref), "%s/Screenshots", usb);
-    check_cond(strcmp(found, expect_pref) == 0, "find USB prefers exact RAVYNUSB");
+    check_cond(strcmp(found, expect_pref) == 0, "find USB prefers exact EDENUSB");
 
     const uint32_t w = 3, h = 2;
     uint8_t bgra[3 * 2 * 4];
@@ -318,7 +318,7 @@ static void test_desktop_and_usb_mirror(void) {
                "save desktop+USB #1 rc");
     check_cond(strstr(dpath1, "/Desktop/Screenshot 2026-01-15 at 14.30.00.png") != NULL,
                "desktop path #1");
-    check_cond(strstr(upath1, "/RAVYNUSB/Screenshots/Screenshot 2026-01-15 at 14.30.00.png") !=
+    check_cond(strstr(upath1, "/EDENUSB/Screenshots/Screenshot 2026-01-15 at 14.30.00.png") !=
                    NULL,
                "USB mirror path #1");
 

@@ -100,7 +100,7 @@ tools/mkimage.sh --root ../build/stage \
 tools/bootloader/build.sh -o stage/EFI/BOOT/BOOTX64.EFI
 tools/mkimage.sh --root stage --format both \
     --efi-image EFI/BOOT/BOOTX64.EFI -o out/uefi --verify
-tools/bootcheck.sh out/uefi.img --uefi --expect RAVYNOS-LOADER-OK
+tools/bootcheck.sh out/uefi.img --uefi --expect EDENOS-LOADER-OK
 
 # What would happen, without doing it
 tools/mkimage.sh --root ../build/stage --print-plan
@@ -167,7 +167,7 @@ an implementation detail. Any loader — stub, UEFI app, or a future replacement
 
 | Marker | Meaning | Failure implies |
 |---|---|---|
-| `RAVYNOS-LOADER-OK` | loader started executing and owns the console | firmware did not find or start the boot image |
+| `EDENOS-LOADER-OK` | loader started executing and owns the console | firmware did not find or start the boot image |
 | `RAVYNOS-KERNEL-OK` | kernel image located, loaded and entered | loader/format mismatch, corrupt payload, wrong load address |
 | `RAVYNOS-ROOT-MOUNT-OK` | root volume identified and mounted | kernel/root-device or filesystem-driver problem |
 | `RAVYNOS-USERSPACE-OK` | first userspace process reached `main` | dyld/libSystem/init problem |

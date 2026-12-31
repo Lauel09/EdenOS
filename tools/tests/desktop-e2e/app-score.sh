@@ -226,7 +226,8 @@ if ! cp -cR "$EDEN_SYSROOT" "$STAGE_ROOT" 2>/dev/null; then
     cp -R "$EDEN_SYSROOT/." "$STAGE_ROOT/"
 fi
 rm -rf "$STAGE_ROOT/System/Library/Kernels/kernel.dSYM"
-mkdir -p "$STAGE_ROOT/Applications"
+mkdir -p "$STAGE_ROOT/Applications" "$STAGE_ROOT/usr/local/bin"
+gate_dock_probe "$STAGE_ROOT/usr/local/bin/eden_dock_window"
 rm -rf "$STAGE_ROOT/Applications/$APP_NAME"
 if ! cp -cR "$BUNDLE_PATH" "$STAGE_ROOT/Applications/$APP_NAME" 2>/dev/null; then
     cp -R "$BUNDLE_PATH" "$STAGE_ROOT/Applications/$APP_NAME"

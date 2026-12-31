@@ -332,7 +332,7 @@ def primary_volume_descriptor(volume_id: str, total_sectors: int,
     d[1:6] = b"CD001"              # 8.4.2 standard identifier
     d[6] = 1                       # 8.4.3 version
     d[7] = 0                       # 8.4.4 unused
-    d[8:40] = pad("RAVYNOS", 32)   # 8.4.5 system identifier
+    d[8:40] = pad("EDENOS", 32)   # 8.4.5 system identifier
     d[40:72] = pad(volume_id, 32)  # 8.4.6 volume identifier
     # 8.4.7 unused 1: 72..79 stays zero
     d[80:88] = both32(total_sectors)       # 8.4.8 volume space size
@@ -348,8 +348,8 @@ def primary_volume_descriptor(volume_id: str, total_sectors: int,
     d[156:190] = dir_record(b"\x00", root.extent, root.size, True, epoch)
     d[190:318] = pad("", 128)      # 8.4.19 volume set identifier
     d[318:446] = pad("", 128)      # 8.4.20 publisher identifier
-    d[446:574] = pad("RAVYNOS PORTABLE PIPELINE", 128)  # 8.4.21 data preparer
-    d[574:702] = pad("RAVYNOS PORTABLE PIPELINE", 128)  # 8.4.22 application
+    d[446:574] = pad("EDENOS PORTABLE PIPELINE", 128)  # 8.4.21 data preparer
+    d[574:702] = pad("EDENOS PORTABLE PIPELINE", 128)  # 8.4.22 application
     d[702:739] = pad("", 37)       # 8.4.23 copyright file identifier
     d[739:776] = pad("", 37)       # 8.4.24 abstract file identifier
     d[776:813] = pad("", 37)       # 8.4.25 bibliographic file identifier
@@ -404,7 +404,7 @@ def boot_catalog(bios: tuple[int, int] | None, efi: tuple[int, int] | None) -> b
     val = bytearray(32)
     val[0] = 0x01                  # header id
     val[1] = 0x00                  # platform id: 80x86
-    val[4:28] = zero_pad("RAVYNOS", 24)
+    val[4:28] = zero_pad("EDENOS", 24)
     val[30] = 0x55
     val[31] = 0xAA
     words = struct.unpack("<16H", bytes(val))
@@ -560,7 +560,7 @@ class IsoImage:
 
     def manifest_text(self, boot_note: str = "") -> str:
         lines = [
-            "# ravynos iso manifest",
+            "# edenos iso manifest",
             f"volume {self.volume_id}",
             f"bytes {self.total_sectors * SECTOR}",
             f"sectors {self.total_sectors}",
@@ -629,7 +629,7 @@ def main(argv: list[str]) -> int:
     b = sub.add_parser("build", help="build an ISO from a staging directory")
     b.add_argument("srcdir")
     b.add_argument("-o", "--output", required=True)
-    b.add_argument("--volume-id", default="RAVYNOS")
+    b.add_argument("--volume-id", default="EDENOS")
     b.add_argument("--boot-image", help="staged path of the BIOS El Torito image")
     b.add_argument("--boot-load-size", type=int, default=4,
                    help="512-byte sectors the BIOS loads (default 4)")

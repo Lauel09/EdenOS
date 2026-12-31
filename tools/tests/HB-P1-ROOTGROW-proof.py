@@ -3,7 +3,7 @@
 # Contributor name: Siddharth Upadhyay
 # Contributor email: siddharthu333@gmail.com
 # Year: 2026
-"""QEMU proof for eden-rootgrow (grow the booted RAVYNROOT/HFS+ root at boot).
+"""QEMU proof for eden-rootgrow (grow the booted EDENROOT/HFS+ root at boot).
 
 Scenarios (each on its own copy of the freshly built amd64 laptop image):
   main_grow        unjournaled image -> journal on (8 MiB) -> GPT grow
@@ -20,7 +20,7 @@ Scenarios (each on its own copy of the freshly built amd64 laptop image):
                    journaled volume, resume, fix the MBR and fsck clean.
 
 Host checks: independent GPT/MBR/HFS/JIB parser (CRCs, backup table, layout),
-gdisk -l (when available), fsck_hfs -n -f on the RAVYNROOT slice.
+gdisk -l (when available), fsck_hfs -n -f on the EDENROOT slice.
 """
 import argparse
 import concurrent.futures
@@ -116,7 +116,7 @@ def raw_snapshot(path):
                 ents = f.read(ne * es)
                 snap["p_entries_crc_ok"] = crc32(ents) == ecrc
                 root = [p for p in _parse_entries(ents, ne, es)
-                        if p["name"] == "RAVYNROOT"]
+                        if p["name"] == "EDENROOT"]
                 snap["p_root_start"] = root[-1]["start"] if root else None
                 snap["p_root_end"] = root[-1]["end"] if root else None
             array34_lba = 34
@@ -124,7 +124,7 @@ def raw_snapshot(path):
                 f.seek(array34_lba * 512)
                 a34 = f.read(ne * es)
                 root = [p for p in _parse_entries(a34, ne, es)
-                        if p["name"] == "RAVYNROOT"]
+                        if p["name"] == "EDENROOT"]
                 snap["array34_root_end"] = root[-1]["end"] if root else None
                 snap["array34_crc"] = crc32(a34)
         f.seek((total - 1) * 512)
@@ -145,7 +145,7 @@ def raw_snapshot(path):
                 f.seek(elba * 512)
                 be = f.read(ne * es)
                 root = [p for p in _parse_entries(be, ne, es)
-                        if p["name"] == "RAVYNROOT"]
+                        if p["name"] == "EDENROOT"]
                 snap["b_root_end"] = root[-1]["end"] if root else None
         start = snap.get("p_root_start")
         if start:
@@ -259,13 +259,13 @@ def inspect(path):
         info["min_part_start"] = min(x["start"] for x in parts)
         if info["min_part_start"] < 34:
             errs.append("a partition starts below LBA 34")
-        root = [x for x in parts if x["name"] == "RAVYNROOT"]
+        root = [x for x in parts if x["name"] == "EDENROOT"]
         if not root:
-            errs.append("no RAVYNROOT partition")
+            errs.append("no EDENROOT partition")
             return info
         r = root[-1]
         if r is not parts[-1]:
-            errs.append("RAVYNROOT is not the last partition")
+            errs.append("EDENROOT is not the last partition")
         info["root"] = r
         f.seek(r["start"] * 512 + 1024)
         vh = f.read(512)
@@ -310,7 +310,7 @@ def expect_full(info):
     rounded = avail - avail % bs
     want_end = r["start"] + rounded // 512 - 1
     if r["end"] != want_end:
-        errs.append(f"RAVYNROOT end {r['end']} != rounded {want_end}")
+        errs.append(f"EDENROOT end {r['end']} != rounded {want_end}")
     if info["vol_bytes"] != info["part_bytes"]:
         errs.append(f"HFS volume {info['vol_bytes']} != partition {info['part_bytes']}")
     if info["mbr_ee"] and info["mbr_ee"][2] != info["mbr_size_expected"]:
@@ -640,7 +640,7 @@ class Proof:
         if self.base["journaled"] or self.base["jib"]:
             raise RuntimeError("base image must be an unjournaled image")
         if self.base["root"] is not self.base["parts"][-1]:
-            raise RuntimeError("base RAVYNROOT is not the last partition")
+            raise RuntimeError("base EDENROOT is not the last partition")
         self.base_mib = self.base["part_bytes"] >> 20
         grow3 = target_layout(self.base, (3 * GIB) // 512)
         self.grow = grow3

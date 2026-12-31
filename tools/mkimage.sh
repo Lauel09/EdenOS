@@ -30,7 +30,7 @@
 # Examples:
 #   tools/mkimage.sh --stub -o out/stub.iso
 #   tools/mkimage.sh --root ../build/stage --boot-image BOOT/BOOTX64.BIN \
-#                    --format both -o out/ravynos.iso --verify
+#                    --format both -o out/edenos.iso --verify
 #   tools/mkimage.sh --root stage --efi-payload EFI/BOOT/BOOTX64.EFI \
 #                    --kernel Kernel/edenkern/KERNEL.ELF \
 #                    --shell tools/shell/SHELL.EFI --format both -o out/uefi
@@ -88,7 +88,7 @@ Options:
                          stub pipeline is x86-only).  arm64 real images stage
                          EFI/BOOT/BOOTAA64.EFI and fall back to
                          ../build/sysroot-arm64 for kernel/kexts.
-  -o PATH                output path (default: ravynos-<version>-<sha>.<ext>)
+  -o PATH                output path (default: edenos-<version>-<sha>.<ext>)
   --format iso|img|both|real|hfs
                          output format(s), default iso; 'real' builds the
                          two-partition ESP + Apple_HFS bootable disk; 'hfs'
@@ -253,7 +253,7 @@ esac
 
 # Root-free by construction: running as root hides permission bugs and would
 # let a stray mount succeed, which the portable pipeline must never need.
-if [ "$(id -u)" = "0" ] && [ "${RAVYNOS_ALLOW_ROOT:-0}" != "1" ]; then
+if [ "$(id -u)" = "0" ] && [ "${EDENOS_ALLOW_ROOT:-${RAVYNOS_ALLOW_ROOT:-0}}" != "1" ]; then
     die "refusing to run as root; the pipeline is designed to need no privileges"
 fi
 
@@ -280,7 +280,7 @@ SHA=$(git_sha 7)
 # --------------------------------------------------------------------------
 # Staging
 # --------------------------------------------------------------------------
-STAGE=$(mktempdir ravynos-stage)
+STAGE=$(mktempdir edenos-stage)
 register_tmpdir "$STAGE"
 mkdir -p "$STAGE/root"
 
@@ -390,11 +390,11 @@ run_iso9660() { run_image_tool iso9660 "${EDEN_ISO9660:-}" "$@"; }
 
 stage_stub() {
     if [ "$MODE" = stub-milestones ]; then
-        STUB_MARKER=RAVYNOS-USERSPACE-OK
-        marker_args="--marker RAVYNOS-LOADER-OK --marker RAVYNOS-KERNEL-OK --marker RAVYNOS-ROOT-MOUNT-OK --marker RAVYNOS-USERSPACE-OK"
+        STUB_MARKER=EDENOS-USERSPACE-OK
+        marker_args="--marker EDENOS-LOADER-OK --marker RAVYNOS-KERNEL-OK --marker EDENOS-ROOT-MOUNT-OK --marker EDENOS-USERSPACE-OK"
     else
-        STUB_MARKER=RAVYNOS-BOOTCHECK-STUB-OK
-        marker_args="--marker RAVYNOS-BOOTCHECK-STUB-OK"
+        STUB_MARKER=EDENOS-BOOTCHECK-STUB-OK
+        marker_args="--marker EDENOS-BOOTCHECK-STUB-OK"
     fi
     mkdir -p "$STAGE/root/BOOT"
     [ -n "$BOOT_IMAGE" ] || BOOT_IMAGE=BOOT/BOOTSTUB.BIN
@@ -427,7 +427,7 @@ stage_stub() {
         log "staged boot stub with the python generator"
     fi
     cat > "$STAGE/root/README.TXT" <<EOF
-ravynOS boot smoke-test image
+EdenOS boot smoke-test image
 built-at $(epoch_iso8601 "$EPOCH")
 version $VERSION
 commit $SHA
@@ -856,8 +856,8 @@ if [ -n "$OUT" ]; then
     esac
 else
     case $MODE in
-        stub|stub-milestones) BASE="ravynos-stub-${SHA}" ;;
-        root)                 BASE="ravynos-${VERSION}-${SHA}" ;;
+        stub|stub-milestones) BASE="edenos-stub-${SHA}" ;;
+        root)                 BASE="edenos-${VERSION}-${SHA}" ;;
     esac
 fi
 mkdir -p "$(dirname -- "$BASE")" 2>/dev/null || true
@@ -1277,7 +1277,7 @@ write_iso() {
         fi
         # A fixed timestamp keeps repeated builds of the same tree identical.
         SOURCE_DATE_EPOCH=$EPOCH xorriso "$@" \
-            -publisher "ravynOS portable pipeline" \
+            -publisher "EdenOS portable pipeline" \
             "$STAGE/root" || die "xorriso failed"
     else
         set -- --volume-id "$VOLUME_ID" --timestamp "$EPOCH" \
@@ -1429,7 +1429,7 @@ fi
 # Manifest + build record
 # --------------------------------------------------------------------------
 {
-    echo "# ravynOS image manifest"
+    echo "# EdenOS image manifest"
     echo "version $VERSION"
     echo "commit $SHA"
     echo "mode $MODE"

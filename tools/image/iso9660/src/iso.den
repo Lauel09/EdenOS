@@ -822,7 +822,7 @@ fn primary_volume_descriptor(volume_id: string, total_sectors: u64
     put_byte(mut d, 0, 1)
     put_slice(mut d, 1, owned_bytes("CD001"))
     put_byte(mut d, 6, 1)
-    put_slice(mut d, 8, pad_ascii("RAVYNOS", 32, 32))
+    put_slice(mut d, 8, pad_ascii("EDENOS", 32, 32))
     put_slice(mut d, 40, pad_ascii(volume_id, 32, 32))
     mut tmp := [..]u8{}
     _ := both32_into(mut tmp, total_sectors)?
@@ -855,8 +855,8 @@ fn primary_volume_descriptor(volume_id: string, total_sectors: u64
     put_slice(mut d, 156, root_rec)
     put_slice(mut d, 190, pad_ascii("", 128, 32))
     put_slice(mut d, 318, pad_ascii("", 128, 32))
-    put_slice(mut d, 446, pad_ascii("RAVYNOS PORTABLE PIPELINE", 128, 32))
-    put_slice(mut d, 574, pad_ascii("RAVYNOS PORTABLE PIPELINE", 128, 32))
+    put_slice(mut d, 446, pad_ascii("EDENOS PORTABLE PIPELINE", 128, 32))
+    put_slice(mut d, 574, pad_ascii("EDENOS PORTABLE PIPELINE", 128, 32))
     put_slice(mut d, 702, pad_ascii("", 37, 32))
     put_slice(mut d, 739, pad_ascii("", 37, 32))
     put_slice(mut d, 776, pad_ascii("", 37, 32))
@@ -913,7 +913,7 @@ fn boot_catalog(has_bios: bool, bios_lba: u64, bios_load: u64
         val.push(0)
     }
     put_byte(mut val, 0, 1)
-    put_slice(mut val, 4, pad_ascii("RAVYNOS", 24, 0))
+    put_slice(mut val, 4, pad_ascii("EDENOS", 24, 0))
     put_byte(mut val, 30, 0x55)
     put_byte(mut val, 31, 0xAA)
     mut sum := 0

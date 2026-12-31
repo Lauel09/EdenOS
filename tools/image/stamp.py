@@ -119,9 +119,9 @@ def main(argv):
     # and sysroot-arm64 must not collide across architectures.  The default
     # name keeps the exact v1 bytes so existing x86_64 cache entries still hit.
     if sysroot_name == "sysroot":
-        h.update(b"ravyn-rootimg-stamp-v1\n")
+        h.update(b"eden-rootimg-stamp-v1\n")
     else:
-        h.update(("ravyn-rootimg-stamp-v1 sysroot=%s\n" % sysroot_name).encode())
+        h.update(("eden-rootimg-stamp-v1 sysroot=%s\n" % sysroot_name).encode())
     for rel in SYSROOT_TREES:
         walk(h, sysroot, rel)
     for rel in SYSROOT_FILES:

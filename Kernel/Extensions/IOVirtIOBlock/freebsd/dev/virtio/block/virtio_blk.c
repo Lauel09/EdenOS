@@ -29,6 +29,7 @@
 /* Driver for VirtIO block devices. */
 
 #include "IOVirtIOCompat.h"
+#include "IOVirtIOFreeBSD.h"
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/kernel.h>
@@ -199,6 +200,7 @@ static void	vtblk_ident(struct vtblk_softc *);
 static int	vtblk_poll_request(struct vtblk_softc *,
 		    struct vtblk_request *);
 static int	vtblk_quiesce(struct vtblk_softc *);
+static int	vtblk_enable_intr(struct vtblk_softc *);
 static void	vtblk_vq_intr(void *);
 static void	vtblk_stop(struct vtblk_softc *);
 
@@ -475,7 +477,7 @@ vtblk_attach(device_t dev)
 		goto fail;
 	}
 
-	virtqueue_enable_intr(sc->vtblk_vq);
+	vtblk_enable_intr(sc);
 
 fail:
 	if (error)
@@ -1642,6 +1644,21 @@ vtblk_quiesce(struct vtblk_softc *sc)
 	return (error);
 }
 
+/*
+ * A polled device has no interrupt handler: leave its interrupts off, or the
+ * host raises one for every completion.  Like virtqueue_enable_intr(), returns
+ * nonzero when completions are already waiting.
+ */
+static int
+vtblk_enable_intr(struct vtblk_softc *sc)
+{
+
+	if (eden_vio_irq_polling(sc->vtblk_dev))
+		return (virtqueue_nused(sc->vtblk_vq) != 0);
+
+	return (virtqueue_enable_intr(sc->vtblk_vq));
+}
+
 static void
 vtblk_vq_intr(void *xsc)
 {
@@ -1662,7 +1679,7 @@ again:
 	vtblk_queue_completed(sc, &queue);
 	vtblk_startio(sc);
 
-	if (virtqueue_enable_intr(vq) != 0) {
+	if (vtblk_enable_intr(sc) != 0) {
 		virtqueue_disable_intr(vq);
 		goto again;
 	}
@@ -1935,7 +1952,7 @@ vtblk_reset_device(device_t dev)
 	error = virtio_reinit(sc->vtblk_dev, sc->vtblk_features);
 	if (error == 0) {
 		virtio_reinit_complete(sc->vtblk_dev);
-		virtqueue_enable_intr(vq);
+		vtblk_enable_intr(sc);
 		sc->vtblk_flags &= ~VTBLK_FLAG_SUSPEND;
 	}
 	VTBLK_UNLOCK(sc);

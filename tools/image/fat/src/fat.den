@@ -1163,7 +1163,7 @@ fn crc32_of(data: []u8) -> u64 {
 
 fn det_guid_le(seed: string) -> [..]u8 {
     mut sb := strings.Builder.with_cap(48)
-    sb.write("ravynos-image:")
+    sb.write("edenos-image:")
     sb.write(seed.clone())
     digest := sha256(owned_bytes(sb.finish()))
     mut d := [..]u8{}
@@ -1212,7 +1212,7 @@ fn esp_guid_le() -> [..]u8 {
 
 fn serial_bytes(label_s: string) -> [..]u8 {
     mut sb := strings.Builder.with_cap(32)
-    sb.write("ravynos-fat:")
+    sb.write("edenos-fat:")
     sb.write(label_s.clone())
     digest := sha256(owned_bytes(sb.finish()))
     mut out := [..]u8{}
@@ -1446,7 +1446,7 @@ fn boot_sector(part_sectors: int, spc: int, spf: int, label_s: string) -> [..]u8
     jmp.push(0x3C)
     jmp.push(0x90)
     put_bytes_at(mut bs, 0, jmp.clone())
-    put_bytes_at(mut bs, 3, owned_bytes("RAVYNOS "))
+    put_bytes_at(mut bs, 3, owned_bytes("EDENOS  "))
     put_le16(mut bs, 11, 512)
     put_byte(mut bs, 13, u8_of(len_u64(spc)))
     put_le16(mut bs, 14, 1)
@@ -1821,7 +1821,7 @@ fn build_disk_image(mut dirs: [..]DirRec, mut files: [..]FileRec
 
 fn manifest_text(b: Built) -> string {
     mut out := strings.Builder.with_cap(512)
-    out.write("# ravynos disk image manifest\n")
+    out.write("# edenos disk image manifest\n")
     out.write("label {b.label_s}\n")
     out.write("total_sectors {b.total}\n")
     out.write("partition_start_lba {b.part_start}\n")

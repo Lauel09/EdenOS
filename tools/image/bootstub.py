@@ -28,7 +28,7 @@ import struct
 import sys
 
 ORG = 0x7C00
-DEFAULT_MARKERS = ["RAVYNOS-BOOTCHECK-STUB-OK"]
+DEFAULT_MARKERS = ["EDENOS-BOOTCHECK-STUB-OK"]
 
 
 class Assembler:

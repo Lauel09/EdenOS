@@ -34,6 +34,7 @@ enum {
     EDEN_GPU_SEL_SYNC_SIGNAL  = 28,
     EDEN_GPU_SEL_SYNC_WAIT    = 29,
     EDEN_GPU_SEL_SYNC_READ    = 30,
+    EDEN_GPU_SEL_SYNC_IMPORT  = 32,
 };
 
 typedef struct EdenGPUFdPayload {
@@ -186,6 +187,25 @@ EDEN_EXPORT uint32_t eden_vk_sync_create(uint64_t initial_val)
         cnt >= 1)
         return (uint32_t)out[0];
     return 0;
+}
+
+EDEN_EXPORT int eden_vk_sync_import(uint32_t sync_id, uint64_t *out_completed)
+{
+    if (sync_id == 0)
+        return -1;
+    io_connect_t conn = get_gpu_sync_conn();
+    if (!conn)
+        return -1;
+    uint64_t in[1] = { sync_id };
+    uint64_t out[1] = { 0 };
+    uint32_t cnt = 1;
+    kern_return_t kr = IOConnectCallScalarMethod(conn, EDEN_GPU_SEL_SYNC_IMPORT, in, 1, out, &cnt);
+    if (kr == KERN_SUCCESS) {
+        if (out_completed && cnt >= 1)
+            *out_completed = out[0];
+        return 0;
+    }
+    return -1;
 }
 
 EDEN_EXPORT void eden_vk_sync_destroy(uint32_t sync_id)
