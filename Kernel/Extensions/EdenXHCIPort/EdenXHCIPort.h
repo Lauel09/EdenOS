@@ -183,17 +183,17 @@ private:
      * fXferActive[slot][1]; always taken before fEventWaitLock. */
     IOLock              * fEp0Locks[64];
 
-    /* MSI-driven event ring servicing. doCommand()/waitTransferEvent() still
-     * poll serviceEventRing() + IOSleep(1) themselves either way (identical
-     * to before), but when this is up the ISR also drains the ring and
-     * broadcasts fEventWaitChannel, so those waits usually resolve on the
-     * first iteration instead of a full 1ms tick. Falls back to pure polling
-     * (fInterruptsEnabled == false) if MSI registration fails. */
+    /* MSI-driven event ring servicing. When fInterruptsEnabled is true,
+     * interruptOccurred() drains the ring, advances fEventSeq under
+     * fEventWaitLock, and wakes fEventWaitChannel so waitTransferEvent()
+     * sleeps until completion or timeout without 1 ms polling wakeups.
+     * Falls back to adaptive polling if MSI registration fails. */
     IOWorkLoop            * fWorkLoop;
     IOInterruptEventSource * fInterruptSource;
     bool                   fInterruptsEnabled;
     IOLock               * fEventWaitLock;
     UInt32                 fEventWaitChannel;
+    UInt64                 fEventSeq;
 
     /* IOUSBController-shaped view of this port, backing IOUSBDevice/
      * IOUSBInterface for any slot enumerateSlotDevice() doesn't already

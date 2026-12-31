@@ -446,6 +446,7 @@ private:
     UInt16 fCommandRegister, fDataRegister, fMaxInput;
     UInt16 fVendorID, fProductID, fVersionID;
     UInt32 fReports, fLastLength;
+    UInt32 fPollIntervalMs, fIdlePolls;
     UInt8 fBuffer[kMaxReport], fLast[kMaxReport];
 };
 #endif /* __cplusplus */
