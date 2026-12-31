@@ -144,6 +144,7 @@ typedef struct SUIAppState {
     int eden_tz_change_notify_tok;
     int wake_notify_tok;
     int eden_wake_notify_tok;
+    int screenshot_notify_tok;
     bool locked;
     HSUITheme hsui_theme;
     bool hsui_theme_valid;
