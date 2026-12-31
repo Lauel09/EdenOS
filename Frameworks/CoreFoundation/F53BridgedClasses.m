@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// F53: ObjC faces for classes host CoreFoundation exports and ravyn's
+// F53: ObjC faces for classes host CoreFoundation exports and Eden's
 // Foundation does not define. Only the reexports link step, which links
 // Foundation, pulls this object into CoreFoundation; the base dylib has no
 // Foundation dependency. Surface pinned by tools/tests/F53-cf-classes.c.
