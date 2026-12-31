@@ -9,6 +9,8 @@
  */
 #include "eden_usb_global.h"
 #include "eden_usb_stack.h"
+#include "eden_usb_desc.h"
+#include "eden_usb_dev.h"
 #include "sim_xhci.h"
 
 /* The simulated registers sit behind a 64-bit BAR of this size. */
@@ -149,9 +151,101 @@ static int cycle(const char *name, uint64_t bar, uint64_t want_mapped) {
     return (failures);
 }
 
+/* What the IOKit side would hold: the root hub's device handle. */
+static struct eden_usb_dev *nub_dev;
+static int nub_removals;
+
+void *eden_usb_nub_added(struct eden_usb_dev *dev, void *controller) {
+    (void)controller;
+    eden_usb_dev_retain(dev);
+    if (nub_dev != NULL)
+        eden_usb_dev_release(nub_dev);
+    nub_dev = dev;
+    return (dev);
+}
+
+void eden_usb_nub_removed(void *nub) {
+    (void)nub;
+    __atomic_add_fetch(&nub_removals, 1, __ATOMIC_RELAXED);
+}
+
+#define EXPECT(name, ok)                                                                           \
+    do {                                                                                           \
+        int pass = (ok);                                                                           \
+        printf("CHECK %s: %s\n", name, pass ? "PASS" : "FAIL");                                    \
+        failures += !pass;                                                                         \
+    } while (0)
+
+/* The nubs' view of a device, on the root hub, up to its removal. */
+static int nubs(void) {
+    static const uint8_t get_device[8] = {0x80, 6, 0, 1, 0, 0, 18, 0};
+    static const uint8_t set_address[8] = {0x00, 5, 9, 0, 0, 0, 0, 0};
+    struct eden_usb_dev_info info;
+    uint8_t desc[18];
+    uint32_t actual = 0;
+    void *controller;
+    int failures = 0, i;
+
+    set_bar(BAR_ADDR);
+    nub_removals = 0;
+    controller = eden_usb_controller_attach(&hw);
+    for (i = 0; i < 500 && !(root_hub_attached() && nub_dev != NULL); i++)
+        pause("t", 10);
+    if (controller == NULL || nub_dev == NULL || eden_usb_dev_info(nub_dev, &info) != EDEN_USB_OK) {
+        printf("CHECK nub_published: FAIL\n");
+        return (1);
+    }
+    EXPECT("nub_info", info.controller == NULL && info.address == 1 && info.parent_address == 0 &&
+                           info.config_value == 1 && info.device_desc[0] == 18 &&
+                           info.device_desc[4] == 9);
+    EXPECT("nub_control",
+           eden_usb_dev_control(nub_dev, get_device, desc, &actual, 1000) == EDEN_USB_OK &&
+               actual == 18 && memcmp(desc, info.device_desc, 18) == 0);
+    EXPECT("nub_control_no_buffer",
+           eden_usb_dev_control(nub_dev, get_device, NULL, &actual, 1000) == EDEN_USB_INVAL);
+    EXPECT("nub_set_address_refused",
+           eden_usb_dev_control(nub_dev, set_address, NULL, &actual, 1000) == EDEN_USB_UNSUPPORTED);
+    EXPECT("nub_hub_claimed", eden_usb_dev_iface_claimed(nub_dev, 0) == 1);
+    EXPECT("nub_same_config", eden_usb_dev_set_config(nub_dev, 1) == EDEN_USB_OK);
+    EXPECT("nub_bad_alt", eden_usb_dev_set_alt(nub_dev, 7, 1) == EDEN_USB_INVAL);
+    EXPECT("pipe_no_endpoint", eden_usb_pipe_open(nub_dev, 0x02, 0) == EDEN_USB_INVAL);
+    /* The stack runs no transfers on a root hub's endpoint. */
+    EXPECT("pipe_root_hub_refused", eden_usb_pipe_open(nub_dev, 0x81, 255) != EDEN_USB_OK);
+    EXPECT("detach", eden_usb_controller_detach(controller) == 0);
+    EXPECT("nub_removed",
+           nub_removals == 1 && eden_usb_dev_info(nub_dev, &info) == EDEN_USB_NODEV &&
+               eden_usb_dev_control(nub_dev, get_device, desc, &actual, 1000) == EDEN_USB_NODEV &&
+               eden_usb_pipe_open(nub_dev, 0x81, 255) == EDEN_USB_NODEV &&
+               eden_usb_dev_set_config(nub_dev, 1) == EDEN_USB_NODEV);
+    eden_usb_dev_release(nub_dev);
+    nub_dev = NULL;
+    return (failures);
+}
+
+/* The configuration walk of the nubs, on well-formed and malformed input. */
+static int descriptors(void) {
+    static const uint8_t good[] = {9, 2, 25, 0, 1, 1, 0, 0,    0, 9, 4, 0, 0,
+                                   1, 3, 1,  1, 0, 7, 5, 0x81, 3, 8, 0, 10};
+    static const uint8_t zero[] = {9, 2, 13, 0, 1, 1, 0, 0, 0, 0, 4, 0, 0};
+    static const uint8_t over[] = {9, 2, 13, 0, 1, 1, 0, 0, 0, 9, 4, 0, 0};
+    static const uint8_t head[] = {200, 2, 9, 0, 1, 1, 0, 0, 0};
+    const uint8_t *i = eden_usb_next_desc(good, sizeof(good), NULL, 4);
+    const uint8_t *e = eden_usb_next_desc(good, sizeof(good), i, 5);
+    int failures = 0;
+
+    EXPECT("desc_walk",
+           i == good + 9 && e == good + 18 && eden_usb_next_desc(good, sizeof(good), e, 0) == NULL);
+    EXPECT("desc_truncated", eden_usb_next_desc(good, 20, i, 5) == NULL);
+    EXPECT("desc_zero_length", eden_usb_next_desc(zero, sizeof(zero), NULL, 0) == NULL);
+    EXPECT("desc_overlong", eden_usb_next_desc(over, sizeof(over), NULL, 0) == NULL);
+    EXPECT("desc_bad_header", eden_usb_next_desc(head, sizeof(head), NULL, 0) == NULL);
+    return (failures);
+}
+
 int main(void) {
     int failures = 0;
 
+    failures += descriptors();
     registers = sim_xhci_start();
     eden_usb_stack_init();
 
@@ -165,6 +259,7 @@ int main(void) {
     has_window = 1;
     failures += cycle("unassigned_bar", 0, WINDOW_TOP);
     has_window = 0;
+    failures += nubs();
     set_bar(0);
     if (eden_usb_controller_attach(&hw) != NULL) {
         printf("CHECK unassigned_without_window: FAIL\n");

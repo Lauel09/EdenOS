@@ -41,7 +41,6 @@
 #include <IOKit/usb/IOUSBNub.h>
 #include <IOKit/usb/IOUSBLog.h>
 
-#include "IOUSBInterfaceUserClient.h"
 
 #include "USBTracepoints.h"
 

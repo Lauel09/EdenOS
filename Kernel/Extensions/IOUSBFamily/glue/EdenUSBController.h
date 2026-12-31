@@ -14,6 +14,7 @@
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/pci/IOPCIDevice.h>
+#include <IOKit/usb/IOUSBControllerV2.h>
 
 #include "eden_usb_stack.h"
 
@@ -24,6 +25,9 @@ class EdenUSBController : public IOService
 public:
     virtual bool start(IOService *provider) override;
     virtual void stop(IOService *provider) override;
+    virtual void free() override;
+
+    IOUSBController *usbBus(void) const { return fBus; }
 
 private:
     static uint32_t configRead(void *ctx, int reg, int width);
@@ -50,6 +54,7 @@ private:
     uint32_t fSeenDoorbells;
     uint64_t fBusyUntil;
     void *fController;
+    IOUSBControllerV2 *fBus;
 };
 
 #endif /* EDEN_USB_CONTROLLER_H */

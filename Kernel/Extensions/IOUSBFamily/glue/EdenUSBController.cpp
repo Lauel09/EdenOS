@@ -42,6 +42,15 @@ EdenUSBController::start(IOService *provider)
     fProvider->setMemoryEnable(true);
     fProvider->setBusMasterEnable(true);
 
+    /* Devices are published below the bus, from the explore thread. */
+    fBus = OSTypeAlloc(IOUSBControllerV2);
+    if (fBus == NULL || !fBus->init() || !fBus->attach(this) || !fBus->start(this)) {
+        OSSafeReleaseNULL(fBus);
+        fProvider->close(this);
+        IOService::stop(provider);
+        return false;
+    }
+
     fHardware.ctx = this;
     fHardware.config_read = &EdenUSBController::configRead;
     fHardware.config_write = &EdenUSBController::configWrite;
@@ -57,6 +66,8 @@ EdenUSBController::start(IOService *provider)
 
     if (fController == NULL) {
         IOLog("IOUSBFamily: xHCI attach failed\n");
+        fBus->terminate();
+        OSSafeReleaseNULL(fBus);
         releaseResources();
         fProvider->close(this);
         IOService::stop(provider);
@@ -80,10 +91,21 @@ EdenUSBController::stop(IOService *provider)
             return;
         }
         fController = NULL;
+        if (fBus != NULL) {
+            fBus->terminate();
+            OSSafeReleaseNULL(fBus);
+        }
         releaseResources();
         fProvider->close(this);
     }
     IOService::stop(provider);
+}
+
+void
+EdenUSBController::free()
+{
+    OSSafeReleaseNULL(fBus);
+    IOService::free();
 }
 
 void

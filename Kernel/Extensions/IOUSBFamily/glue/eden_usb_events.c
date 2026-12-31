@@ -9,6 +9,8 @@
 
 #include "eden_usb_global.h"
 
+void eden_usb_dev_configured(struct usb_device *);	/* eden_usb_dev.c */
+
 /* Runs on the bus explore thread once a configuration is selected. */
 void
 eden_usb_event_usb_dev_configured(struct usb_device *udev,
@@ -22,4 +24,5 @@ eden_usb_event_usb_dev_configured(struct usb_device *udev,
 	    udev->manufacturer != NULL ? udev->manufacturer : "?",
 	    udev->product != NULL ? udev->product : "?");
 	(void)uaa;
+	eden_usb_dev_configured(udev);
 }

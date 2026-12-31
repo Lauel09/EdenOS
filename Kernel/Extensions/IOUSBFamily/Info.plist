@@ -64,6 +64,8 @@
 			<string>IOUSBDevice</string>
 			<key>bDeviceClass</key>
 			<integer>0</integer>
+			<key>bDeviceSubClass</key>
+			<integer>0</integer>
 		</dict>
 	</dict>
 	<key>NSHumanReadableCopyright</key>

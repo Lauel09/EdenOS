@@ -127,6 +127,13 @@ eden_hw(device_t dev)
 	return (dev->dev_aux);
 }
 
+/* For eden_usb_dev.c: the hardware of a controller's device. */
+struct eden_usb_hw *
+eden_usb_hw_of(device_t dev)
+{
+	return (eden_hw(dev));
+}
+
 uint32_t
 pci_read_config(device_t dev, int reg, int width)
 {

@@ -30,7 +30,7 @@ for f in "$W"/freebsd/dev/usb/*.c "$W"/freebsd/dev/usb/controller/*.c "$W"/freeb
     */freebsd/*) X=-fno-sanitize=pointer-overflow ;;
     *) X= ;;
     esac
-    $CC $SAN $X $KF -Wno-unused-variable -iquote "$T" -c "$f" -o "$OUT/stack/$(basename "$f" .c).o"
+    $CC $SAN $X $KF -Wno-unused-variable -iquote "$T" -iquote "$W/glue" -c "$f" -o "$OUT/stack/$(basename "$f" .c).o"
 done
 $CC $SAN -iquote "$T" -c "$T/sim_xhci.c" -o "$OUT/stack/sim_xhci.o"
 $CC $SAN "$OUT"/stack/*.o "$OUT/host_osdep.o" -lpthread -o "$OUT/stack_test"

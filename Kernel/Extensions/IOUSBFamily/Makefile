@@ -32,12 +32,13 @@ FBSD_SRCS = \
 	freebsd/dev/usb/usb_transfer.c \
 	freebsd/dev/usb/usb_util.c \
 	glue/eden_usb_bus.c \
+	glue/eden_usb_dev.c \
 	glue/eden_usb_events.c \
 	glue/eden_usb_modules.c \
 	glue/eden_usb_newbus.c \
 	glue/eden_usb_sync.c
 
-SRCS = ${FBSD_SRCS:T} EdenUSBController.cpp eden_usb_osdep.cpp IOUSBBus.cpp IOUSBNub.cpp IOUSBController.cpp IOUSBControllerV2.cpp \
+SRCS = ${FBSD_SRCS:T} EdenUSBController.cpp EdenUSBBus.cpp eden_usb_osdep.cpp IOUSBBus.cpp IOUSBNub.cpp \
 	IOUSBDevice.cpp IOUSBInterface.cpp IOUSBPipe.cpp IOUSBPipeV2.cpp \
 	IOUSBCompositeDriver.cpp IOUSBFamily.cpp
 
@@ -46,7 +47,7 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-inconsistent-missing-override \
 	-Wno-sign-conversion -Wno-shadow -Wno-unused-parameter \
 	-I${.CURDIR}/include \
 	-I${.CURDIR}/include/IOKit/usb \
-	-iquote ${.CURDIR}/compat \
+	-iquote ${.CURDIR}/compat -iquote ${.CURDIR}/glue \
 	-I${.CURDIR:H}/IOPCIFamily \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/iokit \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \

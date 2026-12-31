@@ -282,6 +282,7 @@ enum {
 #define kIOUSBConfigNotFound          iokit_usb_err(0x4d)
 #define kIOUSBNotEnoughPowerErr       iokit_usb_err(0x4c)
 #define kIOUSBPipeStalled             iokit_usb_err(0x4f)
+#define kIOUSBEndpointNotFound        iokit_usb_err(0x57)
 #define kIOUSBTransactionTimeout      iokit_usb_err(0x21)
 #define kUSBNotEnoughPowerNotificationType 1
 
