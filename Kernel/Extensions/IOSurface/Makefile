@@ -17,6 +17,8 @@ CFLAGS = -Wno-implicit-int-conversion \
 	-Wno-incompatible-library-redeclaration \
 	-Wno-undef-prefix \
 	-I${.CURDIR} \
+	-I${ROOT_SOURCE_DIR}/include \
+	-I${.CURDIR:H}/EdenGPUCore \
 	-I${.CURDIR}/../../../Frameworks/IOSurface \
 	-I${.CURDIR:H}/IOPCIFamily \
 	-I${.CURDIR}/../../xnu/iokit \

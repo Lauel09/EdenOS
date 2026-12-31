@@ -24,6 +24,28 @@ layout(location = 1) in vec2 v_local;
 layout(location = 0) out vec4 out_color;
 
 void main() {
+    if (pc.extra.x > 0.5) {
+        // Dual-Kawase 5-tap half-pixel offset downsample
+        // uv_off = (src_rx0, src_ry0, src_rx1, src_ry1)
+        // color  = (inv_src_tex_w, inv_src_tex_h, scale_factor, offset)
+        vec2 inv_src = pc.color.xy;
+        float scale = pc.color.z;
+        float offset = pc.color.w;
+        vec2 uv_min = (pc.uv_off.xy + vec2(0.5)) * inv_src;
+        vec2 uv_max = (pc.uv_off.zw - vec2(0.5)) * inv_src;
+        vec2 center = (pc.uv_off.xy + v_local * scale) * inv_src;
+        center = clamp(center, uv_min, uv_max);
+        vec2 hp = inv_src * offset;
+
+        vec3 sum = texture(u_tex, center).rgb * 4.0;
+        sum += texture(u_tex, clamp(center - hp, uv_min, uv_max)).rgb;
+        sum += texture(u_tex, clamp(center + hp, uv_min, uv_max)).rgb;
+        sum += texture(u_tex, clamp(center + vec2(hp.x, -hp.y), uv_min, uv_max)).rgb;
+        sum += texture(u_tex, clamp(center - vec2(hp.x, -hp.y), uv_min, uv_max)).rgb;
+        out_color = vec4(sum * 0.125, 1.0);
+        return;
+    }
+
     ivec2 q = ivec2(floor(v_local));
     int rx0 = int(pc.uv_off.x + 0.5);
     int ry0 = int(pc.uv_off.y + 0.5);

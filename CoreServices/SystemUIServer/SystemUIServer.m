@@ -43,6 +43,7 @@
 #include <mach/notify.h>
 #include <servers/bootstrap.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include "SUIScreenshot.h"
 #include <IOSurface/IOSurface.h>
 #include <IOKit/hid/IOHIDEvent.h>
 #include <IOKit/hid/IOHIDEventTypes.h>
@@ -4967,6 +4968,18 @@ static void sui_clock_rearm_timer(void *ctx, double delay_s) {
     (void)ctx;
     if (g_sui.stop || g_sui.main_runloop == NULL)
         return;
+    pthread_mutex_lock(&g_sui.lock);
+    int show_sec = g_sui.clock_show_seconds;
+    pthread_mutex_unlock(&g_sui.lock);
+    if (show_sec && delay_s > 1.0) {
+        double now = sui_clock_now_epoch_sec(NULL);
+        double rem = fmod(now, 1.0);
+        if (rem < 0.0)
+            rem += 1.0;
+        delay_s = (rem < 1e-6) ? 1.0 : (1.0 - rem);
+        if (delay_s < 0.05)
+            delay_s = 0.05;
+    }
     CFAbsoluteTime fire_at = CFAbsoluteTimeGetCurrent() + delay_s;
     if (g_sui.clock_timer == NULL) {
         /* Use a large fallback interval (1 day) so the timer stays valid while
@@ -5225,6 +5238,43 @@ void sui_server_start_services(mach_port_t svc) {
                                        (void)tok;
                                        sui_dispatch_clock_system_event(SUI_CLOCK_EVENT_WAKE);
                                    });
+    (void)notify_register_dispatch(
+        SUI_SCREENSHOT_NOTIFY_NAME, &g_sui.screenshot_notify_tok,
+        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(int tok) {
+            (void)tok;
+            static volatile int32_t s_capturing = 0;
+            if (!__sync_bool_compare_and_swap(&s_capturing, 0, 1))
+                return;
+            uint32_t w = 0, h = 0, bpr = 0;
+            uint8_t *bgra = NULL;
+            uint64_t nonblack = 0;
+            if (SUIScreenshotCaptureDisplay(&w, &h, &bpr, &bgra, &nonblack) == 0 && bgra != NULL) {
+                char desktop_path[PATH_MAX];
+                char usb_path[PATH_MAX];
+                size_t png_bytes = 0;
+                if (SUIScreenshotSaveToDesktopAndUSB(bgra, bpr, w, h, NULL, "/Volumes", NULL,
+                                                     desktop_path, sizeof(desktop_path), usb_path,
+                                                     sizeof(usb_path), &png_bytes) == 0) {
+                    fprintf(stderr,
+                            "SYSTEMUISERVER: screenshot saved path=%s usb=%s size=%ux%u "
+                            "bytes=%zu nonblack=%llu\n",
+                            desktop_path, usb_path[0] ? usb_path : "(none)", w, h, png_bytes,
+                            (unsigned long long)nonblack);
+                    if (g_sui.ui_queue != NULL) {
+                        dispatch_async(g_sui.ui_queue, ^{
+                            if (g_sui.hud_osd != NULL)
+                                SUIHudOSDShow(g_sui.hud_osd, SUI_HUD_SCREENSHOT, 1.0f, false);
+                        });
+                    }
+                } else {
+                    fprintf(stderr, "SYSTEMUISERVER: screenshot save failed\n");
+                }
+                free(bgra);
+            } else {
+                fprintf(stderr, "SYSTEMUISERVER: screenshot capture failed\n");
+            }
+            __sync_lock_release(&s_capturing);
+        });
 
     /* Minute-boundary clock scheduler: re-arms to the exact next minute boundary
      * on every fire as well as on clock step, wake, and time zone change. */

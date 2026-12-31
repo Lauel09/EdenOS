@@ -170,6 +170,20 @@ int main(void) {
           "state_dismisses_at_new_deadline");
     check(!SUIHudStateTick(&st, 4000000000ULL) && st.dismissCount == 1, "state_double_tick_noop");
 
+    /* 4b. Clamped 0% / 100% bounds re-show OSD and extend deadline */
+    SUIHudStateShow(&st, SUI_HUD_DISPLAY_BRIGHTNESS, 0.0f, false, 5000000000ULL);
+    check(st.visible && st.filledSegments == 0 && st.showCount == 3, "state_clamped_zero_show");
+    SUIHudStateShow(&st, SUI_HUD_DISPLAY_BRIGHTNESS, 0.0f, false, 6000000000ULL);
+    check(st.visible && st.filledSegments == 0 && st.showCount == 4 &&
+              st.dismissAtNs == 7500000000ULL,
+          "state_clamped_zero_reshow");
+    SUIHudStateShow(&st, SUI_HUD_DISPLAY_BRIGHTNESS, 1.0f, false, 7000000000ULL);
+    check(st.visible && st.filledSegments == 16 && st.showCount == 5, "state_clamped_full_show");
+    SUIHudStateShow(&st, SUI_HUD_DISPLAY_BRIGHTNESS, 1.0f, false, 8000000000ULL);
+    check(st.visible && st.filledSegments == 16 && st.showCount == 6 &&
+              st.dismissAtNs == 9500000000ULL,
+          "state_clamped_full_reshow");
+
     /* 5. Theme rendering: Modern (translucent) & Classic (solid beveled) */
     test_render_variant("theme_modern_light_loads", CUIHarmonyThemeFamilyModern, false, true);
     test_render_variant("theme_modern_dark_loads", CUIHarmonyThemeFamilyModern, true, true);

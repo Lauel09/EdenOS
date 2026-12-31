@@ -81,7 +81,7 @@ build_and_stage_all() {
         fi
 
         _sl_dir="$GATE_ROOT/CoreServices/SkyLightServer"
-        for _src in SkyLightServer.c CARenderServerCore.c SLBackdropBlur.c SLChromeRender.c SLVulkanCompositor.c; do
+        for _src in SkyLightServer.c CARenderServerCore.c SLBackdropBlur.c SLChromeRender.c SLDisplayBackend.c SLVulkanCompositor.c; do
             "$_clang" $_arch_flags --sysroot="$_sdk" -mmacos-version-min=10.15 -O2 -std=gnu17 \
                 -I"$_sl_dir" -I"$GATE_ROOT/include" -I"$GATE_ROOT/Frameworks" \
                 -I"$GATE_ROOT/PrivateFrameworks" -I"$GATE_ROOT/Libraries" -I"$_sys/usr/include" \
@@ -100,6 +100,7 @@ build_and_stage_all() {
             "$_tmp/SkyLightServer/CARenderServerCore.o" \
             "$_tmp/SkyLightServer/SLBackdropBlur.o" \
             "$_tmp/SkyLightServer/SLChromeRender.o" \
+            "$_tmp/SkyLightServer/SLDisplayBackend.o" \
             "$_tmp/SkyLightServer/SLVulkanCompositor.o" \
             -lSystem -lpthread -lvulkan.1 -framework IOKit -framework CoreFoundation \
             -framework IOSurface -framework CoreGraphics -framework CoreText -framework CoreUI || {

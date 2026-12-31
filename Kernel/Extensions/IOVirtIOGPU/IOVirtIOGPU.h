@@ -19,6 +19,8 @@
 
 #include "IOVirtIOTransport.h"
 #include "VirtIOGPUProtocol.h"
+#include "EdenGPUBuffer.h"
+#include "EdenSyncObj.h"
 
 class IOVirtIOGPUAccelerator;
 
@@ -37,8 +39,18 @@ struct VirtIOGPUResourceEntry {
     uint64_t                  shmOffset;
     bool                      mapped;
     uint32_t                  attachedCtxId;
+    uint32_t                  refCount;
+    EdenGPUBuffer            *gpuBuf;
     IOBufferMemoryDescriptor *backingMem;
     void                     *ownerClient;
+};
+
+struct VirtIOGPUSyncEntry {
+    bool         inUse;
+    uint32_t     syncId;
+    uint32_t     refCount;
+    EdenSyncObj *obj;
+    void        *ownerClient;
 };
 
 struct VirtIOGPUCtxEntry {
@@ -107,7 +119,7 @@ public:
                         uint64_t blobId, uint64_t size,
                         uint32_t *outResId, uint64_t *outAlignedSize);
     IOReturn destroyResource(void *ownerClient, uint32_t resId);
-    IOReturn mapBlob(uint32_t resId, uint64_t shmOffset, uint32_t *outMapInfo);
+    IOReturn mapBlob(uint32_t resId, uint64_t *inOutShmOffset, uint32_t *outMapInfo);
     IOReturn unmapBlob(uint32_t resId);
     IOReturn attachResource(uint32_t ctxId, uint32_t resId);
     IOReturn detachResource(uint32_t ctxId, uint32_t resId);
@@ -117,6 +129,14 @@ public:
                             uint32_t format, uint32_t stride);
     IOReturn setRefreshSuppressed(void *ownerClient, bool suppress, bool *outPrev);
     IOReturn copyResourceMemory(uint32_t resId, IOMemoryDescriptor **outMemory);
+    IOReturn importResource(uint32_t resId, uint64_t *outSize);
+    IOReturn syncCreate(void *ownerClient, uint64_t initialValue, uint32_t *outSyncId);
+    IOReturn syncImport(uint32_t syncId, uint64_t *outCompleted);
+    IOReturn syncDestroy(uint32_t syncId);
+    IOReturn syncSignal(uint32_t syncId, uint64_t value);
+    IOReturn syncWait(uint32_t syncId, uint64_t targetValue, uint32_t timeoutMs,
+                      uint64_t *outCompleted);
+    IOReturn syncRead(uint32_t syncId, uint64_t *outCompleted);
     void     cleanupClient(void *ownerClient);
 
     uint32_t currentWidth() const { return fWidth; }
@@ -152,6 +172,7 @@ private:
     static const uint32_t kFlushPeriodMs       = 50;
     static const uint32_t kMaxTrackedResources = 512;
     static const uint32_t kMaxTrackedContexts  = 64;
+    static const uint32_t kMaxTrackedSyncs     = 256;
     static const uint64_t kMaxBlobSize         = 256ULL * 1024ULL * 1024ULL;
     static const uint32_t kTimeoutRecoveryThreshold = 2;
     static const uint32_t kMaxRecoveryAttempts      = 4;
@@ -238,6 +259,11 @@ private:
     VirtIOGPUResourceEntry   *fResources;
     VirtIOGPUCtxEntry        *fContexts;
     uint32_t                  fActiveResources;
+
+    // Shared timeline sync objects (protected by fSyncLock)
+    IOLock                   *fSyncLock;
+    VirtIOGPUSyncEntry       *fSyncs;
+    uint32_t                  fNextSyncId;
 
     IOWorkLoop               *fRefreshLoop;
     IOTimerEventSource       *fRefreshTimer;

@@ -75,6 +75,144 @@ static NSError *FLMakeError(NSInteger code, NSString *message) {
     return NO;
 }
 
++ (nullable NSURL *)defaultApplicationURLForItemAtPath:(NSString *)path {
+    if (!path || path.length == 0) {
+        return nil;
+    }
+    NSURL *fileURL = [NSURL fileURLWithPath:path];
+    if (!fileURL) {
+        return nil;
+    }
+    CFErrorRef cfErr = NULL;
+    CFURLRef defURL =
+        LSCopyDefaultApplicationURLForURL((__bridge CFURLRef)fileURL, kLSRolesAll, &cfErr);
+    if (cfErr) {
+        CFRelease(cfErr);
+    }
+    if (defURL) {
+        return (NSURL *)CFBridgingRelease(defURL);
+    }
+    return nil;
+}
+
+static void FLScanApplicationsDirectory(NSString *dirPath, NSMutableArray<NSURL *> *outURLs,
+                                        NSMutableSet<NSString *> *seenPaths) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:dirPath error:nil];
+    if (!entries) {
+        return;
+    }
+    NSArray<NSString *> *sorted =
+        [entries sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    for (NSString *name in sorted) {
+        if (![[name lowercaseString] hasSuffix:@".app"]) {
+            continue;
+        }
+        NSString *fullPath = [dirPath stringByAppendingPathComponent:name];
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:fullPath isDirectory:&isDir] || !isDir) {
+            continue;
+        }
+        NSString *std = [fullPath stringByStandardizingPath];
+        if ([seenPaths containsObject:std]) {
+            continue;
+        }
+        [seenPaths addObject:std];
+        [outURLs addObject:[NSURL fileURLWithPath:fullPath]];
+    }
+}
+
++ (NSArray<NSURL *> *)applicationURLsForItemAtPath:(NSString *)path {
+    NSMutableArray<NSURL *> *results = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+
+    NSURL *defURL = [self defaultApplicationURLForItemAtPath:path];
+    if (defURL && [defURL isFileURL] && defURL.path.length > 0) {
+        NSString *std = [defURL.path stringByStandardizingPath];
+        [seen addObject:std];
+        [results addObject:defURL];
+    }
+
+    if (path.length > 0) {
+        NSURL *fileURL = [NSURL fileURLWithPath:path];
+        if (fileURL) {
+            CFArrayRef lsApps = LSCopyApplicationURLsForURL((__bridge CFURLRef)fileURL, kLSRolesAll);
+            if (lsApps) {
+                NSArray *appArray = (NSArray *)CFBridgingRelease(lsApps);
+                for (id obj in appArray) {
+                    if (![obj isKindOfClass:[NSURL class]]) {
+                        continue;
+                    }
+                    NSURL *u = (NSURL *)obj;
+                    if (![u isFileURL] || u.path.length == 0) {
+                        continue;
+                    }
+                    NSString *std = [u.path stringByStandardizingPath];
+                    if ([seen containsObject:std]) {
+                        continue;
+                    }
+                    [seen addObject:std];
+                    [results addObject:u];
+                }
+            }
+        }
+    }
+
+    if (results.count == 0) {
+        FLScanApplicationsDirectory(@"/Applications", results, seen);
+        FLScanApplicationsDirectory(@"/System/Applications", results, seen);
+    }
+
+    return results;
+}
+
++ (BOOL)openItemAtPath:(NSString *)path
+    withApplicationURL:(NSURL *)appURL
+                 error:(NSError * _Nullable * _Nullable)error {
+    if (!path || path.length == 0) {
+        if (error) *error = FLMakeError(1, @"Invalid item path.");
+        return NO;
+    }
+    if (!appURL || ![appURL isFileURL] || appURL.path.length == 0) {
+        if (error) *error = FLMakeError(1, @"Invalid application URL.");
+        return NO;
+    }
+    NSURL *itemURL = [NSURL fileURLWithPath:path];
+    if (!itemURL) {
+        if (error) *error = FLMakeError(1, @"Could not construct file URL.");
+        return NO;
+    }
+
+    const void *itemVals[1] = { (__bridge const void *)itemURL };
+    CFArrayRef items = CFArrayCreate(kCFAllocatorDefault, itemVals, 1, &kCFTypeArrayCallBacks);
+    if (!items) {
+        if (error) *error = FLMakeError(1, @"Out of memory.");
+        return NO;
+    }
+
+    LSLaunchURLSpec spec;
+    memset(&spec, 0, sizeof(spec));
+    spec.appURL = (__bridge CFURLRef)appURL;
+    spec.itemURLs = items;
+    spec.launchFlags = kLSLaunchDefaults;
+
+    OSStatus status = LSOpenFromURLSpec(&spec, NULL);
+    CFRelease(items);
+    if (status == noErr) {
+        return YES;
+    }
+    if (error) {
+        NSString *appName = [[appURL.path lastPathComponent] stringByDeletingPathExtension];
+        if (appName.length == 0) {
+            appName = [appURL.path lastPathComponent];
+        }
+        *error = FLMakeError((NSInteger)status,
+                             [NSString stringWithFormat:@"Could not open \"%@\" with \"%@\" (status %d).",
+                              [path lastPathComponent], appName, (int)status]);
+    }
+    return NO;
+}
+
 + (BOOL)createNewFolderInDirectory:(NSString *)dirPath
                           baseName:(nullable NSString *)baseName
                        createdPath:(NSString * _Nullable * _Nullable)createdPath
@@ -253,6 +391,92 @@ static NSError *FLMakeError(NSInteger code, NSString *message) {
     }
     if (createdPaths) {
         *createdPaths = outPaths;
+    }
+    return outPaths.count > 0;
+}
+
+static BOOL FLIsCrossDeviceError(NSError *error) {
+    if (!error) {
+        return NO;
+    }
+    if ([error.domain isEqualToString:NSPOSIXErrorDomain] && error.code == EXDEV) {
+        return YES;
+    }
+    NSError *underlying = error.userInfo[NSUnderlyingErrorKey];
+    if ([underlying isKindOfClass:[NSError class]] &&
+        [underlying.domain isEqualToString:NSPOSIXErrorDomain] && underlying.code == EXDEV) {
+        return YES;
+    }
+    return NO;
+}
+
++ (BOOL)moveItemsAtPaths:(NSArray<NSString *> *)paths
+             toDirectory:(NSString *)destDir
+              movedPaths:(NSArray<NSString *> * _Nullable * _Nullable)movedPaths
+                   error:(NSError * _Nullable * _Nullable)error {
+    if (!paths || paths.count == 0) {
+        if (error) *error = FLMakeError(10, @"No items specified to move.");
+        return NO;
+    }
+    if (!destDir || destDir.length == 0) {
+        if (error) *error = FLMakeError(11, @"Destination directory is empty.");
+        return NO;
+    }
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDir = NO;
+    if (![fm fileExistsAtPath:destDir isDirectory:&isDir] || !isDir) {
+        if (error) {
+            *error = FLMakeError(12, [NSString stringWithFormat:@"Destination \"%@\" is not a folder.",
+                                      [destDir lastPathComponent]]);
+        }
+        return NO;
+    }
+
+    NSString *stdDest = [destDir stringByStandardizingPath];
+    NSMutableArray<NSString *> *outPaths = [NSMutableArray arrayWithCapacity:paths.count];
+
+    for (NSString *src in paths) {
+        if (!src || src.length == 0 || ![fm fileExistsAtPath:src]) {
+            continue;
+        }
+        NSString *stdSrc = [src stringByStandardizingPath];
+        if ([[stdSrc stringByDeletingLastPathComponent] isEqualToString:stdDest]) {
+            continue;
+        }
+        NSString *srcPrefix = [stdSrc hasSuffix:@"/"] ? stdSrc : [stdSrc stringByAppendingString:@"/"];
+        if ([stdDest isEqualToString:stdSrc] || [stdDest hasPrefix:srcPrefix]) {
+            if (error) {
+                *error = FLMakeError(13, [NSString stringWithFormat:@"Cannot move \"%@\" into itself.",
+                                          [src lastPathComponent]]);
+            }
+            return NO;
+        }
+
+        NSString *target = FLUniqueTargetPath(destDir, [src lastPathComponent]);
+        NSError *moveErr = nil;
+        BOOL ok = [fm moveItemAtPath:src toPath:target error:&moveErr];
+        if (!ok && FLIsCrossDeviceError(moveErr)) {
+            NSError *copyErr = nil;
+            if (![fm copyItemAtPath:src toPath:target error:&copyErr]) {
+                if (error) *error = copyErr;
+                return NO;
+            }
+            NSError *rmErr = nil;
+            if (![fm removeItemAtPath:src error:&rmErr]) {
+                if (error) *error = rmErr;
+                return NO;
+            }
+            ok = YES;
+        } else if (!ok) {
+            if (error) *error = moveErr;
+            return NO;
+        }
+        [outPaths addObject:target];
+    }
+
+    if (movedPaths) {
+        *movedPaths = outPaths;
     }
     return outPaths.count > 0;
 }

@@ -177,6 +177,32 @@
     [editMenuItem setSubmenu:editMenu];
     [mainMenu addItem:editMenuItem];
 
+    /* View menu */
+    NSMenuItem *viewMenuItem = [[NSMenuItem alloc] initWithTitle:@"View"
+                                                          action:NULL
+                                                   keyEquivalent:@""];
+    NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
+    [self addItemToMenu:viewMenu
+                  title:@"Make Text Bigger"
+                 action:@selector(zoomIn:)
+          keyEquivalent:@"+"
+              modifiers:NSEventModifierFlagCommand
+                 target:nil];
+    [self addItemToMenu:viewMenu
+                  title:@"Make Text Smaller"
+                 action:@selector(zoomOut:)
+          keyEquivalent:@"-"
+              modifiers:NSEventModifierFlagCommand
+                 target:nil];
+    [self addItemToMenu:viewMenu
+                  title:@"Make Text Normal Size"
+                 action:@selector(resetZoom:)
+          keyEquivalent:@"0"
+              modifiers:NSEventModifierFlagCommand
+                 target:nil];
+    [viewMenuItem setSubmenu:viewMenu];
+    [mainMenu addItem:viewMenuItem];
+
     /* Window menu */
     NSMenuItem *winMenuItem = [[NSMenuItem alloc] initWithTitle:@"Window"
                                                          action:NULL

@@ -1045,15 +1045,47 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
 
 //   charRange=[self validateGlyphsAndLayoutForGlyphRange:charRange];
 
+   NSUInteger storageLen=[_textStorage length];
+
    for(i=0;i<count;i++){
     NSTextContainer *container=[_textContainers objectAtIndex:i];
     NSTextView      *textView=[container textView];
 
-    [textView sizeToFit];
-    [textView setNeedsDisplay:YES];
+    if(textView==nil)
+     continue;
+
+    if(storageLen==0){
+     [textView setNeedsDisplayInRect:[textView visibleRect]];
+     continue;
+    }
+
+    NSRange clamped=charRange;
+    if(clamped.location>=storageLen){
+     clamped.location=storageLen-1;
+     clamped.length=1;
+    } else if(clamped.length>storageLen-clamped.location){
+     clamped.length=storageLen-clamped.location;
+    }
+    if(clamped.length==0)
+     clamped.length=1;
+
+    NSRange glyphRange=[self glyphRangeForCharacterRange:clamped actualCharacterRange:NULL];
+    NSRect dirtyRect=[self boundingRectForGlyphRange:glyphRange inTextContainer:container];
+    if(NSIsEmptyRect(dirtyRect)){
+     [textView setNeedsDisplayInRect:[textView visibleRect]];
+     continue;
+    }
+
+    NSPoint origin=[textView textContainerOrigin];
+    dirtyRect.origin.x+=origin.x;
+    dirtyRect.origin.y+=origin.y;
+    dirtyRect=NSInsetRect(dirtyRect,-2.0,-2.0);
+    dirtyRect=NSIntersectionRect(dirtyRect,[textView visibleRect]);
+    if(!NSIsEmptyRect(dirtyRect))
+     [textView setNeedsDisplayInRect:dirtyRect];
 
 #if DEBUG_invalidateDisplayForCharacterRange
-       NSLog(@"told textView: %@ to redisplay", textView);
+       NSLog(@"told textView: %@ to redisplay %@", textView, NSStringFromRect(dirtyRect));
 #endif
 
    }

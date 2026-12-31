@@ -1,0 +1,25 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#273142"/>
+      <stop offset="100%" stop-color="#0D1117"/>
+    </linearGradient>
+    <linearGradient id="scr" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#111822"/>
+      <stop offset="100%" stop-color="#090D12"/>
+    </linearGradient>
+    <linearGradient id="prompt" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4ADE80"/>
+      <stop offset="100%" stop-color="#16A34A"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="14" width="228" height="228" rx="54" fill="url(#bg)"/>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="none" stroke="#93C5FD" stroke-opacity="0.22" stroke-width="2.5"/>
+  <!-- Deep matte terminal viewport -->
+  <rect x="34" y="42" width="188" height="172" rx="22" fill="url(#scr)" stroke="#334155" stroke-width="2.5"/>
+  <!-- Classic prompt chevron (>) -->
+  <path d="M64 92l44 36-44 36" fill="none" stroke="url(#prompt)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Classic block underscore cursor (_) -->
+  <rect x="122" y="152" width="60" height="16" rx="8" fill="#E2E8F0"/>
+</svg>

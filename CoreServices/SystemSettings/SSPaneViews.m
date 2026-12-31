@@ -1711,6 +1711,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 @property (nonatomic, strong) SSAlignedLabelView *volumeReadout;
 @property (nonatomic, strong) NSSwitch *muteSwitch;
 @property (nonatomic, strong) NSTextField *soundStatusLabel;
+@property (nonatomic, strong) NSArray<SSAudioDeviceInfo *> *outputDevices;
 @end
 
 @implementation SSSoundPaneController
@@ -1737,6 +1738,22 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
                                                                       (int)roundf(vol * 100.0f), db,
                                                                       muted ? @" • Muted" : @""]];
     }
+}
+
+- (void)selectOutputDevice:(NSButton *)sender {
+    NSInteger idx = sender.tag;
+    if (idx < 0 || (NSUInteger)idx >= self.outputDevices.count)
+        return;
+    SSAudioDeviceInfo *dev = self.outputDevices[(NSUInteger)idx];
+    BOOL ok = [[SSBackend sharedBackend] setDefaultOutputAudioDevice:dev.deviceID];
+    [self rebuildUI];
+    if (self.soundStatusLabel) {
+        [self.soundStatusLabel
+            setStringValue:ok ? [NSString stringWithFormat:@"Output switched to %@.", dev.name]
+                              : [NSString stringWithFormat:@"Failed to switch output to %@.",
+                                                           dev.name]];
+    }
+    SSPresentWindowForViewNow(self.rootView);
 }
 
 - (void)volumeChanged:(NSSlider *)sender {
@@ -1772,10 +1789,11 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     CGFloat cardW = w - 48.0;
     CGFloat y =
         [self addIntroToView:root
-                    subtitle:@"Output devices, master volume, mute, and live CoreAudio HAL sync"];
+                    subtitle:@"Output devices, master volume, and live CoreAudio HAL sync"];
 
     SSBackend *be = [SSBackend sharedBackend];
     NSArray<SSAudioDeviceInfo *> *devs = [be outputAudioDevices];
+    self.outputDevices = devs;
 
     /* Output devices card */
     [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Output Devices", 13.0,
@@ -1791,11 +1809,22 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     } else {
         for (NSUInteger i = 0; i < devs.count; i++) {
             SSAudioDeviceInfo *d = devs[i];
+            CGFloat rowY = i * 40.0;
             NSString *val =
                 d.isDefaultOutput
-                    ? [NSString stringWithFormat:@"Default • ID %u", (unsigned)d.deviceID]
+                    ? [NSString stringWithFormat:@"Active • ID %u", (unsigned)d.deviceID]
                     : [NSString stringWithFormat:@"ID %u", (unsigned)d.deviceID];
-            SSAddKeyValueRow(devCard, i * 40.0, cardW, d.name, val, (i + 1 < devs.count));
+            SSAddKeyValueRow(devCard, rowY, cardW - 108.0, d.name, val, (i + 1 < devs.count));
+
+            NSButton *useBtn =
+                [[NSButton alloc] initWithFrame:NSMakeRect(cardW - 100.0, rowY + 7.0, 84.0, 26.0)];
+            [useBtn setTitle:(d.isDefaultOutput ? @"Selected" : @"Use")];
+            [useBtn setBezelStyle:NSBezelStyleRounded];
+            [useBtn setEnabled:!d.isDefaultOutput];
+            [useBtn setTag:(NSInteger)i];
+            [useBtn setTarget:self];
+            [useBtn setAction:@selector(selectOutputDevice:)];
+            [devCard addSubview:useBtn];
         }
     }
     [root addSubview:devCard];
@@ -2679,6 +2708,142 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
     NSRect f = root.frame;
     /* Pages size to their content; the app fits the window (P8-DIFF-3). */
+    f.size.height = y;
+    root.frame = f;
+}
+
+@end
+
+/* ========================================================================= */
+/* 9. Date & Time Pane (com.apple.menuextra.clock)                           */
+/* ========================================================================= */
+
+@interface SSDateTimePaneController ()
+@property (nonatomic, strong) SSAlignedLabelView *liveClockLabel;
+@property (nonatomic, strong) NSSwitch *hour24Switch;
+@property (nonatomic, strong) NSSwitch *secondsSwitch;
+@property (nonatomic, strong) NSSwitch *dayOfWeekSwitch;
+@property (nonatomic, strong) NSTimer *clockTimer;
+@end
+
+@implementation SSDateTimePaneController
+
+- (void)dealloc {
+    [self.clockTimer invalidate];
+    self.clockTimer = nil;
+}
+
+- (void)willDisappear {
+    [self.clockTimer invalidate];
+    self.clockTimer = nil;
+}
+
+- (void)_updateLiveClock {
+    SSBackend *be = [SSBackend sharedBackend];
+    NSString *sample = [SSBackend formatClockSampleFor24Hour:[be isClock24HourEnabled]
+                                                 showSeconds:[be isClockShowSecondsEnabled]
+                                               showDayOfWeek:[be isClockShowDayOfWeekEnabled]
+                                                        date:[NSDate date]
+                                                    timeZone:[NSTimeZone systemTimeZone]];
+    if (self.liveClockLabel)
+        [self.liveClockLabel setStringValue:sample];
+}
+
+- (void)hour24Toggled:(NSSwitch *)sender {
+    [[SSBackend sharedBackend] setClock24HourEnabled:([sender state] == NSControlStateValueOn)];
+    [self _updateLiveClock];
+    SSPresentWindowForViewNow(self.rootView);
+}
+
+- (void)secondsToggled:(NSSwitch *)sender {
+    [[SSBackend sharedBackend]
+        setClockShowSecondsEnabled:([sender state] == NSControlStateValueOn)];
+    [self _updateLiveClock];
+    SSPresentWindowForViewNow(self.rootView);
+}
+
+- (void)dayOfWeekToggled:(NSSwitch *)sender {
+    [[SSBackend sharedBackend]
+        setClockShowDayOfWeekEnabled:([sender state] == NSControlStateValueOn)];
+    [self _updateLiveClock];
+    SSPresentWindowForViewNow(self.rootView);
+}
+
+- (void)rebuildUI {
+    [self.clockTimer invalidate];
+    self.clockTimer = nil;
+
+    [self clearRootSubviews];
+    SSFlippedView *root = (SSFlippedView *)self.rootView;
+    root.fillColor = [SSTheme currentTheme].detailBackground;
+
+    CGFloat w = root.bounds.size.width;
+    CGFloat cardW = w - 48.0;
+    CGFloat y = [self addIntroToView:root subtitle:@"Live menu bar clock format"];
+
+    SSBackend *be = [SSBackend sharedBackend];
+
+    /* Live clock card */
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Current Time", 13.0,
+                                 NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
+
+    SSFlippedView *nowCard = SSMakeCard(NSMakeRect(24, y, cardW, 42));
+    [nowCard addSubview:SSMakeAlignedLabel(NSMakeRect(16, 11, 150, 20), @"Clock Preview", 13.0,
+                                           NSFontWeightRegular, [NSColor labelColor], 0)];
+    self.liveClockLabel = SSMakeAlignedLabel(NSMakeRect(170, 11, cardW - 186, 20), @"", 14.0,
+                                             NSFontWeightSemibold, [NSColor labelColor], 2);
+    [self.liveClockLabel setAutoresizingMask:NSViewWidthSizable];
+    [nowCard addSubview:self.liveClockLabel];
+
+    [root addSubview:nowCard];
+    y += 62.0;
+
+    /* Menu bar clock format card */
+    [root addSubview:SSMakeLabel(NSMakeRect(26, y, cardW, 20), @"Menu Bar Clock Format", 13.0,
+                                 NSFontWeightSemibold, [NSColor labelColor])];
+    y += 24.0;
+
+    SSFlippedView *fmtCard = SSMakeCard(NSMakeRect(24, y, cardW, 174));
+    [fmtCard addSubview:SSMakeLabel(NSMakeRect(16, 18, cardW - 88, 20), @"Use a 24-hour clock",
+                                    13.0, NSFontWeightRegular, [NSColor labelColor])];
+    self.hour24Switch = SSMakeSwitch(NSMakeRect(cardW - 54, 17, 38, 22), [be isClock24HourEnabled],
+                                     self, @selector(hour24Toggled:));
+    [fmtCard addSubview:self.hour24Switch];
+
+    [fmtCard addSubview:SSMakeSeparator(NSMakeRect(16, 58, cardW - 32, 1))];
+
+    [fmtCard addSubview:SSMakeLabel(NSMakeRect(16, 76, cardW - 88, 20),
+                                    @"Display the time with seconds", 13.0, NSFontWeightRegular,
+                                    [NSColor labelColor])];
+    self.secondsSwitch =
+        SSMakeSwitch(NSMakeRect(cardW - 54, 75, 38, 22), [be isClockShowSecondsEnabled], self,
+                     @selector(secondsToggled:));
+    [fmtCard addSubview:self.secondsSwitch];
+
+    [fmtCard addSubview:SSMakeSeparator(NSMakeRect(16, 116, cardW - 32, 1))];
+
+    [fmtCard addSubview:SSMakeLabel(NSMakeRect(16, 134, cardW - 88, 20), @"Show the day of the week",
+                                    13.0, NSFontWeightRegular, [NSColor labelColor])];
+    self.dayOfWeekSwitch =
+        SSMakeSwitch(NSMakeRect(cardW - 54, 133, 38, 22), [be isClockShowDayOfWeekEnabled], self,
+                     @selector(dayOfWeekToggled:));
+    [fmtCard addSubview:self.dayOfWeekSwitch];
+
+    [root addSubview:fmtCard];
+    y += 198.0;
+
+    [self _updateLiveClock];
+
+    __weak SSDateTimePaneController *weakSelf = self;
+    self.clockTimer = [NSTimer scheduledTimerWithTimeInterval:1.0
+                                                      repeats:YES
+                                                        block:^(NSTimer *timer) {
+                                                            (void)timer;
+                                                            [weakSelf _updateLiveClock];
+                                                        }];
+
+    NSRect f = root.frame;
     f.size.height = y;
     root.frame = f;
 }

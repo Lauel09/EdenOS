@@ -37,6 +37,9 @@ typedef NS_ENUM(NSInteger, FLViewMode) {
 /* File actions */
 - (void)newFolder:(nullable id)sender;
 - (void)openSelectedItem:(nullable id)sender;
+- (NSMenu *)buildOpenWithSubmenuForItem:(nullable FLFileItem *)item;
+- (void)openWithApplicationMenuItem:(NSMenuItem *)sender;
+- (void)openWithOtherApplication:(nullable id)sender;
 - (void)showGetInfo:(nullable id)sender;
 - (void)closeGetInfo:(nullable id)sender;
 - (void)renameSelectedItem:(nullable id)sender;
@@ -44,6 +47,7 @@ typedef NS_ENUM(NSInteger, FLViewMode) {
 - (void)copySelectedItem:(nullable id)sender;
 - (void)cutSelectedItem:(nullable id)sender;
 - (void)pasteItems:(nullable id)sender;
+- (void)moveSelectedItems:(nullable id)sender;
 - (void)moveSelectedToTrash:(nullable id)sender;
 - (void)emptyTrash:(nullable id)sender;
 - (void)selectAllItems:(nullable id)sender;

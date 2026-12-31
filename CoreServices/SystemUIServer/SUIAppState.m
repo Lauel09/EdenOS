@@ -49,8 +49,10 @@ extern IOReturn IODisplaySetFloatParameter(io_service_t service, IOOptionBits op
                                            CFStringRef parameterName, float value);
 
 #define SUI_BRIGHTNESS_DOMAIN CFSTR("com.apple.windowserver")
-#define SUI_BRIGHTNESS_KEY CFSTR("EdenDisplayBrightness")
+#define SUI_BRIGHTNESS_PREF_KEY CFSTR("EdenDisplayBrightness")
+#define SUI_BRIGHTNESS_PARAM_KEY CFSTR("brightness") /* kIODisplayBrightnessKey */
 #define SUI_BRIGHTNESS_SETTLE_S 0.5
+#define SUI_BRIGHTNESS_RESTORE_SUPPRESS_NS 500000000ULL
 #define SUI_BRIGHTNESS_EPSILON 0.0005f
 #define SUI_BRIGHTNESS_MAX_WATCHED 8
 
@@ -70,6 +72,7 @@ typedef struct {
     CFRunLoopTimerRef timer;
     bool applied;
     bool have_value;
+    uint64_t restore_suppress_until_ns;
     float persisted;
     float last_seen;
 } SUIBrightnessState;
@@ -82,6 +85,7 @@ static SUIBrightnessState g_brightness = {
 
 static void sui_brightness_timer_cb(CFRunLoopTimerRef timer, void *info);
 static void sui_brightness_pick_active(void);
+static uint64_t sui_mono_now_ns(void);
 
 static float sui_brightness_clamp(float value) {
     if (value < 0.0f)
@@ -95,7 +99,7 @@ static bool sui_brightness_read(io_service_t service, float *outValue) {
     float value = 0.0f;
     if (service == IO_OBJECT_NULL)
         return false;
-    if (IODisplayGetFloatParameter(service, 0, SUI_BRIGHTNESS_KEY, &value) != kIOReturnSuccess)
+    if (IODisplayGetFloatParameter(service, 0, SUI_BRIGHTNESS_PARAM_KEY, &value) != kIOReturnSuccess)
         return false;
     if (outValue)
         *outValue = sui_brightness_clamp(value);
@@ -106,8 +110,8 @@ static bool sui_brightness_load_saved(float *outValue) {
     CFPreferencesSynchronize(SUI_BRIGHTNESS_DOMAIN, kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
     CFPropertyListRef prop =
-        CFPreferencesCopyValue(SUI_BRIGHTNESS_KEY, SUI_BRIGHTNESS_DOMAIN, kCFPreferencesCurrentUser,
-                               kCFPreferencesAnyHost);
+        CFPreferencesCopyValue(SUI_BRIGHTNESS_PREF_KEY, SUI_BRIGHTNESS_DOMAIN,
+                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     if (!prop)
         return false;
     bool ok = false;
@@ -126,8 +130,8 @@ static void sui_brightness_save(float value) {
     CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberFloatType, &value);
     if (!num)
         return;
-    CFPreferencesSetValue(SUI_BRIGHTNESS_KEY, num, SUI_BRIGHTNESS_DOMAIN, kCFPreferencesCurrentUser,
-                          kCFPreferencesAnyHost);
+    CFPreferencesSetValue(SUI_BRIGHTNESS_PREF_KEY, num, SUI_BRIGHTNESS_DOMAIN,
+                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(SUI_BRIGHTNESS_DOMAIN, kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
     CFRelease(num);
@@ -182,12 +186,19 @@ static void sui_brightness_observe(float current) {
     if (!g_brightness.have_value)
         return;
     current = sui_brightness_clamp(current);
-    if (fabsf(current - g_brightness.last_seen) > SUI_BRIGHTNESS_EPSILON) {
+    bool changed = (fabsf(current - g_brightness.last_seen) > SUI_BRIGHTNESS_EPSILON);
+    if (changed) {
         g_brightness.last_seen = current;
         sui_brightness_arm_timer();
-        if (g_brightness.applied && g_sui.hud_osd != NULL)
-            SUIHudOSDShow(g_sui.hud_osd, SUI_HUD_DISPLAY_BRIGHTNESS, current, false);
     }
+    uint64_t now = sui_mono_now_ns();
+    bool restoring_echo = (g_brightness.restore_suppress_until_ns != 0 &&
+                           now < g_brightness.restore_suppress_until_ns);
+    if (restoring_echo && !changed)
+        return;
+    g_brightness.restore_suppress_until_ns = 0;
+    if (g_brightness.applied && g_sui.hud_osd != NULL)
+        SUIHudOSDShow(g_sui.hud_osd, SUI_HUD_DISPLAY_BRIGHTNESS, current, false);
 }
 
 static uint64_t sui_mono_now_ns(void) {
@@ -232,11 +243,16 @@ void sui_brightness_step_and_osd(int direction) {
     int32_t cur_i = (int32_t)llroundf(sui_brightness_clamp(cur) * 100.0f);
     int32_t next_i = IODisplayBrightnessStepValue(cur_i, 0, 100, direction, 0);
     float next_f = sui_brightness_clamp((float)next_i / 100.0f);
-    if (IODisplaySetFloatParameter(g_brightness.active, 0, SUI_BRIGHTNESS_KEY, next_f) ==
+    g_brightness.restore_suppress_until_ns = 0;
+    if (IODisplaySetFloatParameter(g_brightness.active, 0, SUI_BRIGHTNESS_PARAM_KEY, next_f) ==
         kIOReturnSuccess) {
         g_brightness.last_seen = next_f;
         g_sui.last_brightness_key_ns = now;
         sui_brightness_arm_timer();
+        if (g_sui.hud_osd != NULL)
+            SUIHudOSDShow(g_sui.hud_osd, SUI_HUD_DISPLAY_BRIGHTNESS, next_f, false);
+    } else if (fabsf(next_f - cur) <= SUI_BRIGHTNESS_EPSILON) {
+        g_sui.last_brightness_key_ns = now;
         if (g_sui.hud_osd != NULL)
             SUIHudOSDShow(g_sui.hud_osd, SUI_HUD_DISPLAY_BRIGHTNESS, next_f, false);
     }
@@ -386,6 +402,7 @@ static void sui_brightness_unselect(void) {
     g_brightness.active = IO_OBJECT_NULL;
     g_brightness.applied = false;
     g_brightness.have_value = false;
+    g_brightness.restore_suppress_until_ns = 0;
     g_brightness.persisted = 0.0f;
     g_brightness.last_seen = 0.0f;
 }
@@ -395,13 +412,16 @@ static void sui_brightness_select(io_service_t service, float current) {
 
     g_brightness.active = service;
     if (sui_brightness_load_saved(&saved)) {
-        (void)IODisplaySetFloatParameter(service, 0, SUI_BRIGHTNESS_KEY, saved);
+        (void)IODisplaySetFloatParameter(service, 0, SUI_BRIGHTNESS_PARAM_KEY, saved);
         g_brightness.persisted = saved;
         g_brightness.last_seen = saved;
+        g_brightness.restore_suppress_until_ns =
+            sui_mono_now_ns() + SUI_BRIGHTNESS_RESTORE_SUPPRESS_NS;
     } else {
         current = sui_brightness_clamp(current);
         g_brightness.persisted = current;
         g_brightness.last_seen = current;
+        g_brightness.restore_suppress_until_ns = 0;
     }
     g_brightness.have_value = true;
     g_brightness.applied = true;
@@ -1512,18 +1532,62 @@ void sui_read_dns_servers(char *out, size_t out_sz) {
         snprintf(out, out_sz, "None");
 }
 
+static int sui_clock_pref_bool(CFStringRef key, int default_val) {
+    CFPropertyListRef pv = CFPreferencesCopyValue(
+        key, CFSTR("com.apple.menuextra.clock"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    int val = default_val;
+    if (pv != NULL) {
+        if (CFGetTypeID(pv) == CFBooleanGetTypeID()) {
+            val = CFBooleanGetValue((CFBooleanRef)pv) ? 1 : 0;
+        } else if (CFGetTypeID(pv) == CFNumberGetTypeID()) {
+            int n = 0;
+            if (CFNumberGetValue((CFNumberRef)pv, kCFNumberIntType, &n))
+                val = (n != 0) ? 1 : 0;
+        }
+        CFRelease(pv);
+    }
+    return val;
+}
+
 void sui_refresh_clock_only(void) {
+    CFPreferencesSynchronize(CFSTR("com.apple.menuextra.clock"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+
+    int show_24h = sui_clock_pref_bool(CFSTR("Show24Hour"), 0);
+    int show_sec = sui_clock_pref_bool(CFSTR("ShowSeconds"), 0);
+    int show_day = sui_clock_pref_bool(CFSTR("ShowDayOfWeek"), 1);
+
     time_t now = time(NULL);
     struct tm tm_now;
     char cbuf[24], dbuf[48], tzbuf[32];
     if (localtime_r(&now, &tm_now) != NULL) {
         char daybuf[16];
         strftime(daybuf, sizeof(daybuf), "%a", &tm_now);
-        int h12 = tm_now.tm_hour % 12;
-        if (h12 == 0)
-            h12 = 12;
-        const char *ampm = (tm_now.tm_hour >= 12) ? "PM" : "AM";
-        snprintf(cbuf, sizeof(cbuf), "%s %02d:%02d %s", daybuf, h12, tm_now.tm_min, ampm);
+        char tbuf[16];
+        if (show_24h) {
+            if (show_sec) {
+                snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", tm_now.tm_hour, tm_now.tm_min,
+                         tm_now.tm_sec);
+            } else {
+                snprintf(tbuf, sizeof(tbuf), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
+            }
+        } else {
+            int h12 = tm_now.tm_hour % 12;
+            if (h12 == 0)
+                h12 = 12;
+            const char *ampm = (tm_now.tm_hour >= 12) ? "PM" : "AM";
+            if (show_sec) {
+                snprintf(tbuf, sizeof(tbuf), "%d:%02d:%02d %s", h12, tm_now.tm_min, tm_now.tm_sec,
+                         ampm);
+            } else {
+                snprintf(tbuf, sizeof(tbuf), "%02d:%02d %s", h12, tm_now.tm_min, ampm);
+            }
+        }
+        if (show_day) {
+            snprintf(cbuf, sizeof(cbuf), "%s %s", daybuf, tbuf);
+        } else {
+            snprintf(cbuf, sizeof(cbuf), "%s", tbuf);
+        }
         strftime(dbuf, sizeof(dbuf), "%A, %B %d, %Y", &tm_now);
         const char *tzn = (tm_now.tm_zone && tm_now.tm_zone[0]) ? tm_now.tm_zone : "UTC";
         snprintf(tzbuf, sizeof(tzbuf), "%s", tzn);
@@ -1533,6 +1597,7 @@ void sui_refresh_clock_only(void) {
         snprintf(tzbuf, sizeof(tzbuf), "UTC");
     }
     pthread_mutex_lock(&g_sui.lock);
+    g_sui.clock_show_seconds = show_sec;
     strncpy(g_sui.clock_str, cbuf, sizeof(g_sui.clock_str) - 1);
     g_sui.clock_str[sizeof(g_sui.clock_str) - 1] = '\0';
     strncpy(g_sui.date_str, dbuf, sizeof(g_sui.date_str) - 1);

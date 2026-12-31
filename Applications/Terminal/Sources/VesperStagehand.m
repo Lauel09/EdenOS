@@ -45,13 +45,10 @@ static const int VesperCeilingRidges = 500;
     pane.delegate = self;
     pane.releasedWhenClosed = NO;
     pane.tabbingMode = NSWindowTabbingModeDisallowed;
-    // The reference is the classic white "Basic" terminal. Keep the window
-    // chrome light even when the rest of the desktop uses Dark Mode.
-    pane.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-    pane.backgroundColor = [NSColor whiteColor];
     pane.collectionBehavior = pane.collectionBehavior | NSWindowCollectionBehaviorFullScreenPrimary;
 
     _loom = [[VesperLoom alloc] initWithFrame:NSMakeRect(0, 0, canvasGauge.width, canvasGauge.height) conduit:_conduit];
+    pane.backgroundColor = [_loom defaultPaperColor];
     pane.contentView = _loom;
     [pane setContentMinSize:[_loom canvasSizeForStacks:VesperFloorStacks ridges:VesperFloorRidges]];
     [pane makeFirstResponder:_loom];
@@ -130,6 +127,28 @@ static const int VesperCeilingRidges = 500;
     NSSize snappedCanvas = [_loom canvasSizeForStacks:stacks ridges:ridges];
     NSRect snappedLattice = [originator frameRectForContentRect:NSMakeRect(0, 0, snappedCanvas.width, snappedCanvas.height)];
     return snappedLattice.size;
+}
+
+- (NSRect)windowWillUseStandardFrame:(NSWindow *)originator defaultFrame:(NSRect)proposedFrame {
+    if (NSIsEmptyRect(proposedFrame)) {
+        return originator ? originator.frame : NSZeroRect;
+    }
+    NSRect proposedCanvas = [originator contentRectForFrameRect:proposedFrame];
+    NSSize bead = [_loom beadDimensions];
+    if (bead.width < 1.0 || bead.height < 1.0) {
+        return proposedFrame;
+    }
+
+    int stacks = (int)floor((proposedCanvas.size.width - 8.0) / bead.width + 0.0001);
+    int ridges = (int)floor((proposedCanvas.size.height - 8.0) / bead.height + 0.0001);
+    stacks = MAX(VesperFloorStacks, MIN(VesperCeilingStacks, stacks));
+    ridges = MAX(VesperFloorRidges, MIN(VesperCeilingRidges, ridges));
+
+    NSSize snappedCanvas = [_loom canvasSizeForStacks:stacks ridges:ridges];
+    NSRect snappedLattice = [originator frameRectForContentRect:NSMakeRect(0, 0, snappedCanvas.width, snappedCanvas.height)];
+    snappedLattice.origin.x = proposedFrame.origin.x;
+    snappedLattice.origin.y = NSMaxY(proposedFrame) - snappedLattice.size.height;
+    return snappedLattice;
 }
 
 - (void)windowWillClose:(NSNotification *)dispatchNote {
