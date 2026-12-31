@@ -19,7 +19,7 @@
  * only the documented QEMU-virt fallback for an older loader. The
  * post-switch VA used by RAVYN_LATE_PUTC is DT-driven: arm_vm_init resolves
  * the serial node reg from the DT and stores its PA in ravyn_pl011_alias_pa
- * before installing the alias block.
+ * before installing the alias page.
  */
 #ifndef _RAVYN_EARLY_TRACE_H
 #define _RAVYN_EARLY_TRACE_H
@@ -34,9 +34,17 @@
  * extension (lane X3); the late alias PA is resolved separately from the
  * DT serial node by arm_vm_init (ravyn_pl011_alias_pa). */
 #define RAVYN_PL011_FALLBACK_PA	0x09000000ULL
+/*
+ * Kernel VA of the post-switch trace page. It lies in the 32MB low-globals
+ * range (LOW_GLOBAL_BASE_ADDRESS), which the kernelcache is never linked
+ * into. The VA must not depend on the UART PA: LOW_GLOBAL_BASE_ADDRESS plus
+ * 0x09000000 is where the kernelcache reaches once it grows.
+ */
+#define RAVYN_PL011_ALIAS_VA	0xfffffff001000000ULL
 extern unsigned char ravyn_pl011_trace_ok;
 extern uint64_t ravyn_early_uart_pa;
 extern uint64_t ravyn_pl011_alias_pa;
+extern uintptr_t ravyn_pl011_alias_va;	/* 0 until the page is mapped */
 
 static inline void
 ravyn_early_putc(char c)
@@ -73,17 +81,22 @@ ravyn_early_puts(const char *s)
 
 #define RAVYN_EARLY_TRACE(s) ravyn_early_puts(s)
 
-/* Post-TTBR-switch trace: arm_vm_init installs a PL011 device block in
- * the new kernel tables at LOW_GLOBAL_BASE_ADDRESS+ravyn_pl011_alias_pa
+/* Post-TTBR-switch trace: arm_vm_init installs a PL011 device page in
+ * the new kernel tables at RAVYN_PL011_ALIAS_VA
  * (DT serial-node PA, fallback RAVYN_PL011_FALLBACK_PA), so this works
  * after set_mmu_ttb(invalid) drops the TTBR0 V=P map that
- * RAVYN_EARLY_TRACE relies on. Inline asm only: no call, no stack push. */
+ * RAVYN_EARLY_TRACE relies on. Calls before that do nothing: some traced
+ * helpers also run before arm_vm_init. Inline asm only: no call, no stack
+ * push. */
 #define RAVYN_LATE_PUTC(c) \
 	do { \
-		uintptr_t late_dr = 0xfffffff000000000ULL + ravyn_pl011_alias_pa; \
+		uintptr_t late_dr = ravyn_pl011_alias_va; \
 		uintptr_t late_fr = late_dr + 0x18; \
 		unsigned int late_frv; \
 		unsigned int late_tries = 0x10000; \
+		if (late_dr == 0) { \
+			break; \
+		} \
 		do { \
 			__asm__ volatile("ldr %w0, [%1]" : "=r"(late_frv) : "r"(late_fr) : "x16", "x17", "memory"); \
 			if (!(late_frv & 0x20)) { \
