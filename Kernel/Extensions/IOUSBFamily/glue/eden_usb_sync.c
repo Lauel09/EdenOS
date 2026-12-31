@@ -181,6 +181,7 @@ struct eden_callout_state {
 	uint64_t armed;
 	int	flags;
 	int	pending;
+	int	draining;	/* a handler may not re-arm while this is set */
 };
 
 static void
@@ -214,20 +215,29 @@ eden_callout_fire(void *arg)
 		mtx_unlock(s->mtx);
 }
 
-void
-callout_init_mtx(struct callout *c, struct mtx *m, int flags)
+static struct eden_callout_state *
+eden_callout_state_alloc(struct callout *c)
 {
 	struct eden_callout_state *s = eden_os_alloc(sizeof(*s));
 
 	if (s == NULL)
-		panic("callout_init: out of memory\n");
+		panic("callout: out of memory\n");
 	s->lock = eden_os_lock_alloc();
 	s->timer = eden_os_timer_alloc(eden_callout_fire, s);
 	if (s->lock == NULL || s->timer == NULL)
-		panic("callout_init: out of memory\n");
-	s->mtx = m;
-	s->flags = flags;
+		panic("callout: out of memory\n");
+	s->mtx = c->c_mtx;
+	s->flags = c->c_flags;
 	c->state = s;
+	return (s);
+}
+
+void
+callout_init_mtx(struct callout *c, struct mtx *m, int flags)
+{
+	c->c_mtx = m;
+	c->c_flags = flags;
+	(void)eden_callout_state_alloc(c);
 }
 
 void
@@ -236,12 +246,17 @@ callout_reset(struct callout *c, int to_ticks, callout_fn_t *func, void *arg)
 	struct eden_callout_state *s = c->state;
 	uint32_t ms = to_ticks > 0 ? (uint32_t)to_ticks : 1;
 
+	/* A drained callout may be armed again, as in FreeBSD. */
+	if (s == NULL)
+		s = eden_callout_state_alloc(c);
 	eden_os_lock(s->lock);
-	s->func = func;
-	s->arg = arg;
-	s->pending = 1;
-	s->armed = ++s->generation;
-	eden_os_timer_arm(s->timer, ms);
+	if (!s->draining) {
+		s->func = func;
+		s->arg = arg;
+		s->pending = 1;
+		s->armed = ++s->generation;
+		eden_os_timer_arm(s->timer, ms);
+	}
 	eden_os_unlock(s->lock);
 }
 
@@ -267,7 +282,11 @@ callout_drain(struct callout *c)
 
 	if (s == NULL)
 		return;
+	eden_os_lock(s->lock);
+	s->draining = 1;
+	eden_os_unlock(s->lock);
 	callout_stop(c);
+	/* Waits for a running handler, which still sees this state. */
 	eden_os_timer_free(s->timer);
 	eden_os_lock_free(s->lock);
 	eden_os_free(s);

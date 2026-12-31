@@ -58,7 +58,10 @@ void	cv_broadcast(struct cv *);
 typedef void callout_fn_t (void *);
 struct eden_callout_state;
 struct callout {
+	/* Freed by callout_drain(); the next callout_reset() allocates again. */
 	struct eden_callout_state *state;
+	struct mtx *c_mtx;
+	int	c_flags;
 	callout_fn_t *c_func;	/* only written in polling mode */
 };
 

@@ -145,8 +145,16 @@ static void tick(void *arg) {
     cv_broadcast(&test_cv);
 }
 
+static int rearmed;
+
+static void rearm(void *arg) {
+    __atomic_add_fetch(&rearmed, 1, __ATOMIC_SEQ_CST);
+    callout_reset(arg, 2, rearm, arg);
+}
+
 static void test_sync(void) {
     struct callout co;
+    int i;
 
     mtx_init(&test_mtx, "t", NULL, MTX_DEF | MTX_RECURSE);
     cv_init(&test_cv, "t");
@@ -177,6 +185,26 @@ static void test_sync(void) {
     CHECK(fired == 1, "callout_stop_while_firing");
 
     callout_drain(&co);
+    callout_drain(&co); /* draining twice is harmless */
+    CHECK(!callout_pending(&co), "callout_drained_not_pending");
+    callout_stop(&co);
+
+    /* FreeBSD allows arming a drained callout again; it keeps its mutex. */
+    mtx_lock(&test_mtx);
+    callout_reset(&co, 5, tick, NULL);
+    while (fired == 1 && cv_timedwait(&test_cv, &test_mtx, 2000) != EWOULDBLOCK)
+        ;
+    CHECK(fired == 2, "callout_rearm_after_drain");
+    mtx_unlock(&test_mtx);
+    callout_drain(&co);
+
+    /* A handler that re-arms itself must not survive a drain. */
+    callout_reset(&co, 1, rearm, &co);
+    pause("t", 30);
+    callout_drain(&co);
+    i = __atomic_load_n(&rearmed, __ATOMIC_SEQ_CST);
+    pause("t", 30);
+    CHECK(i > 1 && i == __atomic_load_n(&rearmed, __ATOMIC_SEQ_CST), "callout_drain_stops_rearm");
     mtx_destroy(&test_mtx);
 }
 
