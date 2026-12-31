@@ -183,6 +183,16 @@ gate_diff_compare() {
 # files added. The sysroot is $EDEN_SYSROOT_ARM64 or ../build/sysroot-arm64, the
 # screen is $GATE_VM_SIZE at $GATE_VM_HIDPI (1280x800 at 1); eden_vm.py uses the same.
 # Runs in a subshell so the build lock and the copy are gone on every exit path.
+# gate_dock_probe OUT: build the arm64 guest program that eden_vm.py waits with.
+gate_dock_probe() {
+    _sdk="$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+    "$GATE_BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang" \
+        --target=aarch64-apple-darwin --sysroot="$_sdk" -mmacosx-version-min=10.15 -O2 \
+        -Wno-incompatible-sysroot -I"$GATE_ROOT/CoreServices/SkyLightServer" \
+        -I"$GATE_ROOT/CoreServices/Dock" -o "$1" "$GATE_ROOT/tools/tests/lib/dock_window.c" -lSystem ||
+        gate_die "Could not build the Dock window probe"
+}
+
 gate_vm_image() (
     _img="$1"
     shift
@@ -198,7 +208,8 @@ gate_vm_image() (
         rm -rf "$_stage"
         cp -R "$_src" "$_stage" || gate_die "Could not copy $_src"
     }
-    for _pair in "$@"; do
+    gate_dock_probe "$_img/eden_dock_window"
+    for _pair in "$_img/eden_dock_window:/usr/local/bin/eden_dock_window" "$@"; do
         _dst="$_stage${_pair#*:}"
         mkdir -p "$(dirname -- "$_dst")" && cp "${_pair%%:*}" "$_dst" || gate_die "Could not add $_pair"
     done
