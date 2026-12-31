@@ -19,7 +19,7 @@ CFLAGS = -Wno-implicit-int-conversion \
 	-Wno-sign-conversion \
 	-Wno-deprecated-declarations \
 	-I${.CURDIR} \
-	-I${.CURDIR:H}/PDI2CFamily/include \
+	-I${.CURDIR:H}/EdenI2C \
 	-I${.CURDIR:H}/IOPCIFamily \
 	-I${.CURDIR}/../../xnu/iokit \
 	-I${.CURDIR}/../../xnu/osfmk \

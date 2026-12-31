@@ -1,29 +1,37 @@
 # SPDX-License-Identifier: MPL-2.0
-# PDI2CFamily, imported from PureDarwin (see Kernel/_PROVENANCE).
-
+# Contributor name: Siddharth Upadhyay
+# Contributor email: siddharthu333@gmail.com
+# Year: 2026
+# HID over I2C, ported from OpenBSD (see Kernel/_PROVENANCE).
 MK_WERROR = no
 SUBDIR =
-KEXT = PDI2CFamily
+KEXT = EdenI2CHID
 KERNEL_PRIVATE = yes
 INFO_PLIST = Info.plist
-BUNDLE_IDENTIFIER = org.puredarwin.iokit.PDI2CFamily
+BUNDLE_IDENTIFIER = com.edenos.driver.EdenI2CHID
 BUNDLE_VERSION = 1.0.0
 
 CXXSTD = gnu++14
-LDFLAGS = ${EXTRA_LDFLAGS}
 
-SRCS = PDI2CController.cpp
+SRCS = EdenI2CHIDDevice.cpp ihidev.c hid.c hidms.c eden_hidptr.c
 
 CFLAGS = -Wno-implicit-int-conversion \
 	-Wno-sign-conversion \
-	-Wno-shorten-64-to-32 \
 	-Wno-deprecated-declarations \
 	-I${.CURDIR} \
-	-I${.CURDIR}/include \
-	-I${.CURDIR:H}/../xnu/iokit \
-	-I${.CURDIR:H}/../xnu/osfmk \
-	-I${.CURDIR:H}/../xnu/bsd \
-	-I${.CURDIR:H}/../xnu/libkern
+	-I${.CURDIR:H}/EdenI2C \
+	-I${.CURDIR:H}/IOHIDFamily \
+	-I${.CURDIR:H}/IOHIDFamily/IOHIDSystem \
+	-I${.CURDIR:H}/IOHIDFamily/IOHIDFamily \
+	-I${.CURDIR}/../../xnu/iokit \
+	-I${.CURDIR}/../../xnu/osfmk \
+	-I${.CURDIR}/../../xnu/bsd \
+	-I${.CURDIR}/../../xnu/libkern \
+	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk
+
+.if !empty(EXTRA_LDFLAGS)
+LDFLAGS += ${EXTRA_LDFLAGS}
+.endif
 
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED \

@@ -213,11 +213,39 @@ dwiic_acpi_hid_descriptor(uacpi_namespace_node *node, uacpi_u64 *address)
     return status == UACPI_STATUS_OK;
 }
 
+static void dwiic_acpi_set_interrupt(ACPIPlatformExpert *expert, IOService *nub,
+                                     const dwiic_crs &crs);
+
+struct dwiic_hid_walk {
+    ACPIPlatformExpert *expert;
+    OSArray *devices;
+};
+
+/* The device's Interrupt() resource as IOKit interrupt properties.  A device
+ * that has only a GpioInt gets none and is polled. */
+static void
+dwiic_acpi_hid_interrupt(ACPIPlatformExpert *expert, const dwiic_crs &crs, OSDictionary *device)
+{
+    IOService *entry = OSTypeAlloc(IOService);
+
+    if (entry != NULL && entry->init()) {
+        dwiic_acpi_set_interrupt(expert, entry, crs);
+        const OSSymbol *keys[2] = { gIOInterruptControllersKey, gIOInterruptSpecifiersKey };
+        for (const OSSymbol *key : keys) {
+            OSObject *value = entry->getProperty(key);
+            if (value != NULL) {
+                device->setObject(key, value);
+            }
+        }
+    }
+    OSSafeReleaseNULL(entry);
+}
+
 /* One HID over I2C device below a controller, as the i2c device tree binding names it */
 static uacpi_iteration_decision
 dwiic_acpi_found_hid(void *arg, uacpi_namespace_node *node, uacpi_u32)
 {
-    OSArray *devices = (OSArray *)arg;
+    dwiic_hid_walk *walk = (dwiic_hid_walk *)arg;
     uacpi_namespace_node_info *info = UACPI_NULL;
     uacpi_u32 sta = 0;
     uacpi_u64 descriptor = 0;
@@ -259,7 +287,8 @@ dwiic_acpi_found_hid(void *arg, uacpi_namespace_node *node, uacpi_u32)
         set_data(device, "hid-descr-addr", &hidAddress, sizeof(hidAddress));
         set_data(device, "clock-frequency", &speed, sizeof(speed));
         set_node_path(device, node);
-        devices->setObject(device);
+        dwiic_acpi_hid_interrupt(walk->expert, crs, device);
+        walk->devices->setObject(device);
         device->release();
     }
     return UACPI_ITERATION_DECISION_CONTINUE;
@@ -267,7 +296,7 @@ dwiic_acpi_found_hid(void *arg, uacpi_namespace_node *node, uacpi_u32)
 
 /* Everything the driver wants to know about one controller node */
 static OSDictionary *
-dwiic_acpi_describe(uacpi_namespace_node *controller, bool *found)
+dwiic_acpi_describe(ACPIPlatformExpert *expert, uacpi_namespace_node *controller, bool *found)
 {
     OSDictionary *data = OSDictionary::withCapacity(5);
     OSArray *devices = OSArray::withCapacity(1);
@@ -280,8 +309,9 @@ dwiic_acpi_describe(uacpi_namespace_node *controller, bool *found)
     }
     bool ss = dwiic_acpi_get_params(controller, "SSCN", kEdenDWIICStandardKey, data);
     bool fs = dwiic_acpi_get_params(controller, "FMCN", kEdenDWIICFastKey, data);
+    dwiic_hid_walk walk = { expert, devices };
     uacpi_namespace_for_each_child(controller, dwiic_acpi_found_hid, UACPI_NULL,
-                                   UACPI_OBJECT_DEVICE_BIT, UACPI_MAX_DEPTH_ANY, devices);
+                                   UACPI_OBJECT_DEVICE_BIT, UACPI_MAX_DEPTH_ANY, &walk);
     *found = ss || fs || devices->getCount() != 0;
     data->setObject(kEdenDWIICDevicesKey, devices);
     devices->release();
@@ -332,7 +362,7 @@ dwiic_acpi_attach(void *arg, uacpi_namespace_node *node, uacpi_u32)
     }
     dwiic_acpi_power_on(node);
 
-    OSDictionary *data = dwiic_acpi_describe(node, &found);
+    OSDictionary *data = dwiic_acpi_describe(expert, node, &found);
     IOService *nub = OSTypeAlloc(IOService);
     if (data != NULL && nub != NULL && nub->init()) {
         if (uacpi_eval_hid(node, &hid) == UACPI_STATUS_OK) {
@@ -362,11 +392,16 @@ dwiic_acpi_attach(void *arg, uacpi_namespace_node *node, uacpi_u32)
     return UACPI_ITERATION_DECISION_CONTINUE;
 }
 
+struct dwiic_pci_walk {
+    ACPIPlatformExpert *expert;
+    uacpi_u32 bus;
+};
+
 /* A device on the root bus: kept when it looks like a PCI I2C controller */
 static uacpi_iteration_decision
 dwiic_acpi_pci_device(void *arg, uacpi_namespace_node *node, uacpi_u32)
 {
-    uacpi_u32 bus = *(const uacpi_u32 *)arg;
+    const dwiic_pci_walk *walk = (const dwiic_pci_walk *)arg;
     uacpi_u64 adr = 0;
     bool found;
     char key[32];
@@ -374,9 +409,9 @@ dwiic_acpi_pci_device(void *arg, uacpi_namespace_node *node, uacpi_u32)
     if (uacpi_eval_integer(node, "_ADR", UACPI_NULL, &adr) != UACPI_STATUS_OK) {
         return UACPI_ITERATION_DECISION_CONTINUE;
     }
-    OSDictionary *data = dwiic_acpi_describe(node, &found);
+    OSDictionary *data = dwiic_acpi_describe(walk->expert, node, &found);
     if (data != NULL && found) {
-        snprintf(key, sizeof(key), kEdenDWIICPCIKeyFormat, bus, (unsigned)((adr >> 16) & 0x1f),
+        snprintf(key, sizeof(key), kEdenDWIICPCIKeyFormat, walk->bus, (unsigned)((adr >> 16) & 0x1f),
                  (unsigned)(adr & 0x7));
         dwiic_acpi_power_on(node);
         IOService::publishResource(key, data);
@@ -386,16 +421,16 @@ dwiic_acpi_pci_device(void *arg, uacpi_namespace_node *node, uacpi_u32)
 }
 
 static uacpi_iteration_decision
-dwiic_acpi_pci_root(void *, uacpi_namespace_node *node, uacpi_u32)
+dwiic_acpi_pci_root(void *arg, uacpi_namespace_node *node, uacpi_u32)
 {
     uacpi_u64 bbn = 0;
 
     if (uacpi_eval_integer(node, "_BBN", UACPI_NULL, &bbn) != UACPI_STATUS_OK) {
         bbn = 0;
     }
-    uacpi_u32 bus = (uacpi_u32)(bbn & 0xff);
+    dwiic_pci_walk walk = { (ACPIPlatformExpert *)arg, (uacpi_u32)(bbn & 0xff) };
     uacpi_namespace_for_each_child(node, dwiic_acpi_pci_device, UACPI_NULL, UACPI_OBJECT_DEVICE_BIT,
-                                   1, &bus);
+                                   1, &walk);
     return UACPI_ITERATION_DECISION_CONTINUE;
 }
 
@@ -406,5 +441,5 @@ eden_dwiic_acpi_publish(ACPIPlatformExpert *expert)
         uacpi_find_devices(hid, dwiic_acpi_attach, expert);
     }
     /* PCI Express root bridges list PNP0A03 as their compatible ID */
-    uacpi_find_devices("PNP0A03", dwiic_acpi_pci_root, UACPI_NULL);
+    uacpi_find_devices("PNP0A03", dwiic_acpi_pci_root, expert);
 }
