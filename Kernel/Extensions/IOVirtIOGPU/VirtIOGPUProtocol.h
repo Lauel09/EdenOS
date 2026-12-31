@@ -32,7 +32,7 @@
 #define VIRTIO_GPU_FLAG_INFO_RING_IDX  (1u << 1)
 
 /* Shared memory region IDs (VirtIO 1.2 §5.7.6.10) */
-#define VIRTIO_GPU_SHM_ID_HOST_VISIBLE 0
+#define VIRTIO_GPU_SHM_ID_HOST_VISIBLE 1
 
 /* Blob resource memory types & flags (VirtIO 1.2 §5.7.6.7) */
 #define VIRTIO_GPU_BLOB_MEM_GUEST              0x0001u

@@ -69,6 +69,8 @@ struct eden_shmem {
    struct vn_renderer_shmem base;
    mach_vm_address_t map_addr;
    mach_vm_size_t map_size;
+   uint64_t shm_offset;
+   bool shm_mapped;
    bool attached;
 };
 
@@ -268,6 +270,12 @@ eden_shmem_destroy_now(struct vn_renderer *renderer,
    }
 
    mtx_lock(&eden->io_mutex);
+   if (shmem->shm_mapped) {
+      uint64_t um_in[1] = { shmem->base.res_id };
+      IOConnectCallScalarMethod(eden->conn, EDEN_SEL_UNMAP_BLOB,
+                                um_in, 1, NULL, NULL);
+      shmem->shm_mapped = false;
+   }
    if (shmem->attached && eden->ctx_id) {
       uint64_t det_in[2] = { eden->ctx_id, shmem->base.res_id };
       IOConnectCallScalarMethod(eden->conn, EDEN_SEL_DETACH_RESOURCE,
@@ -334,14 +342,38 @@ eden_shmem_create(struct vn_renderer *renderer, size_t size)
    kr = IOConnectCallScalarMethod(eden->conn, EDEN_SEL_ATTACH_RESOURCE,
                                   att_in, 2, NULL, NULL);
    bool attached = (kr == KERN_SUCCESS);
+
+   uint64_t shm_offset = 0;
+   bool shm_mapped = false;
+   if (eden->shm_size > 0 && cb_in[0] != EDEN_VIRTIO_GPU_BLOB_MEM_GUEST) {
+      uint64_t off = eden_align_page(eden->shm_cursor);
+      if (off + actual_sz <= eden->shm_size) {
+         uint64_t mb_in[2] = { res_id, off };
+         uint64_t mb_out[2] = { 0, 0 };
+         uint32_t mb_cnt = 2;
+         kr = IOConnectCallScalarMethod(eden->conn, EDEN_SEL_MAP_BLOB,
+                                        mb_in, 2, mb_out, &mb_cnt);
+         if (kr == KERN_SUCCESS) {
+            shm_offset = off;
+            shm_mapped = true;
+            eden->shm_cursor = off + eden_align_page(actual_sz);
+         }
+      }
+   }
    mtx_unlock(&eden->io_mutex);
 
    mach_vm_address_t map_addr = 0;
    mach_vm_size_t map_size = 0;
    kr = IOConnectMapMemory64(eden->conn, res_id, mach_task_self(),
-                             &map_addr, &map_size, kIOMapAnywhere);
+                             &map_addr, &map_size,
+                             kIOMapAnywhere | kIOMapCopybackCache);
    if (kr != KERN_SUCCESS || !map_addr || map_size < size) {
       mtx_lock(&eden->io_mutex);
+      if (shm_mapped) {
+         uint64_t um_in[1] = { res_id };
+         IOConnectCallScalarMethod(eden->conn, EDEN_SEL_UNMAP_BLOB,
+                                   um_in, 1, NULL, NULL);
+      }
       if (attached) {
          IOConnectCallScalarMethod(eden->conn, EDEN_SEL_DETACH_RESOURCE,
                                    att_in, 2, NULL, NULL);
@@ -364,6 +396,8 @@ eden_shmem_create(struct vn_renderer *renderer, size_t size)
       },
       .map_addr = map_addr,
       .map_size = map_size,
+      .shm_offset = shm_offset,
+      .shm_mapped = shm_mapped,
       .attached = attached,
    };
 
@@ -410,36 +444,37 @@ eden_bo_map(struct vn_renderer *renderer, struct vn_renderer_bo *_bo)
    if (!(bo->blob_flags & EDEN_VIRTIO_GPU_BLOB_FLAG_USE_MAPPABLE))
       return NULL;
 
-   mach_vm_address_t map_addr = 0;
-   mach_vm_size_t map_size = 0;
-   kern_return_t kr = IOConnectMapMemory64(eden->conn, bo->base.res_id,
-                                           mach_task_self(),
-                                           &map_addr, &map_size,
-                                           kIOMapAnywhere);
-   if (kr == KERN_SUCCESS && map_addr && map_size >= bo->base.mmap_size) {
-      bo->map_addr = map_addr;
-      bo->map_size = map_size;
-      bo->base.mmap_ptr = (void *)(uintptr_t)map_addr;
-      return bo->base.mmap_ptr;
-   }
-
-   /* For pure HOST3D blobs when SHM BAR is available, issue MAP_BLOB */
-   if (eden->shm_size > 0 && !bo->shm_mapped) {
+   /* For HOST3D / HOST3D_GUEST blobs when SHM BAR is available, issue MAP_BLOB first */
+   if (eden->shm_size > 0 && !bo->shm_mapped &&
+       bo->blob_mem != EDEN_VIRTIO_GPU_BLOB_MEM_GUEST) {
       mtx_lock(&eden->io_mutex);
       uint64_t off = eden_align_page(eden->shm_cursor);
       if (off + bo->base.mmap_size <= eden->shm_size) {
          uint64_t mb_in[2] = { bo->base.res_id, off };
          uint64_t mb_out[2] = { 0, 0 };
          uint32_t mb_cnt = 2;
-         kr = IOConnectCallScalarMethod(eden->conn, EDEN_SEL_MAP_BLOB,
-                                        mb_in, 2, mb_out, &mb_cnt);
-         if (kr == KERN_SUCCESS) {
+         kern_return_t mb_kr = IOConnectCallScalarMethod(eden->conn, EDEN_SEL_MAP_BLOB,
+                                                         mb_in, 2, mb_out, &mb_cnt);
+         if (mb_kr == KERN_SUCCESS) {
             bo->shm_offset = off;
             bo->shm_mapped = true;
             eden->shm_cursor = off + eden_align_page(bo->base.mmap_size);
          }
       }
       mtx_unlock(&eden->io_mutex);
+   }
+
+   mach_vm_address_t map_addr = 0;
+   mach_vm_size_t map_size = 0;
+   kern_return_t kr = IOConnectMapMemory64(eden->conn, bo->base.res_id,
+                                           mach_task_self(),
+                                           &map_addr, &map_size,
+                                           kIOMapAnywhere | kIOMapCopybackCache);
+   if (kr == KERN_SUCCESS && map_addr && map_size >= bo->base.mmap_size) {
+      bo->map_addr = map_addr;
+      bo->map_size = map_size;
+      bo->base.mmap_ptr = (void *)(uintptr_t)map_addr;
+      return bo->base.mmap_ptr;
    }
 
    return bo->base.mmap_ptr;
