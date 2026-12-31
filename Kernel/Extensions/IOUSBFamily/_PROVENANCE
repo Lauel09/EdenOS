@@ -1,0 +1,24 @@
+FreeBSD USB stack import.
+
+Source: freebsd/freebsd-src at commit
+        23ad750008374f8906f1afb68acc1d2a2a24a5c5
+License: BSD-2-Clause; sys/queue.h, sys/errno.h and usbdevs are BSD-3-Clause
+(copyright and license notices kept in each file)
+
+Copied unchanged under freebsd/ from sys/:
+  dev/usb/ core, transfer, request, device, hub, process, busdma, parse,
+  lookup, handle_request, util, dynamic, error, debug, msctest and hid
+  sources with their headers; controller/xhci.c, xhci_pci.c,
+  usb_controller.c, xhci.h, xhcireg.h; quirk/usb_quirk.{c,h}; usbdevs;
+  dev/hid/hid.h; dev/pci/pcireg.h; sys/bitset.h, _bitset.h, queue.h, errno.h
+Generated from usbdevs with sys/tools/usbdevs2h.awk: usbdevs.h, usbdevs_data.h
+
+Ported with changes from stand/kshim (BSD-2-Clause, notice kept):
+  bsd_kernel.h as compat/eden_usb_kernel.h
+  the device tree part of bsd_kernel.c as glue/eden_usb_newbus.c
+
+The other files in compat/ and glue/ are Eden-original MPL-2.0 glue.
+
+Left out: userland interfaces (usb_dev, usb_generic, usb_pf, usb_mbuf,
+devctl), device mode, other controllers, class drivers not listed, FDT and
+ACPI attachments.
