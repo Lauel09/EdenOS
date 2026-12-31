@@ -734,12 +734,12 @@ static NSRect _edenProgressTrackRect(NSRect rect) {
 
 -(void)drawScrollerKnobInRect:(NSRect)rect vertical:(BOOL)vertical highlight:(BOOL)highlight {
    BOOL dark = _edenStyleIsDark();
-   NSRect knob = vertical ? NSInsetRect(rect, 3.0, 2.0) : NSInsetRect(rect, 2.0, 3.0);
+   NSRect knob = vertical ? NSInsetRect(rect, 2.5, 2.0) : NSInsetRect(rect, 2.0, 2.5);
    if (knob.size.width <= 1.0 || knob.size.height <= 1.0)
       return;
    CGFloat r = MIN(knob.size.width, knob.size.height) * 0.5;
    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:knob xRadius:r yRadius:r];
-   CGFloat a = highlight ? 0.55 : 0.35;
+   CGFloat a = highlight ? 0.62 : 0.42;
    NSColor *c = dark
        ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:a]
        : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:a];

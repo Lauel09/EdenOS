@@ -596,6 +596,32 @@ static BOOL _edenOpenFileWithApplication(NSWorkspace *workspace, NSString *path,
 static BOOL _edenRevealPathInFileViewer(NSString *path) {
    if(path==nil || [path length]==0)
     return NO;
+   NSFileManager *fm = [NSFileManager defaultManager];
+   NSString *atlasPath = @"/System/Library/CoreServices/Atlas.app";
+   if ([fm fileExistsAtPath:atlasPath]) {
+    BOOL isDir = NO;
+    NSString *targetDir = path;
+    if ([fm fileExistsAtPath:path isDirectory:&isDir] && !isDir) {
+     NSString *parent = [path stringByDeletingLastPathComponent];
+     if ([parent length] > 0)
+      targetDir = parent;
+    }
+    NSURL *appURL = [NSURL fileURLWithPath:atlasPath];
+    NSURL *dirURL = [NSURL fileURLWithPath:targetDir];
+    if (appURL != nil && dirURL != nil) {
+     CFArrayRef itemURLs = (CFArrayRef)[[NSArray arrayWithObject:dirURL] retain];
+     LSLaunchURLSpec spec = {
+      .appURL = (CFURLRef)appURL,
+      .itemURLs = itemURLs,
+      .passThruParams = NULL,
+      .launchFlags = kLSLaunchDefaults
+     };
+     OSStatus status = LSOpenFromURLSpec(&spec, NULL);
+     CFRelease(itemURLs);
+     if (status == noErr)
+      return YES;
+    }
+   }
    NSTask *task=[[[NSTask alloc] init] autorelease];
    [task setLaunchPath:@"/usr/bin/open"];
    [task setArguments:[NSArray arrayWithObjects:@"-R",path,nil]];

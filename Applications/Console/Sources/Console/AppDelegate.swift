@@ -8,7 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowController: MainWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Follow the system appearance (light or dark); no forced Aqua.
+        HarmonyThemeBridge.shared.startObserving()
         let controller = MainWindowController()
         windowController = controller
         NSApp.mainMenu = MenuBuilder.build(target: controller)

@@ -45,7 +45,11 @@ final class DetailDividerView: FlippedView {
 
     override func mouseDragged(with event: NSEvent) {
         NSCursor.resizeUpDown.set()
-        onDrag?(event.locationInWindow.y - startMouseY)
+        var latest = event
+        while let next = window?.nextEvent(matching: .leftMouseDragged, until: .distantPast, inMode: .eventTracking, dequeue: true) {
+            latest = next
+        }
+        onDrag?(latest.locationInWindow.y - startMouseY)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -125,11 +129,12 @@ final class ResizableSplitView: FlippedView {
             // updates savedHeight. A plain click (the first click of a double-click) must leave
             // both untouched so the second click can restore the pre-expand height.
             guard abs(dy) > 0.5 else { return }
+            let nextH = round(self.clamped(self.dragStartHeight + dy))
+            guard abs(nextH - self.bottomHeight.constant) >= 1 else { return }
             self.isExpanded = false
             self.didDrag = true
-            self.bottomHeight.constant = self.clamped(self.dragStartHeight + dy)
+            self.bottomHeight.constant = nextH
             self.layoutSubtreeIfNeeded()
-            self.needsDisplay = true
         }
         divider.onDragEnded = { [weak self] in
             guard let self = self else { return }

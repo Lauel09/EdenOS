@@ -3867,6 +3867,8 @@ static char kEdenMouseDownViewKey;
    }
 }
 
+static char kEdenActiveCursorRectKey;
+
 -(void)_edenUpdateCursorForWindowPoint:(NSPoint)windowPoint {
     if (_cursorRectsDisabled > 0)
         return;
@@ -3877,9 +3879,13 @@ static char kEdenMouseDownViewKey;
         if (cursor != nil)
             break;
     }
+    BOOL hadActive = [objc_getAssociatedObject(self, &kEdenActiveCursorRectKey) boolValue];
+    NSCursor *cur = [NSCursor currentCursor];
     if (cursor != nil) {
+        objc_setAssociatedObject(self, &kEdenActiveCursorRectKey, [NSNumber numberWithBool:YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [cursor set];
-    } else {
+    } else if (hadActive || (cur != nil && cur != [NSCursor arrowCursor])) {
+        objc_setAssociatedObject(self, &kEdenActiveCursorRectKey, [NSNumber numberWithBool:NO], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [[NSCursor arrowCursor] set];
     }
 }
@@ -4502,13 +4508,14 @@ static char kEdenMouseDownViewKey;
 -(void)performWindowDragWithEvent:(NSEvent *)event {
     if (event == nil)
         return;
-    NSPoint startScreen = [self convertBaseToScreen:[event locationInWindow]];
+    [self orderFront:nil];
+    NSPoint startScreen = [NSEvent mouseLocation];
     NSPoint startOrigin = _frame.origin;
     while (YES) {
         NSEvent *next = [self nextEventMatchingMask:(NSLeftMouseUpMask | NSLeftMouseDraggedMask)];
         if (next == nil || [next type] == NSLeftMouseUp)
             break;
-        NSPoint curScreen = [self convertBaseToScreen:[next locationInWindow]];
+        NSPoint curScreen = [NSEvent mouseLocation];
         NSPoint newOrigin = NSMakePoint(startOrigin.x + (curScreen.x - startScreen.x),
                                         startOrigin.y + (curScreen.y - startScreen.y));
         [self setFrameOrigin:newOrigin];

@@ -1339,7 +1339,7 @@ static const char kNSViewAllowedTouchTypesKey = 0;
    NSCursorRect *cursorRect=[[NSCursorRect alloc] initWithCursor:cursor];
    NSTrackingArea *area=nil;
 
-   area=[[NSTrackingArea alloc] _initWithRect:rect options:NSTrackingCursorUpdate|NSTrackingActiveInKeyWindow owner:cursorRect userData:NULL retainUserData:NO isToolTip:NO isLegacy:YES];
+   area=[[NSTrackingArea alloc] _initWithRect:rect options:NSTrackingCursorUpdate|NSTrackingActiveInKeyWindow owner:cursorRect userData:cursorRect retainUserData:YES isToolTip:NO isLegacy:YES];
    [_trackingAreas addObject:area];
    [area release];
    [cursorRect release];

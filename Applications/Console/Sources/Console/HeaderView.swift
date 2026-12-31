@@ -28,7 +28,7 @@ final class CatalinaToolbarButton: NSButton {
         focusRingType = .none
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = Theme.controlCornerRadius
         layer?.masksToBounds = true
 
         iconView.imageScaling = .scaleProportionallyUpOrDown
@@ -73,9 +73,15 @@ final class CatalinaToolbarButton: NSButton {
     private func refresh() {
         let name = (isActiveState ? activeIcon : nil) ?? baseIcon
         iconView.image = Icons.template(name)
-        iconView.contentTintColor = !isControlEnabled ? Theme.disabledControl : (isActiveState ? .systemBlue : Theme.toolbarIcon)
-        captionLabel.textColor = !isControlEnabled ? Theme.disabledControl : Theme.toolbarLabel
+        iconView.contentTintColor = !isControlEnabled ? Theme.disabledControl : (isActiveState ? Theme.accent : Theme.toolbarIcon)
+        captionLabel.textColor = !isControlEnabled ? Theme.disabledControl : (isActiveState ? Theme.accent : Theme.toolbarLabel)
+        layer?.cornerRadius = Theme.controlCornerRadius
         setAccessibilityEnabled(isControlEnabled)
+        needsDisplay = true
+    }
+
+    func refreshTheme() {
+        refresh()
     }
 
     override func accessibilityPerformPress() -> Bool {
@@ -130,11 +136,18 @@ final class CatalinaSegmentedControl: NSControl {
     override func draw(_ dirtyRect: NSRect) {
         guard !itemRects.isEmpty else { return }
         let alpha: CGFloat = isControlEnabled ? 1.0 : 0.45
-        // Selected pill
+        // Selected pill styled with Harmony accent + corner radius
         if selectedIndex >= 0 && selectedIndex < itemRects.count {
             let r = itemRects[selectedIndex]
+            let rad = min(Theme.controlCornerRadius, r.height * 0.45)
+            let path = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: rad, yRadius: rad)
             Theme.filterSegmentSelected.withAlphaComponent(alpha).setFill()
-            NSBezierPath(roundedRect: r.insetBy(dx: 0, dy: 0), xRadius: 5.5, yRadius: 5.5).fill()
+            path.fill()
+            if Theme.bevelStrength > 0.05 {
+                Theme.controlButtonBorder.withAlphaComponent(0.55 * alpha).setStroke()
+                path.lineWidth = Theme.borderWidth
+                path.stroke()
+            }
         }
         for (i, item) in items.enumerated() {
             let selected = i == selectedIndex
@@ -250,6 +263,20 @@ final class CatalinaHeaderView: FlippedView {
         filterControl.target = self
         filterControl.action = #selector(filterAction)
         addSubview(filterControl)
+
+        onAppearanceChange = { [weak self] in
+            self?.refreshTheme()
+        }
+    }
+
+    private func refreshTheme() {
+        titleLabel.textColor = Theme.titleText
+        sidebarToggleButton.contentTintColor = Theme.controlTint
+        for button in [nowButton, activitiesButton, clearButton, reloadButton, infoButton, shareButton] {
+            button.refreshTheme()
+        }
+        filterControl.needsDisplay = true
+        needsDisplay = true
     }
 
     // MARK: Public state
@@ -284,6 +311,10 @@ final class CatalinaHeaderView: FlippedView {
         let toolbarRect = NSRect(x: 0, y: 0, width: w, height: 82)
         if let gradient = NSGradient(colors: [Theme.toolbarTop, Theme.toolbarBottom]) {
             gradient.draw(in: toolbarRect, angle: 270)
+        }
+        if Theme.bevelStrength > 0.05 {
+            NSColor(white: Theme.isDarkDrawing ? 1.0 : 1.0, alpha: Theme.isDarkDrawing ? 0.08 : 0.45).setFill()
+            NSRect(x: 0, y: 0, width: w, height: 1).fill()
         }
         Theme.filterBar.setFill()
         NSRect(x: 0, y: 82, width: w, height: Self.filterHeight).fill()

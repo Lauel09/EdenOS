@@ -656,7 +656,11 @@ static const NSEventMask kNSCellSupportedActionMask =
 }
 
 -(void)setWraps:(BOOL)wraps {
-   _lineBreakMode=wraps?NSLineBreakByWordWrapping:NSLineBreakByClipping;
+   if (wraps) {
+    _lineBreakMode=NSLineBreakByWordWrapping;
+   } else if (_lineBreakMode==NSLineBreakByWordWrapping || _lineBreakMode==NSLineBreakByCharWrapping) {
+    _lineBreakMode=NSLineBreakByClipping;
+   }
 }
 
 -(void)setTitle:(NSString *)title {

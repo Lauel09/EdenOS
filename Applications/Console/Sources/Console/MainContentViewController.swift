@@ -36,7 +36,11 @@ private final class SidebarDividerView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         NSCursor.resizeLeftRight.set()
-        onDragDelta?(event.locationInWindow.x - dragStartX)
+        var latest = event
+        while let next = window?.nextEvent(matching: .leftMouseDragged, until: .distantPast, inMode: .eventTracking, dequeue: true) {
+            latest = next
+        }
+        onDragDelta?(latest.locationInWindow.x - dragStartX)
     }
 }
 
@@ -106,12 +110,12 @@ final class MainContentViewController: NSViewController {
         dividerView.onDragDelta = { [weak self] delta in
             guard let self = self, !self.isSidebarCollapsed else { return }
             let maxWidth = max(240, self.rootView.bounds.width * 0.45)
-            let clamped = min(max(self.dragInitialWidth + delta, 120), maxWidth)
+            let clamped = round(min(max(self.dragInitialWidth + delta, 120), maxWidth))
+            guard abs(clamped - self.sidebarWidth.constant) >= 1 else { return }
             self.savedSidebarWidth = clamped
             self.sidebarWidth.constant = clamped
             self.sidebarVC.updateColumnWidth(clamped)
             self.view.layoutSubtreeIfNeeded()
-            self.view.needsDisplay = true
         }
 
         // Embed the sidebar view controller.
@@ -131,7 +135,10 @@ final class MainContentViewController: NSViewController {
             self?.onSourceSelected?(kind, title)
         }
 
-        rootView.onAppearanceChange = { [weak self] in self?.applyThemeColors() }
+        rootView.onAppearanceChange = { [weak self] in
+            self?.applyThemeColors()
+            self?.dividerView.needsDisplay = true
+        }
         applyThemeColors()
     }
 
