@@ -143,9 +143,17 @@ static NSColor *NSMenuBarColor(CGFloat v) {
         NSColor *ink = NSMenuBarColor(0.13);
         if (i == _highlightedIndex) {
             [[NSColor selectedContentBackgroundColor] setFill];
-            NSRect pill = NSMakeRect(NSMinX(itemRect), 3.0, NSWidth(itemRect),
-                menuBarHeight - 6.0);
-            [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:12.0 yRadius:12.0] fill];
+            CGFloat insetY = [NSAppearance _harmonyMenuBarSelectionInsetY];
+            CGFloat radius = [NSAppearance _harmonyMenuBarSelectionRadius];
+            if (insetY < 0.0)
+                insetY = 0.0;
+            if (radius < 0.0)
+                radius = 0.0;
+            CGFloat pillHeight = menuBarHeight - 2.0 * insetY;
+            if (pillHeight < 0.0)
+                pillHeight = 0.0;
+            NSRect pill = NSMakeRect(NSMinX(itemRect), insetY, NSWidth(itemRect), pillHeight);
+            [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:radius yRadius:radius] fill];
             ink = [NSColor whiteColor];
         }
 

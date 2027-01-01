@@ -822,6 +822,24 @@ static void test_classic_menubar_gradient_and_active_highlight(void) {
     assert(classic.metrics.menuBarSelectionInsetY == 0.0);
     assert(classic.palette.menuBarTop.r8 > classic.palette.menuBarBottom.r8);
     assert(classic.palette.menuBarBottom.r8 > classic.palette.menuBarSeparator.r8);
+    assert(modern.palette.menuBarTop.r8 == 246 && modern.palette.menuBarTop.g8 == 246 &&
+           modern.palette.menuBarTop.b8 == 246 && modern.palette.menuBarTop.a8 == 204);
+    assert(modern.palette.menuBarBottom.r8 == 246 && modern.palette.menuBarBottom.a8 == 204);
+    assert(modern.palette.menuBarSeparator.a8 == 0);
+    assert(modern.palette.menuBarSelectionTop.r8 == 255 &&
+           modern.palette.menuBarSelectionTop.g8 == 255 &&
+           modern.palette.menuBarSelectionTop.b8 == 255 &&
+           modern.palette.menuBarSelectionTop.a8 == 89);
+    assert(modern.palette.menuBarSelectionBottom.a8 == 89);
+    HSUITheme modernDark;
+    memset(&modernDark, 0, sizeof(modernDark));
+    assert(HSUIThemeLoadForId("modern", CUIHarmonyAppearanceDark, CUIHarmonyAccentTeal, true, false,
+                              &modernDark));
+    assert(modernDark.palette.menuBarTop.r8 == 45 && modernDark.palette.menuBarTop.a8 == 230);
+    assert(modernDark.palette.menuBarSeparator.a8 == 0);
+    assert(modernDark.palette.menuBarSelectionTop.r8 == 0 &&
+           modernDark.palette.menuBarSelectionTop.a8 == 46);
+    assert(modernDark.palette.menuBarSelectionBottom.a8 == 46);
 
     SUIStatusStripSnapshot snap;
     memset(&snap, 0, sizeof(snap));
@@ -857,7 +875,7 @@ static void test_classic_menubar_gradient_and_active_highlight(void) {
     assert(buf[2u * bpr + 2u * 4u + 3u] == 0);
     int32_t msx = (int32_t)llround((layout.soundRect.x + 2.0) * 2.0);
     uint8_t *modAct = buf + 30u * bpr + (size_t)msx * 4u;
-    assert(modAct[3] > 0);
+    assert(modAct[3] == 89);
 
     free(buf);
     printf("PASS test_classic_menubar_gradient_and_active_highlight\n");

@@ -159,6 +159,8 @@ static NSInteger sHarmonyThemeFamily = CUIHarmonyThemeFamilyModern;
 static char sHarmonyThemeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
 static uint32_t sHarmonyThemeGeneration = 0;
 static CGFloat sHarmonyMenuBarHeight = HM_MENUBAR_HEIGHT_PT;
+static CGFloat sHarmonyMenuBarSelectionRadius = 12.0;
+static CGFloat sHarmonyMenuBarSelectionInsetY = 3.0;
 static NSInteger sHarmonyAccent = CUIHarmonyAccentTeal;
 static BOOL sHarmonyBackdropBlur = NO;
 static NSAppearance *sCachedAqua = nil;
@@ -214,6 +216,18 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     if (CUIHarmonyThemeGetMetricForId(resolvedThemeId, "menuBarHeight", &menuBarHeightVal) &&
         menuBarHeightVal > 0.0)
         menuBarHeight = (CGFloat)menuBarHeightVal;
+    CGFloat menuBarSelectionRadius = 12.0;
+    double menuBarSelectionRadiusVal = 0.0;
+    if (CUIHarmonyThemeGetMetricForId(resolvedThemeId, "menuBarSelectionRadius",
+                                       &menuBarSelectionRadiusVal) &&
+        menuBarSelectionRadiusVal >= 0.0)
+        menuBarSelectionRadius = (CGFloat)menuBarSelectionRadiusVal;
+    CGFloat menuBarSelectionInsetY = 3.0;
+    double menuBarSelectionInsetYVal = 0.0;
+    if (CUIHarmonyThemeGetMetricForId(resolvedThemeId, "menuBarSelectionInsetY",
+                                       &menuBarSelectionInsetYVal) &&
+        menuBarSelectionInsetYVal >= 0.0)
+        menuBarSelectionInsetY = (CGFloat)menuBarSelectionInsetYVal;
 
     NSInteger accent = CUIHarmonyAccentTeal;
     CFPropertyListRef accVal = CFPreferencesCopyAppValue(CFSTR("AccentColor"), CFSTR("org.edenos.Harmony"));
@@ -259,6 +273,8 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     sHarmonyThemeFamily = family;
     snprintf(sHarmonyThemeId, sizeof(sHarmonyThemeId), "%s", resolvedThemeId);
     sHarmonyMenuBarHeight = menuBarHeight;
+    sHarmonyMenuBarSelectionRadius = menuBarSelectionRadius;
+    sHarmonyMenuBarSelectionInsetY = menuBarSelectionInsetY;
     sHarmonyThemeGeneration++;
     sHarmonyAccent = accent;
     sHarmonyBackdropBlur = blurEnabled;
@@ -306,6 +322,22 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     CGFloat h = sHarmonyMenuBarHeight;
     os_unfair_lock_unlock(&sSystemAppearanceLock);
     return h;
+}
+
++ (CGFloat)_harmonyMenuBarSelectionRadius {
+    [self _ensureSystemAppearanceInitialized];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    CGFloat v = sHarmonyMenuBarSelectionRadius;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return v;
+}
+
++ (CGFloat)_harmonyMenuBarSelectionInsetY {
+    [self _ensureSystemAppearanceInitialized];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    CGFloat v = sHarmonyMenuBarSelectionInsetY;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return v;
 }
 
 static void _nsAppLoadRGBA(const char *tid, CUIHarmonyAppearance appCode,
