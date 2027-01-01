@@ -67,3 +67,13 @@
   eden_hidptr.c picks reports as sys/dev/i2c/ims.c does.
 - Left out: hidmt (the device stays in mouse mode), ietp, iatp and other
   non-HID I2C devices, GpioInt interrupts, the iosf bus semaphore.
+
+* Imported from GitHub: apple-oss-distributions/AppleI386GenericPlatform.git
+* Tag: AppleI386GenericPlatform-5
+* Commit: 42c1844c6f2fb19a9f00053778946bf9ba57f20c
+- AppleI386CPU.cpp and AppleI386CPU.h to
+  Extensions/IOACPIFamily/arch/i386/ACPICPU.cpp and ACPICPU.h (SPDX:APSL-1.1).
+  Changed: one object for each MADT processor, registration with Mach and
+  start of the application processors, interrupts dispatched through
+  ACPIPlatformExpert. Not imported: AppleI386PlatformExpert and the project
+  files.
