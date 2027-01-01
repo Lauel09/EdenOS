@@ -49,6 +49,15 @@ UNRELATED = {
     "IOReporter", "IOHistogramReporter", "IOReportLegend",
     "IOHistogramSegmentConfig",
 }
+# FreeBSD names that a ported driver's compat layer declares for itself. The
+# kext never passes these to the kernel.
+PRIVATE = {
+    "IONVMEFamily": {"cdevsw", "sbuf", "thread"},
+    "IOUSBFamily": {"cv", "host", "mtx", "sysctl_req"},
+    "IOVirtIOBlock": {"mtx", "sysctl_oid", "sysctl_oid_list", "sysctl_req"},
+    "IOVirtIOFamily": {"mtx", "sbuf", "sysctl_oid", "sysctl_oid_list",
+                       "sysctl_req"},
+}
 
 DIE = re.compile(r"^0x([0-9a-f]+): ( *)(DW_TAG_\w+|NULL)")
 ATTR = re.compile(r"^\s+DW_AT_(\w+)\s+\((.*)\)\s*$")
@@ -171,7 +180,7 @@ def main():
             if name not in kernel:
                 continue
             seen.add(name)
-            if name in UNRELATED:
+            if name in UNRELATED or name in PRIVATE.get(kext, ()):
                 continue
             for record in records:
                 # A name can have several definitions in the kernel (one per
