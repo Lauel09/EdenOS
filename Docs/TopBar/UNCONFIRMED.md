@@ -184,13 +184,14 @@ Host: macOS 27.3.1 (Golden Gate, arm64, build 26C91), Apple M4,
   blur extent, the 91 pt `underbelly` footprint below the bar, edge/hairline
   visibility, selection-pill overlay alpha, status-item highlight, and
   text/icon contrast.
-- **EdenOS Modern visual match.** The branch aligns the Golden Gate tokens:
-  Mica effect-view tints `#F6F6F6` @ 0.8 light / `#2D2D2D` @ 0.9 dark,
-  saturation 1.2, transparent Modern separator, and white 35% / black 18%
-  selection overlays (`#FFFFFF59` / `#0000002E`; high-contrast overlays reuse
-  these provisionally). The blur radius remains the inherited 5 pt because
-  the backdrop engine caps blur at 64 px, so the archived 180/360 radii are not
-  yet mapped or visually validated. Pixel comparison is still open.
+- **EdenOS Modern visual match.** The branch aligns the confirmed Golden Gate
+  tokens: Mica effect-view tints `#F6F6F6` light / `#2D2D2D` dark, saturation
+  `1.2`, transparent Modern separator, `MenuBar-Opaque.caar` AX grays
+  (`#E6E6E6` light / `#2D2D2D` dark), `MenuBarSelection-Opaque.caml` AX
+  overlays (`#00000070` light AX / `#FFFFFF4A` dark AX), and white 35% / black
+  18% regular selection overlays (`#FFFFFF59` / `#0000002E`). The `underbelly`
+  companion surface is deferred to #573 until host pixel capture confirms its
+  exact visual footprint. Pixel comparison is still open.
 - **Historical Classic pixel match.** The branch sets the gradient, crown
   highlight, separator, selection highlight, status spacing, icon/text sizes,
   and title positions, but no live Mavericks system or reference captures

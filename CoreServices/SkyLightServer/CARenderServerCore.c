@@ -2827,8 +2827,9 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t st
     int mb_is_classic = (td != NULL && td->menu_bar_classic);
     int mb_is_hc = (td != NULL && td->high_contrast);
     int mb_blur_on = sl_backdrop_blur_is_enabled();
-    /* True macOS Tahoe default: transparent top bar (no slab, no floating shadow)
-     * unless Classic, High Contrast, or opt-in Backdrop Blur is enabled. */
+    /* Golden Gate default: transparent top bar (no slab, no floating shadow)
+     * unless Classic, High Contrast / Reduce Transparency, or Frosted/Tinted
+     * Glass backdrop blur is enabled. Companion underbelly tracked in #573. */
     int mb_has_surface = (mb_is_classic || mb_is_hc || mb_blur_on);
     if (mb_has_surface && shadow_h > 0 && td != NULL) {
         sl_menubar_draw_shadow_bgra(base, stride, clip.x0, clip.y0, clip.x1, clip.y1, (int)w,

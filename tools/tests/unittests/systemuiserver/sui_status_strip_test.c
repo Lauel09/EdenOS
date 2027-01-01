@@ -858,11 +858,15 @@ static void test_classic_menubar_gradient_and_active_highlight(void) {
                               true, false, &modernHCL));
     assert(HSUIThemeLoadForId("modern", CUIHarmonyAppearanceHighContrastDark, CUIHarmonyAccentTeal,
                               true, false, &modernHCD));
+    assert(modernHCL.palette.menuBarTop.r8 == 230 && modernHCL.palette.menuBarTop.a8 == 255);
     assert(modernHCL.palette.menuBarSeparator.a8 > 0);
-    assert(modernHCL.palette.menuBarSelectionTop.b8 > modernHCL.palette.menuBarSelectionTop.r8);
+    assert(modernHCL.palette.menuBarSelectionTop.r8 == 0 &&
+           modernHCL.palette.menuBarSelectionTop.a8 == 112);
     assert(modernHCL.palette.menuBarSelectionText.r8 == 255);
+    assert(modernHCD.palette.menuBarTop.r8 == 45 && modernHCD.palette.menuBarTop.a8 == 255);
     assert(modernHCD.palette.menuBarSeparator.a8 > 0);
-    assert(modernHCD.palette.menuBarSelectionTop.a8 > 0);
+    assert(modernHCD.palette.menuBarSelectionTop.r8 == 255 &&
+           modernHCD.palette.menuBarSelectionTop.a8 == 74);
 
     SUIStatusStripSnapshot snap;
     memset(&snap, 0, sizeof(snap));

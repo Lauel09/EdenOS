@@ -137,7 +137,7 @@ static void test_live_catalog_matrix(void) {
         CUIHarmonyAppearanceHighContrastDark,
     };
 
-    /* Modern defaults to transparent Tahoe (opt-in blur OFF); Classic omits blur altogether. */
+    /* Modern defaults to transparent Golden Gate Clear glass; Classic omits blur altogether. */
     char resolvedCls[CUI_HARMONY_THEME_ID_MAX] = {0};
     TEST_ASSERT(CUIHarmonyThemeResolveId("classic", resolvedCls, sizeof(resolvedCls)));
     TEST_ASSERT(strcmp(resolvedCls, "classic") == 0);
