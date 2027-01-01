@@ -49,3 +49,13 @@
   Extensions/EdenXHCIPort/EdenXHCIPort.cpp (SPDX:MIT, The PureDarwin Project):
   the 8-byte device descriptor read with evaluateEP0MaxPacket, and the byte
   count of short control transfers.
+
+* Imported from GitHub: apple-oss-distributions/AppleI386GenericPlatform.git
+* Tag: AppleI386GenericPlatform-5
+* Commit: 42c1844c6f2fb19a9f00053778946bf9ba57f20c
+- AppleI386CPU.cpp and AppleI386CPU.h to
+  Extensions/IOACPIFamily/arch/i386/ACPICPU.cpp and ACPICPU.h (SPDX:APSL-1.1).
+  Changed: one object for each MADT processor, registration with Mach and
+  start of the application processors, interrupts dispatched through
+  ACPIPlatformExpert. Not imported: AppleI386PlatformExpert and the project
+  files.

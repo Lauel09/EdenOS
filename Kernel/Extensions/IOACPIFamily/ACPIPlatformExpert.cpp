@@ -831,6 +831,9 @@ bool ACPIPlatformExpert::start(IOService *provider)
         }
         iter->release();
     }
+    /* All registered: Mach requires that before the first one is started. */
+    if (cpuArray)
+        ACPICPU::startProcessors(cpuArray);
 
     struct nubEntry_t {
         const char *name;

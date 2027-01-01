@@ -12,6 +12,7 @@
 
 # --- Tier 0: Instant Compile-Time macOS SDK ABI Parity & Host ASan/UBSan Unit Floor ---
 tier0 | ABI-DARWIN-SDK      | both | sh tools/tests/abi-check.sh --arch {ARCH}
+tier0 | UNIT-KERNEL-ACPI-CPU-SELECT | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/kernel/acpi_cpu_select_test.c -- Kernel/Extensions/IOACPIFamily/acpi_tables_parser.c -IKernel/Extensions/IOACPIFamily
 tier0 | UNIT-VIRTIO-SGLIST | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/kernel/virtio_sglist_test.c -- Kernel/Extensions/IOVirtIOFamily/IOVirtIOCompat.c -w -D_INTMAX_T -D_UINTMAX_T -ffunction-sections -Wl,-dead_strip -IKernel/Extensions/IOVirtIOFamily -IKernel/Extensions/IOVirtIOFamily/compat -IKernel/Extensions/IOVirtIOFamily/freebsd
 tier0 | UNIT-HARMONY-DIAG   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/harmony/metrics_and_diag_test.c -- -Iinclude -std=c11
 tier0 | UNIT-SKYLIGHT-CSD   | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/csd_hitbox_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm

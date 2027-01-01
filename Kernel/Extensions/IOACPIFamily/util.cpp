@@ -27,6 +27,29 @@
 #include <IOKit/IODeviceTreeSupport.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
+#if defined(__i386__) || defined(__x86_64__)
+#include <i386/mp.h>            /* MAX_CPUS */
+#include "arch/i386/ACPICPUSelect.h"
+
+/* The initial APIC id of the processor this runs on (Intel SDM, CPUID). */
+static uint32_t acpi_boot_apic_id(void)
+{
+    uint32_t a, b, c, d;
+
+    __asm__ volatile ("cpuid" : "=a" (a), "=b" (b), "=c" (c), "=d" (d)
+                      : "a" (0), "c" (0));
+    if (a >= 0xB) {
+        __asm__ volatile ("cpuid" : "=a" (a), "=b" (b), "=c" (c), "=d" (d)
+                          : "a" (0xB), "c" (0));
+        if (b != 0) {
+            return d;           /* x2APIC id */
+        }
+    }
+    __asm__ volatile ("cpuid" : "=a" (a), "=b" (b), "=c" (c), "=d" (d)
+                      : "a" (1), "c" (0));
+    return b >> 24;
+}
+#endif
 
 typedef struct {
     uint8_t  maxBusNum;
@@ -106,48 +129,29 @@ ACPIPlatformExpert::parseAPIC(void * table, UInt32 length, IOService * nub)
     }
 
     char buf[64];
-    int index = 0;
     uint32_t bootApicId = 0;
-    bool haveBootApicId = false;
 
-    /* Check if legacy type-0 LAPIC entries exist (x2APIC < 255 deduplication). */
-    bool haveLegacyLapics = false;
-    for (size_t i = 0; i < parsed->lapic_count; ++i) {
-        if (!parsed->lapics[i].is_x2apic) {
-            haveLegacyLapics = true;
-            break;
-        }
+#if defined(__i386__) || defined(__x86_64__)
+    /* Only the boot processor is running here. */
+    bootApicId = acpi_boot_apic_id();
+
+    acpi_cpu_t cpus[MAX_CPUS];
+    size_t leftOut = 0;
+    size_t cpuCount = acpi_cpu_select(parsed->lapics, parsed->lapic_count,
+                                      bootApicId, cpus, MAX_CPUS, &leftOut);
+    if (leftOut) {
+        PE_Log("parseAPIC: %zu enabled processors cannot be used", leftOut);
     }
 
-    for (size_t i = 0; i < parsed->lapic_count; ++i) {
-        const auto &l = parsed->lapics[i];
-        if ((l.flags & 0x3U) == 0) {
-            continue;
-        }
-        if (l.is_x2apic) {
-            if (l.apic_id == 0xFFFFFFFFU) {
-                continue;
-            }
-            if (l.apic_id < 0xFFU && haveLegacyLapics) {
-                continue;
-            }
-        }
-        if (!haveBootApicId) {
-            bootApicId = l.apic_id;
-            haveBootApicId = true;
-        }
-#if defined(__i386__) || defined(__x86_64__)
-        ncpus++;
-#endif
-
+    for (size_t i = 0; i < cpuCount; ++i) {
         OSDictionary * dict = OSDictionary::withCapacity(8);
         if (!dict) continue;
         OSString *dt = OSString::withCString("processor");
         OSString *cp = OSString::withCString("processor");
-        OSNumber *aid = OSNumber::withNumber(l.apic_id, 32);
-        OSNumber *pid = OSNumber::withNumber(l.acpi_uid, 32);
-        OSNumber *cnum = OSNumber::withNumber(index, 32);
-        snprintf(buf, sizeof(buf), "cpu@%d", index++);
+        OSNumber *aid = OSNumber::withNumber(cpus[i].apic_id, 32);
+        OSNumber *pid = OSNumber::withNumber(cpus[i].acpi_uid, 32);
+        OSNumber *cnum = OSNumber::withNumber(i, 32);
+        snprintf(buf, sizeof(buf), "cpu@%zu", i);
         OSString *nm = OSString::withCString(buf);
         OSNumber *loc = OSNumber::withNumber(parsed->lapic_address, 64);
 
@@ -168,6 +172,7 @@ ACPIPlatformExpert::parseAPIC(void * table, UInt32 length, IOService * nub)
         }
         dict->release();
     }
+#endif
 
     /* Dynamically register every IOAPIC discovered in MADT (no hardcoded io-apic@0). */
     for (size_t i = 0; i < parsed->ioapic_count; ++i) {

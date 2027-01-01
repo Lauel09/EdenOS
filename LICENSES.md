@@ -18,6 +18,7 @@ imported through its repository.
 | Component | License (SPDX) | Evidence |
 |---|---|---|
 | Kernel/XNU, `Kernel/Extensions/*`, libkmod | APSL-2.0 (some APSL-1.1) | `Kernel/_PROVENANCE`; `@APPLE_OSREFERENCE_LICENSE_HEADER` in sources |
+| `Kernel/Extensions/IOACPIFamily/arch/i386/ACPICPU.{cpp,h}`, ported from `AppleI386CPU.{cpp,h}` (apple-oss-distributions/AppleI386GenericPlatform, tag `AppleI386GenericPlatform-5`, commit `42c1844c6f2fb19a9f00053778946bf9ba57f20c`) | APSL-1.1 | `Kernel/_PROVENANCE`; per-file license headers |
 | FreeBSD VirtIO split queue, modern PCI transport and block driver: `Kernel/Extensions/IOVirtIOFamily/freebsd`, `Kernel/Extensions/IOVirtIOBlock/freebsd` (freebsd-src `23ad750008374f8906f1afb68acc1d2a2a24a5c5`) | BSD-2-Clause | `Kernel/Extensions/IOVirtIOFamily/_PROVENANCE`, `Kernel/Extensions/IOVirtIOBlock/_PROVENANCE`, and per-file copyright/license headers |
 | Eden VirtIO IOKit bridges and VirtIO device drivers: `Kernel/Extensions/IOVirtIOFamily`, `Kernel/Extensions/IOVirtIOBlock`, `Kernel/Extensions/IOVirtIOGPU`, `Kernel/Extensions/IOVirtIOFS`, `Kernel/Extensions/IOVirtIOSound` (non-`freebsd/` files) | MPL-2.0 | `Kernel/Extensions/IOVirtIOFamily/_PROVENANCE`, `Kernel/Extensions/IOVirtIOBlock/_PROVENANCE`, and `SPDX-License-Identifier` headers |
 | FreeBSD NVMe port in `Kernel/Extensions/IONVMEFamily` (`nvme*.c`, `nvme*.h`) with EdenOS IOKit/compat layer | BSD-2-Clause (FreeBSD copies); MPL-2.0 (EdenOS layer) | `Kernel/Extensions/IONVMEFamily/_PROVENANCE`; `SPDX-License-Identifier` and copyright lines in sources |
