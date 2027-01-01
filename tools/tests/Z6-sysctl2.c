@@ -2,7 +2,7 @@
  * Z6-sysctl2.c -- hw.optional.* / vm.* sysctl name/type/size parity probe.
  *
  * Continues Y6's sysctl parity work (Y6 next step 3).  Compiled unchanged for
- * the macOS host and the ravynOS guest.  Values are machine-dependent, so only
+ * the macOS host and the EdenOS guest.  Values are machine-dependent, so only
  * existence, type and size class are compared.  Apple: xnu
  * bsd/kern/kern_newsysctl.c; SDK: <sys/sysctl.h>.
  */

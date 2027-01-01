@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""compat_audit -- macOS binary-compatibility audit for eden/ravynOS.
+"""compat_audit -- macOS binary-compatibility audit for EdenOS.
 
 Compares the host Mac's system libraries (read through the dyld shared
 cache with ``dyld_info``) against the arm64 staging sysroot and writes a
@@ -872,7 +872,7 @@ def write_report(path, targets, sym_weight, lib_usage, imports, host_tag,
         elif (t.host_objc or {}):
             host_classes = set(t.host_objc or {})
             have = set(t.ours_objc or {})
-            # A class symbol can also be satisfied by a re-export (ravyn's
+            # A class symbol can also be satisfied by a re-export (Eden's
             # CoreFoundation re-exports the toll-free bridged classes from
             # Foundation); parse_exports includes re-exports.
             reexp = {c for c in host_classes - have

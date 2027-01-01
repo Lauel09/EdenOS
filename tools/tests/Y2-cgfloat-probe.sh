@@ -1,6 +1,6 @@
 #!/bin/sh
 # Y2 item 0 gate: compile tools/tests/Y2-cgfloat-probe.c unchanged for the
-# macOS host and the ravynOS guest, require every deterministic line to match.
+# macOS host and the EdenOS guest, require every deterministic line to match.
 # The ABI sizes are the point: CGFloat=double, CGRect=32 bytes on 64-bit.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

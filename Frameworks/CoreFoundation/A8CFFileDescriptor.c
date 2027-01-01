@@ -1,5 +1,5 @@
 /*
- * A8CFFileDescriptor.c -- CFFileDescriptor for ravynOS.
+ * A8CFFileDescriptor.c -- CFFileDescriptor for EdenOS.
  *
  * Clean-room implementation from the public CFFileDescriptor.h interface and
  * host-observed behaviour (tools/tests/diff-cf/probes/33-cffiledescriptor.m).

@@ -1,5 +1,5 @@
 #!/bin/sh
-# W1 helper: rebuild the ravynOS WindowServer + AppKit objlibs in the PRIVATE
+# W1 helper: rebuild the EdenOS WindowServer + AppKit objlibs in the PRIVATE
 # build dir only (never $RT/build).  Replicates the bmake windowserver rules
 # without dragging in the Developer/Frameworks rebuild.  Run from the worktree.
 set -eu

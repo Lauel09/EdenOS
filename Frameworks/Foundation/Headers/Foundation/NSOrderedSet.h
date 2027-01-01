@@ -1,4 +1,4 @@
-/* ravynOS NSOrderedSet: API per macOS SDK Foundation/NSOrderedSet.h. */
+/* EdenOS NSOrderedSet: API per macOS SDK Foundation/NSOrderedSet.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSRange.h>
 #import <Foundation/NSEnumerator.h>

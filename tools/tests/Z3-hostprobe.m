@@ -1,6 +1,6 @@
 /* Z3-hostprobe.m -- host (Apple Foundation) ground-truth probe.  Built with
  * clang -framework Foundation and run on the host only; the output is the spec
- * for the Z3 guest probe and the ravyn Foundation fixes. */
+ * for the Z3 guest probe and the Eden Foundation fixes. */
 #import <Foundation/Foundation.h>
 #include <stdio.h>
 

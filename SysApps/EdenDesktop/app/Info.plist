@@ -5,7 +5,7 @@
 	<key>CFBundleName</key>
 	<string>EdenDesktop</string>
 	<key>CFBundleDisplayName</key>
-	<string>ravynOS Desktop</string>
+	<string>EdenOS Desktop</string>
 	<key>CFBundleIdentifier</key>
 	<string>org.eden.desk</string>
 	<key>CFBundleVersion</key>

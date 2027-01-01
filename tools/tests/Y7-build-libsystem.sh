@@ -6,7 +6,7 @@
 #
 # Objdirs are keyed by the ORIGINAL source path; the private build's
 # build/Users/.../wt/Y7/ravynos symlink resolves them onto the cloned objdir
-# tree.  Use ravyn's own BSD/share/mk (as X4 did) to avoid the host bmake
+# tree.  Use Eden's own BSD/share/mk (as X4 did) to avoid the host bmake
 # bsd.lib.mk versioned-dylib and lint traps.  Never touches $RT/build.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

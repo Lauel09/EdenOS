@@ -34,7 +34,7 @@
  * @function _xpc_runtime_is_app_sandboxed
  *
  * @abstract
- * Returns `true` if the runtime is currently sandboxed. In ravynOS, this
+ * Returns `true` if the runtime is currently sandboxed. In EdenOS, this
  * function currently always returns `false`.
  *
  * @discussion

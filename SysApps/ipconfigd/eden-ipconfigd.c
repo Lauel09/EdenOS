@@ -5,7 +5,7 @@
  */
 
 /*
- * eden-ipconfigd: minimal DHCP client daemon for ravynOS.
+ * eden-ipconfigd: minimal DHCP client daemon for EdenOS.
  *
  * Apple's path is configd + IPConfiguration (bootp) with mDNSResponder for
  * resolution; neither is buildable here yet (no SystemConfiguration

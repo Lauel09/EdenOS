@@ -1,5 +1,5 @@
 /*
- * fsck - minimal Apple-style filesystem consistency dispatcher for ravynOS.
+ * fsck - minimal Apple-style filesystem consistency dispatcher for EdenOS.
  *
  * launchctl's do_potential_fsck() (BSD/old-launchd/support/launchctl.c) runs
  * "fsck -q" (quick check) on the boot volume and, if that reports the volume

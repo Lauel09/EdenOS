@@ -1,4 +1,4 @@
-/* NSRegularExpression.h -- ravynOS Foundation (Apple-compatible API).
+/* NSRegularExpression.h -- EdenOS Foundation (Apple-compatible API).
  *
  * The pattern syntax and option values match Apple's NSRegularExpression;
  * the implementation uses ICU regular expressions (Apple documents ICU as

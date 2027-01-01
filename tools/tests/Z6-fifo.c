@@ -2,7 +2,7 @@
  * Z6-fifo.c - mkfifo + reader/writer round-trip probe.
  *
  * Clean-room probe: uses only public POSIX APIs.  Compiled for the macOS host
- * and the ravynOS guest; output is compared line by line.  Apple: HFS+ supports
+ * and the EdenOS guest; output is compared line by line.  Apple: HFS+ supports
  * named pipes (mkfifo(2), fifo(7)).
  */
 #include <sys/types.h>

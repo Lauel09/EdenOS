@@ -1,4 +1,4 @@
-/* ravynOS NSURLComponents/NSURLQueryItem: API per macOS SDK Foundation/NSURL.h. */
+/* EdenOS NSURLComponents/NSURLQueryItem: API per macOS SDK Foundation/NSURL.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 

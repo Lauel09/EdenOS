@@ -4,7 +4,7 @@
  * Y9-host-cf.m (the straightforward version) is the repro for a real M5
  * blocker: a host-built Foundation binary has load-time references to
  * _OBJC_CLASS_$_NSArray / _OBJC_CLASS_$_NSDictionary that Apple's
- * CoreFoundation re-exports but ravyn's does not (symaudit finding, routed to
+ * CoreFoundation re-exports but Eden's does not (symaudit finding, routed to
  * the CoreFoundation lane).  This variant resolves the classes at runtime
  * with NSClassFromString so it can actually be launched in the guest and
  * exercise CFStringCreateWithFormat, NSArray/-[description],

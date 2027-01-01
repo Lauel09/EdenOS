@@ -1,4 +1,4 @@
-/* ravynOS NSEnergyFormatter: API per macOS SDK Foundation/NSEnergyFormatter.h. */
+/* EdenOS NSEnergyFormatter: API per macOS SDK Foundation/NSEnergyFormatter.h. */
 #import <Foundation/NSFormatter.h>
 
 @class NSNumberFormatter;

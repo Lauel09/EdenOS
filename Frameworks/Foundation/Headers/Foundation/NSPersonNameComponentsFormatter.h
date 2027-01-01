@@ -1,4 +1,4 @@
-/* ravynOS NSPersonNameComponentsFormatter: API per macOS SDK
+/* EdenOS NSPersonNameComponentsFormatter: API per macOS SDK
    Foundation/NSPersonNameComponentsFormatter.h. */
 #import <Foundation/NSFormatter.h>
 

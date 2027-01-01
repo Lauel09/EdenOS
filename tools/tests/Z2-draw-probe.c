@@ -1,6 +1,6 @@
 /* Z2 drawing-parity probe.  Draw a fixed scene into a CGBitmapContext using
    ONLY Apple CGContext public API, then print per-primitive sampled pixels.
-   Compiled unchanged for the macOS host and the ravynOS guest; the Z2 script
+   Compiled unchanged for the macOS host and the EdenOS guest; the Z2 script
    compares the two tables channel-by-channel with a tolerance.  Every colour
    and geometry value is a CGFloat: under the old float ABI a double 1.0
    (0x3ff0000000000000) read as float is 0.0, so this probe also gates the

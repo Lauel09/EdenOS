@@ -3,7 +3,7 @@
    The guest crash was: object_getClassName(cfObject) -> class_getName ->
    objc_class::demangledName -> class_rw_t::ro -> bad class_rw_ext_t pointer.
    This probe exercises the same entry points deterministically and prints
-   only facts that are identical on macOS and ravynOS (no private class
+   only facts that are identical on macOS and EdenOS (no private class
    names, no paths).
 
    Host build+run: tools/tests/objc-initialize/build-run-host.sh

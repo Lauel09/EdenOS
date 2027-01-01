@@ -4,7 +4,7 @@
  * Apple's libmalloc exports malloc_type_malloc/calloc/realloc/valloc as the
  * typed counterparts of malloc/calloc/realloc/valloc.  The malloc_type_id_t
  * argument only tags allocations for malloc history/statistics; it does not
- * change the returned pointer or its size.  ravyn's allocator does not collect
+ * change the returned pointer or its size.  Eden's allocator does not collect
  * per-type statistics, so the faithful observable behaviour is to ignore the
  * tag and delegate to the corresponding untyped allocation.  Apple's SDK
  * also back-deploys these as weak imports with exactly this fallback

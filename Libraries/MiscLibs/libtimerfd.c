@@ -1,5 +1,5 @@
 /*
- * libtimerfd.c — timerfd(2) for ravynOS, built from a pipe and a timer thread.
+ * libtimerfd.c — timerfd(2) for EdenOS, built from a pipe and a timer thread.
  *
  * libinput's event loop drives its timers with timerfd_create/settime and
  * read()s a uint64_t expiration count from the descriptor.  XNU has no

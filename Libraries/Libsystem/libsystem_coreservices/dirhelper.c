@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 // C63: libsystem_coreservices dirhelper + private sysdir start.
-// Dir layout/mode mirror libsystem_c's darwin/dirhelper.c (ravyn seed,
+// Dir layout/mode mirror libsystem_c's darwin/dirhelper.c (Eden seed,
 // /var/folders/<2>/<20hex>/{0,T,C}/, 0700) so confstr() and direct
 // _dirhelper() agree. Host-probed shapes: see Docs/compat/C63.md.
 #include <sys/types.h>

@@ -1,7 +1,7 @@
 /*
- * D3GCM.c - clean-room AES-GCM one-shot SPIs for ravynOS.
+ * D3GCM.c - clean-room AES-GCM one-shot SPIs for EdenOS.
  *
- * ravyn-original implementation of NIST SP 800-38D (GHASH, GCTR, J0 and tag
+ * EdenOS-original implementation of NIST SP 800-38D (GHASH, GCTR, J0 and tag
  * derivation) on top of the in-tree clean-room AES cryptor.  No Apple source
  * was read or compiled; only the public CommonCryptorSPI.h function
  * declarations (Apple OSS public header) and libcommonCrypto.tbd names were

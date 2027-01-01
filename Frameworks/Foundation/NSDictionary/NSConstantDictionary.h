@@ -1,4 +1,4 @@
-/* ravynOS: host-clang constant-dictionary NSDictionary subclass.
+/* EdenOS: host-clang constant-dictionary NSDictionary subclass.
  * Layout must match clang's static emission: isa, _options at 8, _count at 16,
  * _keys at 24, _objects at 32. */
 #import <Foundation/NSDictionary.h>

@@ -2,7 +2,7 @@
 # Z7 helper: rebuild only the libSystem sublibs whose sources Z7 changed.
 # Objdirs are keyed by the ORIGINAL source path; the private build's
 # build/Users/.../wt/Z7/ravynos symlink resolves them onto the cloned objdir
-# tree (see STARTED setup).  Use ravyn's BSD/share/mk as Y7's helper did.
+# tree (see STARTED setup).  Use Eden's BSD/share/mk as Y7's helper did.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$ROOT"

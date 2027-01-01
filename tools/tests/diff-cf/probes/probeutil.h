@@ -1,7 +1,7 @@
 /* Shared helpers for the diff-cf probes.
  *
  * canonClass() collapses Apple's private implementation class names to the
- * public class they implement.  The host and ravynOS pick different private
+ * public class they implement.  The host and EdenOS pick different private
  * classes for the same public value (compiler-lowered constant objects on
  * the host vs. factory-created instances here); private class names are not
  * API and change between OS releases, so the probes compare public identity

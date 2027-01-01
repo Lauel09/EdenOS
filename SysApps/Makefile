@@ -7,15 +7,15 @@ SHA!= cd ${.CURDIR} && git log -1|head -1|cut -c8-14|tr '[a-z]' '[A-Z]'
 
 all: clean build
 clean:
-	rm -rf ${BUILDROOT}/Applications/Utilities/"Install ravynOS.app"
-	rm -rf Installer/"Install ravynOS.app" ${MAKEOBJDIR}/Installer
+	rm -rf ${BUILDROOT}/Applications/Utilities/"Install EdenOS.app"
+	rm -rf Installer/"Install EdenOS.app" ${MAKEOBJDIR}/Installer
 	rm -f ${OBJTOP}/SysApps/grabscr ${BUILDROOT}/usr/bin/grabscr
 
 build: buildInstaller grabscr
 	mkdir -p ${BUILDROOT}/Applications/Utilities/
 	mkdir -p ${BUILDROOT}/usr/bin
 	cp -av ${OBJTOP}/SysApps/grabscr ${BUILDROOT}/usr/bin
-	#cp -av ${MAKEOBJDIR}/Installer/"Install ravynOS.app" ${BUILDROOT}/Applications/Utilities/
+	#cp -av ${MAKEOBJDIR}/Installer/"Install EdenOS.app" ${BUILDROOT}/Applications/Utilities/
 
 buildInstaller:
 	#${MAKE} -C ${.CURDIR}/Installer build

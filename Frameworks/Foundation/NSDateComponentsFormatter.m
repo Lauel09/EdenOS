@@ -1,4 +1,4 @@
-/* ravynOS NSDateComponentsFormatter, clean-room from the public
+/* EdenOS NSDateComponentsFormatter, clean-room from the public
    Foundation/NSDateComponentsFormatter.h interface and host probes. */
 #import <Foundation/NSDateComponentsFormatter.h>
 #import <Foundation/NSDateComponents.h>

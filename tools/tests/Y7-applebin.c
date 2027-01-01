@@ -1,6 +1,6 @@
 /* Y7-applebin.c — compiled with the HOST Apple toolchain/SDK, then run
  * unmodified in the guest.  Proves the ABI fix works for real Apple-built
- * binaries (not just probes rebuilt against the ravyn SDK). */
+ * binaries (not just probes rebuilt against the Eden SDK). */
 #include <stdio.h>
 #include <malloc/malloc.h>
 #include <os/log.h>

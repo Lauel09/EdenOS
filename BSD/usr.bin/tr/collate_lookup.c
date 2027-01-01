@@ -1,7 +1,7 @@
 /*-
  * X1 port note: Apple's tr source uses the private Libsystem symbol
  * __collate_lookup_l() for POSIX equivalence classes ([=x=]).  That symbol is
- * not exported by the ravynOS SDK's libsystem.  In the C/POSIX locale used by
+ * not exported by the EdenOS SDK's libsystem.  In the C/POSIX locale used by
  * the guest, every character is equivalent only to itself, which is exactly
  * what the FreeBSD fallback in str.c produces via strxfrm().  Provide that
  * behaviour locally rather than bending the Apple-derived tr source.
