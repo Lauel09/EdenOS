@@ -19,6 +19,12 @@ class IOUSBDevice;
 struct eden_usb_dev;
 struct EdenUSBRequest;
 
+/* Markers of a synchronous request; never called. */
+void IOUSBSyncCompletion(void *target, void *parameter, IOReturn status,
+                         UInt32 bufferSizeRemaining);
+void IOUSBSyncIsoCompletion(void *target, void *parameter, IOReturn status,
+                            IOUSBIsocFrame *frames);
+
 class IOUSBController : public IOUSBBus
 {
     OSDeclareAbstractStructors(IOUSBController)
@@ -64,7 +70,7 @@ public:
     /* Isochronous transfers are not supported. */
     virtual IOReturn IsocIO(IOMemoryDescriptor *buffer, UInt64 frameStart, UInt32 numFrames,
                             IOUSBIsocFrame *frames, USBDeviceAddress address,
-                            Endpoint *endpoint, IOUSBCompletion *completion);
+                            Endpoint *endpoint, IOUSBIsocCompletion *completion);
     virtual IOReturn IsocIO(IOMemoryDescriptor *buffer, UInt64 frameStart, UInt32 numFrames,
                             IOUSBLowLatencyIsocFrame *frames, USBDeviceAddress address,
                             Endpoint *endpoint, IOUSBLowLatencyIsocCompletion *completion,

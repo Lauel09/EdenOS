@@ -24,3 +24,18 @@ The other files in compat/ and glue/ are Eden-original MPL-2.0 glue.
 Left out: userland interfaces (usb_dev, usb_generic, usb_pf, usb_mbuf,
 devctl), device mode, other controllers, class drivers not listed, FDT and
 ACPI attachments.
+
+Apple IOUSBFamily headers.
+
+Source: apple-oss-distributions/IOUSBFamily, tag IOUSBFamily-560.4.2,
+        commit aa1bde6708ab287ab8d5098287a957f5d34df372 (the newest release
+        in which these two headers are not empty)
+License: APSL-2.0 (notices kept in each file)
+
+include/IOKit/usb/USB.h and IOUSBLog.h come from IOUSBFamily/Headers.
+Edits, each marked "EdenOS:":
+  USB.h      the configuration, endpoint and HID descriptor structs are
+             packed, so that sizeof is the wire size, as in the macOS SDK;
+             the device capability header has the three bytes of the SDK
+  IOUSBLog.h USBError writes with IOLog and USBStringFromReturn is empty
+USBLog is compiled out, as in Apple's production build.

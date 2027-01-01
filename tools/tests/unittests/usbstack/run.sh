@@ -13,6 +13,14 @@ T=$ROOT/tools/tests/unittests/usbstack
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/usbstack.XXXXXX")
 trap 'rm -rf "$OUT"' EXIT
 CC=${CC:-clang}
+
+# Struct layouts and constants of the kext's USB.h. The expected values are
+# those of the macOS SDK, so the SDK header is checked first.
+if [ "$(uname)" = Darwin ]; then
+    $CC -fsyntax-only "$T/usb_abi_test.c"
+    $CC -fsyntax-only -w -I"$W/include" "$T/usb_abi_test.c"
+    echo "CHECK usb_abi: PASS"
+fi
 SAN="-fsanitize=address,undefined -fno-sanitize-recover=all -g -O1"
 KF="-std=gnu11 -ffreestanding -fno-builtin -nostdlibinc -D_KERNEL -DUSB_GLOBAL_INCLUDE_FILE=\"eden_usb_global.h\" -I$W/compat -I$W/freebsd -I$W/freebsd/dev/usb -Wall -Wno-unused-function"
 for f in "$W/freebsd/dev/usb/usb_parse.c" "$W/glue/eden_usb_sync.c" "$W/glue/eden_usb_bus.c" "$T/port_test.c"; do

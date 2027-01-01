@@ -27,7 +27,7 @@ IOUSBSyncCompletion(void *, void *, IOReturn, UInt32)
 }
 
 void
-IOUSBSyncIsoCompletion(void *, void *, IOReturn, UInt32)
+IOUSBSyncIsoCompletion(void *, void *, IOReturn, IOUSBIsocFrame *)
 {
 }
 
@@ -455,7 +455,7 @@ IOUSBController::Write(IOMemoryDescriptor *buffer, USBDeviceAddress address,
 
 IOReturn
 IOUSBController::IsocIO(IOMemoryDescriptor *, UInt64, UInt32, IOUSBIsocFrame *,
-    USBDeviceAddress, Endpoint *, IOUSBCompletion *)
+    USBDeviceAddress, Endpoint *, IOUSBIsocCompletion *)
 {
     return kIOReturnUnsupported;
 }
