@@ -21,6 +21,7 @@
 #include <Block.h>
 #include <dispatch/dispatch.h>
 #include <mach-o/dyld.h>
+#include <objc/message.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -931,8 +932,13 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     NSUInteger _parentRelativeLevel;
     NSUInteger _parentRelativeSlice;
     BOOL _isView;
+    pthread_mutex_t _pendingCmdBufLock;
+    id _pendingCmdBuf;
 }
 - (void)syncToIOSurface;
+- (void)_edenSetPendingCommandBuffer:(id)cb;
+- (void)_edenClearPendingCommandBuffer:(id)cb;
+- (void)_edenWaitForPendingCommandBuffer;
 @end
 
 @interface EdenMTLSamplerState : NSObject <MTLSamplerState> {
@@ -1051,6 +1057,8 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
     NSString *_label;
     NSMutableArray *_retainedObjects;
     NSMutableArray *_drawablesToPresent;
+    NSMutableArray *_transactionDrawables;
+    NSMutableArray *_targetTextures;
     NSMutableArray *_scheduledHandlers;
     NSMutableArray *_completedHandlers;
     pthread_mutex_t _cbLock;
@@ -1216,6 +1224,44 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
                                         slices:sliceRange];
 }
 
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        pthread_mutex_init(&_pendingCmdBufLock, NULL);
+    }
+    return self;
+}
+
+- (void)_edenSetPendingCommandBuffer:(id)cb {
+    pthread_mutex_lock(&_pendingCmdBufLock);
+    if (_pendingCmdBuf != cb) {
+        [_pendingCmdBuf release];
+        _pendingCmdBuf = [cb retain];
+    }
+    pthread_mutex_unlock(&_pendingCmdBufLock);
+}
+
+- (void)_edenClearPendingCommandBuffer:(id)cb {
+    pthread_mutex_lock(&_pendingCmdBufLock);
+    if (_pendingCmdBuf == cb) {
+        [_pendingCmdBuf release];
+        _pendingCmdBuf = nil;
+    }
+    pthread_mutex_unlock(&_pendingCmdBufLock);
+}
+
+- (void)_edenWaitForPendingCommandBuffer {
+    pthread_mutex_lock(&_pendingCmdBufLock);
+    id cb = [_pendingCmdBuf retain];
+    pthread_mutex_unlock(&_pendingCmdBufLock);
+    if (cb) {
+        if ([cb respondsToSelector:@selector(waitUntilCompleted)]) {
+            [cb waitUntilCompleted];
+        }
+        [cb release];
+    }
+}
+
 - (void)syncToIOSurface {
     if (!_iosurface || !_vkm) return;
     IOSurfaceLock(_iosurface, 0, NULL);
@@ -1230,6 +1276,11 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
 }
 
 - (void)dealloc {
+    pthread_mutex_lock(&_pendingCmdBufLock);
+    [_pendingCmdBuf release];
+    _pendingCmdBuf = nil;
+    pthread_mutex_unlock(&_pendingCmdBufLock);
+    pthread_mutex_destroy(&_pendingCmdBufLock);
     if (!_isView && _vkm && _device) eden_vkm_texture_destroy(_device->_vkm, _vkm);
     [_parentTexture release];
     if (_iosurface) CFRelease(_iosurface);
@@ -1708,6 +1759,33 @@ static eden_vkm_storage_mode_t eden_mtl_storage_mode(MTLResourceOptions opts) {
                                      indexBufferOffset, instanceCount, baseVertex, baseInstance);
 }
 
+- (void)drawPrimitives:(MTLPrimitiveType)primitiveType
+        indirectBuffer:(id<MTLBuffer>)indirectBuffer
+  indirectBufferOffset:(NSUInteger)indirectBufferOffset {
+    if (_ended || !_vkm || !indirectBuffer) return;
+    EdenMTLBuffer *ib = (EdenMTLBuffer *)indirectBuffer;
+    [_cmdBuf->_retainedObjects addObject:ib];
+    eden_vkm_render_enc_draw_indirect(_vkm, (eden_vkm_prim_t)primitiveType,
+                                      ib->_vkm, indirectBufferOffset);
+}
+
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)primitiveType
+                    indexType:(MTLIndexType)indexType
+                  indexBuffer:(id<MTLBuffer>)indexBuffer
+            indexBufferOffset:(NSUInteger)indexBufferOffset
+               indirectBuffer:(id<MTLBuffer>)indirectBuffer
+         indirectBufferOffset:(NSUInteger)indirectBufferOffset {
+    if (_ended || !_vkm || !indexBuffer || !indirectBuffer) return;
+    EdenMTLBuffer *idx = (EdenMTLBuffer *)indexBuffer;
+    EdenMTLBuffer *ind = (EdenMTLBuffer *)indirectBuffer;
+    [_cmdBuf->_retainedObjects addObject:idx];
+    [_cmdBuf->_retainedObjects addObject:ind];
+    eden_vkm_render_enc_draw_indexed_indirect(_vkm, (eden_vkm_prim_t)primitiveType,
+                                              (eden_vkm_index_type_t)indexType,
+                                              idx->_vkm, indexBufferOffset,
+                                              ind->_vkm, indirectBufferOffset);
+}
+
 - (void)endEncoding {
     if (_ended) return;
     _ended = YES;
@@ -1947,6 +2025,12 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
     EdenMTLCommandBuffer *cb = (EdenMTLCommandBuffer *)ctx;
     if (!cb) return;
 
+    /* 0. Clear pending command buffer references on target textures */
+    for (EdenMTLTexture *tex in cb->_targetTextures) {
+        [tex _edenClearPendingCommandBuffer:cb];
+    }
+    [cb->_targetTextures removeAllObjects];
+
     /* 1. Present scheduled drawables */
     for (id<MTLDrawable> d in cb->_drawablesToPresent) {
         [d present];
@@ -2000,6 +2084,8 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
     if (self) {
         _retainedObjects = [[NSMutableArray alloc] init];
         _drawablesToPresent = [[NSMutableArray alloc] init];
+        _transactionDrawables = [[NSMutableArray alloc] init];
+        _targetTextures = [[NSMutableArray alloc] init];
         _scheduledHandlers = [[NSMutableArray alloc] init];
         _completedHandlers = [[NSMutableArray alloc] init];
         pthread_mutex_init(&_cbLock, NULL);
@@ -2036,6 +2122,9 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
         EdenMTLTexture *colorTex = (EdenMTLTexture *)ca.texture;
         if (!colorTex) continue;
         [_retainedObjects addObject:colorTex];
+        if (colorTex->_iosurface) {
+            [_targetTextures addObject:colorTex];
+        }
         rpd.colors[i].target = colorTex->_vkm;
         rpd.colors[i].load = (eden_vkm_load_action_t)ca.loadAction;
         rpd.colors[i].store = (eden_vkm_store_action_t)ca.storeAction;
@@ -2168,7 +2257,22 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
 }
 
 - (void)presentDrawable:(id<MTLDrawable>)drawable {
-    if (drawable) [_drawablesToPresent addObject:drawable];
+    if (!drawable) return;
+    BOOL withTransaction = NO;
+    if ([(id)drawable respondsToSelector:@selector(layer)]) {
+        id layer = ((id (*)(id, SEL))objc_msgSend)(drawable, @selector(layer));
+        if (layer && [layer respondsToSelector:@selector(presentsWithTransaction)]) {
+            withTransaction = ((BOOL (*)(id, SEL))objc_msgSend)(layer, @selector(presentsWithTransaction));
+        }
+    }
+    if (withTransaction) {
+        if ([(id)drawable respondsToSelector:@selector(_edenSetPendingCommandBuffer:)]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(drawable, @selector(_edenSetPendingCommandBuffer:), self);
+        }
+        [_transactionDrawables addObject:drawable];
+    } else {
+        [_drawablesToPresent addObject:drawable];
+    }
 }
 
 - (void)addScheduledHandler:(MTLCommandBufferHandler)block {
@@ -2187,7 +2291,10 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
 
 - (void)commit {
     if (!_vkm) return;
-    if ([_drawablesToPresent count] > 0 ||
+    for (EdenMTLTexture *tex in _targetTextures) {
+        [tex _edenSetPendingCommandBuffer:self];
+    }
+    if ([_drawablesToPresent count] > 0 || [_targetTextures count] > 0 ||
         [_scheduledHandlers count] > 0 || [_completedHandlers count] > 0 ||
         _pendingError != nil) {
         pthread_mutex_lock(&_cbLock);
@@ -2197,6 +2304,16 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
     }
     _status = MTLCommandBufferStatusCommitted;
     eden_vkm_cmdbuf_commit(_vkm);
+
+    if ([_transactionDrawables count] > 0) {
+        [self waitUntilCompleted];
+        NSArray *txDrawables = [_transactionDrawables copy];
+        [_transactionDrawables removeAllObjects];
+        for (id<MTLDrawable> d in txDrawables) {
+            [d present];
+        }
+        [txDrawables release];
+    }
 }
 
 - (void)waitUntilScheduled {
@@ -2228,6 +2345,8 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
     [_completedHandlers release];
     [_scheduledHandlers release];
     [_drawablesToPresent release];
+    [_transactionDrawables release];
+    [_targetTextures release];
     [_retainedObjects release];
     [_pendingError release];
     [_error release];
@@ -2766,6 +2885,10 @@ static void eden_mtl_fill_stencil_desc(MTLStencilDescriptor *sd, eden_vkm_stenci
 
 - (id<MTLSharedEvent>)newSharedEvent {
     return _EdenMTLCreateSharedEvent(self);
+}
+
+- (id<MTLSharedEvent>)newSharedEventWithHandle:(MTLSharedEventHandle *)sharedEventHandle {
+    return _EdenMTLCreateSharedEventWithHandle(self, sharedEventHandle);
 }
 
 - (NSArray<id<MTLCounterSet>> *)counterSets {

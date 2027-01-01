@@ -502,31 +502,47 @@ namespace Indium {
 	 * without the flags.
 	 */
 	inline void pushTextureFlags(VkCommandBuffer commandBuffer, VkPipelineLayout layout, VkShaderStageFlags stage, const FunctionInfo& info, const FunctionResources& resources) {
-		if (!info.textureFlags) {
-			return;
-		}
-		const auto& flags = *info.textureFlags;
-		std::vector<uint32_t> block(flags.pushConstantSize / 4, 0);
-		uint32_t* nullBits = block.data() + (flags.nullMaskOffset - flags.pushConstantOffset) / 4;
-		uint32_t* srgbBits = block.data() + (flags.srgbWriteMaskOffset - flags.pushConstantOffset) / 4;
-		for (const auto& binding: info.bindings) {
-			if (binding.type != BindingType::Texture) {
-				continue;
-			}
-			for (size_t index = binding.index; index < 128 && index - binding.index < binding.arrayLength; ++index) {
-				std::shared_ptr<PrivateTexture> texture;
-				if (index < resources.textures.size()) {
-					texture = std::dynamic_pointer_cast<PrivateTexture>(resources.textures[index]);
+		if (info.textureFlags) {
+			const auto& flags = *info.textureFlags;
+			std::vector<uint32_t> block(flags.pushConstantSize / 4, 0);
+			uint32_t* nullBits = block.data() + (flags.nullMaskOffset - flags.pushConstantOffset) / 4;
+			uint32_t* srgbBits = block.data() + (flags.srgbWriteMaskOffset - flags.pushConstantOffset) / 4;
+			for (const auto& binding: info.bindings) {
+				if (binding.type != BindingType::Texture) {
+					continue;
 				}
-				const uint32_t bit = 1u << (index % 32);
-				if (!texture || !textureFitsBinding(info, binding, *texture)) {
-					nullBits[index / 32] |= bit;
-				} else if ((binding.textureAccessType == TextureAccessType::Write || binding.textureAccessType == TextureAccessType::ReadWrite) && texture->storesSrgb()) {
-					srgbBits[index / 32] |= bit;
+				for (size_t index = binding.index; index < 128 && index - binding.index < binding.arrayLength; ++index) {
+					std::shared_ptr<PrivateTexture> texture;
+					if (index < resources.textures.size()) {
+						texture = std::dynamic_pointer_cast<PrivateTexture>(resources.textures[index]);
+					}
+					const uint32_t bit = 1u << (index % 32);
+					if (!texture || !textureFitsBinding(info, binding, *texture)) {
+						nullBits[index / 32] |= bit;
+					} else if ((binding.textureAccessType == TextureAccessType::Write || binding.textureAccessType == TextureAccessType::ReadWrite) && texture->storesSrgb()) {
+						srgbBits[index / 32] |= bit;
+					}
 				}
 			}
+			DynamicVK::vkCmdPushConstants(commandBuffer, layout, stage, flags.pushConstantOffset, flags.pushConstantSize, block.data());
 		}
-		DynamicVK::vkCmdPushConstants(commandBuffer, layout, stage, flags.pushConstantOffset, flags.pushConstantSize, block.data());
+		if (!info.storageMipCounts.empty()) {
+			uint32_t minOff = info.storageMipCounts.front().pushConstantOffset;
+			uint32_t maxEnd = minOff + sizeof(uint32_t);
+			for (const auto& mip: info.storageMipCounts) {
+				if (mip.pushConstantOffset < minOff) minOff = mip.pushConstantOffset;
+				if (mip.pushConstantOffset + sizeof(uint32_t) > maxEnd) maxEnd = mip.pushConstantOffset + sizeof(uint32_t);
+			}
+			std::vector<uint32_t> mipBlock((maxEnd - minOff) / sizeof(uint32_t), 0);
+			for (const auto& mip: info.storageMipCounts) {
+				uint32_t levels = 0;
+				if (mip.metalIndex < resources.textures.size() && resources.textures[mip.metalIndex]) {
+					levels = static_cast<uint32_t>(resources.textures[mip.metalIndex]->mipmapLevelCount());
+				}
+				mipBlock[(mip.pushConstantOffset - minOff) / sizeof(uint32_t)] = levels;
+			}
+			DynamicVK::vkCmdPushConstants(commandBuffer, layout, stage, minOff, maxEnd - minOff, mipBlock.data());
+		}
 	}
 
 	template<size_t setCount>

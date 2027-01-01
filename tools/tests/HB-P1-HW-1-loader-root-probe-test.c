@@ -258,12 +258,14 @@ static UINT8 *make_disk(UINT32 block_size)
     return (UINT8 *)calloc((size_t)DISK_BLOCKS, block_size);
 }
 
+static const char *g_root_name = "EDENROOT";
+
 static void write_gpt(UINT8 *disk, UINT32 block_size, int with_root,
                       int wrong_name)
 {
     UINT8 *hdr = disk + block_size; /* LBA 1 */
     UINT8 *ent = disk + 2u * block_size; /* entries LBA 2 */
-    const char *name = wrong_name ? "OTHERROOT" : "RAVYNROOT";
+    const char *name = wrong_name ? "OTHERROOT" : g_root_name;
 
     memcpy(hdr, "EFI PART", 8);
     put_le32(hdr + 8, 0x00010000);
@@ -279,7 +281,7 @@ static void write_gpt(UINT8 *disk, UINT32 block_size, int with_root,
     memcpy(ent + 16, g_root_unique_guid, 16);
     put_le64(ent + 32, 8);
     put_le64(ent + 40, DISK_BLOCKS - 2);
-    for (unsigned i = 0; i <= 9; i++) {
+    for (unsigned i = 0; i <= strlen(name); i++) {
         ent[56 + i * 2] = (UINT8)name[i];
         ent[56 + i * 2 + 1] = 0;
     }
@@ -398,6 +400,9 @@ int main(void)
 
     check_gpt_uuid("gpt-512", 512, 0, 0);
     check_gpt_uuid("gpt-4096-blocks-ioalign", 4096, 4096, 0);
+    g_root_name = "RAVYNROOT"; /* disks written by older image tools */
+    check_gpt_uuid("gpt-old-root-name", 512, 0, 0);
+    g_root_name = "EDENROOT";
     /* GPT header is LBA 1; entries start at LBA 2. */
     check_gpt_uuid("read-error-header", 512, 0, 1);
     check_gpt_uuid("read-error-entries", 512, 0, 2);

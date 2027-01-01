@@ -87,6 +87,7 @@ uint32_t eden_vk_iosurface_fd_get_res_id(int fd, uint64_t *out_size);
 
 /* Timeline EdenSyncObj operations (cross-process GPU fence synchronization). */
 uint32_t eden_vk_sync_create(uint64_t initial_val);
+int      eden_vk_sync_import(uint32_t sync_id, uint64_t *out_completed);
 void     eden_vk_sync_destroy(uint32_t sync_id);
 int      eden_vk_sync_signal(uint32_t sync_id, uint64_t value);
 int      eden_vk_sync_wait(uint32_t sync_id, uint64_t target_val, uint32_t timeout_ms,

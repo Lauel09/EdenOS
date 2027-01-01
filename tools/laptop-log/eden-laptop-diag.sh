@@ -7,7 +7,7 @@
 # eden-laptop-diag: Crisp laptop diagnostic & app limit-test runner.
 # Run from Alacritty on the laptop booted from USB (no root needed).
 # Saves a self-contained bundle to ~/eden-laptop-diag-<timestamp>/ (readable
-# on macOS at /Volumes/ravynOS/Users/eden/eden-laptop-diag-<timestamp>/).
+# on macOS at /Volumes/EdenOS/Users/eden/eden-laptop-diag-<timestamp>/).
 set -u
 
 PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
@@ -162,4 +162,4 @@ sync
 
 say ""
 say "Done. Shut down cleanly, plug USB into Mac, and share:"
-say "  /Volumes/ravynOS$OUT/SUMMARY.txt"
+say "  /Volumes/EdenOS$OUT/SUMMARY.txt"

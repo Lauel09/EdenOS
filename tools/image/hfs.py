@@ -776,7 +776,7 @@ def build_mbr_sector(part_start_lba: int, part_sectors: int, bootable: bool = Tr
 def build_hfs_volume(
     root_dir: Optional[Path] = None,
     *,
-    volume_name: str = "ravynOS",
+    volume_name: str = "EdenOS",
     size_bytes: Optional[int] = None,
     free_headroom_bytes: int = 16 * 1024 * 1024,
     block_size: int = DEFAULT_BLOCK_SIZE,
@@ -1068,7 +1068,7 @@ def build_hfs_volume(
 
     # Deterministic non-zero volume UUID in finderInfo[24..31] (makehfs.c:776)
     finder_info = bytearray(32)
-    finder_info[24:32] = b"RAVYNOS1"
+    finder_info[24:32] = b"EDENOS01"
 
     vh = struct.pack(
         ">HH17IQ32s80s80s80s80s80s",
@@ -1151,7 +1151,7 @@ def write_hfs_image(
     root_dir: Optional[Path] = None,
     *,
     partition: str = "mbr",
-    volume_name: str = "ravynOS",
+    volume_name: str = "EdenOS",
     size_bytes: Optional[int] = None,
     free_headroom_bytes: int = 16 * 1024 * 1024,
     block_size: int = DEFAULT_BLOCK_SIZE,
@@ -1666,7 +1666,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_build = sub.add_parser("build", help="Create an HFS+/HFSX image from a staging directory")
     p_build.add_argument("-o", "--output", type=Path, required=True, help="Output image path")
     p_build.add_argument("--root", type=Path, default=None, help="Staging root directory")
-    p_build.add_argument("--label", default="ravynOS", help="HFS+ volume name")
+    p_build.add_argument("--label", default="EdenOS", help="HFS+ volume name")
     p_build.add_argument(
         "--partition",
         choices=("mbr", "none"),

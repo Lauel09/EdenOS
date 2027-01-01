@@ -270,7 +270,7 @@ run_arch() {
         acquire_bootslot
         run_qemu_boot "$ser" "$qlog" "$guest_cmd" "HBL4-GATE-DONE" "$ARM64_TIMEOUT" "${qargs[@]}" || true
         release_bootslot
-        verify_arch arm64 "$ser" "$shared" "$host_sha" "RAVYNOS-KERNEL-LOAD64|Darwin Kernel Version" "RELEASE_ARM64_QEMU_VIRT"
+        verify_arch arm64 "$ser" "$shared" "$host_sha" "EDENOS-KERNEL-LOAD64|Darwin Kernel Version" "RELEASE_ARM64_QEMU_VIRT"
     else
         acquire_buildlock
         mkdir -p "$SYSROOT_AMD64/usr/local/bin"
@@ -302,7 +302,7 @@ run_arch() {
         acquire_bootslot
         run_qemu_boot "$ser" "$qlog" "$guest_cmd" "HBL4-GATE-DONE" "$AMD64_TIMEOUT" "${qargs[@]}" || true
         release_bootslot
-        verify_arch amd64 "$ser" "$shared" "$host_sha" "RAVYNOS-KERNEL-LOAD|Darwin Kernel Version" "RELEASE_X86_64"
+        verify_arch amd64 "$ser" "$shared" "$host_sha" "EDENOS-KERNEL-LOAD|Darwin Kernel Version" "RELEASE_X86_64"
     fi
 }
 

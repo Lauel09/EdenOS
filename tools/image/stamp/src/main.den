@@ -1051,7 +1051,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
     }
     mut out := [..]u8{}
     if p.sysroot_name == "sysroot" {
-        app_s(mut out, "ravyn-rootimg-stamp-v1\n")
+        app_s(mut out, "eden-rootimg-stamp-v1\n")
     } else {
         sn := p.sysroot_name.clone()
         nb := []u8(sn)
@@ -1060,7 +1060,7 @@ fn run(argv: []string) -> Result[int in 0..=255, Fail] {
             eprint(unicode_err_text(bad.bad, math.sat_add(bad.cp_idx, 31)))
             return 1
         }
-        app_s(mut out, "ravyn-rootimg-stamp-v1 sysroot=")
+        app_s(mut out, "eden-rootimg-stamp-v1 sysroot=")
         app_s(mut out, p.sysroot_name.clone())
         app_s(mut out, "\n")
     }

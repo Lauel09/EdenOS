@@ -22,7 +22,7 @@
 #   --serial-expect RE  wait for this regex in serial.log before typing --send
 #   --expect MARKER     marker that must appear on the serial console
 #                       (repeatable; all must appear unless --expect-any).
-#                       Default: RAVYNOS-BOOTCHECK-STUB-OK
+#                       Default: EDENOS-BOOTCHECK-STUB-OK
 #   --milestones        shorthand for the documented four-stage chain:
 #                       loader -> kernel -> root mount -> userspace
 #   --expect-any        succeed when any expectation is seen, not all
@@ -108,7 +108,7 @@ SEND_INTERVAL=${BOOTCHECK_SEND_INTERVAL:-2}
 POSTMORTEM=${BOOTCHECK_POSTMORTEM:-1}
 POST_LOG=  # set below: $OUTDIR/postmortem.log
 
-MILESTONES="RAVYNOS-LOADER-OK RAVYNOS-KERNEL-OK RAVYNOS-ROOT-MOUNT-OK RAVYNOS-USERSPACE-OK"
+MILESTONES="EDENOS-LOADER-OK RAVYNOS-KERNEL-OK EDENOS-ROOT-MOUNT-OK EDENOS-USERSPACE-OK"
 
 add_expect() {
     if [ -z "$EXPECT" ]; then EXPECT=$1; else EXPECT="$EXPECT
@@ -186,7 +186,7 @@ case $PROFILE in
         TIMEOUT=${BOOTCHECK_TIMEOUT:-420}
         BOOTLOG=1
         DISK_IF=${BOOTCHECK_DISK_IF:-virtio}
-        [ -n "$EXPECT" ] || EXPECT="RAVYNOS-LOADER-OK"
+        [ -n "$EXPECT" ] || EXPECT="EDENOS-LOADER-OK"
         [ -n "$EXPECT_RE" ] || EXPECT_RE='^BSD root: .*s[0-9]+
 ^hfs: mounted .* on device'
         [ -n "$FORBID_RE" ] || FORBID_RE='^panic\(
@@ -199,7 +199,7 @@ esac
 
 [ -n "$IMAGE" ] || { printf 'usage: bootcheck.sh <image> [options]\n' >&2; exit 2; }
 [ -f "$IMAGE" ] || { printf 'bootcheck: no such image: %s\n' "$IMAGE" >&2; exit 2; }
-[ -n "$EXPECT" ] || EXPECT=RAVYNOS-BOOTCHECK-STUB-OK
+[ -n "$EXPECT" ] || EXPECT=EDENOS-BOOTCHECK-STUB-OK
 case $ARCH in
     arm64)
         [ -z "$QEMU" ] || EDEN_QEMU_ARM64="$QEMU"
@@ -235,7 +235,7 @@ if [ -n "$SEND_FILE" ] && [ ! -f "$SEND_FILE" ]; then
 fi
 
 if [ -z "$OUTDIR" ]; then
-    OUTDIR=$(mktemp -d "${TMPDIR:-/tmp}/ravynos-bootcheck.XXXXXX") || exit 2
+    OUTDIR=$(mktemp -d "${TMPDIR:-/tmp}/edenos-bootcheck.XXXXXX") || exit 2
 else
     mkdir -p "$OUTDIR" || exit 2
 fi

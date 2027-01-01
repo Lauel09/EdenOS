@@ -66,6 +66,7 @@
                                                                       error:(NSError **)error;
 - (nullable id<MTLEvent>)newEvent;
 - (nullable id<MTLSharedEvent>)newSharedEvent;
+- (nullable id<MTLSharedEvent>)newSharedEventWithHandle:(MTLSharedEventHandle *)sharedEventHandle;
 @property (nullable, readonly) NSArray<id<MTLCounterSet>> *counterSets;
 @end
 

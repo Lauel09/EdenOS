@@ -186,6 +186,10 @@ static CATransactionGroup *currentTransactionGroup(void) {
     return [transactionStack() lastObject];
 }
 
++ (BOOL)_hasOpenTransaction {
+    return [transactionStack() count] > 0;
+}
+
 static CATransactionGroup *createImplicitTransactionGroupIfNeeded(void) {
     CATransactionGroup *check = currentTransactionGroup();
 

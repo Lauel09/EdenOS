@@ -206,7 +206,7 @@ run_arm64() {
     release_bootslot
 
     verify_log arm64 "$dir/serial.log" "$dir/serial.clean.log" \
-        "RAVYNOS-KERNEL-LOAD64|Darwin Kernel Version" \
+        "EDENOS-KERNEL-LOAD64|Darwin Kernel Version" \
         "RELEASE_ARM64_QEMU_VIRT"
 }
 
@@ -237,7 +237,7 @@ run_amd64() {
     release_bootslot
 
     verify_log amd64 "$dir/serial.log" "$dir/serial.clean.log" \
-        "RAVYNOS-KERNEL-LOAD|Darwin Kernel Version" \
+        "EDENOS-KERNEL-LOAD|Darwin Kernel Version" \
         "RELEASE_X86_64"
 }
 

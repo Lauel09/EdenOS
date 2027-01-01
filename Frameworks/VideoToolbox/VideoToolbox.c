@@ -19,6 +19,7 @@
 #include <dav1d/dav1d.h>
 #include <wels/codec_api.h>
 
+#include <Block.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -26,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /* ========================================================================
  * Exported Property & Specification Key Constants
@@ -469,6 +471,18 @@ static enum AVPixelFormat vt_av_pixfmt_for_cv(OSType cvpf) {
  * VTDecompressionSession
  * ======================================================================== */
 
+#define VT_META_RING_SIZE 64
+
+typedef struct vt_frame_meta {
+    int used;
+    int64_t tag;
+    CMTime pts;
+    CMTime dur;
+    void *refCon;
+    VTDecompressionOutputHandler handler;
+    int suppressOutput;
+} vt_frame_meta_t;
+
 struct OpaqueVTDecompressionSession {
     CFRuntimeBase _base;
     pthread_mutex_t lock;
@@ -491,9 +505,16 @@ struct OpaqueVTDecompressionSession {
     AVPacket *avpkt;
     struct SwsContext *sws;
     int swsSrcW, swsSrcH, swsSrcFmt;
+    int swsSrcCS, swsSrcRange;
 
     /* libdav1d state (AV1) */
     Dav1dContext *dav1d;
+
+    /* Per-frame PTS / timescale / handler ring for MT & delayed frames */
+    vt_frame_meta_t metaRing[VT_META_RING_SIZE];
+    int64_t nextMetaTag;
+    CMTimeScale lastPtsScale;
+    CMTimeScale lastDurScale;
 };
 
 static pthread_once_t g_vt_types_once = PTHREAD_ONCE_INIT;
@@ -501,7 +522,61 @@ static CFTypeID g_vt_decomp_type_id = _kCFRuntimeNotATypeID;
 static CFTypeID g_vt_comp_type_id = _kCFRuntimeNotATypeID;
 static CFTypeID g_vt_xfer_type_id = _kCFRuntimeNotATypeID;
 
+static void vt_meta_ring_clear_locked(struct OpaqueVTDecompressionSession *s) {
+    for (int i = 0; i < VT_META_RING_SIZE; i++) {
+        if (s->metaRing[i].used && s->metaRing[i].handler) {
+            Block_release(s->metaRing[i].handler);
+        }
+        memset(&s->metaRing[i], 0, sizeof(s->metaRing[i]));
+    }
+}
+
+static int64_t vt_meta_ring_push_locked(struct OpaqueVTDecompressionSession *s,
+                                        CMTime pts,
+                                        CMTime dur,
+                                        void *refCon,
+                                        VTDecompressionOutputHandler handler,
+                                        int suppressOutput) {
+    int64_t tag = ++s->nextMetaTag;
+    if (tag <= 0) {
+        s->nextMetaTag = 1;
+        tag = 1;
+    }
+    int slot = (int)((uint64_t)tag % VT_META_RING_SIZE);
+    if (s->metaRing[slot].used && s->metaRing[slot].handler) {
+        Block_release(s->metaRing[slot].handler);
+    }
+    s->metaRing[slot].used = 1;
+    s->metaRing[slot].tag = tag;
+    s->metaRing[slot].pts = pts;
+    s->metaRing[slot].dur = dur;
+    s->metaRing[slot].refCon = refCon;
+    s->metaRing[slot].handler = handler ? Block_copy(handler) : NULL;
+    s->metaRing[slot].suppressOutput = suppressOutput;
+    if (CMTIME_IS_NUMERIC(pts) && pts.timescale > 0) {
+        s->lastPtsScale = pts.timescale;
+    }
+    if (CMTIME_IS_NUMERIC(dur) && dur.timescale > 0) {
+        s->lastDurScale = dur.timescale;
+    }
+    return tag;
+}
+
+static int vt_meta_ring_pop_locked(struct OpaqueVTDecompressionSession *s,
+                                   int64_t tag,
+                                   vt_frame_meta_t *out) {
+    if (tag <= 0 || !out) return 0;
+    int slot = (int)((uint64_t)tag % VT_META_RING_SIZE);
+    if (s->metaRing[slot].used && s->metaRing[slot].tag == tag) {
+        *out = s->metaRing[slot];
+        memset(&s->metaRing[slot], 0, sizeof(s->metaRing[slot]));
+        return 1;
+    }
+    return 0;
+}
+
 static void vt_decomp_teardown_locked(struct OpaqueVTDecompressionSession *s) {
+    vt_meta_ring_clear_locked(s);
     if (s->sws) { sws_freeContext(s->sws); s->sws = NULL; }
     if (s->avframe) { av_frame_free(&s->avframe); }
     if (s->avpkt) { av_packet_free(&s->avpkt); }
@@ -635,11 +710,17 @@ OSStatus VTDecompressionSessionCreate(
         return kVTAllocationFailedErr;
     }
 
+    long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+    int dav1dThreads = (ncpu > 1) ? (int)(ncpu > 4 ? 4 : ncpu) : 1;
+    /* Cap FF_THREAD_FRAME at 2 threads so multi-threaded decode keeps pipeline
+     * delay <= 1 frame (<= 33 ms at 30 fps) for live A/V sync and display layers. */
+    int ffThreads = (ncpu > 1) ? 2 : 1;
+
     if (codecType == 'av01') {
         s->useDav1d = 1;
         Dav1dSettings ds;
         dav1d_default_settings(&ds);
-        ds.n_threads = 2;
+        ds.n_threads = dav1dThreads;
         ds.max_frame_delay = 1; /* low-latency output */
         if (dav1d_open(&s->dav1d, &ds) < 0 || !s->dav1d) {
             CFRelease(s);
@@ -658,8 +739,9 @@ OSStatus VTDecompressionSessionCreate(
         }
         s->avctx->width = s->width;
         s->avctx->height = s->height;
-        s->avctx->thread_count = 1;
-        s->avctx->flags |= AV_CODEC_FLAG_LOW_DELAY;
+        s->avctx->thread_count = ffThreads;
+        s->avctx->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+        s->avctx->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
 
         CFDataRef extra = vt_extract_extradata(videoFormatDescription, codecType);
         if (extra && CFDataGetLength(extra) > 0) {
@@ -788,6 +870,98 @@ static void vt_attach_color_info(
     CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, trcVal, kCVAttachmentMode_ShouldPropagate);
 }
 
+static int vt_sws_cs_for_avcolor(enum AVColorSpace cs, int width, int height) {
+    switch (cs) {
+        case AVCOL_SPC_BT709:      return SWS_CS_ITU709;
+        case AVCOL_SPC_BT2020_NCL:
+        case AVCOL_SPC_BT2020_CL:  return SWS_CS_BT2020;
+        case AVCOL_SPC_SMPTE240M:  return SWS_CS_SMPTE240M;
+        case AVCOL_SPC_BT470BG:
+        case AVCOL_SPC_SMPTE170M:  return SWS_CS_ITU601;
+        default:
+            return (width >= 1280 || height >= 720) ? SWS_CS_ITU709 : SWS_CS_ITU601;
+    }
+}
+
+static void vt_sws_ensure_and_scale(struct OpaqueVTDecompressionSession *s,
+                                    int width, int height,
+                                    enum AVPixelFormat srcFmt,
+                                    enum AVColorSpace cs,
+                                    int srcFullRange,
+                                    const uint8_t *const srcData[4],
+                                    const int srcLinesize[4],
+                                    CVPixelBufferRef pb) {
+    enum AVPixelFormat dstFmt = vt_av_pixfmt_for_cv(s->dstPixelFormat);
+    int swsCS = vt_sws_cs_for_avcolor(cs, width, height);
+    int dstFullRange = (s->dstPixelFormat == '420f' ||
+                        s->dstPixelFormat == 'BGRA' || s->dstPixelFormat == 'RGBA' ||
+                        s->dstPixelFormat == 'ABGR' || s->dstPixelFormat == 0x00000020) ? 1 : 0;
+
+    if (!s->sws || s->swsSrcW != width || s->swsSrcH != height ||
+        s->swsSrcFmt != (int)srcFmt || s->swsSrcCS != swsCS || s->swsSrcRange != srcFullRange) {
+        if (s->sws) sws_freeContext(s->sws);
+        s->sws = sws_getContext(width, height, srcFmt,
+                                width, height, dstFmt,
+                                SWS_BILINEAR, NULL, NULL, NULL);
+        s->swsSrcW = width;
+        s->swsSrcH = height;
+        s->swsSrcFmt = (int)srcFmt;
+        s->swsSrcCS = swsCS;
+        s->swsSrcRange = srcFullRange;
+        if (s->sws) {
+            const int *invTable = sws_getCoefficients(swsCS);
+            const int *table = sws_getCoefficients(swsCS);
+            sws_setColorspaceDetails(s->sws, invTable, srcFullRange ? 1 : 0,
+                                     table, dstFullRange,
+                                     0, 1 << 16, 1 << 16);
+        }
+    }
+    if (!s->sws) return;
+
+    uint8_t *dstData[4] = { NULL, NULL, NULL, NULL };
+    int dstLinesize[4] = { 0, 0, 0, 0 };
+    if (CVPixelBufferIsPlanar(pb)) {
+        size_t pc = CVPixelBufferGetPlaneCount(pb);
+        for (size_t i = 0; i < pc && i < 4; i++) {
+            dstData[i] = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(pb, i);
+            dstLinesize[i] = (int)CVPixelBufferGetBytesPerRowOfPlane(pb, i);
+        }
+    } else {
+        dstData[0] = (uint8_t *)CVPixelBufferGetBaseAddress(pb);
+        dstLinesize[0] = (int)CVPixelBufferGetBytesPerRow(pb);
+    }
+    sws_scale(s->sws, srcData, srcLinesize, 0, height, dstData, dstLinesize);
+}
+
+static enum AVPixelFormat vt_av_pixfmt_for_dav1d(int bpc, enum Dav1dPixelLayout layout) {
+    if (bpc == 8) {
+        switch (layout) {
+            case DAV1D_PIXEL_LAYOUT_I420: return AV_PIX_FMT_YUV420P;
+            case DAV1D_PIXEL_LAYOUT_I422: return AV_PIX_FMT_YUV422P;
+            case DAV1D_PIXEL_LAYOUT_I444: return AV_PIX_FMT_YUV444P;
+            case DAV1D_PIXEL_LAYOUT_I400: return AV_PIX_FMT_GRAY8;
+            default:                      return AV_PIX_FMT_NONE;
+        }
+    } else if (bpc == 10) {
+        switch (layout) {
+            case DAV1D_PIXEL_LAYOUT_I420: return AV_PIX_FMT_YUV420P10LE;
+            case DAV1D_PIXEL_LAYOUT_I422: return AV_PIX_FMT_YUV422P10LE;
+            case DAV1D_PIXEL_LAYOUT_I444: return AV_PIX_FMT_YUV444P10LE;
+            case DAV1D_PIXEL_LAYOUT_I400: return AV_PIX_FMT_GRAY10LE;
+            default:                      return AV_PIX_FMT_NONE;
+        }
+    } else if (bpc == 12) {
+        switch (layout) {
+            case DAV1D_PIXEL_LAYOUT_I420: return AV_PIX_FMT_YUV420P12LE;
+            case DAV1D_PIXEL_LAYOUT_I422: return AV_PIX_FMT_YUV422P12LE;
+            case DAV1D_PIXEL_LAYOUT_I444: return AV_PIX_FMT_YUV444P12LE;
+            case DAV1D_PIXEL_LAYOUT_I400: return AV_PIX_FMT_GRAY12LE;
+            default:                      return AV_PIX_FMT_NONE;
+        }
+    }
+    return AV_PIX_FMT_NONE;
+}
+
 static CVPixelBufferRef vt_avframe_to_pixelbuffer(struct OpaqueVTDecompressionSession *s, const AVFrame *f) {
     if (!f || f->width <= 0 || f->height <= 0) return NULL;
     CVPixelBufferRef pb = vt_ensure_pool_and_alloc_pb(s, f->width, f->height);
@@ -816,32 +990,13 @@ static CVPixelBufferRef vt_avframe_to_pixelbuffer(struct OpaqueVTDecompressionSe
             f->data[2], f->linesize[2],
             f->width, f->height, pb);
     } else {
-        enum AVPixelFormat dstFmt = vt_av_pixfmt_for_cv(s->dstPixelFormat);
-        if (!s->sws || s->swsSrcW != f->width || s->swsSrcH != f->height || s->swsSrcFmt != f->format) {
-            if (s->sws) sws_freeContext(s->sws);
-            s->sws = sws_getContext(
-                f->width, f->height, (enum AVPixelFormat)f->format,
-                f->width, f->height, dstFmt,
-                SWS_BILINEAR, NULL, NULL, NULL);
-            s->swsSrcW = f->width;
-            s->swsSrcH = f->height;
-            s->swsSrcFmt = f->format;
-        }
-        if (s->sws) {
-            uint8_t *dstData[4] = { NULL, NULL, NULL, NULL };
-            int dstLinesize[4] = { 0, 0, 0, 0 };
-            if (CVPixelBufferIsPlanar(pb)) {
-                size_t pc = CVPixelBufferGetPlaneCount(pb);
-                for (size_t i = 0; i < pc && i < 4; i++) {
-                    dstData[i] = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(pb, i);
-                    dstLinesize[i] = (int)CVPixelBufferGetBytesPerRowOfPlane(pb, i);
-                }
-            } else {
-                dstData[0] = (uint8_t *)CVPixelBufferGetBaseAddress(pb);
-                dstLinesize[0] = (int)CVPixelBufferGetBytesPerRow(pb);
-            }
-            sws_scale(s->sws, (const uint8_t *const *)f->data, f->linesize, 0, f->height, dstData, dstLinesize);
-        }
+        int srcFullRange = (f->color_range == AVCOL_RANGE_JPEG ||
+                            f->format == AV_PIX_FMT_YUVJ420P ||
+                            f->format == AV_PIX_FMT_YUVJ422P ||
+                            f->format == AV_PIX_FMT_YUVJ444P) ? 1 : 0;
+        vt_sws_ensure_and_scale(s, f->width, f->height, (enum AVPixelFormat)f->format,
+                                f->colorspace, srcFullRange,
+                                (const uint8_t *const *)f->data, f->linesize, pb);
     }
 
     CVPixelBufferUnlockBaseAddress(pb, 0);
@@ -862,6 +1017,8 @@ static CVPixelBufferRef vt_dav1d_pic_to_pixelbuffer(struct OpaqueVTDecompression
 
     int isNV12Target = (s->dstPixelFormat == '420v' || s->dstPixelFormat == '420f');
     int isY420Target = (s->dstPixelFormat == 'y420');
+    enum AVColorSpace dcs = pic->seq_hdr ? (enum AVColorSpace)pic->seq_hdr->mtrx : AVCOL_SPC_UNSPECIFIED;
+    int srcFullRange = (pic->seq_hdr && pic->seq_hdr->color_range) ? 1 : 0;
 
     if (pic->p.bpc == 8 && pic->p.layout == DAV1D_PIXEL_LAYOUT_I420 && isNV12Target) {
         vt_copy_yuv420p_to_nv12_locked(
@@ -875,29 +1032,56 @@ static CVPixelBufferRef vt_dav1d_pic_to_pixelbuffer(struct OpaqueVTDecompression
             (const uint8_t *)pic->data[1], (int)pic->stride[1],
             (const uint8_t *)pic->data[2], (int)pic->stride[1],
             pic->p.w, pic->p.h, pb);
-    } else if (pic->p.bpc == 8 && pic->p.layout == DAV1D_PIXEL_LAYOUT_I420) {
-        enum AVPixelFormat dstFmt = vt_av_pixfmt_for_cv(s->dstPixelFormat);
-        if (!s->sws || s->swsSrcW != pic->p.w || s->swsSrcH != pic->p.h || s->swsSrcFmt != AV_PIX_FMT_YUV420P) {
-            if (s->sws) sws_freeContext(s->sws);
-            s->sws = sws_getContext(pic->p.w, pic->p.h, AV_PIX_FMT_YUV420P,
-                                    pic->p.w, pic->p.h, dstFmt, SWS_BILINEAR, NULL, NULL, NULL);
-            s->swsSrcW = pic->p.w; s->swsSrcH = pic->p.h; s->swsSrcFmt = AV_PIX_FMT_YUV420P;
-        }
-        if (s->sws) {
-            const uint8_t *srcData[4] = { (const uint8_t *)pic->data[0], (const uint8_t *)pic->data[1], (const uint8_t *)pic->data[2], NULL };
-            int srcStride[4] = { (int)pic->stride[0], (int)pic->stride[1], (int)pic->stride[1], 0 };
-            uint8_t *dstData[4] = { (uint8_t *)CVPixelBufferGetBaseAddress(pb), NULL, NULL, NULL };
-            int dstStride[4] = { (int)CVPixelBufferGetBytesPerRow(pb), 0, 0, 0 };
-            sws_scale(s->sws, srcData, srcStride, 0, pic->p.h, dstData, dstStride);
+    } else {
+        enum AVPixelFormat srcFmt = vt_av_pixfmt_for_dav1d(pic->p.bpc, pic->p.layout);
+        if (srcFmt != AV_PIX_FMT_NONE) {
+            const uint8_t *srcData[4] = {
+                (const uint8_t *)pic->data[0],
+                (pic->p.layout != DAV1D_PIXEL_LAYOUT_I400) ? (const uint8_t *)pic->data[1] : NULL,
+                (pic->p.layout != DAV1D_PIXEL_LAYOUT_I400) ? (const uint8_t *)pic->data[2] : NULL,
+                NULL
+            };
+            int srcStride[4] = {
+                (int)pic->stride[0],
+                (pic->p.layout != DAV1D_PIXEL_LAYOUT_I400) ? (int)pic->stride[1] : 0,
+                (pic->p.layout != DAV1D_PIXEL_LAYOUT_I400) ? (int)pic->stride[1] : 0,
+                0
+            };
+            vt_sws_ensure_and_scale(s, pic->p.w, pic->p.h, srcFmt, dcs, srcFullRange,
+                                    srcData, srcStride, pb);
         }
     }
 
     CVPixelBufferUnlockBaseAddress(pb, 0);
-    enum AVColorSpace dcs = pic->seq_hdr ? (enum AVColorSpace)pic->seq_hdr->mtrx : AVCOL_SPC_UNSPECIFIED;
     enum AVColorPrimaries dpri = pic->seq_hdr ? (enum AVColorPrimaries)pic->seq_hdr->pri : AVCOL_PRI_UNSPECIFIED;
     enum AVColorTransferCharacteristic dtrc = pic->seq_hdr ? (enum AVColorTransferCharacteristic)pic->seq_hdr->trc : AVCOL_TRC_UNSPECIFIED;
     vt_attach_color_info(pb, dcs, dpri, dtrc, s->fmtDesc, pic->p.w, pic->p.h, s->dstPixelFormat);
     return pb;
+}
+
+static void vt_deliver_decoded_frame_locked(struct OpaqueVTDecompressionSession *session,
+                                            CVPixelBufferRef pb,
+                                            const vt_frame_meta_t *meta,
+                                            CMTime fallbackPts,
+                                            CMTime fallbackDur,
+                                            void *fallbackRefCon,
+                                            VTDecompressionOutputHandler fallbackHandler) {
+    if (!pb) return;
+    int suppress = meta ? meta->suppressOutput : 0;
+    CMTime outPts = (meta && CMTIME_IS_NUMERIC(meta->pts)) ? meta->pts : fallbackPts;
+    CMTime outDur = (meta && CMTIME_IS_NUMERIC(meta->dur)) ? meta->dur : fallbackDur;
+    void *refCon = meta ? meta->refCon : fallbackRefCon;
+    VTDecompressionOutputHandler h = (meta && meta->handler) ? meta->handler : fallbackHandler;
+    VTDecompressionOutputCallback cbFn = session->callback.decompressionOutputCallback;
+    void *cbRefCon = session->callback.decompressionOutputRefCon;
+
+    if (!suppress) {
+        pthread_mutex_unlock(&session->lock);
+        if (h) h(noErr, 0, pb, outPts, outDur);
+        else if (cbFn) cbFn(cbRefCon, refCon, noErr, 0, pb, outPts, outDur);
+        pthread_mutex_lock(&session->lock);
+    }
+    CVPixelBufferRelease(pb);
 }
 
 static OSStatus vt_decode_common(
@@ -936,8 +1120,8 @@ static OSStatus vt_decode_common(
         return kVTInvalidSessionErr;
     }
 
-    VTDecompressionOutputCallback cbFn = session->callback.decompressionOutputCallback;
-    void *cbRefCon = session->callback.decompressionOutputRefCon;
+    int64_t metaTag = vt_meta_ring_push_locked(session, pts, dur, sourceFrameRefCon,
+                                               handler, suppressOutput);
     OSStatus status = noErr;
 
     if (session->useDav1d) {
@@ -945,6 +1129,10 @@ static OSStatus vt_decode_common(
         memset(&dd, 0, sizeof(dd));
         uint8_t *dptr = dav1d_data_create(&dd, dataLen);
         if (!dptr) {
+            vt_frame_meta_t tmp;
+            if (vt_meta_ring_pop_locked(session, metaTag, &tmp) && tmp.handler) {
+                Block_release(tmp.handler);
+            }
             pthread_mutex_unlock(&session->lock);
             free(dataCopy);
             return kVTAllocationFailedErr;
@@ -953,6 +1141,7 @@ static OSStatus vt_decode_common(
         free(dataCopy);
         dd.m.timestamp = CMTIME_IS_NUMERIC(pts) ? pts.value : 0;
         dd.m.duration = CMTIME_IS_NUMERIC(dur) ? dur.value : 0;
+        dd.m.offset = metaTag;
 
         int sendRes = 0;
         int gotPic = 0;
@@ -969,15 +1158,18 @@ static OSStatus vt_decode_common(
                 int getRes = dav1d_get_picture(session->dav1d, &pic);
                 if (getRes == 0) {
                     gotPic = 1;
-                    CVPixelBufferRef pb = suppressOutput ? NULL : vt_dav1d_pic_to_pixelbuffer(session, &pic);
+                    vt_frame_meta_t meta;
+                    int hasMeta = vt_meta_ring_pop_locked(session, pic.m.offset, &meta);
+                    CMTimeScale pScale = session->lastPtsScale > 0 ? session->lastPtsScale : 90000;
+                    CMTimeScale dScale = session->lastDurScale > 0 ? session->lastDurScale : pScale;
+                    CMTime picPts = CMTimeMake(pic.m.timestamp, pScale);
+                    CMTime picDur = (pic.m.duration > 0) ? CMTimeMake(pic.m.duration, dScale) : dur;
+                    int effSuppress = hasMeta ? meta.suppressOutput : suppressOutput;
+                    CVPixelBufferRef pb = effSuppress ? NULL : vt_dav1d_pic_to_pixelbuffer(session, &pic);
                     dav1d_picture_unref(&pic);
-                    if (!suppressOutput && pb) {
-                        pthread_mutex_unlock(&session->lock);
-                        if (handler) handler(noErr, 0, pb, pts, dur);
-                        else if (cbFn) cbFn(cbRefCon, sourceFrameRefCon, noErr, 0, pb, pts, dur);
-                        CVPixelBufferRelease(pb);
-                        pthread_mutex_lock(&session->lock);
-                    }
+                    vt_deliver_decoded_frame_locked(session, pb, hasMeta ? &meta : NULL,
+                                                    picPts, picDur, sourceFrameRefCon, handler);
+                    if (hasMeta && meta.handler) Block_release(meta.handler);
                 } else {
                     break;
                 }
@@ -989,15 +1181,18 @@ static OSStatus vt_decode_common(
             Dav1dPicture pic;
             memset(&pic, 0, sizeof(pic));
             if (dav1d_get_picture(session->dav1d, &pic) == 0) {
-                CVPixelBufferRef pb = suppressOutput ? NULL : vt_dav1d_pic_to_pixelbuffer(session, &pic);
+                vt_frame_meta_t meta;
+                int hasMeta = vt_meta_ring_pop_locked(session, pic.m.offset, &meta);
+                CMTimeScale pScale = session->lastPtsScale > 0 ? session->lastPtsScale : 90000;
+                CMTimeScale dScale = session->lastDurScale > 0 ? session->lastDurScale : pScale;
+                CMTime picPts = CMTimeMake(pic.m.timestamp, pScale);
+                CMTime picDur = (pic.m.duration > 0) ? CMTimeMake(pic.m.duration, dScale) : dur;
+                int effSuppress = hasMeta ? meta.suppressOutput : suppressOutput;
+                CVPixelBufferRef pb = effSuppress ? NULL : vt_dav1d_pic_to_pixelbuffer(session, &pic);
                 dav1d_picture_unref(&pic);
-                if (!suppressOutput && pb) {
-                    pthread_mutex_unlock(&session->lock);
-                    if (handler) handler(noErr, 0, pb, pts, dur);
-                    else if (cbFn) cbFn(cbRefCon, sourceFrameRefCon, noErr, 0, pb, pts, dur);
-                    CVPixelBufferRelease(pb);
-                    pthread_mutex_lock(&session->lock);
-                }
+                vt_deliver_decoded_frame_locked(session, pb, hasMeta ? &meta : NULL,
+                                                picPts, picDur, sourceFrameRefCon, handler);
+                if (hasMeta && meta.handler) Block_release(meta.handler);
             }
         }
     } else {
@@ -1006,10 +1201,12 @@ static OSStatus vt_decode_common(
         session->avpkt->size = (int)dataLen;
         session->avpkt->pts = CMTIME_IS_NUMERIC(pts) ? pts.value : AV_NOPTS_VALUE;
         session->avpkt->duration = CMTIME_IS_NUMERIC(dur) ? dur.value : 0;
+        session->avpkt->opaque = (void *)(uintptr_t)metaTag;
 
         int r = avcodec_send_packet(session->avctx, session->avpkt);
         session->avpkt->data = NULL;
         session->avpkt->size = 0;
+        session->avpkt->opaque = NULL;
         free(dataCopy);
 
         if (r < 0 && r != AVERROR(EAGAIN)) {
@@ -1022,18 +1219,18 @@ static OSStatus vt_decode_common(
                     status = kVTVideoDecoderMalfunctionErr;
                     break;
                 }
+                int64_t ftag = (int64_t)(uintptr_t)session->avframe->opaque;
+                vt_frame_meta_t meta;
+                int hasMeta = vt_meta_ring_pop_locked(session, ftag, &meta);
                 int64_t fpts = session->avframe->pts;
-                CMTime outPts = (fpts != AV_NOPTS_VALUE && CMTIME_IS_NUMERIC(pts) && pts.timescale > 0)
-                    ? CMTimeMake(fpts, pts.timescale) : pts;
-                CVPixelBufferRef pb = suppressOutput ? NULL : vt_avframe_to_pixelbuffer(session, session->avframe);
+                CMTimeScale pScale = session->lastPtsScale > 0 ? session->lastPtsScale : 90000;
+                CMTime outPts = (fpts != AV_NOPTS_VALUE) ? CMTimeMake(fpts, pScale) : pts;
+                int effSuppress = hasMeta ? meta.suppressOutput : suppressOutput;
+                CVPixelBufferRef pb = effSuppress ? NULL : vt_avframe_to_pixelbuffer(session, session->avframe);
                 av_frame_unref(session->avframe);
-                if (!suppressOutput && pb) {
-                    pthread_mutex_unlock(&session->lock);
-                    if (handler) handler(noErr, 0, pb, outPts, dur);
-                    else if (cbFn) cbFn(cbRefCon, sourceFrameRefCon, noErr, 0, pb, outPts, dur);
-                    CVPixelBufferRelease(pb);
-                    pthread_mutex_lock(&session->lock);
-                }
+                vt_deliver_decoded_frame_locked(session, pb, hasMeta ? &meta : NULL,
+                                                outPts, dur, sourceFrameRefCon, handler);
+                if (hasMeta && meta.handler) Block_release(meta.handler);
             }
         }
     }
@@ -1069,8 +1266,8 @@ OSStatus VTDecompressionSessionFinishDelayedFrames(VTDecompressionSessionRef ses
         pthread_mutex_unlock(&session->lock);
         return kVTInvalidSessionErr;
     }
-    VTDecompressionOutputCallback cbFn = session->callback.decompressionOutputCallback;
-    void *cbRefCon = session->callback.decompressionOutputRefCon;
+    CMTimeScale pScale = session->lastPtsScale > 0 ? session->lastPtsScale : 90000;
+    CMTimeScale dScale = session->lastDurScale > 0 ? session->lastDurScale : pScale;
 
     if (session->useDav1d && session->dav1d) {
         for (;;) {
@@ -1078,38 +1275,34 @@ OSStatus VTDecompressionSessionFinishDelayedFrames(VTDecompressionSessionRef ses
             memset(&pic, 0, sizeof(pic));
             int getRes = dav1d_get_picture(session->dav1d, &pic);
             if (getRes != 0) break;
-            CMTime pts = CMTimeMake(pic.m.timestamp, 90000);
-            CMTime dur = CMTimeMake(pic.m.duration, 90000);
-            CVPixelBufferRef pb = vt_dav1d_pic_to_pixelbuffer(session, &pic);
+            vt_frame_meta_t meta;
+            int hasMeta = vt_meta_ring_pop_locked(session, pic.m.offset, &meta);
+            CMTime pts = CMTimeMake(pic.m.timestamp, pScale);
+            CMTime dur = (pic.m.duration > 0) ? CMTimeMake(pic.m.duration, dScale) : kCMTimeInvalid;
+            CVPixelBufferRef pb = (hasMeta && meta.suppressOutput) ? NULL : vt_dav1d_pic_to_pixelbuffer(session, &pic);
             dav1d_picture_unref(&pic);
-            if (pb && cbFn) {
-                pthread_mutex_unlock(&session->lock);
-                cbFn(cbRefCon, NULL, noErr, 0, pb, pts, dur);
-                CVPixelBufferRelease(pb);
-                pthread_mutex_lock(&session->lock);
-            } else if (pb) {
-                CVPixelBufferRelease(pb);
-            }
+            vt_deliver_decoded_frame_locked(session, pb, hasMeta ? &meta : NULL,
+                                            pts, dur, NULL, NULL);
+            if (hasMeta && meta.handler) Block_release(meta.handler);
         }
         dav1d_flush(session->dav1d);
     } else if (session->avctx) {
         avcodec_send_packet(session->avctx, NULL);
         while (avcodec_receive_frame(session->avctx, session->avframe) == 0) {
-            CMTime pts = (session->avframe->pts != AV_NOPTS_VALUE) ? CMTimeMake(session->avframe->pts, 90000) : kCMTimeInvalid;
-            CVPixelBufferRef pb = vt_avframe_to_pixelbuffer(session, session->avframe);
+            int64_t ftag = (int64_t)(uintptr_t)session->avframe->opaque;
+            vt_frame_meta_t meta;
+            int hasMeta = vt_meta_ring_pop_locked(session, ftag, &meta);
+            CMTime pts = (session->avframe->pts != AV_NOPTS_VALUE) ? CMTimeMake(session->avframe->pts, pScale) : kCMTimeInvalid;
+            CVPixelBufferRef pb = (hasMeta && meta.suppressOutput) ? NULL : vt_avframe_to_pixelbuffer(session, session->avframe);
             av_frame_unref(session->avframe);
-            if (pb && cbFn) {
-                pthread_mutex_unlock(&session->lock);
-                cbFn(cbRefCon, NULL, noErr, 0, pb, pts, kCMTimeInvalid);
-                CVPixelBufferRelease(pb);
-                pthread_mutex_lock(&session->lock);
-            } else if (pb) {
-                CVPixelBufferRelease(pb);
-            }
+            vt_deliver_decoded_frame_locked(session, pb, hasMeta ? &meta : NULL,
+                                            pts, kCMTimeInvalid, NULL, NULL);
+            if (hasMeta && meta.handler) Block_release(meta.handler);
         }
         avcodec_flush_buffers(session->avctx);
     }
 
+    vt_meta_ring_clear_locked(session);
     pthread_mutex_unlock(&session->lock);
     return noErr;
 }

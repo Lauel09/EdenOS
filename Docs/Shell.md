@@ -39,8 +39,8 @@ greps for:
 
 | Marker | Meaning |
 |---|---|
-| `RAVYNOS-LOADER-OK` | the loader is running and can drive the UART |
-| `RAVYNOS-KERNEL-LOAD <n> bytes, image …` | an ELF payload was validated and staged |
+| `EDENOS-LOADER-OK` | the loader is running and can drive the UART |
+| `EDENOS-KERNEL-LOAD <n> bytes, image …` | an ELF payload was validated and staged |
 | `RAVYNOS-KERNEL-OK` | the kernel is running, no boot services |
 | `RAVYNOS-KSHELL-OK` | the kernel console is reading commands |
 | `RAVYNOS-SHELL-OK` | the UEFI shell's interactive loop is up |

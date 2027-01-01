@@ -651,6 +651,58 @@ static void eden_mtl_shared_event_notify_trampoline(void *raw, uint64_t val) {
     });
 }
 
+@implementation MTLSharedEventHandle {
+    uint32_t _edenSyncID;
+    NSString *_label;
+}
+
+@synthesize label = _label;
+
++ (BOOL)supportsSecureCoding {
+    return YES;
+}
+
+- (instancetype)_initWithSyncID:(uint32_t)syncID label:(NSString *)label {
+    self = [super init];
+    if (self) {
+        _edenSyncID = syncID;
+        _label = [label copy];
+    }
+    return self;
+}
+
+- (uint32_t)_edenSyncID {
+    return _edenSyncID;
+}
+
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeInt64:(int64_t)_edenSyncID forKey:@"edenSyncID"];
+    if (_label) {
+        [coder encodeObject:_label forKey:@"label"];
+    }
+}
+
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super init];
+    if (self) {
+        int64_t raw = [coder decodeInt64ForKey:@"edenSyncID"];
+        if (raw <= 0 || raw > 0xffffffffLL) {
+            [self release];
+            return nil;
+        }
+        _edenSyncID = (uint32_t)raw;
+        id lbl = [coder decodeObjectOfClass:[NSString class] forKey:@"label"];
+        _label = [lbl copy];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_label release];
+    [super dealloc];
+}
+@end
+
 @interface EdenMTLSharedEvent : NSObject <MTLSharedEvent> {
 @public
     id<MTLDevice> _device;
@@ -694,6 +746,27 @@ static void eden_mtl_shared_event_notify_trampoline(void *raw, uint64_t val) {
         _waiters = [[NSMutableArray alloc] init];
     }
     return self;
+}
+
+- (instancetype)initWithDevice:(id<MTLDevice>)device vkmEvent:(eden_vkm_event_t *)vkm label:(NSString *)label {
+    self = [super init];
+    if (self) {
+        _device = [device retain];
+        _vkm = vkm;
+        _label = [label copy];
+        _signaledValue = vkm ? eden_vkm_shared_event_get_value(vkm) : 0;
+        pthread_mutex_init(&_lock, NULL);
+        pthread_cond_init(&_cond, NULL);
+        _waiters = [[NSMutableArray alloc] init];
+    }
+    return self;
+}
+
+- (MTLSharedEventHandle *)newSharedEventHandle {
+    if (!_vkm) return nil;
+    uint32_t syncID = eden_vkm_shared_event_export_sync_id(_vkm);
+    if (syncID == 0) return nil;
+    return [[MTLSharedEventHandle alloc] _initWithSyncID:syncID label:_label];
 }
 
 - (uint64_t)signaledValue {
@@ -844,6 +917,19 @@ id<MTLEvent> _EdenMTLCreateEvent(id<MTLDevice> device) {
 
 id<MTLSharedEvent> _EdenMTLCreateSharedEvent(id<MTLDevice> device) {
     return [[EdenMTLSharedEvent alloc] initWithDevice:device];
+}
+
+id<MTLSharedEvent> _EdenMTLCreateSharedEventWithHandle(id<MTLDevice> device,
+                                                       MTLSharedEventHandle *handle) {
+    if (!device || !handle) return nil;
+    uint32_t syncID = [handle _edenSyncID];
+    if (syncID == 0) return nil;
+    if (![device respondsToSelector:@selector(_edenVkmDevice)]) return nil;
+    eden_vkm_device_t *vdev = (eden_vkm_device_t *)[(id)device _edenVkmDevice];
+    if (!vdev) return nil;
+    eden_vkm_event_t *vkm = eden_vkm_shared_event_import(vdev, syncID);
+    if (!vkm) return nil;
+    return [[EdenMTLSharedEvent alloc] initWithDevice:device vkmEvent:vkm label:handle.label];
 }
 
 /* ------------------------------------------------------------------------- */

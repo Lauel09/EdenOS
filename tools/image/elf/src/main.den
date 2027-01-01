@@ -54,7 +54,7 @@ fn print_help() {
     print("              [--max-end MAX_END] [--json PATH] [-q]")
     print("              path")
     print("")
-    print("validate a ravynOS kernel ELF64 image")
+    print("validate a EdenOS kernel ELF64 image")
     print("")
     print("positional arguments:")
     print("  path")

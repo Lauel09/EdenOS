@@ -229,7 +229,7 @@ build_and_stage() {
     "$EDEN_CC" -target "$triple" $aflags -isysroot "$sdk" -mmacos-version-min=10.15 \
         -O2 -fPIC -Wno-four-char-constants -Wno-nullability-completeness \
         -Wno-strict-prototypes -Wno-missing-method-return-type -Wno-expansion-to-defined \
-        -I"$ROOT/Frameworks/CoreVideo" -I"$ROOT/Frameworks" -I"$ROOT/Frameworks/OpenGL/include" \
+        -I"$ROOT/include" -I"$ROOT/Frameworks/CoreVideo" -I"$ROOT/Frameworks" -I"$ROOT/Frameworks/OpenGL/include" \
         -F"$sr/System/Library/Frameworks" -F"$sdk/System/Library/Frameworks" \
         -dynamiclib \
         "$ROOT/Frameworks/CoreVideo/CVBase.m" \

@@ -2,7 +2,7 @@
  *
  * This tree's XNU enters from UEFI in 64-bit long mode, not 32-bit protected
  * mode.  osfmk/x86_64/start.s says so directly ("When entering from UEFI
- * (i.e. ravynOS) we are already in 64bit long mode"), has .code64 at
+ * (i.e. EdenOS) we are already in 64bit long mode"), has .code64 at
  * L_pstart_common, and its SWITCH_TO_64BIT_MODE macro is commented out.  The
  * old trampoline here dropped to a 32-bit compatibility segment before the
  * jump; _pstart's first .code64 block then executed `mov %ax,%ss` with a null
