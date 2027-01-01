@@ -4,7 +4,7 @@ SUBDIR =
 KEXT = IOVirtIOFamily
 KERNEL_PRIVATE = yes
 INFO_PLIST = Info.plist
-BUNDLE_IDENTIFIER = org.puredarwin.iokit.IOVirtIOFamily
+BUNDLE_IDENTIFIER = org.edenos.iokit.IOVirtIOFamily
 BUNDLE_VERSION = 1.0.0
 
 CXXSTD = gnu++11
