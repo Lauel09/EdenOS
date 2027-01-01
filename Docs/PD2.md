@@ -76,7 +76,7 @@ code enters the tree. PDDRM* (PD3-owned, out of scope) was not audited here.
   verbatim from the reference (license headers untouched); added Eden bmake
   Makefiles and wired all three into the arm64 and x86_64 SUBDIR lists.
 - IONVMEFamily bundle id is Apple's `com.apple.iokit.IONVMEFamily`;
-  IOVirtIOBlock depends on `org.puredarwin.iokit.IOVirtIOFamily` per its
+  IOVirtIOBlock depends on `org.edenos.iokit.IOVirtIOFamily` per its
   OSBundleLibraries. Both are included in the regenerated arm64 kernelcache.
 - IOVirtIOGPU is independent of PDDRM but is not in the first boot set: it
   includes `Libraries/PDSurface/include` (PDSurface.h/PDSurfaceProtocol.h),
@@ -86,9 +86,8 @@ code enters the tree. PDDRM* (PD3-owned, out of scope) was not audited here.
 
 ## Proof
 
-- Static (host-only): `tools/tests/PD2-kc-check.sh` PASS over
-  `../build/sysroot-PD2` (manifest lists all three kext ids, each binary is an
-  arm64 Mach-O); output `tools/tests/PD2-kc-check.host.txt`.
+- Static (host-only): the manifest of `../build/sysroot-PD2` lists all three
+  kext ids, each binary an arm64 Mach-O.
 - arm64 build: `out/PD2/build-kexts.log` (three kexts compile and link,
   IONVMEFamily c904ebdf, IOVirtIOFamily 8de1d834, IOVirtIOBlock 4fbdc530);
   kernelcache 981bf25f regenerated with `tools/tests/B1-kc.sh`.

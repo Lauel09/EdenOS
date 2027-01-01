@@ -2182,7 +2182,7 @@ int virtiofs_vfs_register(void) {
     }
 
     g_vfs_lck_grp_attr = lck_grp_attr_alloc_init();
-    g_vfs_lck_grp = lck_grp_alloc_init("org.puredarwin.virtiofs", g_vfs_lck_grp_attr);
+    g_vfs_lck_grp = lck_grp_alloc_init("org.edenos.virtiofs", g_vfs_lck_grp_attr);
     g_vfs_lck_attr = lck_attr_alloc_init();
 
     struct vfs_fsentry vfe;

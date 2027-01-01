@@ -17,6 +17,10 @@
 - Extensions/pthread (SPDX:APSL-2.0)
 - kext_tools (SPDX:APSL-2.0)
 
+* Extensions/ApplePS2Controller/ApplePS2Keyboard.{cpp,h}, ApplePS2ScanCodes.h
+  and ApplePS2ToADBMap.h from apple-oss-distributions/ApplePS2Keyboard,
+  commit dae070ae4ef644e8952eec53aada7274fe4a901d (SPDX:APSL-1.1).
+
 * Imported from GitHub: PureDarwin/PureDarwin.git
 * Commit: 03eebbd9
 - xnu/osfmk/i386/pd_boot_mark.c from src/Kernel/xnu/osfmk/i386/pd_boot_mark.c
