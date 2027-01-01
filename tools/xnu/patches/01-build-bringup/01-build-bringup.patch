@@ -8614,7 +8614,7 @@ index 7a4bbd3..28a9d8c 100644
  
  /* Globals */
  typedef void (*PE_kputc_t)(char);
-@@ -61,6 +62,16 @@ __startup_func
+@@ -61,6 +62,17 @@ __startup_func
  static void
  PE_init_kprintf(void)
  {

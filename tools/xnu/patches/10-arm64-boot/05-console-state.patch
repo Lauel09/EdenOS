@@ -1,0 +1,144 @@
+diff --git a/osfmk/console/serial_console.c b/osfmk/console/serial_console.c
+index 7784e72..31370e6 100644
+--- a/osfmk/console/serial_console.c
++++ b/osfmk/console/serial_console.c
+@@ -130,11 +130,8 @@ SECURITY_READ_ONLY_EARLY(struct console_ops) cons_ops[] = {
+ 
+ SECURITY_READ_ONLY_EARLY(uint32_t) nconsops = (sizeof cons_ops / sizeof cons_ops[0]);
+ 
+-#if __x86_64__
++/* Written after lockdown when the screen is taken over or released. */
+ uint32_t cons_ops_index = VC_CONS_OPS;
+-#else
+-SECURITY_READ_ONLY_LATE(uint32_t) cons_ops_index = VC_CONS_OPS;
+-#endif
+ 
+ LCK_GRP_DECLARE(console_lck_grp, "console");
+ 
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+index 668da9d..ca22871 100644
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -34,6 +34,14 @@ static void     pe_prepare_images(void);
+ 
+ /* private globals */
+ SECURITY_READ_ONLY_LATE(PE_state_t) PE_state;
++
++/*
++ * The console geometry changes after lockdown when a display driver takes over
++ * the screen, so it is kept apart from PE_state.  PE_state.video holds only
++ * what the boot loader passed.
++ */
++static PE_Video pe_console_video;
++
+ TUNABLE_DT(uint32_t, PE_esdm_fuses, "/chosen", "esdm-fuses", "", 0, TUNABLE_DT_NONE);
+ TUNABLE_DT(uint32_t, PE_vmm_present, "/defaults", "vmm-present", "", 0, TUNABLE_DT_NONE);
+ 
+@@ -273,8 +281,8 @@ PE_initialize_console(PE_Video * info, int op)
+ {
+ 	static int last_console = -1;
+ 
+-	if (info && (info != &PE_state.video)) {
+-		info->v_scale = PE_state.video.v_scale;
++	if (info && (info != &pe_console_video)) {
++		info->v_scale = pe_console_video.v_scale;
+ 	}
+ 
+ 	switch (op) {
+@@ -287,7 +295,7 @@ PE_initialize_console(PE_Video * info, int op)
+ 	case kPEEnableScreen:
+ 		initialize_screen(info, op);
+ 		if (info) {
+-			PE_state.video = *info;
++			pe_console_video = *info;
+ 		}
+ 		kprintf("kPEEnableScreen %d\n", last_console);
+ 		if (last_console != -1) {
+@@ -361,7 +369,7 @@ PE_init_iokit(void)
+ 
+ 	pe_prepare_images();
+ 
+-	scale = PE_state.video.v_scale;
++	scale = pe_console_video.v_scale;
+ 	flip = 1;
+ 
+ #if defined(XNU_TARGET_OS_OSX)
+@@ -385,18 +393,18 @@ PE_init_iokit(void)
+ 	 * size; the progress-bar clamp loop below is an unsigned compare
+ 	 * against display_size / 2 and would spin forever.
+ 	 */
+-	if (PE_state.video.v_width == 0 || PE_state.video.v_height == 0) {
++	if (pe_console_video.v_width == 0 || pe_console_video.v_height == 0) {
+ 		show_progress = FALSE;
+ 	}
+ 
+ 	if (show_progress) {
+ 		/* Rotation: 0:normal, 1:right 90, 2:left 180, 3:left 90 */
+-		switch (PE_state.video.v_rotate) {
++		switch (pe_console_video.v_rotate) {
+ 		case 2:
+ 			flip = -1;
+ 			OS_FALLTHROUGH;
+ 		case 0:
+-			display_size = PE_state.video.v_height;
++			display_size = pe_console_video.v_height;
+ 			image_size = default_progress.height;
+ 			delta = &default_progress.dy;
+ 			break;
+@@ -405,7 +413,7 @@ PE_init_iokit(void)
+ 			OS_FALLTHROUGH;
+ 		case 3:
+ 		default:
+-			display_size = PE_state.video.v_width;
++			display_size = pe_console_video.v_width;
+ 			image_size = default_progress.width;
+ 			delta = &default_progress.dx;
+ 		}
+@@ -520,6 +528,7 @@ PE_init_platform(boolean_t vm_initialized, void *args)
+ 		PE_state.video.v_scale = ((boot_args_ptr->Video.v_depth >> kBootVideoDepthScaleShift) & kBootVideoDepthMask) + 1;
+ 		PE_state.video.v_display = boot_args_ptr->Video.v_display;
+ 		strlcpy(PE_state.video.v_pixelFormat, "BBBBBBBBGGGGGGGGRRRRRRRR", sizeof(PE_state.video.v_pixelFormat));
++		pe_console_video = PE_state.video;
+ 	}
+ 	if (!vm_initialized) {
+ 		/*
+@@ -614,17 +623,17 @@ PE_create_console(void)
+ 	 */
+ 	check_for_panic_log();
+ 
+-	if (PE_state.video.v_display) {
+-		PE_initialize_console(&PE_state.video, kPEGraphicsMode);
++	if (pe_console_video.v_display) {
++		PE_initialize_console(&pe_console_video, kPEGraphicsMode);
+ 	} else {
+-		PE_initialize_console(&PE_state.video, kPETextMode);
++		PE_initialize_console(&pe_console_video, kPETextMode);
+ 	}
+ }
+ 
+ int
+ PE_current_console(PE_Video * info)
+ {
+-	*info = PE_state.video;
++	*info = pe_console_video;
+ 	return 0;
+ }
+ 
+@@ -870,7 +879,7 @@ PE_sync_panic_buffers(void)
+ static void
+ pe_prepare_images(void)
+ {
+-	if ((1 & PE_state.video.v_rotate) != 0) {
++	if ((1 & pe_console_video.v_rotate) != 0) {
+ 		// Only square square images with radial symmetry are supported
+ 		// No need to actually rotate the data
+ 
+@@ -889,7 +898,7 @@ pe_prepare_images(void)
+ 	height = default_progress.height * default_progress.count;
+ 
+ 	// Scale images if the UI is being scaled
+-	if (PE_state.video.v_scale > 1) {
++	if (pe_console_video.v_scale > 1) {
+ 		new_data = kalloc(width * height * scale * scale);
+ 		if (new_data != 0) {
+ 			old_data = default_progress_data;

@@ -1,0 +1,29 @@
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+index ac4ed4d..f7d9a6d 100644
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1239,6 +1239,7 @@ void
+ vc_panic_putc(char c)
+ {
+ 	static unsigned int col, row;
++	static boolean_t cleared;
+ 	unsigned int cols = vinfo.v_width / ISO_CHAR_WIDTH;
+ 	unsigned int rows = vinfo.v_height / ISO_CHAR_HEIGHT;
+ 	unsigned int depth = vinfo.v_depth & 0xff;
+@@ -1248,6 +1249,16 @@ vc_panic_putc(char c)
+ 	    !vinfo.v_baseaddr || (depth != 30 && depth != 32) || !cols) {
+ 		return;
+ 	}
++	if (!cleared) {
++		/* Remove the window server's picture from behind the text. */
++		volatile uint32_t *screen = (volatile uint32_t *)vinfo.v_baseaddr;
++		size_t words = (size_t)vinfo.v_height * vinfo.v_rowbytes / 4;
++
++		cleared = TRUE;
++		for (size_t i = 0; i < words; i++) {
++			screen[i] = 0;
++		}
++	}
+ 	if (c == '\n' || col >= cols) {
+ 		col = 0;
+ 		row++;
