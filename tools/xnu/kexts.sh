@@ -64,12 +64,15 @@ for t in clang clang++; do
 done
 # One kext at a time, so that one failure does not hide the others.
 EXT=$SRC/Kernel/Extensions
+ONLY=${KEXTS:-}
 if [ -z "${KEXTS:-}" ]; then
     KEXTS=$(bmake -m "$ROOT/BSD/share/mk" -C "$EXT" TARGET_ARCH="$ARCH" -V SUBDIR)
     # EdenBacklight needs IOACPIFamily, which only the x86_64 list has.
     [ "$ARCH" = x86_64 ] || KEXTS="IOACPIFamily $KEXTS"
 fi
 DEST=$OUT/sysroot/System/Library/Extensions
+# A full build starts empty: a driver that the tree no longer has would stay.
+[ -n "${ONLY:-}" ] || rm -rf "$DEST"
 mkdir -p "$DEST"
 failed=
 for k in $KEXTS; do
