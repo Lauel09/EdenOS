@@ -474,12 +474,14 @@ def emit_fallback_header(out_path: Path, accents_spec: dict, modern_theme: dict)
     menu_sel_r = float(menu_metrics.get("menuBarSelectionRadius", 12.0))
     menu_sel_y = float(menu_metrics.get("menuBarSelectionInsetY", 3.0))
     menu_shadow_h = float(menu_metrics.get("menuBarShadowHeight", 0.0))
+    glass_tinted_lift = float(menu_metrics.get("glassTintedLift", 0.65))
     menu_classic = 1 if menu_styles.get("menuBar.style") == "classic" else 0
     lines.append(f"#define HARMONY_FALLBACK_MENUBAR_HEIGHT {menu_h:.2f}f")
     lines.append(f"#define HARMONY_FALLBACK_MENUBAR_SELECTION_RADIUS {menu_sel_r:.2f}f")
     lines.append(f"#define HARMONY_FALLBACK_MENUBAR_SELECTION_INSET_Y {menu_sel_y:.2f}f")
     lines.append(f"#define HARMONY_FALLBACK_MENUBAR_SHADOW_HEIGHT {menu_shadow_h:.2f}f")
     lines.append(f"#define HARMONY_FALLBACK_MENUBAR_STYLE_CLASSIC {menu_classic}")
+    lines.append(f"#define HARMONY_FALLBACK_GLASS_TINTED_LIFT {glass_tinted_lift:.2f}f")
     mats = modern_theme.get("materials", {})
     for mat_name, mat_id in sorted(MATERIAL_IDS.items(), key=lambda kv: kv[1]):
         m = mats[mat_name]

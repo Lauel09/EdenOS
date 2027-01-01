@@ -530,7 +530,7 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
                                         themeId:tid
                                     themeFamily:legacyFam
                                     accentColor:(uint32_t)[self harmonyAccentColor]
-                             enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u
+                             enableBackdropBlur:(uint32_t)[self glassStyle]
                                increaseContrast:[self isReduceTransparencyEnabled] ? 1u : 0u];
     return YES;
 }
@@ -556,7 +556,33 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
                                         themeId:[self harmonyThemeId]
                                     themeFamily:(uint32_t)[self harmonyThemeFamily]
                                     accentColor:clamped
-                             enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u
+                             enableBackdropBlur:(uint32_t)[self glassStyle]
+                               increaseContrast:[self isReduceTransparencyEnabled] ? 1u : 0u];
+    return YES;
+}
+
+- (NSInteger)glassStyle {
+    return [SSTheme glassStyle];
+}
+
+- (BOOL)setGlassStyle:(NSInteger)style {
+    int32_t clamped = (style <= 0) ? 0 : ((style >= 2) ? 2 : 1);
+    CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &clamped);
+    if (num) {
+        CFPreferencesSetValue(CFSTR("GlassStyle"), num, CFSTR("org.edenos.Harmony"),
+                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFRelease(num);
+    }
+    CFPreferencesSetValue(
+        CFSTR("EnableBackdropBlur"), (clamped > 0) ? kCFBooleanTrue : kCFBooleanFalse,
+        CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    [self _pushHarmonyPrefsToCompositorWithMask:(1u << 2)
+                                        themeId:[self harmonyThemeId]
+                                    themeFamily:(uint32_t)[self harmonyThemeFamily]
+                                    accentColor:(uint32_t)[self harmonyAccentColor]
+                             enableBackdropBlur:(uint32_t)clamped
                                increaseContrast:[self isReduceTransparencyEnabled] ? 1u : 0u];
     return YES;
 }
@@ -566,18 +592,7 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
 }
 
 - (BOOL)setBackdropBlurEnabled:(BOOL)enabled {
-    CFPreferencesSetValue(CFSTR("EnableBackdropBlur"), enabled ? kCFBooleanTrue : kCFBooleanFalse,
-                          CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
-                          kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
-    [self _pushHarmonyPrefsToCompositorWithMask:(1u << 2)
-                                        themeId:[self harmonyThemeId]
-                                    themeFamily:(uint32_t)[self harmonyThemeFamily]
-                                    accentColor:(uint32_t)[self harmonyAccentColor]
-                             enableBackdropBlur:enabled ? 1u : 0u
-                               increaseContrast:[self isReduceTransparencyEnabled] ? 1u : 0u];
-    return YES;
+    return [self setGlassStyle:(enabled ? 1 : 0)];
 }
 
 - (BOOL)isReduceTransparencyEnabled {
@@ -600,7 +615,7 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
                                         themeId:[self harmonyThemeId]
                                     themeFamily:(uint32_t)[self harmonyThemeFamily]
                                     accentColor:(uint32_t)[self harmonyAccentColor]
-                             enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u
+                             enableBackdropBlur:(uint32_t)[self glassStyle]
                                increaseContrast:enabled ? 1u : 0u];
     return YES;
 }
@@ -677,7 +692,8 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     }
     if (!result) {
         NSArray<NSString *> *avail = [self availableWallpaperPaths];
-        NSString *defPath = [kSSDesktopPicturesDir stringByAppendingPathComponent:@"Eden Meadow.jpg"];
+        NSString *defPath =
+            [kSSDesktopPicturesDir stringByAppendingPathComponent:@"Eden Meadow.jpg"];
         if ([avail containsObject:defPath])
             result = defPath;
         else if (avail.count > 0)

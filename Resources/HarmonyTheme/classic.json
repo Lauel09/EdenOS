@@ -59,7 +59,8 @@
     "dockBorderAlphaDark": 0.26,
     "menuBarSelectionRadius": 0.0,
     "menuBarSelectionInsetY": 0.0,
-    "menuBarShadowHeight": 0.0
+    "menuBarShadowHeight": 0.0,
+    "glassTintedLift": 0.0
   },
   "shadows": {
     "activeStdev": 20.0,

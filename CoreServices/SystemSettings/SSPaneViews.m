@@ -1012,7 +1012,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 @property (nonatomic, strong)
     NSMutableDictionary<NSString *, SSWallpaperTileView *> *tileViewsByPath;
 @property (nonatomic, strong) SSAlignedLabelView *statusLabel;
-@property (nonatomic, strong) NSSwitch *blurSwitch;
+@property (nonatomic, strong) NSSlider *glassSlider;
 @property (nonatomic, strong) NSSwitch *reduceTransparencySwitch;
 @property (nonatomic, assign) NSUInteger activeTab; /* 0=Theme, 1=Desktop (P8-DIFF-3) */
 @end
@@ -1059,9 +1059,14 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     [[SSBackend sharedBackend] setHarmonyAccentColor:tag];
 }
 
-- (void)toggleBackdropBlur:(NSSwitch *)sender {
-    BOOL en = ([sender state] == NSControlStateValueOn);
-    [[SSBackend sharedBackend] setBackdropBlurEnabled:en];
+- (void)glassSliderChanged:(NSSlider *)sender {
+    NSInteger level = (NSInteger)lround([sender doubleValue]);
+    if (level < 0)
+        level = 0;
+    if (level > 2)
+        level = 2;
+    [sender setDoubleValue:(double)level];
+    [[SSBackend sharedBackend] setGlassStyle:level];
 }
 
 - (void)toggleReduceTransparency:(NSSwitch *)sender {
@@ -1097,7 +1102,7 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         BOOL dark = curTheme.dark;
         NSString *activeThemeId = curTheme.themeId ?: [SSTheme harmonyThemeId];
         NSInteger accentIdx = curTheme.accentIndex;
-        BOOL blurEnabled = curTheme.backdropBlurEnabled;
+        NSInteger glassStyle = curTheme.glassStyle;
         BOOL reduceTransEnabled = curTheme.reduceTransparencyEnabled;
         NSArray<NSDictionary<NSString *, NSString *> *> *themes = [SSTheme installedThemes];
 
@@ -1203,48 +1208,66 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
             y += 98.0;
         }
 
-        /* 4. Opt-In Backdrop Blur Card (shown if active theme supports "backdropBlur") */
+        /* 4. Harmony Glass 3-stop slider Card (shown if active theme supports "backdropBlur") */
         if ([SSTheme activeThemeSupportsOption:@"backdropBlur"]) {
-            SSFlippedView *blurCard = SSMakeCard(NSMakeRect(24, y, cardW, 64));
-            [blurCard addSubview:SSMakeLabel(NSMakeRect(16, 12, 260, 19), @"Backdrop Blur (Opt-In)",
-                                             13.0, NSFontWeightMedium, [NSColor labelColor])];
-            [blurCard addSubview:
-                          SSMakeLabel(
-                              NSMakeRect(16, 33, cardW - 100, 17),
-                              blurEnabled
-                                  ? @"Frosted translucency enabled behind sidebars, menus, and Dock"
-                                  : @"Off by default for crisp legibility and zero compositor blur "
-                                    @"overhead",
-                              11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+            SSFlippedView *glassCard = SSMakeCard(NSMakeRect(24, y, cardW, 68));
+            [glassCard addSubview:SSMakeLabel(NSMakeRect(16, 24, 160, 20), @"Glass", 13.0,
+                                              NSFontWeightMedium, [NSColor labelColor])];
 
-            NSSwitch *blurSw = SSMakeSwitch(NSMakeRect(cardW - 54, 21, 38, 22), blurEnabled, self,
-                                            @selector(toggleBackdropBlur:));
-            [blurCard addSubview:blurSw];
-            self.blurSwitch = blurSw;
-            [root addSubview:blurCard];
-            y += 78.0;
+            CGFloat sliderW = 216.0;
+            CGFloat sliderX = cardW - 16.0 - sliderW;
+            NSSlider *slider =
+                [[NSSlider alloc] initWithFrame:NSMakeRect(sliderX, 14, sliderW, 24)];
+            [slider setMinValue:0.0];
+            [slider setMaxValue:2.0];
+            [slider setNumberOfTickMarks:3];
+            [slider setAllowsTickMarkValuesOnly:YES];
+            [slider setContinuous:NO];
+            [slider setDoubleValue:(double)glassStyle];
+            [slider setTarget:self];
+            [slider setAction:@selector(glassSliderChanged:)];
+            [slider setAutoresizingMask:NSViewMinXMargin];
+            [glassCard addSubview:slider];
+            self.glassSlider = slider;
+
+            CGFloat stopW = floor(sliderW / 3.0);
+            SSAlignedLabelView *clearLbl = SSMakeAlignedLabel(
+                NSMakeRect(sliderX, 40, stopW, 16), @"Clear", 10.5,
+                (glassStyle == 0) ? NSFontWeightSemibold : NSFontWeightRegular,
+                (glassStyle == 0) ? [NSColor labelColor] : [NSColor secondaryLabelColor], 0);
+            [clearLbl setAutoresizingMask:NSViewMinXMargin];
+            [glassCard addSubview:clearLbl];
+
+            SSAlignedLabelView *frostedLbl = SSMakeAlignedLabel(
+                NSMakeRect(sliderX + stopW, 40, stopW, 16), @"Frosted", 10.5,
+                (glassStyle == 1) ? NSFontWeightSemibold : NSFontWeightRegular,
+                (glassStyle == 1) ? [NSColor labelColor] : [NSColor secondaryLabelColor], 1);
+            [frostedLbl setAutoresizingMask:NSViewMinXMargin];
+            [glassCard addSubview:frostedLbl];
+
+            SSAlignedLabelView *tintedLbl = SSMakeAlignedLabel(
+                NSMakeRect(sliderX + stopW * 2.0, 40, sliderW - stopW * 2.0, 16), @"Tinted", 10.5,
+                (glassStyle == 2) ? NSFontWeightSemibold : NSFontWeightRegular,
+                (glassStyle == 2) ? [NSColor labelColor] : [NSColor secondaryLabelColor], 2);
+            [tintedLbl setAutoresizingMask:NSViewMinXMargin];
+            [glassCard addSubview:tintedLbl];
+
+            [root addSubview:glassCard];
+            y += 80.0;
         }
 
         /* 5. Reduce Transparency Card (shown if active theme supports "increaseContrast") */
         if ([SSTheme activeThemeSupportsOption:@"increaseContrast"]) {
-            SSFlippedView *rtCard = SSMakeCard(NSMakeRect(24, y, cardW, 64));
-            [rtCard addSubview:SSMakeLabel(NSMakeRect(16, 12, 260, 19), @"Reduce Transparency",
+            SSFlippedView *rtCard = SSMakeCard(NSMakeRect(24, y, cardW, 48));
+            [rtCard addSubview:SSMakeLabel(NSMakeRect(16, 14, 260, 20), @"Reduce Transparency",
                                            13.0, NSFontWeightMedium, [NSColor labelColor])];
-            [rtCard addSubview:
-                        SSMakeLabel(
-                            NSMakeRect(16, 33, cardW - 100, 17),
-                            reduceTransEnabled
-                                ? @"Solid opaque surfaces for menu bar, menus, popovers, and Dock"
-                                : @"Use translucent Tahoe glass for menu bar, menus, popovers, and "
-                                  @"Dock",
-                            11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
 
-            NSSwitch *rtSw = SSMakeSwitch(NSMakeRect(cardW - 54, 21, 38, 22), reduceTransEnabled,
+            NSSwitch *rtSw = SSMakeSwitch(NSMakeRect(cardW - 54, 13, 38, 22), reduceTransEnabled,
                                           self, @selector(toggleReduceTransparency:));
             [rtCard addSubview:rtSw];
             self.reduceTransparencySwitch = rtSw;
             [root addSubview:rtCard];
-            y += 78.0;
+            y += 62.0;
         }
     } else {
         /* Desktop Pictures section header + rounded aspect-fill wallpaper grid */

@@ -340,7 +340,7 @@ NSColor *FLIconTintColor(FLIconCategory category) {
     self = [super initWithFrame:frameRect];
     if (self) {
         [self setMaterial:NSVisualEffectMaterialSidebar];
-        [self setBlendingMode:NSVisualEffectBlendingModeBehindWindow];
+        [self setBlendingMode:NSVisualEffectBlendingModeWithinWindow];
         [self setState:NSVisualEffectStateFollowsWindowActiveState];
 
         _stackView = [[FLSidebarStackView alloc] initWithFrame:[self bounds]];

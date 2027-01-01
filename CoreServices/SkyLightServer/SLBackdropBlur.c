@@ -31,6 +31,7 @@
 
 static sl_harmony_theme_data_t g_theme_data;
 static int g_theme_data_init = 0;
+static int g_bd_glass_level = 0; /* 0 = Clear, 1 = Frosted, 2 = Tinted */
 
 #if defined(SL_USE_COREUI_THEME)
 static uint8_t sl_col_u8(double v) {
@@ -54,6 +55,7 @@ static void sl_backdrop_init_fallback_theme_data(sl_harmony_theme_data_t *td, in
     td->hud_corner_radius_pt = 16.0f;
     td->hud_sel_radius_pt = 13.0f;
     td->rim_contrast_boost = high_contrast ? 1.35f : 1.0f;
+    td->glass_tinted_lift = HARMONY_FALLBACK_GLASS_TINTED_LIFT;
     td->no_blur_tint_alpha[0] = 0.96f;
     td->no_blur_tint_alpha[1] = 0.95f;
 
@@ -212,6 +214,8 @@ void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
         td.menu_bar_selection_inset_y_pt = (float)v;
     if (CUIHarmonyThemeGetMetricForId(resolved, "menuBarShadowHeight", &v) && v >= 0.0)
         td.menu_bar_shadow_height_pt = (float)v;
+    if (CUIHarmonyThemeGetMetricForId(resolved, "glassTintedLift", &v) && v >= 0.0)
+        td.glass_tinted_lift = (float)v;
 
     if (td.bevel_strength > 0.0f) {
         td.hud_corner_radius_pt = 8.0f;
@@ -343,6 +347,18 @@ int sl_backdrop_get_harmony_high_contrast(void) {
     return sl_backdrop_get_theme_data()->high_contrast;
 }
 
+int sl_backdrop_get_glass_level(void) {
+    return g_bd_glass_level;
+}
+
+void sl_backdrop_set_glass_level(int level) {
+    int clamped = (level < 0) ? 0 : (level > 2 ? 2 : level);
+    if (g_bd_glass_level != clamped) {
+        g_bd_glass_level = clamped;
+        g_theme_data.theme_gen++;
+    }
+}
+
 void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out) {
     if (out == NULL)
         return;
@@ -350,6 +366,22 @@ void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out) {
     const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
     if (material > SL_BACKDROP_MATERIAL_NONE && material <= SL_BACKDROP_MATERIAL_MAX) {
         *out = td->materials[material];
+        if (g_bd_glass_level >= 2 && !td->high_contrast && td->glass_tinted_lift > 0.0f &&
+            (material == SL_BACKDROP_MATERIAL_DOCK || material == SL_BACKDROP_MATERIAL_MENU ||
+             material == SL_BACKDROP_MATERIAL_POPOVER ||
+             material == SL_BACKDROP_MATERIAL_HUD_WINDOW ||
+             material == SL_BACKDROP_MATERIAL_MENUBAR ||
+             material == SL_BACKDROP_MATERIAL_TITLEBAR)) {
+            float lift = td->glass_tinted_lift;
+            if (lift > 1.0f)
+                lift = 1.0f;
+            out->light_tint_alpha = out->light_tint_alpha + lift * (1.0f - out->light_tint_alpha);
+            out->dark_tint_alpha = out->dark_tint_alpha + lift * (1.0f - out->dark_tint_alpha);
+            if (out->light_tint_alpha > 1.0f)
+                out->light_tint_alpha = 1.0f;
+            if (out->dark_tint_alpha > 1.0f)
+                out->dark_tint_alpha = 1.0f;
+        }
     }
 }
 

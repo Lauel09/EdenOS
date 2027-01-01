@@ -60,7 +60,8 @@
     "dockBorderAlphaDark": 0.28,
     "menuBarSelectionRadius": 12.0,
     "menuBarSelectionInsetY": 3.0,
-    "menuBarShadowHeight": 2.0
+    "menuBarShadowHeight": 2.0,
+    "glassTintedLift": 0.65
   },
   "shadows": {
     "activeStdev": 20.0,
@@ -102,13 +103,13 @@
       "darkOpacity": 0.49
     },
     "sidebar": {
-      "blurRadius": 20.0,
-      "saturation": 2.2,
+      "blurRadius": 10.0,
+      "saturation": 1.08,
       "cornerRadius": 12.0,
-      "lightTint": "#E0DEE2",
+      "lightTint": "#ECECEE",
       "lightOpacity": 0.94,
-      "darkTint": "#2F2C33",
-      "darkOpacity": 0.83
+      "darkTint": "#242426",
+      "darkOpacity": 0.94
     },
     "hudWindow": {
       "blurRadius": 26.0,

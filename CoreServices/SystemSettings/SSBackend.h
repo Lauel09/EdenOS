@@ -85,6 +85,8 @@
 - (BOOL)setHarmonyThemeId:(NSString *)themeId;
 - (NSInteger)harmonyAccentColor;
 - (BOOL)setHarmonyAccentColor:(NSInteger)accent;
+- (NSInteger)glassStyle;
+- (BOOL)setGlassStyle:(NSInteger)style;
 - (BOOL)isBackdropBlurEnabled;
 - (BOOL)setBackdropBlurEnabled:(BOOL)enabled;
 - (BOOL)isReduceTransparencyEnabled;
