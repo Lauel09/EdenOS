@@ -78,11 +78,14 @@ public:
     virtual bool InitToEndpoint(const IOUSBEndpointDescriptor *endpoint, UInt8 speed,
                                 USBDeviceAddress address, IOUSBController * controller);
 	
+    /* Obsolete: these two return NULL. The attribute stops new calls. */
     static IOUSBPipe *ToEndpoint(const IOUSBEndpointDescriptor *endpoint, UInt8 speed,
-                                 USBDeviceAddress address, IOUSBController * controller);
+                                 USBDeviceAddress address, IOUSBController * controller)
+        __attribute__((unavailable("returns NULL")));
 	
     static IOUSBPipe *ToEndpoint(const IOUSBEndpointDescriptor *endpoint,
-                                 IOUSBDevice * device, IOUSBController * controller);
+                                 IOUSBDevice * device, IOUSBController * controller)
+        __attribute__((unavailable("returns NULL")));
 	
     static IOUSBPipe *ToEndpoint(const IOUSBEndpointDescriptor *endpoint,
                                  IOUSBDevice * device, IOUSBController * controller, IOUSBInterface *interface);

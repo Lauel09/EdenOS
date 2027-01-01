@@ -37,7 +37,7 @@ sysctl hw.model hw.ncpu hw.memsize kern.boottime vm.loadavg > "$OUT/sysctl.txt" 
 command -v vm_stat >/dev/null 2>&1 && vm_stat > "$OUT/vm_stat_before.txt" 2>&1 || true
 command -v kextstat >/dev/null 2>&1 && kextstat > "$OUT/kextstat.txt" 2>&1 || true
 if command -v ioreg >/dev/null 2>&1; then
-    ioreg -w 0 -r -c EdenXHCIPort > "$OUT/ioreg-xhci.txt" 2>&1 || true
+    ioreg -w 0 -r -c EdenUSBController > "$OUT/ioreg-xhci.txt" 2>&1 || true
     ioreg -w 0 -r -c IOGOPFramebuffer > "$OUT/ioreg-gop.txt" 2>&1 || true
     ioreg -w 0 -r -c EdenI2CHIDDevice > "$OUT/ioreg-i2c.txt" 2>&1 || true
 fi
@@ -47,7 +47,7 @@ for f in /var/log/WindowServer.log /tmp/dock.log /tmp/systemuiserver.log /var/lo
     [ -r "$f" ] && tail -n 400 "$f" > "$OUT/$(basename "$f")" 2>/dev/null || true
 done
 cat "$OUT/dmesg.log" "$OUT/WindowServer.log" "$OUT/log-show.txt" 2>/dev/null \
-    | grep -E "NEON-CA perf|W7SKY|EdenXHCIPort|BOT |timeout|STALL|polling-only|hfs:|EdenI2C|EdenDesignWareI2C|ihidev" \
+    | grep -E "NEON-CA perf|W7SKY|IOUSBFamily:|uhub|umass|timeout|STALL|polling-only|hfs:|EdenI2C|EdenDesignWareI2C|ihidev" \
     | tail -n 200 > "$OUT/perf-and-usb.log" || true
 cp -f /Library/Logs/DiagnosticReports/*.ips "$OUT/crashes/" 2>/dev/null || true
 cp -f "$HOME/Library/Logs/DiagnosticReports/"*.ips "$OUT/crashes/" 2>/dev/null || true

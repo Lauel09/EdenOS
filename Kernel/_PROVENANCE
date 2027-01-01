@@ -28,10 +28,6 @@
 
 * Imported from GitHub: PureDarwin/PureDarwin.git
 * Commit: 37aa1bf7ac26b17fa62f9d4c22433b0975fba8a0
-- Parts of src/Kernel/Extensions/RavynXHCIPort/RavynXHCIPort.cpp ported to
-  Extensions/EdenXHCIPort/EdenXHCIPort.cpp (SPDX:MIT, The PureDarwin Project):
-  the 8-byte device descriptor read with evaluateEP0MaxPacket, and the byte
-  count of short control transfers.
 
 * Imported from GitHub: openbsd/src (https://github.com/openbsd/src)
 * Commit: 856edbca5f7bed896a9209757efa0ad078091b80

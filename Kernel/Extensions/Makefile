@@ -9,7 +9,7 @@ SUBDIR = IOPCIFamily IOStorageFamily IONVMEFamily IOVirtIOFamily \
 	 IOVirtIOBlock IOVirtIOFS EdenFUSE msdosfs hfs AppleFileSystemDriver \
 	 EdenAHCIPort IOGraphics corecrypto pthread IOHIDFamily \
 	 EdenBacklight \
-	 EdenVirtIOHID EdenXHCIPort IOUSBFamily \
+	 EdenVirtIOHID IOUSBFamily \
 	 IONetworkingFamily EdenVirtIONet EdenVirtIOConsole EdenGPUCore IOSurface \
 	 IOAudioFamily IOVirtIOSound EdenIntelHDA IOVirtIOGPU \
 	 EdenI2C EdenDesignWareI2C EdenI2CHID
@@ -18,7 +18,7 @@ SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily AppleI386PCI IOStorageFamily IONVMEF
 	 IOVirtIOFamily IOVirtIOBlock IOVirtIOFS EdenFUSE IOATAFamily \
 	 AppleIntelPIIXATA msdosfs hfs AppleFileSystemDriver EdenAHCIPort \
 	 IOGraphics EdenBacklight corecrypto pthread IOHIDFamily ApplePS2Controller \
-         EdenVirtIOHID EdenXHCIPort IOUSBFamily \
+         EdenVirtIOHID IOUSBFamily \
 	 IONetworkingFamily EdenVirtIONet EdenRealtek8169 EdenIntelE1000e \
 	 EdenVirtIOConsole EdenGPUCore IOSurface \
 	 IOAudioFamily IOVirtIOSound EdenIntelHDA IOVirtIOGPU \
@@ -74,7 +74,6 @@ kernelcache: ${SUBDIR}
 	${EXTENSIONS}/EdenBacklight/EdenBacklight.kext \
 	${EXTENSIONS}/IOHIDFamily/IOHIDFamily.kext \
 	${EXTENSIONS}/IOUSBFamily/IOUSBFamily.kext \
-	${EXTENSIONS}/EdenXHCIPort/EdenXHCIPort.kext \
 	${EXTENSIONS}/IOVirtIOFamily/IOVirtIOFamily.kext \
 	${EXTENSIONS}/IOVirtIOFS/IOVirtIOFS.kext \
 	${EXTENSIONS}/EdenFUSE/EdenFUSE.kext \

@@ -2,8 +2,8 @@
  * HB-L6-usb-xhci-probe.c -- Guest verification probe for HB-L6-usb-xhci.
  *
  * Verifies inside cold ARM64 QEMU:
- *   1. IORegistry live services: EdenXHCIPort, EdenXHCIMassStorageDisk,
- *      EdenXHCIKeyboardService (IOHIDEventService), EdenXHCIPointingService (IOHIDEventService).
+ *   1. IORegistry live services: EdenUSBController, EdenUSBDisk and one
+ *      EdenUSBHIDService (IOHIDEventService) each for keyboard and tablet.
  *   2. USB mass-storage stick (/dev/disk1 or non-root HFS+ /dev/diskN):
  *      mount -> 256 KB write -> fsync + F_FULLFSYNC -> SHA-256 -> unmount ->
  *      remount -> readback -> SHA-256 exact match -> clean unmount.
@@ -361,21 +361,19 @@ int main(int argc, char **argv)
         root_sha = argv[4];
     }
 
-    int n_xhci = count_matching_class("EdenXHCIPort");
-    int n_msc  = count_matching_class("EdenXHCIMassStorageDisk");
-    int n_kbd  = count_matching_class("EdenXHCIKeyboardService");
-    int n_ptr  = count_matching_class("EdenXHCIPointingService");
+    int n_xhci = count_matching_class("EdenUSBController");
+    int n_msc  = count_matching_class("EdenUSBDisk");
+    int n_usbhid = count_matching_class("EdenUSBHIDService");
     int n_hid  = count_matching_class("IOHIDEventService");
 
-    printf("XHCI-PROBE: ioreg EdenXHCIPort=%d EdenXHCIMassStorageDisk=%d "
-           "EdenXHCIKeyboardService=%d EdenXHCIPointingService=%d IOHIDEventService=%d\n",
-           n_xhci, n_msc, n_kbd, n_ptr, n_hid);
+    printf("XHCI-PROBE: ioreg EdenUSBController=%d EdenUSBDisk=%d "
+           "EdenUSBHIDService=%d IOHIDEventService=%d\n",
+           n_xhci, n_msc, n_usbhid, n_hid);
     fflush(stdout);
 
-    if (n_xhci < 1) { printf("XHCI-PROBE: FAIL missing EdenXHCIPort\n"); fail++; }
-    if (n_msc  < 1) { printf("XHCI-PROBE: FAIL missing EdenXHCIMassStorageDisk\n"); fail++; }
-    if (n_kbd  < 1) { printf("XHCI-PROBE: FAIL missing EdenXHCIKeyboardService\n"); fail++; }
-    if (n_ptr  < 1) { printf("XHCI-PROBE: FAIL missing EdenXHCIPointingService\n"); fail++; }
+    if (n_xhci < 1) { printf("XHCI-PROBE: FAIL missing EdenUSBController\n"); fail++; }
+    if (n_msc  < 1) { printf("XHCI-PROBE: FAIL missing EdenUSBDisk\n"); fail++; }
+    if (n_usbhid < 2) { printf("XHCI-PROBE: FAIL missing EdenUSBHIDService\n"); fail++; }
 
     mach_port_t hid_port = MACH_PORT_NULL;
     kern_return_t hkr = bootstrap_look_up(bootstrap_port, "com.apple.iohideventsystem", &hid_port);
