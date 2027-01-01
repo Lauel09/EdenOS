@@ -16,21 +16,20 @@ static void dock_pill_layout_metrics(const HSUITheme *theme, dock_orientation_t 
     (void)orient;
     if (!out)
         return;
-    out->pill_extra_cross_pt =
-        (theme && theme->valid) ? theme->metrics.dockPillExtraCross : 6.0;
-    out->edge_margin_pt =
-        (theme && theme->valid) ? theme->metrics.dockEdgeMargin : 5.0;
-    out->outer_pad_pt =
-        (theme && theme->valid) ? theme->metrics.dockOuterPad : 0.0;
-    out->baseline_inset_pt =
-        (theme && theme->valid && theme->metrics.dockBaselineInset > 0.0)
-            ? theme->metrics.dockBaselineInset
-            : 10.0;
+    out->pill_extra_cross_pt = (theme && theme->valid) ? theme->metrics.dockPillExtraCross : 6.0;
+    out->edge_margin_pt = (theme && theme->valid) ? theme->metrics.dockEdgeMargin : 5.0;
+    out->outer_pad_pt = (theme && theme->valid) ? theme->metrics.dockOuterPad : 0.0;
+    out->baseline_inset_pt = (theme && theme->valid && theme->metrics.dockBaselineInset > 0.0)
+                                 ? theme->metrics.dockBaselineInset
+                                 : 10.0;
     out->render_baseline_inset_pt = 10.0;
     out->sep_cross_inset_pt = 11.0;
     out->indicator_edge_inset_pt = 4.2;
     out->corner_radius_pt = HSUIThemeCornerRadiusForSurface(theme, HM_SHELL_SURFACE_DOCK);
     out->pressed_icon_radius_ratio = 0.22;
+    out->menu_bar_height_pt = (theme && theme->valid && theme->metrics.menuBarHeight > 0.0)
+                                  ? theme->metrics.menuBarHeight
+                                  : HM_MENUBAR_HEIGHT_PT;
 }
 
 static bool dock_pill_hit_shape(const HSUITheme *theme, dock_orientation_t orient,
@@ -68,9 +67,9 @@ static void dock_pill_draw_background(HSUICanvas *canvas, const HSUITheme *theme
     double max_r = fmin(bounds_pt.width, bounds_pt.height) * 0.5;
     if (r > max_r)
         r = max_r;
-    HSUIRectPt inner = HSUIRectMake(bounds_pt.x + 1.0, bounds_pt.y + 1.0,
-                                    fmax(1.0, bounds_pt.width - 2.0),
-                                    fmax(1.0, bounds_pt.height - 2.0));
+    HSUIRectPt inner =
+        HSUIRectMake(bounds_pt.x + 1.0, bounds_pt.y + 1.0, fmax(1.0, bounds_pt.width - 2.0),
+                     fmax(1.0, bounds_pt.height - 2.0));
     double ir = fmax(0.0, r - 1.0);
     HSUIColor inner_edge = HSUIColorFromRGBA8(255, 255, 255, theme->dark ? 42 : 112);
     HSUICanvasStrokeRoundedRectPt(canvas, inner, ir, 0.75, inner_edge);

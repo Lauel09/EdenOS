@@ -87,6 +87,8 @@
 - (BOOL)setHarmonyAccentColor:(NSInteger)accent;
 - (BOOL)isBackdropBlurEnabled;
 - (BOOL)setBackdropBlurEnabled:(BOOL)enabled;
+- (BOOL)isReduceTransparencyEnabled;
+- (BOOL)setReduceTransparencyEnabled:(BOOL)enabled;
 - (NSArray<NSString *> *)availableWallpaperPaths;
 - (NSString *)selectedWallpaperPath;
 - (BOOL)setSelectedWallpaperPath:(NSString *)path;

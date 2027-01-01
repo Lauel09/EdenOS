@@ -427,7 +427,8 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
                                       themeId:(NSString *)themeId
                                   themeFamily:(uint32_t)family
                                   accentColor:(uint32_t)accent
-                           enableBackdropBlur:(uint32_t)blur {
+                           enableBackdropBlur:(uint32_t)blur
+                             increaseContrast:(uint32_t)incContrast {
     SS_SLSMainConnectionIDFn slsMain =
         (SS_SLSMainConnectionIDFn)SSResolveSkyLightSymbol("SLSMainConnectionID");
     SS_SLSSetHarmonyPreferencesFn slsSetHarm =
@@ -441,6 +442,7 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
             prefs.theme_family = family;
             prefs.accent_color = accent;
             prefs.enable_backdrop_blur = blur;
+            prefs.increase_contrast = incContrast;
             if (themeId && themeId.length > 0) {
                 const char *utf8 = [themeId UTF8String];
                 if (utf8) {
@@ -454,6 +456,11 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
     CFPreferencesAppSynchronize(CFSTR("org.edenos.Harmony"));
+    SEL refreshSel = NSSelectorFromString(@"_refreshSystemAppearance");
+    if ([NSAppearance respondsToSelector:refreshSel]) {
+        ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refreshSel])(
+            [NSAppearance class], refreshSel);
+    }
     [SSTheme refreshWithExplicitDarkMode:[SSTheme isDarkMode]];
     notify_post("org.edenos.harmony.themeChanged");
     [[NSDistributedNotificationCenter defaultCenter]
@@ -523,7 +530,8 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
                                         themeId:tid
                                     themeFamily:legacyFam
                                     accentColor:(uint32_t)[self harmonyAccentColor]
-                             enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u];
+                             enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u
+                               increaseContrast:[self isReduceTransparencyEnabled] ? 1u : 0u];
     return YES;
 }
 
@@ -548,7 +556,8 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
                                         themeId:[self harmonyThemeId]
                                     themeFamily:(uint32_t)[self harmonyThemeFamily]
                                     accentColor:clamped
-                             enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u];
+                             enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u
+                               increaseContrast:[self isReduceTransparencyEnabled] ? 1u : 0u];
     return YES;
 }
 
@@ -562,17 +571,37 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
                           kCFPreferencesAnyHost);
     CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
-    /* Mirror com.apple.universalaccess.reduceTransparency for third-party macOS apps. */
-    CFPreferencesSetValue(CFSTR("reduceTransparency"), enabled ? kCFBooleanFalse : kCFBooleanTrue,
-                          CFSTR("com.apple.universalaccess"), kCFPreferencesCurrentUser,
-                          kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(CFSTR("com.apple.universalaccess"), kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
     [self _pushHarmonyPrefsToCompositorWithMask:(1u << 2)
                                         themeId:[self harmonyThemeId]
                                     themeFamily:(uint32_t)[self harmonyThemeFamily]
                                     accentColor:(uint32_t)[self harmonyAccentColor]
-                             enableBackdropBlur:enabled ? 1u : 0u];
+                             enableBackdropBlur:enabled ? 1u : 0u
+                               increaseContrast:[self isReduceTransparencyEnabled] ? 1u : 0u];
+    return YES;
+}
+
+- (BOOL)isReduceTransparencyEnabled {
+    return [SSTheme isReduceTransparencyEnabled];
+}
+
+- (BOOL)setReduceTransparencyEnabled:(BOOL)enabled {
+    CFPreferencesSetValue(CFSTR("IncreaseContrast"), enabled ? kCFBooleanTrue : kCFBooleanFalse,
+                          CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    /* Mirror com.apple.universalaccess.reduceTransparency for third-party macOS apps. */
+    CFPreferencesSetValue(CFSTR("reduceTransparency"), enabled ? kCFBooleanTrue : kCFBooleanFalse,
+                          CFSTR("com.apple.universalaccess"), kCFPreferencesCurrentUser,
+                          kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("com.apple.universalaccess"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    [self _pushHarmonyPrefsToCompositorWithMask:(1u << 4)
+                                        themeId:[self harmonyThemeId]
+                                    themeFamily:(uint32_t)[self harmonyThemeFamily]
+                                    accentColor:(uint32_t)[self harmonyAccentColor]
+                             enableBackdropBlur:[self isBackdropBlurEnabled] ? 1u : 0u
+                               increaseContrast:enabled ? 1u : 0u];
     return YES;
 }
 

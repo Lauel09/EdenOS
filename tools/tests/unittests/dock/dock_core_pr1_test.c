@@ -74,7 +74,8 @@ static void test_frame_time_anim_and_interruptibility(void) {
     for (int f = 0; f < 15; f++) {
         t += DOCK_ANIM_FRAME_NS;
         (void)dock_anim_step(&a, t, NULL);
-        double off = dock_anim_bounce_offset_for(&a, "Atlas", "/System/Library/CoreServices/Atlas.app");
+        double off =
+            dock_anim_bounce_offset_for(&a, "Atlas", "/System/Library/CoreServices/Atlas.app");
         if (off < min_y)
             min_y = off;
     }
@@ -90,7 +91,8 @@ static void test_frame_time_anim_and_interruptibility(void) {
     }
     assert(finished);
     assert(!dock_anim_has_active_bounce(&a));
-    assert(dock_anim_bounce_offset_for(&a, "Atlas", "/System/Library/CoreServices/Atlas.app") == 0.0);
+    assert(dock_anim_bounce_offset_for(&a, "Atlas", "/System/Library/CoreServices/Atlas.app") ==
+           0.0);
     assert(!dock_anim_is_active(&a));
     printf("PASS test_frame_time_anim_and_interruptibility\n");
 }
@@ -181,8 +183,7 @@ static void test_multiple_simultaneous_bounces(void) {
 
     double off_atlas =
         dock_anim_bounce_offset_for(&a, "Atlas", "/System/Library/CoreServices/Atlas.app");
-    double off_pulse =
-        dock_anim_bounce_offset_for(&a, "Pulse", "/System/Applications/Pulse.app");
+    double off_pulse = dock_anim_bounce_offset_for(&a, "Pulse", "/System/Applications/Pulse.app");
     assert(off_atlas < -5.0);
     assert(off_pulse < -5.0);
     assert(fabs(off_atlas - off_pulse) > 0.5); /* independent phases */
@@ -347,7 +348,8 @@ static void test_stability_1000_mixed_actions(void) {
         int dw = (sc > 1.5) ? 2560 : 1920;
         int dh = (sc > 1.5) ? 1600 : 1080;
 
-        dock_style_layout_metrics_t shelf_sm = {0.0, 0.0, 0.0, 8.0, 9.0, 9.0, 4.5, 6.0, 1.0 / 6.0};
+        dock_style_layout_metrics_t shelf_sm = {0.0, 0.0, 0.0, 8.0,       9.0,
+                                                9.0, 4.5, 6.0, 1.0 / 6.0, 0.0};
         dock_layout_compute_metrics(dw, dh, sc, (step % 7 == 0) ? &shelf_sm : NULL, n, seps, &m);
 
         int action = step % 5;

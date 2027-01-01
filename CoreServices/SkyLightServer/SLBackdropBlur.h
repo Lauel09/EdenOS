@@ -88,7 +88,7 @@ typedef struct sl_harmony_theme_data {
     float hud_sel_radius_pt;
     float rim_contrast_boost;
     float no_blur_tint_alpha[2]; /* [0]=light, [1]=dark */
-    sl_backdrop_preset_t materials[8];
+    sl_backdrop_preset_t materials[9];
     uint8_t titlebar_top_focused[2][3];
     uint8_t titlebar_bot_focused[2][3];
     uint8_t titlebar_top_unfocused[2][3];
@@ -104,11 +104,14 @@ typedef struct sl_harmony_theme_data {
     float menu_bar_height_pt;
     float menu_bar_selection_radius_pt;
     float menu_bar_selection_inset_y_pt;
-    uint8_t menu_bar_top[2][4];
-    uint8_t menu_bar_bottom[2][4];
-    uint8_t menu_bar_separator[2][4];
-    uint8_t menu_bar_selection_top[2][4];
-    uint8_t menu_bar_selection_bottom[2][4];
+    float menu_bar_shadow_height_pt;
+    uint8_t menu_bar_top[4][4];       /* [app: 0=L,1=D,2=HCL,3=HCD] */
+    uint8_t menu_bar_bottom[4][4];    /* [app: 0=L,1=D,2=HCL,3=HCD] */
+    uint8_t menu_bar_separator[4][4]; /* [app: 0=L,1=D,2=HCL,3=HCD] */
+    uint8_t menu_bar_crown[4][4];     /* [app: 0=L,1=D,2=HCL,3=HCD] */
+    uint8_t menu_bar_shadow[4][4];    /* [app: 0=L,1=D,2=HCL,3=HCD] */
+    uint8_t menu_bar_selection_top[4][4];
+    uint8_t menu_bar_selection_bottom[4][4];
 } sl_harmony_theme_data_t;
 
 /* Load theme materials and window colors from CoreUI once per theme change. */

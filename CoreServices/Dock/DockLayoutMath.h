@@ -71,6 +71,7 @@ typedef struct dock_style_layout_metrics {
     double indicator_edge_inset_pt;
     double corner_radius_pt;
     double pressed_icon_radius_ratio;
+    double menu_bar_height_pt;
 } dock_style_layout_metrics_t;
 
 typedef struct dock_layout_metrics {
@@ -102,6 +103,7 @@ typedef struct dock_layout_metrics {
     int pill_h_px;
     int pill_y_local;
     dock_layout_rect_t dock_rect;
+    double menu_bar_height_pt;
 } dock_layout_metrics_t;
 
 typedef struct dock_layout_tile {

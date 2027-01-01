@@ -784,6 +784,8 @@ static void test_appearance_popover_controls_and_lock_suppression(void) {
     SUIAppearanceLayout lay;
     assert(SUIAppearancePopoverGetLastLayout(pop, &lay));
     assert(lay.valid);
+    assert(lay.showBlurOption == false);
+    assert(lay.blurRowRectPt.width == 0.0 && lay.blurRowRectPt.height == 0.0);
     assert(rect_eq(lay.targetRectsPt[SUI_APPEAR_TARGET_LIGHT], lay.modeCards[0]));
     assert(rect_eq(lay.targetRectsPt[SUI_APPEAR_TARGET_DARK], lay.modeCards[1]));
     assert(rect_eq(lay.targetRectsPt[SUI_APPEAR_TARGET_MODERN], lay.styleCards[0]));
@@ -791,8 +793,12 @@ static void test_appearance_popover_controls_and_lock_suppression(void) {
     assert(rect_eq(lay.targetRectsPt[SUI_APPEAR_TARGET_BLUR], lay.blurRowRectPt));
     assert(rect_eq(lay.targetRectsPt[SUI_APPEAR_TARGET_SETTINGS], lay.settingsRowRectPt));
     for (int i = 0; i < SUI_APPEAR_TARGET_COUNT; i++) {
+        if (i == SUI_APPEAR_TARGET_BLUR)
+            continue;
         assert(rect_inside(lay.targetRectsPt[i], lay.widthPt, lay.totalHeightPt));
         for (int j = i + 1; j < SUI_APPEAR_TARGET_COUNT; j++) {
+            if (j == SUI_APPEAR_TARGET_BLUR)
+                continue;
             assert(!rects_overlap(lay.targetRectsPt[i], lay.targetRectsPt[j]));
         }
     }
@@ -809,7 +815,7 @@ static void test_appearance_popover_controls_and_lock_suppression(void) {
     assert(ma.dark == true && ma.setDarkCalls == 1);
     assert(SUIAppearancePopoverIsDark(pop) == true);
 
-    /* Click Classic card (Classic hides the Backdrop Blur row per #469) */
+    /* Click Classic card */
     r = lay.targetRectsPt[SUI_APPEAR_TARGET_CLASSIC];
     assert(
         SUIPopoverHostHandlePointerDown(host, px + r.x + r.width * 0.5, py + r.y + r.height * 0.5));
@@ -818,7 +824,7 @@ static void test_appearance_popover_controls_and_lock_suppression(void) {
     assert(ma.family == CUIHarmonyThemeFamilyClassic && ma.setFamilyCalls == 1);
     assert(SUIAppearancePopoverGetFamily(pop) == CUIHarmonyThemeFamilyClassic);
 
-    /* Switch back to Modern so the Backdrop Blur row is visible and interactive */
+    /* Switch back to Modern (opt-in Backdrop Blur lives only in System Settings, never here) */
     r = lay.targetRectsPt[SUI_APPEAR_TARGET_MODERN];
     assert(
         SUIPopoverHostHandlePointerDown(host, px + r.x + r.width * 0.5, py + r.y + r.height * 0.5));
@@ -826,24 +832,10 @@ static void test_appearance_popover_controls_and_lock_suppression(void) {
         SUIPopoverHostHandlePointerUp(host, px + r.x + r.width * 0.5, py + r.y + r.height * 0.5));
     assert(ma.family == CUIHarmonyThemeFamilyModern && ma.setFamilyCalls == 2);
     assert(SUIAppearancePopoverGetFamily(pop) == CUIHarmonyThemeFamilyModern);
+    assert(ma.setBlurCalls == 0);
 
-    /* Click Backdrop Blur row -> turns ON, click again -> turns OFF */
-    r = lay.targetRectsPt[SUI_APPEAR_TARGET_BLUR];
-    assert(
-        SUIPopoverHostHandlePointerDown(host, px + r.x + r.width * 0.5, py + r.y + r.height * 0.5));
-    assert(
-        SUIPopoverHostHandlePointerUp(host, px + r.x + r.width * 0.5, py + r.y + r.height * 0.5));
-    assert(ma.blur == true && ma.setBlurCalls == 1);
-    assert(SUIAppearancePopoverIsBackdropBlurEnabled(pop) == true);
-
-    assert(
-        SUIPopoverHostHandlePointerDown(host, px + r.x + r.width * 0.5, py + r.y + r.height * 0.5));
-    assert(
-        SUIPopoverHostHandlePointerUp(host, px + r.x + r.width * 0.5, py + r.y + r.height * 0.5));
-    assert(ma.blur == false && ma.setBlurCalls == 2);
-    assert(SUIAppearancePopoverIsBackdropBlurEnabled(pop) == false);
-
-    /* Keyboard navigation: focus is on BLUR(4); Down->SETTINGS(5), Down->LIGHT(0), Return->Light */
+    /* Keyboard navigation: focus is on MODERN(2); Down->CLASSIC(3), Down->SETTINGS(5, skipping hidden BLUR), Down->LIGHT(0), Return->Light */
+    assert(SUIPopoverHostHandleKeyDown(host, 0x51, 0)); /* Down -> target 3 (Classic) */
     assert(SUIPopoverHostHandleKeyDown(host, 0x51, 0)); /* Down -> target 5 (Settings) */
     assert(SUIPopoverHostHandleKeyDown(host, 0x51, 0)); /* Down -> wraps to target 0 (Light) */
     assert(SUIPopoverHostHandleKeyDown(host, 0x28, 0)); /* Return -> Light */

@@ -79,8 +79,14 @@ typedef struct HSUIThemePalette {
     HSUIColor menuBarTop;
     HSUIColor menuBarBottom;
     HSUIColor menuBarSeparator;
+    HSUIColor menuBarCrown;
+    HSUIColor menuBarShadow;
     HSUIColor menuBarSelectionTop;
     HSUIColor menuBarSelectionBottom;
+    HSUIColor menuBarSelectionText;
+    HSUIColor menuBarSelectionBorderTop;
+    HSUIColor menuBarSelectionBorderBottom;
+    HSUIColor menuBarTextEmboss;
     HSUIColor controlSwitchOffTrackTop;
     HSUIColor controlSwitchThumbTop;
 } HSUIThemePalette;

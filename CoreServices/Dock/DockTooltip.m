@@ -97,7 +97,10 @@ void dock_update_tooltip(dock_state_t *dock, int show, const char *text, int anc
         sx = edge_pad;
     if (sx + w > disp_w - edge_pad)
         sx = disp_w - edge_pad - w;
-    int min_y = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT + 4.0, sc);
+    double mb_pt = (theme_snap.valid && theme_snap.metrics.menuBarHeight > 0.0)
+                       ? theme_snap.metrics.menuBarHeight
+                       : HM_MENUBAR_HEIGHT_PT;
+    int min_y = hm_pt_to_px(mb_pt + 4.0, sc);
     if (sy < min_y)
         sy = min_y;
     if (sy + h > disp_h - edge_pad)

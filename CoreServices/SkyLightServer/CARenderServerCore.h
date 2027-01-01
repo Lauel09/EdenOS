@@ -122,7 +122,7 @@ static inline size_t ca_collect_blur_clip_targets(ca_blur_clip_target_t *targets
      * background across the padded blur ROI, or the blur samples stale
      * finished-bar pixels outside the clip. */
     if (disp_w > 0 && menubar_h > 0 && n < max_targets) {
-        float blur_r = sl_backdrop_resolve_blur_radius(SL_BACKDROP_MATERIAL_MENU, 0.0f, scale);
+        float blur_r = sl_backdrop_resolve_blur_radius(SL_BACKDROP_MATERIAL_MENUBAR, 0.0f, scale);
         int32_t pad = sl_backdrop_blur_pad(blur_r);
         targets[n].frame = (ca_dirty_rect_t){0, 0, (int32_t)disp_w, menubar_h};
         targets[n].roi = (ca_dirty_rect_t){-pad, -pad, (int32_t)disp_w + pad, menubar_h + pad};
@@ -132,7 +132,7 @@ static inline size_t ca_collect_blur_clip_targets(ca_blur_clip_target_t *targets
         const ca_window_snapshot_t *w = &wins[wi];
         if (w->menubar_extra || w->w <= 0 || w->h <= 0 ||
             w->backdrop_material <= SL_BACKDROP_MATERIAL_NONE ||
-            w->backdrop_material > SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+            w->backdrop_material > SL_BACKDROP_MATERIAL_MAX)
             continue;
         int32_t fx = w->x;
         int32_t fy = w->titled ? (w->y - titlebar_h) : w->y;
@@ -205,7 +205,7 @@ static inline size_t ca_occlusion_max_index_for_clip(ca_dirty_rect_t dirty,
         const ca_window_snapshot_t *w = &wins[wi];
         if (w->menubar_extra || w->w <= 0 || w->h <= 0 ||
             w->backdrop_material <= SL_BACKDROP_MATERIAL_NONE ||
-            w->backdrop_material > SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+            w->backdrop_material > SL_BACKDROP_MATERIAL_MAX)
             continue;
         int32_t fx = w->x;
         int32_t fy = w->titled ? (w->y - titlebar_h) : w->y;
@@ -274,6 +274,7 @@ int32_t ca_scaled_menubar_h(float scale);
 
 int32_t ca_render_server_get_titlebar_height(void);
 int32_t ca_render_server_get_menubar_height(void);
+int32_t ca_render_server_get_menubar_shadow_height(void);
 
 /* Attempt dynamic modeset via IOVirtIOGPU / framebuffer and reprobe /dev/fb. */
 int ca_render_server_set_display_mode(uint32_t width, uint32_t height);

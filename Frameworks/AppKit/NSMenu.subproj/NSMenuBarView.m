@@ -128,10 +128,33 @@ static NSColor *NSMenuBarColor(CGFloat v) {
     NSInteger count = (_menu != nil) ? [_menu numberOfItems] : 0;
     NSInteger i;
 
-    [NSMenuBarColor(0.95) setFill];
+    NSHarmonyControlTheme ct;
+    [NSAppearance _getHarmonyControlTheme:&ct forAppearance:nil];
+    [[NSColor colorWithCalibratedRed:ct.menuBarTop[0]
+                               green:ct.menuBarTop[1]
+                                blue:ct.menuBarTop[2]
+                               alpha:ct.menuBarTop[3]] setFill];
     NSRectFill(bounds);
-    [NSMenuBarColor(0.55) setFill];
-    NSRectFill(NSMakeRect(NSMinX(bounds), NSMinY(bounds), NSWidth(bounds), 1.0));
+    if (ct.menuBarSep[3] > 0.0) {
+        [[NSColor colorWithCalibratedRed:ct.menuBarSep[0]
+                                   green:ct.menuBarSep[1]
+                                    blue:ct.menuBarSep[2]
+                                   alpha:ct.menuBarSep[3]] setFill];
+        NSRectFill(NSMakeRect(NSMinX(bounds), NSMinY(bounds), NSWidth(bounds), 1.0));
+    }
+
+    NSColor *labelInk = [NSColor colorWithCalibratedRed:ct.menuBarLabel[0]
+                                                  green:ct.menuBarLabel[1]
+                                                   blue:ct.menuBarLabel[2]
+                                                  alpha:ct.menuBarLabel[3]];
+    NSColor *selFill = [NSColor colorWithCalibratedRed:ct.menuBarSelTop[0]
+                                                 green:ct.menuBarSelTop[1]
+                                                  blue:ct.menuBarSelTop[2]
+                                                 alpha:ct.menuBarSelTop[3]];
+    NSColor *selInk = [NSColor colorWithCalibratedRed:ct.menuBarSelText[0]
+                                                green:ct.menuBarSelText[1]
+                                                 blue:ct.menuBarSelText[2]
+                                                alpha:ct.menuBarSelText[3]];
 
     for (i = 0; i < count; i++) {
         NSMenuItem *item = [_menu itemAtIndex:i];
@@ -140,9 +163,9 @@ static NSColor *NSMenuBarColor(CGFloat v) {
             continue;
 
         NSRect itemRect = [self rectForMenuAtIndex:i];
-        NSColor *ink = NSMenuBarColor(0.13);
+        NSColor *ink = labelInk;
         if (i == _highlightedIndex) {
-            [[NSColor selectedContentBackgroundColor] setFill];
+            [selFill setFill];
             CGFloat insetY = [NSAppearance _harmonyMenuBarSelectionInsetY];
             CGFloat radius = [NSAppearance _harmonyMenuBarSelectionRadius];
             if (insetY < 0.0)
@@ -154,7 +177,7 @@ static NSColor *NSMenuBarColor(CGFloat v) {
                 pillHeight = 0.0;
             NSRect pill = NSMakeRect(NSMinX(itemRect), insetY, NSWidth(itemRect), pillHeight);
             [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:radius yRadius:radius] fill];
-            ink = [NSColor whiteColor];
+            ink = selInk;
         }
 
         NSFont *font = [self titleFontAtIndex:i];

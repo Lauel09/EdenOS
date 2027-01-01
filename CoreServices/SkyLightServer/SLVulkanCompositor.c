@@ -1585,7 +1585,7 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
             continue;
 
         int has_backdrop = (w->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                            w->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+                            w->backdrop_material <= SL_BACKDROP_MATERIAL_MAX);
         sl_shadow_params_t sh_params;
         int has_shadow = sl_shadow_resolve_window(
             w->focused, w->titled, w->opaque, has_backdrop, w->shadow_custom, w->shadow_std_dev,
@@ -1791,8 +1791,15 @@ int sl_vk_comp_composite_frame(uint8_t *dst_base, uint32_t dst_stride, const ca_
                 tint_a = 1.0f;
             } else if (w->backdrop_material == SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
                 tint_a = win_dark ? 0.58f : 0.62f;
+            } else if (w->backdrop_material == SL_BACKDROP_MATERIAL_DOCK ||
+                       w->backdrop_material == SL_BACKDROP_MATERIAL_MENU ||
+                       w->backdrop_material == SL_BACKDROP_MATERIAL_POPOVER ||
+                       w->backdrop_material == SL_BACKDROP_MATERIAL_HUD_WINDOW) {
+                tint_a = win_dark ? preset.dark_tint_alpha : preset.light_tint_alpha;
+            } else if (w->backdrop_material == SL_BACKDROP_MATERIAL_MENUBAR) {
+                tint_a = 0.0f;
             } else {
-                /* Menu / Popover / HUD / Dock: crisp elevated surface from theme data. */
+                /* Fallback: crisp elevated surface from theme data. */
                 tint_a = sl_backdrop_get_theme_data()->no_blur_tint_alpha[win_dark ? 1 : 0];
             }
             if (sl_backdrop_get_harmony_high_contrast() &&

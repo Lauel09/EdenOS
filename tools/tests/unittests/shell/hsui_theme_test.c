@@ -137,11 +137,11 @@ static void test_live_catalog_matrix(void) {
         CUIHarmonyAppearanceHighContrastDark,
     };
 
-    /* Classic omits all blur materials and "backdropBlur" option, yet must load as Classic. */
+    /* Modern defaults to transparent Tahoe (opt-in blur OFF); Classic omits blur altogether. */
     char resolvedCls[CUI_HARMONY_THEME_ID_MAX] = {0};
     TEST_ASSERT(CUIHarmonyThemeResolveId("classic", resolvedCls, sizeof(resolvedCls)));
     TEST_ASSERT(strcmp(resolvedCls, "classic") == 0);
-    TEST_ASSERT(CUIHarmonyThemeDefaultBackdropBlurForId("modern") == true);
+    TEST_ASSERT(CUIHarmonyThemeDefaultBackdropBlurForId("modern") == false);
     TEST_ASSERT(CUIHarmonyThemeDefaultBackdropBlurForId("classic") == false);
     TEST_ASSERT(CUIHarmonyThemeSupportsOptionForId("modern", "backdropBlur") == true);
     TEST_ASSERT(CUIHarmonyThemeSupportsOptionForId("classic", "backdropBlur") == false);

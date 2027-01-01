@@ -135,6 +135,8 @@ typedef struct SUIAppState {
     uint32_t harmony_accent;
     uint32_t harmony_blur;
     int harmony_notify_tok;
+    int wallpaper_top_notify_tok;
+    int8_t wallpaper_top_dark; /* 0=unset, 1=light wallpaper, 2=dark wallpaper */
     int display_geom_notify_tok;
     int menubar_state_notify_tok;
     int window_list_notify_tok;

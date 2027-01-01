@@ -262,7 +262,7 @@ static bool sui_popover_ensure_window_locked(SUIPopoverHost *host, int xPt, int 
     desc.heightPt = (double)hPt;
     desc.backingScale = host->backingScale;
     desc.opaque = false;
-    desc.allowBackdropBlur = false;
+    desc.allowBackdropBlur = true;
     desc.theme = host->hasTheme ? &host->theme : NULL;
 
     if (host->hasCustomWindowOps)

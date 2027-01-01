@@ -840,6 +840,29 @@ static void test_classic_menubar_gradient_and_active_highlight(void) {
     assert(modernDark.palette.menuBarSelectionTop.r8 == 0 &&
            modernDark.palette.menuBarSelectionTop.a8 == 46);
     assert(modernDark.palette.menuBarSelectionBottom.a8 == 46);
+    assert(modern.palette.menuBarSelectionText.r8 == 20 &&
+           modern.palette.menuBarSelectionText.a8 == 255);
+    assert(modernDark.palette.menuBarSelectionText.r8 == 255 &&
+           modernDark.palette.menuBarSelectionText.a8 == 255);
+    assert(classic.palette.menuBarSelectionText.r8 == 255 &&
+           classic.palette.menuBarSelectionBorderTop.a8 == 255 &&
+           classic.palette.menuBarSelectionBorderBottom.a8 == 255);
+    assert(modern.palette.menuBarShadow.a8 > 0);
+    assert(classic.palette.menuBarShadow.a8 == 0);
+    assert(classic.palette.menuBarCrown.a8 > 0);
+
+    HSUITheme modernHCL, modernHCD;
+    memset(&modernHCL, 0, sizeof(modernHCL));
+    memset(&modernHCD, 0, sizeof(modernHCD));
+    assert(HSUIThemeLoadForId("modern", CUIHarmonyAppearanceHighContrastLight, CUIHarmonyAccentTeal,
+                              true, false, &modernHCL));
+    assert(HSUIThemeLoadForId("modern", CUIHarmonyAppearanceHighContrastDark, CUIHarmonyAccentTeal,
+                              true, false, &modernHCD));
+    assert(modernHCL.palette.menuBarSeparator.a8 > 0);
+    assert(modernHCL.palette.menuBarSelectionTop.b8 > modernHCL.palette.menuBarSelectionTop.r8);
+    assert(modernHCL.palette.menuBarSelectionText.r8 == 255);
+    assert(modernHCD.palette.menuBarSeparator.a8 > 0);
+    assert(modernHCD.palette.menuBarSelectionTop.a8 > 0);
 
     SUIStatusStripSnapshot snap;
     memset(&snap, 0, sizeof(snap));
@@ -847,6 +870,14 @@ static void test_classic_menubar_gradient_and_active_highlight(void) {
     snap.activePopover = SUI_POPOVER_SOUND;
     snap.wifiUp = true;
     snap.audioVolume = 0.6f;
+
+    SUIStatusStripClientItem clientItem;
+    memset(&clientItem, 0, sizeof(clientItem));
+    clientItem.itemId = 42;
+    snprintf(clientItem.title, sizeof(clientItem.title), "App");
+    clientItem.visible = true;
+    snap.clientItems = &clientItem;
+    snap.clientItemCount = 1;
 
     SUIStatusStripLayout layout;
     assert(SUIStatusStripComputeLayout(&classic, 1440.0, 30.0, 2.0, &snap, &layout));
@@ -876,6 +907,12 @@ static void test_classic_menubar_gradient_and_active_highlight(void) {
     int32_t msx = (int32_t)llround((layout.soundRect.x + 2.0) * 2.0);
     uint8_t *modAct = buf + 30u * bpr + (size_t)msx * 4u;
     assert(modAct[3] == 89);
+
+    /* Unhovered third-party client status item must have NO permanent pill background in Modern. */
+    assert(layout.visibleClientCount == 1);
+    int32_t cx = (int32_t)llround((layout.clientRects[0].x + 2.0) * 2.0);
+    uint8_t *clientBg = buf + 30u * bpr + (size_t)cx * 4u;
+    assert(clientBg[3] == 0);
 
     free(buf);
     printf("PASS test_classic_menubar_gradient_and_active_highlight\n");

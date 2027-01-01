@@ -463,6 +463,11 @@ static uint64_t sControlThemeCacheClock = 0;
     _nsAppLoadRGBA(tid, appCode, accent, "windowBackgroundColor", ct.windowBg, 0.93, 0.93, 0.93, 1.0);
     _nsAppLoadRGBA(tid, appCode, accent, "selectedContentBackgroundColor", ct.selContentBg, 0.06, 0.46, 0.43, 1.0);
     _nsAppLoadRGBA(tid, appCode, accent, "unemphasizedSelectedContentBackgroundColor", ct.unemphSelContentBg, 0.80, 0.78, 0.73, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "menuBarTopColor", ct.menuBarTop, 0.96, 0.96, 0.96, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "menuBarSeparatorColor", ct.menuBarSep, 0.0, 0.0, 0.0, 0.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "labelColor", ct.menuBarLabel, 0.11, 0.10, 0.09, 1.0);
+    _nsAppLoadRGBA(tid, appCode, accent, "menuBarSelectionTopColor", ct.menuBarSelTop, 1.0, 1.0, 1.0, 0.35);
+    _nsAppLoadRGBA(tid, appCode, accent, "menuBarSelectionTextColor", ct.menuBarSelText, 0.08, 0.07, 0.06, 1.0);
 
     os_unfair_lock_lock(&sControlThemeCacheLock);
     sControlThemeCache[victim].valid = YES;

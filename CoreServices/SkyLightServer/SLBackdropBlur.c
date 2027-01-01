@@ -67,6 +67,7 @@ static void sl_backdrop_init_fallback_theme_data(sl_harmony_theme_data_t *td, in
     td->materials[SL_BACKDROP_MATERIAL_DOCK] = (sl_backdrop_preset_t)HARMONY_FALLBACK_MAT_6_INIT;
     td->materials[SL_BACKDROP_MATERIAL_FULLSCREEN_UI] =
         (sl_backdrop_preset_t)HARMONY_FALLBACK_MAT_7_INIT;
+    td->materials[SL_BACKDROP_MATERIAL_MENUBAR] = (sl_backdrop_preset_t)HARMONY_FALLBACK_MAT_8_INIT;
 
     static const uint8_t kLightTopFoc[3] = HARMONY_FALLBACK_LIGHT_TB_TOP_FOC;
     static const uint8_t kLightBotFoc[3] = HARMONY_FALLBACK_LIGHT_TB_BOT_FOC;
@@ -121,26 +122,35 @@ static void sl_backdrop_init_fallback_theme_data(sl_harmony_theme_data_t *td, in
     td->menu_bar_height_pt = HARMONY_FALLBACK_MENUBAR_HEIGHT;
     td->menu_bar_selection_radius_pt = HARMONY_FALLBACK_MENUBAR_SELECTION_RADIUS;
     td->menu_bar_selection_inset_y_pt = HARMONY_FALLBACK_MENUBAR_SELECTION_INSET_Y;
-    static const uint8_t kLmbTop[4] = HARMONY_FALLBACK_LIGHT_MB_TOP;
-    static const uint8_t kLmbBottom[4] = HARMONY_FALLBACK_LIGHT_MB_BOTTOM;
-    static const uint8_t kLmbSep[4] = HARMONY_FALLBACK_LIGHT_MB_SEPARATOR;
-    static const uint8_t kLmbSelTop[4] = HARMONY_FALLBACK_LIGHT_MB_SELECTION_TOP;
-    static const uint8_t kLmbSelBottom[4] = HARMONY_FALLBACK_LIGHT_MB_SELECTION_BOTTOM;
-    static const uint8_t kDmbTop[4] = HARMONY_FALLBACK_DARK_MB_TOP;
-    static const uint8_t kDmbBottom[4] = HARMONY_FALLBACK_DARK_MB_BOTTOM;
-    static const uint8_t kDmbSep[4] = HARMONY_FALLBACK_DARK_MB_SEPARATOR;
-    static const uint8_t kDmbSelTop[4] = HARMONY_FALLBACK_DARK_MB_SELECTION_TOP;
-    static const uint8_t kDmbSelBottom[4] = HARMONY_FALLBACK_DARK_MB_SELECTION_BOTTOM;
-    memcpy(td->menu_bar_top[0], kLmbTop, 4);
-    memcpy(td->menu_bar_bottom[0], kLmbBottom, 4);
-    memcpy(td->menu_bar_separator[0], kLmbSep, 4);
-    memcpy(td->menu_bar_selection_top[0], kLmbSelTop, 4);
-    memcpy(td->menu_bar_selection_bottom[0], kLmbSelBottom, 4);
-    memcpy(td->menu_bar_top[1], kDmbTop, 4);
-    memcpy(td->menu_bar_bottom[1], kDmbBottom, 4);
-    memcpy(td->menu_bar_separator[1], kDmbSep, 4);
-    memcpy(td->menu_bar_selection_top[1], kDmbSelTop, 4);
-    memcpy(td->menu_bar_selection_bottom[1], kDmbSelBottom, 4);
+    td->menu_bar_shadow_height_pt = HARMONY_FALLBACK_MENUBAR_SHADOW_HEIGHT;
+    static const uint8_t kMbTop[4][4] = {HARMONY_FALLBACK_LIGHT_MB_TOP,
+                                         HARMONY_FALLBACK_DARK_MB_TOP, HARMONY_FALLBACK_HCL_MB_TOP,
+                                         HARMONY_FALLBACK_HCD_MB_TOP};
+    static const uint8_t kMbBottom[4][4] = {
+        HARMONY_FALLBACK_LIGHT_MB_BOTTOM, HARMONY_FALLBACK_DARK_MB_BOTTOM,
+        HARMONY_FALLBACK_HCL_MB_BOTTOM, HARMONY_FALLBACK_HCD_MB_BOTTOM};
+    static const uint8_t kMbSep[4][4] = {
+        HARMONY_FALLBACK_LIGHT_MB_SEPARATOR, HARMONY_FALLBACK_DARK_MB_SEPARATOR,
+        HARMONY_FALLBACK_HCL_MB_SEPARATOR, HARMONY_FALLBACK_HCD_MB_SEPARATOR};
+    static const uint8_t kMbCrown[4][4] = {
+        HARMONY_FALLBACK_LIGHT_MB_CROWN, HARMONY_FALLBACK_DARK_MB_CROWN,
+        HARMONY_FALLBACK_HCL_MB_CROWN, HARMONY_FALLBACK_HCD_MB_CROWN};
+    static const uint8_t kMbShadow[4][4] = {
+        HARMONY_FALLBACK_LIGHT_MB_SHADOW, HARMONY_FALLBACK_DARK_MB_SHADOW,
+        HARMONY_FALLBACK_HCL_MB_SHADOW, HARMONY_FALLBACK_HCD_MB_SHADOW};
+    static const uint8_t kMbSelTop[4][4] = {
+        HARMONY_FALLBACK_LIGHT_MB_SELECTION_TOP, HARMONY_FALLBACK_DARK_MB_SELECTION_TOP,
+        HARMONY_FALLBACK_HCL_MB_SELECTION_TOP, HARMONY_FALLBACK_HCD_MB_SELECTION_TOP};
+    static const uint8_t kMbSelBottom[4][4] = {
+        HARMONY_FALLBACK_LIGHT_MB_SELECTION_BOTTOM, HARMONY_FALLBACK_DARK_MB_SELECTION_BOTTOM,
+        HARMONY_FALLBACK_HCL_MB_SELECTION_BOTTOM, HARMONY_FALLBACK_HCD_MB_SELECTION_BOTTOM};
+    memcpy(td->menu_bar_top, kMbTop, sizeof(kMbTop));
+    memcpy(td->menu_bar_bottom, kMbBottom, sizeof(kMbBottom));
+    memcpy(td->menu_bar_separator, kMbSep, sizeof(kMbSep));
+    memcpy(td->menu_bar_crown, kMbCrown, sizeof(kMbCrown));
+    memcpy(td->menu_bar_shadow, kMbShadow, sizeof(kMbShadow));
+    memcpy(td->menu_bar_selection_top, kMbSelTop, sizeof(kMbSelTop));
+    memcpy(td->menu_bar_selection_bottom, kMbSelBottom, sizeof(kMbSelBottom));
 }
 
 #if defined(SL_USE_COREUI_THEME)
@@ -200,6 +210,8 @@ void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
         td.menu_bar_selection_radius_pt = (float)v;
     if (CUIHarmonyThemeGetMetricForId(resolved, "menuBarSelectionInsetY", &v) && v >= 0.0)
         td.menu_bar_selection_inset_y_pt = (float)v;
+    if (CUIHarmonyThemeGetMetricForId(resolved, "menuBarShadowHeight", &v) && v >= 0.0)
+        td.menu_bar_shadow_height_pt = (float)v;
 
     if (td.bevel_strength > 0.0f) {
         td.hud_corner_radius_pt = 8.0f;
@@ -216,8 +228,7 @@ void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
     }
 
     if (td.supports_backdrop_blur) {
-        for (uint32_t m = SL_BACKDROP_MATERIAL_TITLEBAR; m <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
-             ++m) {
+        for (uint32_t m = SL_BACKDROP_MATERIAL_TITLEBAR; m <= SL_BACKDROP_MATERIAL_MAX; ++m) {
             CUIHarmonyMaterial cm;
             if (CUIHarmonyThemeGetMaterialForId(resolved, m, &cm)) {
                 td.materials[m].blur_radius = cm.blurRadius;
@@ -292,24 +303,18 @@ void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
     sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "windowTitlebarCrownHighlightUnfocused",
                        crown);
     td.titlebar_crown_unfocused_a[1] = crown[3];
-    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "menuBarTopColor", td.menu_bar_top[0]);
-    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "menuBarBottomColor",
-                       td.menu_bar_bottom[0]);
-    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "menuBarSeparatorColor",
-                       td.menu_bar_separator[0]);
-    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "menuBarSelectionTopColor",
-                       td.menu_bar_selection_top[0]);
-    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "menuBarSelectionBottomColor",
-                       td.menu_bar_selection_bottom[0]);
-    sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "menuBarTopColor", td.menu_bar_top[1]);
-    sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "menuBarBottomColor",
-                       td.menu_bar_bottom[1]);
-    sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "menuBarSeparatorColor",
-                       td.menu_bar_separator[1]);
-    sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "menuBarSelectionTopColor",
-                       td.menu_bar_selection_top[1]);
-    sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "menuBarSelectionBottomColor",
-                       td.menu_bar_selection_bottom[1]);
+    for (int a = 0; a < 4; ++a) {
+        sl_load_rgba_token(resolved, kCtlApps[a], "menuBarTopColor", td.menu_bar_top[a]);
+        sl_load_rgba_token(resolved, kCtlApps[a], "menuBarBottomColor", td.menu_bar_bottom[a]);
+        sl_load_rgba_token(resolved, kCtlApps[a], "menuBarSeparatorColor",
+                           td.menu_bar_separator[a]);
+        sl_load_rgba_token(resolved, kCtlApps[a], "menuBarCrownColor", td.menu_bar_crown[a]);
+        sl_load_rgba_token(resolved, kCtlApps[a], "menuBarShadowColor", td.menu_bar_shadow[a]);
+        sl_load_rgba_token(resolved, kCtlApps[a], "menuBarSelectionTopColor",
+                           td.menu_bar_selection_top[a]);
+        sl_load_rgba_token(resolved, kCtlApps[a], "menuBarSelectionBottomColor",
+                           td.menu_bar_selection_bottom[a]);
+    }
 #else
     (void)theme_id;
 #endif
@@ -343,7 +348,7 @@ void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out) {
         return;
     memset(out, 0, sizeof(*out));
     const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
-    if (material > SL_BACKDROP_MATERIAL_NONE && material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
+    if (material > SL_BACKDROP_MATERIAL_NONE && material <= SL_BACKDROP_MATERIAL_MAX) {
         *out = td->materials[material];
     }
 }
@@ -354,7 +359,7 @@ float sl_backdrop_resolve_corner_radius(int32_t material, float corner_override,
         scale = 1.0f;
     if (corner_override >= 0.0f)
         return corner_override;
-    if (material > SL_BACKDROP_MATERIAL_NONE && material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
+    if (material > SL_BACKDROP_MATERIAL_NONE && material <= SL_BACKDROP_MATERIAL_MAX) {
         sl_backdrop_preset_t p;
         sl_backdrop_get_preset(material, &p);
         return p.corner_radius * scale;
@@ -1512,7 +1517,7 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
                             float tint_opacity_override, float window_alpha, float scale) {
     if (base == NULL || ww <= 0 || wh <= 0 || window_alpha <= 0.0f)
         return;
-    if (material <= SL_BACKDROP_MATERIAL_NONE || material > SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+    if (material <= SL_BACKDROP_MATERIAL_NONE || material > SL_BACKDROP_MATERIAL_MAX)
         return;
 
     sl_clip_rect_t screen = {0, 0, (int32_t)fb_w, (int32_t)fb_h};
@@ -1541,8 +1546,16 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
             tint_a = 1.0f;
         } else if (material == SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
             tint_a = dark_mode ? 0.58f : 0.62f;
+        } else if (material == SL_BACKDROP_MATERIAL_DOCK || material == SL_BACKDROP_MATERIAL_MENU ||
+                   material == SL_BACKDROP_MATERIAL_POPOVER ||
+                   material == SL_BACKDROP_MATERIAL_HUD_WINDOW) {
+            /* Tahoe glass: preserve translucent tint from theme material even when blur is OFF */
+            tint_a = dark_mode ? preset.dark_tint_alpha : preset.light_tint_alpha;
+        } else if (material == SL_BACKDROP_MATERIAL_MENUBAR) {
+            /* Tahoe top bar: fully transparent when blur is OFF */
+            tint_a = 0.0f;
         } else {
-            /* Menu / Popover / HUD / Dock: crisp elevated surface from theme data */
+            /* Fallback: crisp elevated surface from theme data */
             tint_a = sl_backdrop_get_theme_data()->no_blur_tint_alpha[dark_mode ? 1 : 0];
         }
         if (sl_backdrop_get_harmony_high_contrast() &&

@@ -147,19 +147,39 @@ void dock_surface_draw_backdrop(HSUICanvas *canvas, const HSUITheme *theme, uint
             ? theme->palette.menuBackground
             : theme->palette.windowBackground;
 
-    if (!theme->backdropBlurEnabled) {
+    if (!theme->backdropBlurEnabled || theme->highContrast) {
         /* Blur OFF (default): render anti-aliased rounded chrome directly in the
-         * surface so corners are genuinely rounded even at level >= 20. */
-        double alpha = (surface_kind == HM_SHELL_SURFACE_DOCK) ? (theme->dark ? 0.86 : 0.88) : 0.96;
-        HSUIColor fill = HSUIColorWithAlpha(base_bg, alpha);
+         * surface so corners are genuinely rounded even at level >= 20.
+         * For Modern Tahoe Dock glass (non-High-Contrast, non-Classic), use the
+         * translucent dock material tint & opacity from HarmonyTheme.car. */
+        HSUIColor fill;
+        if (surface_kind == HM_SHELL_SURFACE_DOCK && !theme->highContrast &&
+            theme->metrics.bevelStrength <= 0.0) {
+            CUIHarmonyMaterial dockMat;
+            if (CUIHarmonyThemeGetMaterialForId(theme->themeId, CUIHarmonyMaterialDock, &dockMat)) {
+                double r = theme->dark ? (double)dockMat.darkR : (double)dockMat.lightR;
+                double g = theme->dark ? (double)dockMat.darkG : (double)dockMat.lightG;
+                double b = theme->dark ? (double)dockMat.darkB : (double)dockMat.lightB;
+                double a = theme->dark ? (double)dockMat.darkAlpha : (double)dockMat.lightAlpha;
+                fill = HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
+                                          (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
+            } else {
+                fill = HSUIColorWithAlpha(base_bg, theme->dark ? 0.22 : 0.18);
+            }
+        } else {
+            double alpha = (surface_kind == HM_SHELL_SURFACE_DOCK)
+                               ? (theme->highContrast ? 1.0 : (theme->dark ? 0.86 : 0.88))
+                               : 0.96;
+            fill = HSUIColorWithAlpha(base_bg, alpha);
+        }
         HSUICanvasFillRoundedRectPt(canvas, bounds_pt, radius, fill);
     }
     /* Blur ON: leave the surface interior clear; SkyLightServer owns the
      * frosted backdrop blur and material tint. */
 
     double bw = (theme->metrics.borderWidth > 0.0) ? theme->metrics.borderWidth : 1.0;
-    double border_alpha = theme->dark ? theme->metrics.dockBorderAlphaDark
-                                      : theme->metrics.dockBorderAlphaLight;
+    double border_alpha =
+        theme->dark ? theme->metrics.dockBorderAlphaDark : theme->metrics.dockBorderAlphaLight;
     if (border_alpha <= 0.0)
         border_alpha = theme->dark ? 0.20 : 0.16;
     HSUIColor border = HSUIColorWithAlpha(theme->palette.label, border_alpha);
@@ -268,9 +288,8 @@ void dock_surface_draw_stack_cell_bg(HSUICanvas *canvas, const HSUITheme *theme,
         return;
     HSUIRectPt r = HSUIRectMake(cell_pt.x + 2.0, cell_pt.y + 2.0, fmax(1.0, cell_pt.width - 4.0),
                                 fmax(1.0, cell_pt.height - 4.0));
-    double rad = theme->metrics.dockTooltipCornerRadius > 0.0
-                     ? theme->metrics.dockTooltipCornerRadius
-                     : 9.0;
+    double rad =
+        theme->metrics.dockTooltipCornerRadius > 0.0 ? theme->metrics.dockTooltipCornerRadius : 9.0;
     HSUIColor fill =
         HSUIColorWithAlpha(theme->palette.selectedContentBackground, theme->dark ? 0.88 : 0.90);
     HSUICanvasFillRoundedRectPt(canvas, r, rad, fill);
@@ -561,11 +580,8 @@ void dock_surface_draw_trash_icon(HSUICanvas *canvas, const HSUITheme *theme, HS
     if (full) {
         /* Draw 5 overlapping crumpled paper spheres nestled inside & peeking over the rim. */
         static const double kBalls[5][4] = {
-            {-0.38, 0.04, 0.34, 0.92},
-            {0.34, 0.06, 0.33, 0.88},
-            {0.00, -0.05, 0.37, 0.98},
-            {-0.18, 0.24, 0.30, 0.84},
-            {0.20, 0.26, 0.29, 0.82},
+            {-0.38, 0.04, 0.34, 0.92}, {0.34, 0.06, 0.33, 0.88}, {0.00, -0.05, 0.37, 0.98},
+            {-0.18, 0.24, 0.30, 0.84}, {0.20, 0.26, 0.29, 0.82},
         };
         for (int bi = 0; bi < 5; bi++) {
             double bcx = cx_px + kBalls[bi][0] * top_hw;
@@ -669,7 +685,8 @@ void dock_surface_draw_trash_icon(HSUICanvas *canvas, const HSUITheme *theme, HS
             double lum = ((dy > 0.0) ? (dark ? 236.0 : 248.0) : (dark ? 176.0 : 200.0)) * press_k;
             uint8_t c8 = (uint8_t)fmin(255.0, lum);
             HSUICanvasPutPixelStraightPx(canvas, x, y,
-                                         HSUIColorFromRGBA8(c8, c8, (uint8_t)fmin(255.0, lum * 1.02),
+                                         HSUIColorFromRGBA8(c8, c8,
+                                                            (uint8_t)fmin(255.0, lum * 1.02),
                                                             (uint8_t)(cov * 246.0)));
         }
     }

@@ -66,6 +66,9 @@ static void dock_shelf_layout_metrics(const HSUITheme *theme, dock_orientation_t
                                       dock_style_layout_metrics_t *out) {
     if (!out)
         return;
+    out->menu_bar_height_pt = (theme && theme->valid && theme->metrics.menuBarHeight > 0.0)
+                                  ? theme->metrics.menuBarHeight
+                                  : HM_MENUBAR_HEIGHT_PT;
     bool vert = (orient == DOCK_ORIENT_LEFT || orient == DOCK_ORIENT_RIGHT);
     if (vert) {
         /* Left/Right: flat dark translucent strip touching screen edge. */

@@ -242,7 +242,9 @@ void dock_open_position_submenu(dock_state_t *dock, int parent_row_idx) {
     if (sx < pad)
         sx = pad;
     sy = row_y - hm_pt_to_px(4.0, sc);
-    int min_y = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT + 4.0, sc);
+    double mb_pt = (dock->metrics.menu_bar_height_pt > 0.0) ? dock->metrics.menu_bar_height_pt
+                                                            : HM_MENUBAR_HEIGHT_PT;
+    int min_y = hm_pt_to_px(mb_pt + 4.0, sc);
     if (sy < min_y)
         sy = min_y;
     if (sy + sh > dock->disp_h - pad)
@@ -576,7 +578,9 @@ void dock_open_divider_ctx(dock_state_t *dock, int anchor_x, int anchor_y) {
         ctx_x = pad;
     if (ctx_x + dock->ctx_w > dock->disp_w - pad)
         ctx_x = dock->disp_w - pad - dock->ctx_w;
-    int min_y = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT + 4.0, sc);
+    double mb_pt = (dock->metrics.menu_bar_height_pt > 0.0) ? dock->metrics.menu_bar_height_pt
+                                                            : HM_MENUBAR_HEIGHT_PT;
+    int min_y = hm_pt_to_px(mb_pt + 4.0, sc);
     if (ctx_y < min_y)
         ctx_y = min_y;
     if (ctx_y + dock->ctx_h > dock->disp_h - pad)

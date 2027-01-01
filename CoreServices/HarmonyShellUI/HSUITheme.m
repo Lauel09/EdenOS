@@ -548,10 +548,21 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
     HSUI_LOAD_OPT_COL("menuBarBottomColor", tmp.palette.titlebarBottom, &tmp.palette.menuBarBottom);
     HSUI_LOAD_OPT_COL("menuBarSeparatorColor", tmp.palette.separator,
                       &tmp.palette.menuBarSeparator);
+    HSUI_LOAD_OPT_COL("menuBarCrownColor", hsui_make_color(0, 0, 0, 0), &tmp.palette.menuBarCrown);
+    HSUI_LOAD_OPT_COL("menuBarShadowColor", hsui_make_color(0, 0, 0, 0),
+                      &tmp.palette.menuBarShadow);
     HSUI_LOAD_OPT_COL("menuBarSelectionTopColor", tmp.palette.menuSelectionTop,
                       &tmp.palette.menuBarSelectionTop);
     HSUI_LOAD_OPT_COL("menuBarSelectionBottomColor", tmp.palette.menuSelectionBottom,
                       &tmp.palette.menuBarSelectionBottom);
+    HSUI_LOAD_OPT_COL("menuBarSelectionTextColor", hsui_make_color(255, 255, 255, 255),
+                      &tmp.palette.menuBarSelectionText);
+    HSUI_LOAD_OPT_COL("menuBarSelectionBorderTopColor", hsui_make_color(0, 0, 0, 0),
+                      &tmp.palette.menuBarSelectionBorderTop);
+    HSUI_LOAD_OPT_COL("menuBarSelectionBorderBottomColor", hsui_make_color(0, 0, 0, 0),
+                      &tmp.palette.menuBarSelectionBorderBottom);
+    HSUI_LOAD_OPT_COL("menuBarTextEmbossColor", hsui_make_color(0, 0, 0, 0),
+                      &tmp.palette.menuBarTextEmboss);
     HSUI_LOAD_OPT_COL("controlSwitchOffTrackTopColor", tmp.palette.separator,
                       &tmp.palette.controlSwitchOffTrackTop);
     HSUI_LOAD_OPT_COL("controlSwitchThumbTopColor", tmp.palette.controlBackground,

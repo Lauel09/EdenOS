@@ -92,6 +92,11 @@ typedef struct NSHarmonyControlTheme {
     CGFloat windowBg[4];
     CGFloat selContentBg[4];
     CGFloat unemphSelContentBg[4];
+    CGFloat menuBarTop[4];
+    CGFloat menuBarSep[4];
+    CGFloat menuBarLabel[4];
+    CGFloat menuBarSelTop[4];
+    CGFloat menuBarSelText[4];
 } NSHarmonyControlTheme;
 
 /* EdenOS Harmony theme-engine hooks (values match CoreUI CUIHarmony* enums). */

@@ -1312,6 +1312,7 @@ sui_build_strip_snapshot_locked(SUIStatusStripSnapshot *out_snap,
     out_snap->hoverItemId = clean_for_lock ? 0u : (uint32_t)g_sui.hover_item_id;
     out_snap->clientItems = out_clients;
     out_snap->clientItemCount = (size_t)visible_count;
+    out_snap->wallpaperTopDark = g_sui.wallpaper_top_dark;
 }
 
 static void sui_sync_strip_layout_locked(const SUIStatusStripLayout *layout) {
@@ -1572,12 +1573,26 @@ static void sui_render_leftbar_locked(void) {
 
     memset(base, 0, bpr * (size_t)H_px);
     bool classic_bar = sui_theme_is_classic_menubar();
+    bool adapt_ink = (g_sui.hsui_theme_valid && !classic_bar && !g_sui.hsui_theme.highContrast &&
+                      g_sui.wallpaper_top_dark != 0 &&
+                      ((g_sui.wallpaper_top_dark == 2) != g_sui.hsui_theme.dark));
+    CUIHarmonyAppearance ink_app =
+        (g_sui.wallpaper_top_dark == 2) ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight;
     uint8_t fg_r =
         g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.r8 : (g_sui.dark_mode ? 245 : 22);
     uint8_t fg_g =
         g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.g8 : (g_sui.dark_mode ? 248 : 26);
     uint8_t fg_b =
         g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.b8 : (g_sui.dark_mode ? 255 : 34);
+    if (adapt_ink) {
+        double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+        if (CUIHarmonyThemeCopyColorForId(g_sui.hsui_theme.themeId, ink_app,
+                                          g_sui.hsui_theme.accent, "labelColor", &r, &g, &b, &a)) {
+            fg_r = (uint8_t)llround(r * 255.0);
+            fg_g = (uint8_t)llround(g * 255.0);
+            fg_b = (uint8_t)llround(b * 255.0);
+        }
+    }
     uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
     sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
 
@@ -1586,20 +1601,34 @@ static void sui_render_leftbar_locked(void) {
         if (t->w > 0) {
             if (classic_bar) {
                 /* Classic Mavericks active menu highlight: full height, square corners, 3-part
-                 * Aqua blue gradient (crisp top/bottom bevel edges, thick glossy middle). */
+                 * gradient with theme-driven top/bottom bevel borders. */
                 fill_vgrad_pt(base, bpr, W_px, H_px, t->x, 0, t->w, H,
                               g_sui.hsui_theme.palette.menuBarSelectionTop,
                               g_sui.hsui_theme.palette.menuBarSelectionBottom);
-                fill_rect_px(base, bpr, W_px, H_px, t->x * g_sui.scale_i, 0, t->w * g_sui.scale_i,
-                             1, 117, 147, 245, 255);
-                fill_rect_px(base, bpr, W_px, H_px, t->x * g_sui.scale_i, H_px - 1,
-                             t->w * g_sui.scale_i, 1, 18, 70, 213, 255);
+                HSUIColor btop = g_sui.hsui_theme.palette.menuBarSelectionBorderTop;
+                HSUIColor bbot = g_sui.hsui_theme.palette.menuBarSelectionBorderBottom;
+                if (btop.a8 > 0)
+                    fill_rect_px(base, bpr, W_px, H_px, t->x * g_sui.scale_i, 0,
+                                 t->w * g_sui.scale_i, 1, btop.r8, btop.g8, btop.b8, btop.a8);
+                if (bbot.a8 > 0)
+                    fill_rect_px(base, bpr, W_px, H_px, t->x * g_sui.scale_i, H_px - 1,
+                                 t->w * g_sui.scale_i, 1, bbot.r8, bbot.g8, bbot.b8, bbot.a8);
             } else {
                 uint8_t sel_r = acc_r, sel_g = acc_g, sel_b = acc_b, sel_a = 225;
                 double inset = 3.0;
                 double radius = 12.0;
                 if (g_sui.hsui_theme_valid) {
                     HSUIColor sel = g_sui.hsui_theme.palette.menuBarSelectionTop;
+                    if (adapt_ink) {
+                        double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+                        if (CUIHarmonyThemeCopyColorForId(
+                                g_sui.hsui_theme.themeId, ink_app, g_sui.hsui_theme.accent,
+                                "menuBarSelectionTopColor", &r, &g, &b, &a)) {
+                            sel = HSUIColorFromRGBA8(
+                                (uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
+                                (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
+                        }
+                    }
                     sel_r = sel.r8;
                     sel_g = sel.g8;
                     sel_b = sel.b8;
@@ -1618,19 +1647,33 @@ static void sui_render_leftbar_locked(void) {
         }
     }
 
+    HSUIColor sel_ink = g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.menuBarSelectionText
+                                               : HSUIColorFromRGBA8(255, 255, 255, 255);
+    if (adapt_ink) {
+        double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+        if (CUIHarmonyThemeCopyColorForId(g_sui.hsui_theme.themeId, ink_app,
+                                          g_sui.hsui_theme.accent, "menuBarSelectionTextColor", &r,
+                                          &g, &b, &a)) {
+            sel_ink = HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
+                                         (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
+        }
+    }
+    HSUIColor emb_ink = g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.menuBarTextEmboss
+                                               : HSUIColorFromRGBA8(0, 0, 0, 0);
+
     for (int i = 0; i < g_mb_title_count; i++) {
         const sui_menubar_title_t *t = &g_mb_titles[i];
         if (t->w <= 0)
             continue;
         int active = (i == g_active_menu_idx);
-        uint8_t tr = active ? 255 : (classic_bar && !g_sui.dark_mode ? 0 : fg_r);
-        uint8_t tg = active ? 255 : (classic_bar && !g_sui.dark_mode ? 0 : fg_g);
-        uint8_t tb = active ? 255 : (classic_bar && !g_sui.dark_mode ? 0 : fg_b);
-        bool emboss = classic_bar && !g_sui.dark_mode && !active;
+        uint8_t tr = active ? sel_ink.r8 : fg_r;
+        uint8_t tg = active ? sel_ink.g8 : fg_g;
+        uint8_t tb = active ? sel_ink.b8 : fg_b;
+        bool emboss = !active && emb_ink.a8 > 0;
         if (i == 0) {
             if (emboss)
-                sui_draw_eden_emblem_pt(base, bpr, W_px, H_px, t->x + t->w / 2, H / 2 + 1, 255, 255,
-                                        255, 135);
+                sui_draw_eden_emblem_pt(base, bpr, W_px, H_px, t->x + t->w / 2, H / 2 + 1,
+                                        emb_ink.r8, emb_ink.g8, emb_ink.b8, emb_ink.a8);
             sui_draw_eden_emblem_pt(base, bpr, W_px, H_px, t->x + t->w / 2, H / 2, tr, tg, tb, 255);
         } else {
             int bold = (i == 1);
@@ -1639,8 +1682,8 @@ static void sui_render_leftbar_locked(void) {
             if (tx < t->x + 2)
                 tx = t->x + 2;
             if (emboss)
-                sui_draw_menubar_text_pt(base, bpr, W_px, H_px, tx, 1, H, t->title, bold, 255, 255,
-                                         255, 135);
+                sui_draw_menubar_text_pt(base, bpr, W_px, H_px, tx, 1, H, t->title, bold,
+                                         emb_ink.r8, emb_ink.g8, emb_ink.b8, emb_ink.a8);
             sui_draw_menubar_text_pt(base, bpr, W_px, H_px, tx, 0, H, t->title, bold, tr, tg, tb,
                                      255);
         }
@@ -4836,6 +4879,30 @@ int sui_server_bootstrap_windows(void) {
 
 static mach_port_t g_svc_port_storage = MACH_PORT_NULL;
 
+static int8_t sui_read_wallpaper_top_dark_tok(int tok) {
+    if (tok == NOTIFY_TOKEN_INVALID)
+        return 0;
+    uint64_t st = 0;
+    if (notify_get_state(tok, &st) != NOTIFY_STATUS_OK)
+        return 0;
+    return (st == 1u || st == 2u) ? (int8_t)st : 0;
+}
+
+static void sui_handle_wallpaper_top_notify(int tok) {
+    if (g_sui.stop)
+        return;
+    int8_t next = sui_read_wallpaper_top_dark_tok(tok);
+    pthread_mutex_lock(&g_sui.lock);
+    if (g_sui.wallpaper_top_dark != next) {
+        g_sui.wallpaper_top_dark = next;
+        if (!g_sui.locked) {
+            sui_render_locked();
+            sui_render_leftbar_locked();
+        }
+    }
+    pthread_mutex_unlock(&g_sui.lock);
+}
+
 static void sui_handle_harmony_notify(void) {
     if (g_sui.stop)
         return;
@@ -5126,6 +5193,25 @@ void sui_server_start_services(mach_port_t svc) {
                                        sui_handle_harmony_notify();
                                        [p release];
                                    });
+
+    g_sui.wallpaper_top_notify_tok = NOTIFY_TOKEN_INVALID;
+    if (notify_register_dispatch("org.edenos.skylight.menubarBackdropDark",
+                                 &g_sui.wallpaper_top_notify_tok, g_sui.ui_queue, ^(int tok) {
+                                     NSAutoreleasePool *p = [[NSAutoreleasePool alloc] init];
+                                     sui_handle_wallpaper_top_notify(tok);
+                                     [p release];
+                                 }) == NOTIFY_STATUS_OK) {
+        int8_t initial_top = sui_read_wallpaper_top_dark_tok(g_sui.wallpaper_top_notify_tok);
+        if (initial_top != 0) {
+            pthread_mutex_lock(&g_sui.lock);
+            g_sui.wallpaper_top_dark = initial_top;
+            if (!g_sui.locked) {
+                sui_render_locked();
+                sui_render_leftbar_locked();
+            }
+            pthread_mutex_unlock(&g_sui.lock);
+        }
+    }
 
     (void)notify_register_dispatch(CA_DISPLAY_GEOMETRY_NOTIFY_NAME, &g_sui.display_geom_notify_tok,
                                    g_sui.ui_queue, ^(int tok) {

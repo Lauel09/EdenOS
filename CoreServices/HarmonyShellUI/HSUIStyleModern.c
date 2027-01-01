@@ -16,6 +16,16 @@ static void hsui_modern_draw_surface_chrome(HSUICanvas *canvas, const HSUITheme 
     HSUIRectPt bounds = HSUIRectMake(0.0, 0.0, layout->widthPt, layout->totalHeightPt);
     HSUIColor bg = (layout->surfaceKind == HM_SHELL_SURFACE_MENU) ? theme->palette.menuBackground
                                                                   : theme->palette.windowBackground;
+    /* Modern non-High-Contrast surfaces let SkyLightServer's backdrop material
+     * provide the Tahoe translucent glass (both Blur OFF and Blur ON), keeping
+     * a subtle 22% surface wash so interior pixels stay legible in offscreen
+     * tests and combine with SkyLight's popover/menu tint (~58-60% total).
+     * High Contrast / Reduce Transparency paints a solid opaque surface. */
+    if (!theme->highContrast) {
+        bg = HSUIColorWithAlpha(bg, 0.22);
+    } else {
+        bg = HSUIColorWithAlpha(bg, 1.0);
+    }
     HSUICanvasFillRoundedRectPt(canvas, bounds, layout->cornerRadiusPt, bg);
 
     double bw = (theme->metrics.borderWidth > 0.0) ? theme->metrics.borderWidth : 1.0;

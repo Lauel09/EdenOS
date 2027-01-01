@@ -59,9 +59,12 @@ void dock_layout_compute_metrics_orient(dock_orientation_t orient, int disp_w, i
     double sep_pt = DOCK_LAYOUT_SEP_GAP_PT;
     double pad_axis_pt = DOCK_LAYOUT_PAD_X_PT;
     double margin_axis_pt = DOCK_LAYOUT_MARGIN_X_PT;
+    double mb_pt = (style_metrics && style_metrics->menu_bar_height_pt > 0.0)
+                       ? style_metrics->menu_bar_height_pt
+                       : HM_MENUBAR_HEIGHT_PT;
     double max_axis_pt = screen_axis_pt - margin_axis_pt * 2.0;
     if (vert)
-        max_axis_pt -= HM_MENUBAR_HEIGHT_PT;
+        max_axis_pt -= mb_pt;
     if (max_axis_pt < DOCK_LAYOUT_MIN_WIDTH_PT)
         max_axis_pt = DOCK_LAYOUT_MIN_WIDTH_PT;
 
@@ -111,6 +114,7 @@ void dock_layout_compute_metrics_orient(dock_orientation_t orient, int disp_w, i
 
     out->orientation = orient;
     out->backing_scale = sc;
+    out->menu_bar_height_pt = mb_pt;
     out->edge_margin_pt = edge_margin_pt;
     out->outer_pad_pt = outer_pad_pt;
     out->pill_extra_cross_pt = extra_cross_pt;
@@ -179,7 +183,7 @@ void dock_layout_compute_metrics_orient(dock_orientation_t orient, int disp_w, i
         out->dock_rect.w = axis_len;
         out->dock_rect.h = dr_h;
     } else if (orient == DOCK_ORIENT_LEFT) {
-        int menu_px = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT, sc);
+        int menu_px = hm_pt_to_px(mb_pt, sc);
         int new_x = outer_pad_px;
         int new_y = menu_px + ((disp_h - menu_px) - axis_len) / 2;
         if (new_y < menu_px)
@@ -198,7 +202,7 @@ void dock_layout_compute_metrics_orient(dock_orientation_t orient, int disp_w, i
         out->dock_rect.h = axis_len;
     } else {
         /* DOCK_ORIENT_RIGHT */
-        int menu_px = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT, sc);
+        int menu_px = hm_pt_to_px(mb_pt, sc);
         int new_x = disp_w - cross_len - outer_pad_px;
         if (new_x < 0)
             new_x = 0;
@@ -646,9 +650,10 @@ void dock_layout_popup_rect(const dock_layout_metrics_t *m, const dock_layout_ti
         return;
 
     double sc = hm_clamp_scale(m->backing_scale);
+    double mb_pt = (m->menu_bar_height_pt > 0.0) ? m->menu_bar_height_pt : HM_MENUBAR_HEIGHT_PT;
     int edge_pad = hm_pt_to_px(8.0, sc);
     int gap_px = hm_pt_to_px(DOCK_LAYOUT_POPUP_GAP_PT, sc);
-    int menu_top = hm_pt_to_px(HM_MENUBAR_HEIGHT_PT + 4.0, sc);
+    int menu_top = hm_pt_to_px(mb_pt + 4.0, sc);
     int eff_disp_w = (disp_w > 0) ? disp_w : m->disp_w;
     int eff_disp_h = (m->disp_h > 0) ? m->disp_h : 1080;
 

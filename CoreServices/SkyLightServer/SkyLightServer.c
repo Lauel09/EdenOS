@@ -1380,7 +1380,7 @@ static void sconn_release(struct sconn *c) {
 
 static int resolve_win_shadow_locked(const struct swin *s, int focused, sl_shadow_params_t *out) {
     int has_backdrop = s->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                       s->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
+                       s->backdrop_material <= SL_BACKDROP_MATERIAL_MAX;
     return sl_shadow_resolve_window(focused, s->titled, s->opaque, has_backdrop, s->shadow_custom,
                                     s->shadow_std_dev, s->shadow_density, s->shadow_offset_x,
                                     s->shadow_offset_y, s->shadow_flags, out);
@@ -1498,7 +1498,7 @@ static void mark_win_content_dirty_locked(const struct swin *s) {
 
 static int win_uses_content_alpha_shape_locked(const struct swin *s) {
     int has_backdrop = s->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                       s->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
+                       s->backdrop_material <= SL_BACKDROP_MATERIAL_MAX;
     /* Match the compositor's resolved corner radius: normal CSD windows with
      * no explicit override (< 0) inherit HarmonyMetrics' rounded corners and
      * therefore use the cached rounded shadow path, not the content-alpha
@@ -5369,7 +5369,8 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     ca_render_server_get_display_size(&disp_w, &disp_h);
 
     pthread_mutex_lock(&g_wlock);
-    int32_t old_menubar_h = ca_render_server_get_menubar_height();
+    int32_t old_menubar_h =
+        ca_render_server_get_menubar_height() + ca_render_server_get_menubar_shadow_height();
     char old_theme_id[SL_HARMONY_THEME_ID_MAX];
     snprintf(old_theme_id, sizeof(old_theme_id), "%s", g_harmony_theme_id);
     uint32_t old_accent = g_harmony_accent_color;
@@ -5427,7 +5428,8 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
 
     if (visual_changed) {
         pthread_mutex_lock(&g_wlock);
-        int32_t new_menubar_h = ca_render_server_get_menubar_height();
+        int32_t new_menubar_h =
+            ca_render_server_get_menubar_height() + ca_render_server_get_menubar_shadow_height();
         int32_t repaint_h = new_menubar_h > old_menubar_h ? new_menubar_h : old_menubar_h;
         if (disp_w > 0)
             ca_damage_mark_rect(0, 0, (int32_t)disp_w, repaint_h);
@@ -5436,7 +5438,7 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
             if (!w->used || !w->onscreen || w->surface == NULL || w->menubar_extra)
                 continue;
             int has_backdrop = (w->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                                w->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+                                w->backdrop_material <= SL_BACKDROP_MATERIAL_MAX);
             if (w->titled || has_backdrop)
                 mark_win_frame_dirty_locked(w);
             if (family_changed)
@@ -6678,7 +6680,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
                 if (!w->used || !w->onscreen || w->surface == NULL || w->menubar_extra)
                     continue;
                 int has_backdrop = (w->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                                    w->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+                                    w->backdrop_material <= SL_BACKDROP_MATERIAL_MAX);
                 if (w->titled || has_backdrop)
                     mark_win_frame_dirty_locked(w);
             }
