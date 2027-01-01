@@ -1,0 +1,29 @@
+diff --git a/osfmk/vm/vm_kern.c b/osfmk/vm/vm_kern.c
+--- a/osfmk/vm/vm_kern.c
++++ b/osfmk/vm/vm_kern.c
+@@ -92,6 +92,7 @@
+ #include <string.h>
+ 
+ #include <libkern/OSDebug.h>
++#include <libkern/crypto/crypto.h>
+ #include <libkern/crypto/sha2.h>
+ #include <libkern/section_keywords.h>
+ #include <sys/kdebug.h>
+@@ -3598,6 +3599,17 @@
+ 
+ 	vm_offset_t sha_digest[SHA256_DIGEST_LENGTH / sizeof(vm_offset_t)];
+ 	SHA256_CTX sha_ctx;
++
++#if defined(__x86_64__)
++	/*
++	 * Kexts linked at boot live in VM objects, and OSKext::start queries
++	 * their region before the crypto kext has registered SHA-256. There is
++	 * nothing to hash with yet, so report no identifier.
++	 */
++	if (!crypto_init) {
++		return 0ul;
++	}
++#endif /* __x86_64__ */
+ 
+ 	SHA256_Init(&sha_ctx);
+ 	SHA256_Update(&sha_ctx, &salt, sizeof(salt));
