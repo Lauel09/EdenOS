@@ -292,44 +292,45 @@ bool SUIStatusStripDrawCanvas(HSUICanvas *canvas, const HSUITheme *theme,
     const double h = layout->heightPt;
     HSUICanvasClear(canvas, HSUIColorFromRGBA8(0, 0, 0, 0));
 
-    /* Tahoe wallpaper-adaptive ink: when Modern top bar is transparent or
-     * translucent over the desktop wallpaper (non-Classic, non-High-Contrast),
-     * adapt foreground ink and selection tokens to the wallpaper's top-band
-     * luminance using the active theme's Light/Dark CoreUI tokens. */
+    /* Tahoe / Golden Gate Modern translucent top bar always uses white ink
+     * regardless of Light vs Dark appearance. Classic and High-Contrast opaque
+     * bars retain their appearance's ink tokens for WCAG AA contrast. */
     HSUITheme adaptedTheme = *theme;
-    if (!classicBar && !theme->highContrast && snap->wallpaperTopDark != 0) {
-        bool darkBackdrop = (snap->wallpaperTopDark == 2);
-        if (darkBackdrop != theme->dark) {
-            CUIHarmonyAppearance inkApp =
-                darkBackdrop ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight;
-            double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
-            adaptedTheme.dark = darkBackdrop;
-            if (CUIHarmonyThemeCopyColorForId(theme->themeId, inkApp, theme->accent, "labelColor",
-                                              &r, &g, &b, &a)) {
-                adaptedTheme.palette.label =
-                    HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
-                                       (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
-            }
-            if (CUIHarmonyThemeCopyColorForId(theme->themeId, inkApp, theme->accent,
-                                              "secondaryLabelColor", &r, &g, &b, &a)) {
-                adaptedTheme.palette.secondaryLabel =
-                    HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
-                                       (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
-            }
-            if (CUIHarmonyThemeCopyColorForId(theme->themeId, inkApp, theme->accent,
-                                              "menuBarSelectionTopColor", &r, &g, &b, &a)) {
-                adaptedTheme.palette.menuBarSelectionTop =
-                    HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
-                                       (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
-            }
-            if (CUIHarmonyThemeCopyColorForId(theme->themeId, inkApp, theme->accent,
-                                              "menuBarSelectionTextColor", &r, &g, &b, &a)) {
-                adaptedTheme.palette.menuBarSelectionText =
-                    HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
-                                       (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
-            }
-            theme = &adaptedTheme;
+    if (!classicBar && !theme->highContrast && !theme->dark) {
+        CUIHarmonyAppearance inkApp = CUIHarmonyAppearanceDark;
+        double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+        adaptedTheme.dark = true;
+        if (CUIHarmonyThemeCopyColorForId(theme->themeId, inkApp, theme->accent, "labelColor", &r,
+                                          &g, &b, &a)) {
+            adaptedTheme.palette.label =
+                HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
+                                   (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
+        } else {
+            adaptedTheme.palette.label = HSUIColorFromRGBA8(255, 255, 255, 255);
         }
+        if (CUIHarmonyThemeCopyColorForId(theme->themeId, inkApp, theme->accent,
+                                          "secondaryLabelColor", &r, &g, &b, &a)) {
+            adaptedTheme.palette.secondaryLabel =
+                HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
+                                   (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
+        } else {
+            adaptedTheme.palette.secondaryLabel = HSUIColorFromRGBA8(230, 230, 230, 255);
+        }
+        if (CUIHarmonyThemeCopyColorForId(theme->themeId, inkApp, theme->accent,
+                                          "menuBarSelectionTopColor", &r, &g, &b, &a)) {
+            adaptedTheme.palette.menuBarSelectionTop =
+                HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
+                                   (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
+        }
+        if (CUIHarmonyThemeCopyColorForId(theme->themeId, inkApp, theme->accent,
+                                          "menuBarSelectionTextColor", &r, &g, &b, &a)) {
+            adaptedTheme.palette.menuBarSelectionText =
+                HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
+                                   (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
+        } else {
+            adaptedTheme.palette.menuBarSelectionText = HSUIColorFromRGBA8(255, 255, 255, 255);
+        }
+        theme = &adaptedTheme;
     }
 
     HSUIColor fg = theme->palette.label;
@@ -374,7 +375,9 @@ bool SUIStatusStripDrawCanvas(HSUICanvas *canvas, const HSUITheme *theme,
     sui_strip_draw_pill(canvas, theme, layout->wifiRect, wifiActive,
                         snap->hoverBuiltin == SUI_POPOVER_NETWORK);
     bool netActive = (snap->wifiUp || snap->netUp);
-    HSUIColor wifiInk = wifiActive ? activeInk : (netActive ? fg : dimFg);
+    HSUIColor wifiInk =
+        wifiActive ? activeInk : (netActive ? fg : HSUIColorScaleAlpha(fg, 0.80));
+    (void)dimFg;
     double wifiCx = layout->wifiRect.x + layout->wifiRect.width * 0.5;
     if (hasEmboss && !wifiActive) {
         (void)HSUICanvasDrawSymbol(canvas, wifiCx, cy + 0.5, netActive ? "wifi" : "wifi.slash",

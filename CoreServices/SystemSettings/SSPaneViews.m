@@ -1256,8 +1256,9 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
             y += 80.0;
         }
 
-        /* 5. Reduce Transparency Card (shown if active theme supports "increaseContrast") */
-        if ([SSTheme activeThemeSupportsOption:@"increaseContrast"]) {
+        /* 5. Reduce Transparency Card (only shown when active theme supports transparency) */
+        if ([SSTheme activeThemeSupportsOption:@"backdropBlur"] &&
+            [SSTheme activeThemeSupportsOption:@"increaseContrast"]) {
             SSFlippedView *rtCard = SSMakeCard(NSMakeRect(24, y, cardW, 48));
             [rtCard addSubview:SSMakeLabel(NSMakeRect(16, 14, 260, 20), @"Reduce Transparency",
                                            13.0, NSFontWeightMedium, [NSColor labelColor])];

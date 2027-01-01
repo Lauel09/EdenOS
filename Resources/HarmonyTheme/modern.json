@@ -56,8 +56,8 @@
     "dockOuterPad": 0.0,
     "dockPillExtraCross": 6.0,
     "dockBaselineInset": 10.0,
-    "dockBorderAlphaLight": 0.24,
-    "dockBorderAlphaDark": 0.28,
+    "dockBorderAlphaLight": 0.32,
+    "dockBorderAlphaDark": 0.34,
     "menuBarSelectionRadius": 12.0,
     "menuBarSelectionInsetY": 3.0,
     "menuBarShadowHeight": 2.0,
@@ -121,13 +121,13 @@
       "darkOpacity": 0.54
     },
     "dock": {
-      "blurRadius": 26.0,
-      "saturation": 1.2,
+      "blurRadius": 22.0,
+      "saturation": 1.28,
       "cornerRadius": 18.0,
       "lightTint": "#F5F2EC",
-      "lightOpacity": 0.18,
+      "lightOpacity": 0.08,
       "darkTint": "#1C1E22",
-      "darkOpacity": 0.22
+      "darkOpacity": 0.12
     },
     "fullscreenUI": {
       "blurRadius": 28.0,

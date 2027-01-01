@@ -910,7 +910,9 @@ static void test_classic_menubar_gradient_and_active_highlight(void) {
     assert(buf[2u * bpr + 2u * 4u + 3u] == 0);
     int32_t msx = (int32_t)llround((layout.soundRect.x + 2.0) * 2.0);
     uint8_t *modAct = buf + 30u * bpr + (size_t)msx * 4u;
-    assert(modAct[3] == 89);
+    /* Modern translucent top bar uses white/Dark ink & selection pill (#0000002E = alpha 46)
+     * across both Light and Dark appearances. */
+    assert(modAct[3] == 46);
 
     /* Unhovered third-party client status item must have NO permanent pill background in Modern. */
     assert(layout.visibleClientCount == 1);

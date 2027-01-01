@@ -1446,6 +1446,13 @@ static void apply_backdrop_fast_or_blur_bgra(uint8_t *base, uint32_t fb_w, uint3
     if (material <= SL_BACKDROP_MATERIAL_NONE || material > SL_BACKDROP_MATERIAL_MAX)
         return;
     if (!sl_backdrop_blur_is_enabled()) {
+        if (material == SL_BACKDROP_MATERIAL_DOCK && !sl_backdrop_get_harmony_high_contrast()) {
+            sl_clip_rect_t sl_dirty = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
+            sl_backdrop_apply_bgra(base, fb_w, fb_h, stride, sl_dirty, cache_key, wx, wy, ww, wh,
+                                   material, dark_mode, blur_radius_override, corner_radius,
+                                   tint_opacity_override, window_alpha, scale);
+            return;
+        }
         sl_backdrop_preset_t preset;
         sl_backdrop_get_preset(material, &preset);
         float tint_a;
@@ -2897,7 +2904,7 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t st
         else if (desk != NULL && desk->active_title[0] != '\0')
             app_name = desk->active_title;
         int cur_x = 44 * smul;
-        int eff_dark = (!mb_is_classic && !mb_is_hc) ? g_disp.wallpaper_top_dark : dark;
+        int eff_dark = (!mb_is_classic && !mb_is_hc) ? 1 : dark;
         uint8_t tr = eff_dark ? 244 : 18, tg = eff_dark ? 246 : 24, tb = eff_dark ? 252 : 34;
         uint8_t mr = eff_dark ? 214 : 38, mg = eff_dark ? 220 : 46, mb_ = eff_dark ? 232 : 58;
         int app_w = sl_chrome_draw_text_bgra(

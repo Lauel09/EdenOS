@@ -453,9 +453,6 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
             (void)slsSetHarm(cid, &prefs);
         }
     }
-    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
-    CFPreferencesAppSynchronize(CFSTR("org.edenos.Harmony"));
     SEL refreshSel = NSSelectorFromString(@"_refreshSystemAppearance");
     if ([NSAppearance respondsToSelector:refreshSel]) {
         ((void (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:refreshSel])(
@@ -467,7 +464,7 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
         postNotificationName:SSAppleInterfaceThemeChangedNotification
                       object:nil
                     userInfo:nil
-          deliverImmediately:YES];
+          deliverImmediately:NO];
 }
 
 - (BOOL)isDarkMode {
@@ -576,14 +573,16 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     CFPreferencesSetValue(
         CFSTR("EnableBackdropBlur"), (clamped > 0) ? kCFBooleanTrue : kCFBooleanFalse,
         CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
     [self _pushHarmonyPrefsToCompositorWithMask:(1u << 2)
                                         themeId:[self harmonyThemeId]
                                     themeFamily:(uint32_t)[self harmonyThemeFamily]
                                     accentColor:(uint32_t)[self harmonyAccentColor]
                              enableBackdropBlur:(uint32_t)clamped
                                increaseContrast:[self isReduceTransparencyEnabled] ? 1u : 0u];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                                 kCFPreferencesAnyHost);
+    });
     return YES;
 }
 

@@ -148,46 +148,39 @@ void dock_surface_draw_backdrop(HSUICanvas *canvas, const HSUITheme *theme, uint
             : theme->palette.windowBackground;
 
     if (!theme->backdropBlurEnabled || theme->highContrast) {
-        /* Blur OFF (default): render anti-aliased rounded chrome directly in the
-         * surface so corners are genuinely rounded even at level >= 20.
-         * For Modern Tahoe Dock glass (non-High-Contrast, non-Classic), use the
-         * translucent dock material tint & opacity from HarmonyTheme.car. */
-        HSUIColor fill;
-        if (surface_kind == HM_SHELL_SURFACE_DOCK && !theme->highContrast &&
-            theme->metrics.bevelStrength <= 0.0) {
-            CUIHarmonyMaterial dockMat;
-            if (CUIHarmonyThemeGetMaterialForId(theme->themeId, CUIHarmonyMaterialDock, &dockMat)) {
-                double r = theme->dark ? (double)dockMat.darkR : (double)dockMat.lightR;
-                double g = theme->dark ? (double)dockMat.darkG : (double)dockMat.lightG;
-                double b = theme->dark ? (double)dockMat.darkB : (double)dockMat.lightB;
-                double a = theme->dark ? (double)dockMat.darkAlpha : (double)dockMat.lightAlpha;
-                fill = HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
-                                          (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
-            } else {
-                fill = HSUIColorWithAlpha(base_bg, theme->dark ? 0.22 : 0.18);
-            }
-        } else {
+        /* Blur OFF (default): for Modern Liquid Glass Dock (non-High-Contrast,
+         * non-Classic), leave the interior clear so SkyLightServer's
+         * SL_BACKDROP_MATERIAL_DOCK owns the refracted liquid-glass backdrop
+         * without double-tinting. All other surfaces (Classic shelf, High
+         * Contrast, tooltips, menus, stacks) render their rounded fill here. */
+        bool modern_dock_glass = (surface_kind == HM_SHELL_SURFACE_DOCK && !theme->highContrast &&
+                                  theme->metrics.bevelStrength <= 0.0);
+        if (!modern_dock_glass) {
             double alpha = (surface_kind == HM_SHELL_SURFACE_DOCK)
                                ? (theme->highContrast ? 1.0 : (theme->dark ? 0.86 : 0.88))
                                : 0.96;
-            fill = HSUIColorWithAlpha(base_bg, alpha);
+            HSUIColor fill = HSUIColorWithAlpha(base_bg, alpha);
+            HSUICanvasFillRoundedRectPt(canvas, bounds_pt, radius, fill);
         }
-        HSUICanvasFillRoundedRectPt(canvas, bounds_pt, radius, fill);
     }
-    /* Blur ON: leave the surface interior clear; SkyLightServer owns the
-     * frosted backdrop blur and material tint. */
+    /* Blur ON (and Modern Clear Liquid Glass Dock): leave the surface interior
+     * clear; SkyLightServer owns the liquid-glass refraction, blur, and tint. */
 
     double bw = (theme->metrics.borderWidth > 0.0) ? theme->metrics.borderWidth : 1.0;
     double border_alpha =
         theme->dark ? theme->metrics.dockBorderAlphaDark : theme->metrics.dockBorderAlphaLight;
     if (border_alpha <= 0.0)
-        border_alpha = theme->dark ? 0.20 : 0.16;
-    HSUIColor border = HSUIColorWithAlpha(theme->palette.label, border_alpha);
+        border_alpha = theme->dark ? 0.34 : 0.32;
+    HSUIColor border = (surface_kind == HM_SHELL_SURFACE_DOCK && !theme->highContrast &&
+                        theme->metrics.bevelStrength <= 0.0)
+                           ? HSUIColorFromRGBA8(255, 255, 255,
+                                                (uint8_t)llround(border_alpha * 255.0))
+                           : HSUIColorWithAlpha(theme->palette.label, border_alpha);
     HSUICanvasStrokeRoundedRectPt(canvas, bounds_pt, radius, bw, border);
 
     if (theme->metrics.bevelStrength <= 0.0) {
         /* Modern smooth top specular highlight rim inside the rounded outer border. */
-        HSUIColor top_hi = HSUIColorFromRGBA8(255, 255, 255, theme->dark ? 44 : 156);
+        HSUIColor top_hi = HSUIColorFromRGBA8(255, 255, 255, theme->dark ? 78 : 168);
         dock_surface_draw_modern_top_rim(canvas, bounds_pt, radius, top_hi);
     } else {
         HSUIStyleResolve(theme->styles.popoverStyle)

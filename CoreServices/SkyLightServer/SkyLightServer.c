@@ -5371,6 +5371,50 @@ static void sls_persist_harmony_prefs(const char *theme_id, uint32_t theme, uint
     (void)CFPreferencesAppSynchronize(domain);
 }
 
+typedef struct sls_persist_prefs_args {
+    char theme_id[SL_HARMONY_THEME_ID_MAX];
+    uint32_t theme;
+    uint32_t accent;
+    uint32_t blur;
+    uint32_t reduce_motion;
+    uint32_t high_contrast;
+} sls_persist_prefs_args_t;
+
+static void *sls_persist_harmony_prefs_thread(void *arg) {
+    sls_persist_prefs_args_t *p = (sls_persist_prefs_args_t *)arg;
+    if (p != NULL) {
+        sls_persist_harmony_prefs(p->theme_id, p->theme, p->accent, p->blur, p->reduce_motion,
+                                  p->high_contrast);
+        free(p);
+    }
+    return NULL;
+}
+
+static void sls_persist_harmony_prefs_async(const char *theme_id, uint32_t theme, uint32_t accent,
+                                            uint32_t blur, uint32_t reduce_motion,
+                                            uint32_t high_contrast) {
+    sls_persist_prefs_args_t *p = (sls_persist_prefs_args_t *)calloc(1, sizeof(*p));
+    if (p == NULL) {
+        sls_persist_harmony_prefs(theme_id, theme, accent, blur, reduce_motion, high_contrast);
+        return;
+    }
+    snprintf(p->theme_id, sizeof(p->theme_id), "%s",
+             (theme_id && theme_id[0]) ? theme_id : "modern");
+    p->theme = theme;
+    p->accent = accent;
+    p->blur = blur;
+    p->reduce_motion = reduce_motion;
+    p->high_contrast = high_contrast;
+    pthread_t th;
+    if (pthread_create(&th, NULL, sls_persist_harmony_prefs_thread, p) == 0) {
+        pthread_detach(th);
+    } else {
+        sls_persist_harmony_prefs(p->theme_id, p->theme, p->accent, p->blur, p->reduce_motion,
+                                  p->high_contrast);
+        free(p);
+    }
+}
+
 static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *h) {
     ca_msg_harmony_prefs_req_t *req = (ca_msg_harmony_prefs_req_t *)h;
     ca_msg_harmony_prefs_rep_t rep;
@@ -5449,10 +5493,12 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
             ca_damage_mark_rect(0, 0, (int32_t)disp_w, repaint_h);
         for (int i = 0; i < MAX_WIN; i++) {
             struct swin *w = &g_wins[i];
-            if (!w->used || !w->onscreen || w->surface == NULL || w->menubar_extra)
+            if (!w->used || !w->onscreen || w->menubar_extra)
                 continue;
             int has_backdrop = (w->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
                                 w->backdrop_material <= SL_BACKDROP_MATERIAL_MAX);
+            if (w->surface == NULL && !has_backdrop)
+                continue;
             if (w->titled || has_backdrop)
                 mark_win_frame_dirty_locked(w);
             if (family_changed)
@@ -5461,11 +5507,10 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
         if (g_switcher.active)
             wm_mark_switcher_dirty_locked();
         pthread_mutex_unlock(&g_wlock);
-    }
-    sls_persist_harmony_prefs(theme_id, theme, accent, blur, reduce_motion, high_contrast);
-
-    if (visual_changed)
+        /* Wake the compositor immediately before replying or persisting prefs
+         * so Glass/theme changes appear on the very next frame. */
         ca_damage_notify();
+    }
 
     rep.status = 0;
     rep.theme_family = theme;
@@ -5484,6 +5529,8 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     rep.header.msgh_local_port = MACH_PORT_NULL;
     rep.header.msgh_id = CA_MSG_SET_HARMONY_PREFS + 100;
     (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
+
+    sls_persist_harmony_prefs_async(theme_id, theme, accent, blur, reduce_motion, high_contrast);
 }
 
 static void handle_get_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *h) {

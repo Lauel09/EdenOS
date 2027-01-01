@@ -317,12 +317,18 @@ static void sui_gfx_reload_fonts_locked(void) {
     g_gfx.font_bold_20 = g_gfx.CTFontCreateUIFontForLanguage(3, HM_FONT_TITLE2_PT * fs, NULL);
     if (g_gfx.CTFontCreateWithName) {
         g_gfx.font_mb_bold =
-            g_gfx.CTFontCreateWithName(CFSTR("Inter-SemiBold"), HM_FONT_MENUBAR_PT * fs, NULL);
+            g_gfx.CTFontCreateWithName(CFSTR("Inter-Bold"), HM_FONT_MENUBAR_PT * fs, NULL);
+        if (!g_gfx.font_mb_bold)
+            g_gfx.font_mb_bold =
+                g_gfx.CTFontCreateWithName(CFSTR("Inter-SemiBold"), HM_FONT_MENUBAR_PT * fs, NULL);
         if (!g_gfx.font_mb_bold)
             g_gfx.font_mb_bold =
                 g_gfx.CTFontCreateWithName(CFSTR("Helvetica-Bold"), HM_FONT_MENUBAR_PT * fs, NULL);
         g_gfx.font_mb_reg =
-            g_gfx.CTFontCreateWithName(CFSTR("Inter-Medium"), HM_FONT_MENUBAR_PT * fs, NULL);
+            g_gfx.CTFontCreateWithName(CFSTR("Inter-Regular"), HM_FONT_MENUBAR_PT * fs, NULL);
+        if (!g_gfx.font_mb_reg)
+            g_gfx.font_mb_reg =
+                g_gfx.CTFontCreateWithName(CFSTR("Inter-Medium"), HM_FONT_MENUBAR_PT * fs, NULL);
         if (!g_gfx.font_mb_reg)
             g_gfx.font_mb_reg =
                 g_gfx.CTFontCreateWithName(CFSTR("Helvetica"), HM_FONT_MENUBAR_PT * fs, NULL);
@@ -1573,17 +1579,18 @@ static void sui_render_leftbar_locked(void) {
 
     memset(base, 0, bpr * (size_t)H_px);
     bool classic_bar = sui_theme_is_classic_menubar();
+    /* Tahoe / Golden Gate Modern translucent top bar always uses white ink
+     * regardless of Light vs Dark appearance; Classic and High-Contrast opaque
+     * bars use their appearance's labelColor for WCAG AA contrast. */
     bool adapt_ink = (g_sui.hsui_theme_valid && !classic_bar && !g_sui.hsui_theme.highContrast &&
-                      g_sui.wallpaper_top_dark != 0 &&
-                      ((g_sui.wallpaper_top_dark == 2) != g_sui.hsui_theme.dark));
-    CUIHarmonyAppearance ink_app =
-        (g_sui.wallpaper_top_dark == 2) ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight;
+                      !g_sui.hsui_theme.dark);
+    CUIHarmonyAppearance ink_app = CUIHarmonyAppearanceDark;
     uint8_t fg_r =
-        g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.r8 : (g_sui.dark_mode ? 245 : 22);
+        g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.r8 : 255;
     uint8_t fg_g =
-        g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.g8 : (g_sui.dark_mode ? 248 : 26);
+        g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.g8 : 255;
     uint8_t fg_b =
-        g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.b8 : (g_sui.dark_mode ? 255 : 34);
+        g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.b8 : 255;
     if (adapt_ink) {
         double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
         if (CUIHarmonyThemeCopyColorForId(g_sui.hsui_theme.themeId, ink_app,
@@ -1591,6 +1598,10 @@ static void sui_render_leftbar_locked(void) {
             fg_r = (uint8_t)llround(r * 255.0);
             fg_g = (uint8_t)llround(g * 255.0);
             fg_b = (uint8_t)llround(b * 255.0);
+        } else {
+            fg_r = 255;
+            fg_g = 255;
+            fg_b = 255;
         }
     }
     uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
