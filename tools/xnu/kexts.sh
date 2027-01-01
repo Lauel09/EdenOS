@@ -108,13 +108,16 @@ for p in "$OUT/System.kext/PlugIns"/*.kext; do
     [ ! -f "$CONFIG/$name.symbolset" ] || cp "$CONFIG/$name.symbolset" "$p/$name"
 done
 # The x86_64 loader reads the kext bundles itself, so there is no kernelcache;
-# check instead that every kext import is exported and that every library
-# dependency resolves by the kernel's version rules.
+# check instead that every kext import is exported, that every library
+# dependency resolves by the kernel's version rules and that the kernel's own
+# linker links every kext.
 if [ "$ARCH" = x86_64 ]; then
     cp -R "$OUT/System.kext" "$DEST/"
     sh "$ROOT/tools/tests/HB-P1-HW-6-kext-symbols-gate.sh" "$DEST" "$DEST/System.kext"
     /usr/bin/python3 -I "$ROOT/tools/xnu/check-kext-deps.py" "$BUILD/$TAG/work" \
         "$DEST" x86_64 "$OBJ/kernel"
+    /usr/bin/python3 -I "$ROOT/tools/xnu/kxld-test/run.py" "$BUILD/$TAG/work" \
+        "$DEST" "$OBJ/kernel"
     exit 0
 fi
 # Linking the kernelcache checks that the kernel exports what the kexts use.
