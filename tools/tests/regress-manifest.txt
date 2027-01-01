@@ -61,6 +61,7 @@ tier0 | METAL-3-apisurface | host | sh tools/tests/HB-METAL-3-apisurface-gate.sh
 tier0 | METAL-3-mtltrace | host | sh tools/tests/HB-METAL-3-mtltrace-gate.sh
 tier0 | METAL-air-ops | host | sh tools/tests/HB-METAL-air-ops-gate.sh --host-only
 tier0 | UNIT-SKYLIGHT-ALACRITTY | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/alacritty_chrome_crop_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm
+tier0 | UNIT-SKYLIGHT-MENUBAR-THEME | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/menubar_theme_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11 -lm
 tier0 | UNIT-SKYLIGHT-BEACON | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/beacon_hotkey_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-SKYLIGHT-P2-LIVE-39-42-43 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p2_live39_42_43_skylight_test.c -- -Iinclude -ICoreServices/SkyLightServer -std=c11
 tier0 | UNIT-HIDD-P2-LIVE-43 | host | sh tools/fleet/verify-code.sh --asan tools/tests/unittests/skylight/p2_live43_hidd_coalesce_test.c -- -IKernel/Extensions/IOHIDFamily/hidd -std=c11

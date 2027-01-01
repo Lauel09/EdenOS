@@ -8,6 +8,7 @@
 #include "SUIPopoverHost.h"
 
 #include <eden/HarmonyMetrics.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -545,6 +546,20 @@ void SUIPopoverHostApplyTheme(SUIPopoverHost *host, const HSUITheme *theme) {
     host->hasTheme = true;
     HSUISurfaceWindow *win = host->window;
     bool open = (host->activeKind != 0);
+    int x = host->xPt, y = host->yPt, w = host->wPt, h = host->hPt;
+    double scale = host->backingScale;
+    bool moved = false;
+    if (theme->metrics.menuBarHeight > 0.0) {
+        host->menubarHeightPt = (int)llround(theme->metrics.menuBarHeight);
+        if (open) {
+            int newY = host->menubarHeightPt + 4;
+            if (newY != host->yPt) {
+                host->yPt = newY;
+                y = newY;
+                moved = true;
+            }
+        }
+    }
     for (int i = 0; i < SUI_POPOVER_MAX_KINDS; i++) {
         notifyPresent[i] = host->providerPresent[i];
         notifyProviders[i] = host->providers[i];
@@ -558,6 +573,8 @@ void SUIPopoverHostApplyTheme(SUIPopoverHost *host, const HSUITheme *theme) {
     if (win) {
         pthread_mutex_lock(&host->drawLock);
         (void)HSUISurfaceWindowApplyTheme(win, theme);
+        if (moved)
+            (void)HSUISurfaceWindowSetFrame(win, (double)x, (double)y, (double)w, (double)h, scale);
         pthread_mutex_unlock(&host->drawLock);
         if (open)
             (void)SUIPopoverHostRedraw(host);

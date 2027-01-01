@@ -101,6 +101,7 @@ typedef struct NSHarmonyControlTheme {
 + (NSInteger)_harmonyThemeFamily;
 + (NSString *)_harmonyThemeId;
 + (uint32_t)_harmonyThemeGeneration;
++ (CGFloat)_harmonyMenuBarHeight;
 + (NSInteger)_harmonyAccent;
 + (BOOL)_harmonyBackdropBlurEnabled;
 + (BOOL)_harmonyIncreaseContrastEnabled;

@@ -5369,6 +5369,7 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     ca_render_server_get_display_size(&disp_w, &disp_h);
 
     pthread_mutex_lock(&g_wlock);
+    int32_t old_menubar_h = ca_render_server_get_menubar_height();
     char old_theme_id[SL_HARMONY_THEME_ID_MAX];
     snprintf(old_theme_id, sizeof(old_theme_id), "%s", g_harmony_theme_id);
     uint32_t old_accent = g_harmony_accent_color;
@@ -5420,15 +5421,16 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
                       high_contrast != old_high_contrast);
     blur_changed = (blur != old_blur);
     (void)blur_changed;
+    pthread_mutex_unlock(&g_wlock);
+
+    ca_render_server_sync_blur_policy((int)blur, theme_id, high_contrast);
+
     if (visual_changed) {
-        /* Theme/accent/blur change only repaints shell chrome and the parts of
-         * onscreen windows the server draws; the wallpaper is appearance-
-         * invariant.  CSD opaque clients repaint their own content on the
-         * theme notification.  Server-drawn chrome/backdrop needs only the
-         * window frame, and a corner-radius change needs only the four shadow
-         * corners instead of the whole visual bounds (#149). */
+        pthread_mutex_lock(&g_wlock);
+        int32_t new_menubar_h = ca_render_server_get_menubar_height();
+        int32_t repaint_h = new_menubar_h > old_menubar_h ? new_menubar_h : old_menubar_h;
         if (disp_w > 0)
-            ca_damage_mark_rect(0, 0, (int32_t)disp_w, ca_render_server_get_menubar_height());
+            ca_damage_mark_rect(0, 0, (int32_t)disp_w, repaint_h);
         for (int i = 0; i < MAX_WIN; i++) {
             struct swin *w = &g_wins[i];
             if (!w->used || !w->onscreen || w->surface == NULL || w->menubar_extra)
@@ -5442,10 +5444,8 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
         }
         if (g_switcher.active)
             wm_mark_switcher_dirty_locked();
+        pthread_mutex_unlock(&g_wlock);
     }
-    pthread_mutex_unlock(&g_wlock);
-
-    ca_render_server_sync_blur_policy((int)blur, theme_id, high_contrast);
     sls_persist_harmony_prefs(theme_id, theme, accent, blur, reduce_motion, high_contrast);
 
     if (visual_changed)

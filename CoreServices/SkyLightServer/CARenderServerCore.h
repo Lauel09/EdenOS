@@ -270,9 +270,7 @@ static inline int32_t ca_scaled_titlebar_h(float scale) {
     return (scale >= 1.5f) ? (CA_TITLEBAR_HEIGHT * 2) : CA_TITLEBAR_HEIGHT;
 }
 
-static inline int32_t ca_scaled_menubar_h(float scale) {
-    return (scale >= 1.5f) ? (CA_MENUBAR_HEIGHT * 2) : CA_MENUBAR_HEIGHT;
-}
+int32_t ca_scaled_menubar_h(float scale);
 
 int32_t ca_render_server_get_titlebar_height(void);
 int32_t ca_render_server_get_menubar_height(void);
@@ -1015,7 +1013,7 @@ static inline int32_t sls_clamp_window_y_below_menubar(int32_t y, int32_t w, int
     if (disp_w > 0 && disp_h > 0 && w >= (int32_t)disp_w && h >= (int32_t)disp_h)
         return y;
     double sc = hm_clamp_scale((double)(backing_scale >= 1.0f ? backing_scale : 1.0f));
-    int32_t mb_h = hm_pt_to_px((double)CA_MENUBAR_HEIGHT, sc);
+    int32_t mb_h = ca_scaled_menubar_h((float)sc);
     int32_t tb_h = hm_pt_to_px((double)CA_TITLEBAR_HEIGHT, sc);
     int32_t strip_tol = hm_pt_to_px(4.0, sc);
     if (!titled && h > 0 && h <= mb_h + strip_tol)

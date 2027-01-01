@@ -556,6 +556,8 @@ static void test_host_lifecycle_capture_resize_switch_lock(void) {
                             CUIHarmonyAccentIndigo, false, false, &darkTheme));
     SUIPopoverHostApplyTheme(host, &darkTheme);
     assert(p1.themeCount == 1);
+    SUIPopoverHostGetRectPt(host, &px, &py, &pw, &ph);
+    assert(py == 26);
     SUIPopoverHostRequestRedrawAsync(host);
     dispatch_sync(q, ^{
                   });

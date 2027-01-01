@@ -3,6 +3,7 @@
 
 #import "NSMenuBarView.h"
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSFont.h>
@@ -10,7 +11,6 @@
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSBezierPath.h>
 
-static const CGFloat NSMenuBarViewHeight = 30.0;
 static const CGFloat NSMenuBarViewLeft = 10.0;
 static const CGFloat NSMenuBarViewPadX = 10.0;
 static const CGFloat NSMenuBarViewTitleSize = 13.0;
@@ -22,7 +22,7 @@ static NSColor *NSMenuBarColor(CGFloat v) {
 @implementation NSMenuBarView
 
 - (id)initWithMenu:(NSMenu *)menu {
-    self = [super initWithFrame:NSMakeRect(0, 0, 1, NSMenuBarViewHeight)];
+    self = [super initWithFrame:NSMakeRect(0, 0, 1, [NSAppearance _harmonyMenuBarHeight])];
     if (self != nil) {
         _menu = menu;
         _highlightedIndex = -1;
@@ -47,7 +47,7 @@ static NSColor *NSMenuBarColor(CGFloat v) {
 }
 
 -(CGFloat)menuBarHeight {
-    return NSMenuBarViewHeight;
+    return [NSAppearance _harmonyMenuBarHeight];
 }
 
 -(NSInteger)highlightedIndex {
@@ -93,7 +93,7 @@ static NSColor *NSMenuBarColor(CGFloat v) {
         if (w < 28.0)
             w = 28.0;
         if (i == index)
-            return NSMakeRect(x, 0.0, w, NSMenuBarViewHeight);
+            return NSMakeRect(x, 0.0, w, [self menuBarHeight]);
         x += w;
     }
     return NSZeroRect;
@@ -124,6 +124,7 @@ static NSColor *NSMenuBarColor(CGFloat v) {
 
 -(void)drawRect:(NSRect)rect {
     NSRect bounds = [self bounds];
+    CGFloat menuBarHeight = [self menuBarHeight];
     NSInteger count = (_menu != nil) ? [_menu numberOfItems] : 0;
     NSInteger i;
 
@@ -143,7 +144,7 @@ static NSColor *NSMenuBarColor(CGFloat v) {
         if (i == _highlightedIndex) {
             [[NSColor selectedContentBackgroundColor] setFill];
             NSRect pill = NSMakeRect(NSMinX(itemRect), 3.0, NSWidth(itemRect),
-                NSMenuBarViewHeight - 6.0);
+                menuBarHeight - 6.0);
             [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:12.0 yRadius:12.0] fill];
             ink = [NSColor whiteColor];
         }
@@ -158,7 +159,7 @@ static NSColor *NSMenuBarColor(CGFloat v) {
             initWithString:title attributes:attrs];
         NSSize size = [label size];
         [label drawAtPoint:NSMakePoint(NSMinX(itemRect) + (NSWidth(itemRect) - size.width) * 0.5,
-            (NSMenuBarViewHeight - size.height) * 0.5)];
+            (menuBarHeight - size.height) * 0.5)];
         [label release];
     }
 }

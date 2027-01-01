@@ -117,6 +117,30 @@ static void sl_backdrop_init_fallback_theme_data(sl_harmony_theme_data_t *td, in
     td->titlebar_crown_unfocused_a[0] = HARMONY_FALLBACK_LIGHT_CROWN_UNF_A;
     td->titlebar_crown_focused_a[1] = HARMONY_FALLBACK_DARK_CROWN_FOC_A;
     td->titlebar_crown_unfocused_a[1] = HARMONY_FALLBACK_DARK_CROWN_UNF_A;
+    td->menu_bar_classic = HARMONY_FALLBACK_MENUBAR_STYLE_CLASSIC;
+    td->menu_bar_height_pt = HARMONY_FALLBACK_MENUBAR_HEIGHT;
+    td->menu_bar_selection_radius_pt = HARMONY_FALLBACK_MENUBAR_SELECTION_RADIUS;
+    td->menu_bar_selection_inset_y_pt = HARMONY_FALLBACK_MENUBAR_SELECTION_INSET_Y;
+    static const uint8_t kLmbTop[4] = HARMONY_FALLBACK_LIGHT_MB_TOP;
+    static const uint8_t kLmbBottom[4] = HARMONY_FALLBACK_LIGHT_MB_BOTTOM;
+    static const uint8_t kLmbSep[4] = HARMONY_FALLBACK_LIGHT_MB_SEPARATOR;
+    static const uint8_t kLmbSelTop[4] = HARMONY_FALLBACK_LIGHT_MB_SELECTION_TOP;
+    static const uint8_t kLmbSelBottom[4] = HARMONY_FALLBACK_LIGHT_MB_SELECTION_BOTTOM;
+    static const uint8_t kDmbTop[4] = HARMONY_FALLBACK_DARK_MB_TOP;
+    static const uint8_t kDmbBottom[4] = HARMONY_FALLBACK_DARK_MB_BOTTOM;
+    static const uint8_t kDmbSep[4] = HARMONY_FALLBACK_DARK_MB_SEPARATOR;
+    static const uint8_t kDmbSelTop[4] = HARMONY_FALLBACK_DARK_MB_SELECTION_TOP;
+    static const uint8_t kDmbSelBottom[4] = HARMONY_FALLBACK_DARK_MB_SELECTION_BOTTOM;
+    memcpy(td->menu_bar_top[0], kLmbTop, 4);
+    memcpy(td->menu_bar_bottom[0], kLmbBottom, 4);
+    memcpy(td->menu_bar_separator[0], kLmbSep, 4);
+    memcpy(td->menu_bar_selection_top[0], kLmbSelTop, 4);
+    memcpy(td->menu_bar_selection_bottom[0], kLmbSelBottom, 4);
+    memcpy(td->menu_bar_top[1], kDmbTop, 4);
+    memcpy(td->menu_bar_bottom[1], kDmbBottom, 4);
+    memcpy(td->menu_bar_separator[1], kDmbSep, 4);
+    memcpy(td->menu_bar_selection_top[1], kDmbSelTop, 4);
+    memcpy(td->menu_bar_selection_bottom[1], kDmbSelBottom, 4);
 }
 
 #if defined(SL_USE_COREUI_THEME)
@@ -161,12 +185,21 @@ void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
     if (CUIHarmonyThemeGetStyleForId(resolved, "window.style", style_val, sizeof(style_val))) {
         td.window_style_classic = (strcmp(style_val, "classic") == 0) ? 1 : 0;
     }
+    if (CUIHarmonyThemeGetStyleForId(resolved, "menuBar.style", style_val, sizeof(style_val))) {
+        td.menu_bar_classic = (strcmp(style_val, "classic") == 0) ? 1 : 0;
+    }
 
     double v = 0.0;
     if (CUIHarmonyThemeGetMetricForId(resolved, "windowCornerRadius", &v) && v > 0.0)
         td.window_corner_radius_pt = (float)v;
     if (CUIHarmonyThemeGetMetricForId(resolved, "bevelStrength", &v))
         td.bevel_strength = (float)v;
+    if (CUIHarmonyThemeGetMetricForId(resolved, "menuBarHeight", &v) && v > 0.0)
+        td.menu_bar_height_pt = (float)v;
+    if (CUIHarmonyThemeGetMetricForId(resolved, "menuBarSelectionRadius", &v) && v >= 0.0)
+        td.menu_bar_selection_radius_pt = (float)v;
+    if (CUIHarmonyThemeGetMetricForId(resolved, "menuBarSelectionInsetY", &v) && v >= 0.0)
+        td.menu_bar_selection_inset_y_pt = (float)v;
 
     if (td.bevel_strength > 0.0f) {
         td.hud_corner_radius_pt = 8.0f;
@@ -259,6 +292,24 @@ void sl_backdrop_set_harmony_theme(const char *theme_id, int high_contrast) {
     sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "windowTitlebarCrownHighlightUnfocused",
                        crown);
     td.titlebar_crown_unfocused_a[1] = crown[3];
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "menuBarTopColor", td.menu_bar_top[0]);
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "menuBarBottomColor",
+                       td.menu_bar_bottom[0]);
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "menuBarSeparatorColor",
+                       td.menu_bar_separator[0]);
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "menuBarSelectionTopColor",
+                       td.menu_bar_selection_top[0]);
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceLight, "menuBarSelectionBottomColor",
+                       td.menu_bar_selection_bottom[0]);
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "menuBarTopColor", td.menu_bar_top[1]);
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "menuBarBottomColor",
+                       td.menu_bar_bottom[1]);
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "menuBarSeparatorColor",
+                       td.menu_bar_separator[1]);
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "menuBarSelectionTopColor",
+                       td.menu_bar_selection_top[1]);
+    sl_load_rgba_token(resolved, CUIHarmonyAppearanceDark, "menuBarSelectionBottomColor",
+                       td.menu_bar_selection_bottom[1]);
 #else
     (void)theme_id;
 #endif

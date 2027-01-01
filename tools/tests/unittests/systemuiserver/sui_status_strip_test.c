@@ -574,7 +574,7 @@ static void test_render_resize_icon_and_scales(void) {
     snap.wifiUp = false;
     snap.netUp = false;
     assert(SUIStatusStripRender(strip, &snap));
-    assert(wb.attached->height == (int)llround(26.0 * 1.5));
+    assert(wb.attached->height == (int)llround(22.0 * 1.5));
 
     HSUITheme darkModern = make_test_theme(true, false);
     assert(SUIStatusStripApplyTheme(strip, &darkModern));
@@ -586,7 +586,7 @@ static void test_render_resize_icon_and_scales(void) {
     SUIStatusStripLayout l2 = SUIStatusStripGetLayout(strip);
     assert(l2.widthPt < l1.widthPt); /* Shrank back when client item removed */
     assert(fabs((l2.originXPt + l2.widthPt) - 1440.0) < 0.01);
-    assert(wb.attached->height == 52);
+    assert(wb.attached->height == 60);
 
     SUIStatusStripDestroy(strip);
     printf("PASS test_render_resize_icon_and_scales\n");
@@ -814,6 +814,12 @@ static void test_classic_menubar_gradient_and_active_highlight(void) {
                               false, &modern));
     assert(strcmp(classic.styles.menuBarStyle, "classic") == 0);
     assert(strcmp(modern.styles.menuBarStyle, "modern") == 0);
+    assert(fabs(classic.metrics.menuBarHeight - 22.0) < 1e-6);
+    assert(fabs(modern.metrics.menuBarHeight - 30.0) < 1e-6);
+    assert(fabs(modern.metrics.menuBarSelectionRadius - 12.0) < 1e-6);
+    assert(fabs(modern.metrics.menuBarSelectionInsetY - 3.0) < 1e-6);
+    assert(classic.metrics.menuBarSelectionRadius == 0.0);
+    assert(classic.metrics.menuBarSelectionInsetY == 0.0);
     assert(classic.palette.menuBarTop.r8 > classic.palette.menuBarBottom.r8);
     assert(classic.palette.menuBarBottom.r8 > classic.palette.menuBarSeparator.r8);
 
@@ -836,13 +842,8 @@ static void test_classic_menubar_gradient_and_active_highlight(void) {
     assert(HSUICanvasInit(&canvas, buf, wPx, hPx, bpr, 2.0));
     assert(SUIStatusStripDrawCanvas(&canvas, &classic, &snap, &layout));
 
-    /* Background column at x=2px (left margin): opaque gradient top > bottom > dark hairline. */
-    uint8_t *topPx = buf + 2u * bpr + 2u * 4u;
-    uint8_t *botPx = buf + 56u * bpr + 2u * 4u;
-    uint8_t *sepPx = buf + 59u * bpr + 2u * 4u;
-    assert(topPx[3] == 255 && botPx[3] == 255 && sepPx[3] == 255);
-    assert(topPx[2] > botPx[2]);
-    assert(botPx[2] > sepPx[2]);
+    uint8_t *marginPx = buf + 2u * bpr + 2u * 4u;
+    assert(marginPx[3] == 0);
 
     /* Active sound slot: full-height blue Mavericks gradient (B > R at y=2px and y=56px). */
     int32_t sx = (int32_t)llround((layout.soundRect.x + 2.0) * 2.0);
@@ -852,9 +853,11 @@ static void test_classic_menubar_gradient_and_active_highlight(void) {
     assert(actTop[0] > actTop[2] + 80);
     assert(actBot[0] > actBot[2] + 80);
 
-    /* Modern status strip background remains transparent (alpha == 0 at margin). */
     assert(SUIStatusStripDrawCanvas(&canvas, &modern, &snap, &layout));
     assert(buf[2u * bpr + 2u * 4u + 3u] == 0);
+    int32_t msx = (int32_t)llround((layout.soundRect.x + 2.0) * 2.0);
+    uint8_t *modAct = buf + 30u * bpr + (size_t)msx * 4u;
+    assert(modAct[3] > 0);
 
     free(buf);
     printf("PASS test_classic_menubar_gradient_and_active_highlight\n");

@@ -39,8 +39,8 @@
     "stackCornerRadius": 6.0,
     "titlebarHeight": 24.0,
     "unifiedTitlebarHeight": 32.0,
-    "menuBarHeight": 24.0,
-    "menuBarCatalogHeight": 24.0,
+    "menuBarHeight": 22.0,
+    "menuBarCatalogHeight": 22.0,
     "sidebarRowHeight": 24.0,
     "spacingUnit": 4.0,
     "cardInset": 10.0,
@@ -56,7 +56,9 @@
     "dockPillExtraCross": -12.0,
     "dockBaselineInset": 22.0,
     "dockBorderAlphaLight": 0.24,
-    "dockBorderAlphaDark": 0.26
+    "dockBorderAlphaDark": 0.26,
+    "menuBarSelectionRadius": 0.0,
+    "menuBarSelectionInsetY": 0.0
   },
   "shadows": {
     "activeStdev": 20.0,

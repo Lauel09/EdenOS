@@ -15,6 +15,7 @@
 #include <SystemConfiguration/SCNetworkReachability.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach.h>
+#include <math.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -39,7 +40,8 @@ extern "C" {
 #define SUI_ACT_ACTIVATE_MENU_ROW 12u
 #endif
 
-#define SUI_STRIP_H CA_MENUBAR_HEIGHT
+double sui_menubar_height_pt(void);
+#define SUI_STRIP_H ((int)llround(sui_menubar_height_pt()))
 #define SUI_MENU_W 228
 #define SUI_MENU_H 320
 #define SUI_SUBMENU_W 196

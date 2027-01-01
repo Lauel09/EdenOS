@@ -57,7 +57,9 @@
     "dockPillExtraCross": 6.0,
     "dockBaselineInset": 10.0,
     "dockBorderAlphaLight": 0.18,
-    "dockBorderAlphaDark": 0.24
+    "dockBorderAlphaDark": 0.24,
+    "menuBarSelectionRadius": 12.0,
+    "menuBarSelectionInsetY": 3.0
   },
   "shadows": {
     "activeStdev": 20.0,

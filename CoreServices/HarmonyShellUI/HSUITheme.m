@@ -610,6 +610,10 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
                          &tmp.metrics.titlebarHeight);
     hsui_load_opt_metric(resolvedId, p, customProvider, fam, "menuBarHeight", 30.0,
                          &tmp.metrics.menuBarHeight);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "menuBarSelectionRadius", 12.0,
+                         &tmp.metrics.menuBarSelectionRadius);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "menuBarSelectionInsetY", 3.0,
+                         &tmp.metrics.menuBarSelectionInsetY);
     hsui_load_opt_metric(resolvedId, p, customProvider, fam, "dockEdgeMargin", 6.0,
                          &tmp.metrics.dockEdgeMargin);
     hsui_load_opt_metric(resolvedId, p, customProvider, fam, "dockOuterPad", 4.0,

@@ -129,6 +129,7 @@ static int g_leftbar_surf_h = 0;
 static int g_leftbar_theme_dark = -1;
 static uint32_t g_leftbar_theme_family = 0;
 static uint32_t g_leftbar_theme_accent = 0;
+static int g_leftbar_theme_h = 0;
 
 /* Multi-level dynamic dropdown & submenu stack */
 static sui_menu_level_t g_levels[SUI_MAX_MENU_DEPTH];
@@ -1399,7 +1400,7 @@ void sui_render_locked(void) {
     if (layout.widthPt > 0.0)
         sui_sync_strip_layout_locked(&layout);
     if (g_sui.dark_mode != g_leftbar_theme_dark || g_sui.harmony_family != g_leftbar_theme_family ||
-        g_sui.harmony_accent != g_leftbar_theme_accent)
+        g_sui.harmony_accent != g_leftbar_theme_accent || g_leftbar_theme_h != SUI_STRIP_H)
         sui_render_leftbar_locked();
     sui_write_ready_locked();
 }
@@ -1569,6 +1570,7 @@ static void sui_render_leftbar_locked(void) {
         return;
     }
 
+    memset(base, 0, bpr * (size_t)H_px);
     bool classic_bar = sui_theme_is_classic_menubar();
     uint8_t fg_r =
         g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.r8 : (g_sui.dark_mode ? 245 : 22);
@@ -1578,17 +1580,6 @@ static void sui_render_leftbar_locked(void) {
         g_sui.hsui_theme_valid ? g_sui.hsui_theme.palette.label.b8 : (g_sui.dark_mode ? 255 : 34);
     uint8_t acc_r = 15, acc_g = 118, acc_b = 110;
     sui_get_accent_rgb(&acc_r, &acc_g, &acc_b);
-
-    if (classic_bar) {
-        /* Classic OS X 10.9 Mavericks solid metallic grey vertical gradient + bright specular
-         * crown + dark 1 pt bottom hairline (zero SkyLight backdrop blur). */
-        fill_vgrad_pt(base, bpr, W_px, H_px, 0, 0, W, H - 1, g_sui.hsui_theme.palette.menuBarTop,
-                      g_sui.hsui_theme.palette.menuBarBottom);
-        if (!g_sui.dark_mode)
-            fill_rect_px(base, bpr, W_px, H_px, 0, 0, W_px, 1, 255, 255, 255, 185);
-        HSUIColor sep = g_sui.hsui_theme.palette.menuBarSeparator;
-        fill_rect_pt(base, bpr, W_px, H_px, 0, H - 1, W, 1, sep.r8, sep.g8, sep.b8, sep.a8);
-    }
 
     if (g_active_menu_idx >= 0 && g_active_menu_idx < g_mb_title_count) {
         const sui_menubar_title_t *t = &g_mb_titles[g_active_menu_idx];
@@ -1604,10 +1595,25 @@ static void sui_render_leftbar_locked(void) {
                 fill_rect_px(base, bpr, W_px, H_px, t->x * g_sui.scale_i, H_px - 1,
                              t->w * g_sui.scale_i, 1, 18, 70, 213, 255);
             } else {
-                /* Active menu bar capsule pill: 24 pt tall (3 pt top/bottom inset), full capsule
-                 * r=12 pt */
-                fill_rounded_rect_pt(base, bpr, W_px, H_px, t->x, 3, t->w, H - 6, 12.0f, acc_r,
-                                     acc_g, acc_b, 225);
+                uint8_t sel_r = acc_r, sel_g = acc_g, sel_b = acc_b, sel_a = 225;
+                double inset = 3.0;
+                double radius = 12.0;
+                if (g_sui.hsui_theme_valid) {
+                    HSUIColor sel = g_sui.hsui_theme.palette.menuBarSelectionTop;
+                    sel_r = sel.r8;
+                    sel_g = sel.g8;
+                    sel_b = sel.b8;
+                    sel_a = sel.a8;
+                    inset = g_sui.hsui_theme.metrics.menuBarSelectionInsetY;
+                    radius = g_sui.hsui_theme.metrics.menuBarSelectionRadius;
+                }
+                if (inset < 0.0)
+                    inset = 0.0;
+                if (radius < 0.0)
+                    radius = 0.0;
+                int inset_i = (int)llround(inset);
+                fill_rounded_rect_pt(base, bpr, W_px, H_px, t->x, inset_i, t->w, H - 2 * inset_i,
+                                     (float)radius, sel_r, sel_g, sel_b, sel_a);
             }
         }
     }
@@ -1646,6 +1652,7 @@ static void sui_render_leftbar_locked(void) {
     g_leftbar_theme_dark = g_sui.dark_mode;
     g_leftbar_theme_family = g_sui.harmony_family;
     g_leftbar_theme_accent = g_sui.harmony_accent;
+    g_leftbar_theme_h = H;
 }
 
 void sui_sync_menubar_titles_locked(void) {

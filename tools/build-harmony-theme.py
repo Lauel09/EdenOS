@@ -468,6 +468,16 @@ def emit_fallback_header(out_path: Path, accents_spec: dict, modern_theme: dict)
     lines.append(f"#define HARMONY_FALLBACK_BEVEL_STRENGTH {bevel:.2f}f")
     lines.append(f"#define HARMONY_FALLBACK_WINDOW_CONTROLS_GLOSSY {glossy_ctl}")
     lines.append(f"#define HARMONY_FALLBACK_WINDOW_STYLE_CLASSIC {classic_win}")
+    menu_metrics = modern_theme.get("metrics", {})
+    menu_styles = modern_theme.get("styles", {})
+    menu_h = float(menu_metrics.get("menuBarHeight", 30.0))
+    menu_sel_r = float(menu_metrics.get("menuBarSelectionRadius", 12.0))
+    menu_sel_y = float(menu_metrics.get("menuBarSelectionInsetY", 3.0))
+    menu_classic = 1 if menu_styles.get("menuBar.style") == "classic" else 0
+    lines.append(f"#define HARMONY_FALLBACK_MENUBAR_HEIGHT {menu_h:.2f}f")
+    lines.append(f"#define HARMONY_FALLBACK_MENUBAR_SELECTION_RADIUS {menu_sel_r:.2f}f")
+    lines.append(f"#define HARMONY_FALLBACK_MENUBAR_SELECTION_INSET_Y {menu_sel_y:.2f}f")
+    lines.append(f"#define HARMONY_FALLBACK_MENUBAR_STYLE_CLASSIC {menu_classic}")
     mats = modern_theme.get("materials", {})
     for mat_name, mat_id in sorted(MATERIAL_IDS.items(), key=lambda kv: kv[1]):
         m = mats[mat_name]
@@ -512,6 +522,17 @@ def emit_fallback_header(out_path: Path, accents_spec: dict, modern_theme: dict)
         ):
             _, _, _, a = parse_hex_rgba(app[key])
             lines.append(f"#define HARMONY_FALLBACK_{prefix}_{suf} {_u8(a)}")
+        for key, suf in (
+            ("menuBarTopColor", "MB_TOP"),
+            ("menuBarBottomColor", "MB_BOTTOM"),
+            ("menuBarSeparatorColor", "MB_SEPARATOR"),
+            ("menuBarSelectionTopColor", "MB_SELECTION_TOP"),
+            ("menuBarSelectionBottomColor", "MB_SELECTION_BOTTOM"),
+        ):
+            r, g, b, a = parse_hex_rgba(app[key])
+            lines.append(
+                f"#define HARMONY_FALLBACK_{prefix}_{suf} {{ {_u8(r)}, {_u8(g)}, {_u8(b)}, {_u8(a)} }}"
+            )
     lines.append("#endif /* EDEN_HARMONY_FALLBACK_SL_DATA */")
     lines.append("#endif /* EDEN_HARMONY_THEME_FALLBACK_H */")
     content = "\n".join(lines) + "\n"

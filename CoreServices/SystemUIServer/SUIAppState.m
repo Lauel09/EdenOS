@@ -588,7 +588,7 @@ void sui_stop_brightness_persistence(void) {
 SUIAppState g_sui = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .next_item_id = 1,
-    .pop_y = SUI_STRIP_H + 4,
+    .pop_y = CA_MENUBAR_HEIGHT + 4,
     .disp_w_px = (int)CA_DEFAULT_DISP_WIDTH,
     .disp_h_px = (int)CA_DEFAULT_DISP_HEIGHT,
     .disp_w = (int)CA_DEFAULT_DISP_WIDTH,
@@ -623,6 +623,12 @@ SUIAppState g_sui = {
     .audio_dev = kAudioObjectUnknown,
     .audio_vol = 0.75f,
 };
+
+double sui_menubar_height_pt(void) {
+    if (g_sui.hsui_theme_valid && g_sui.hsui_theme.metrics.menuBarHeight > 0.0)
+        return g_sui.hsui_theme.metrics.menuBarHeight;
+    return (double)CA_MENUBAR_HEIGHT;
+}
 
 void SUIAppStateInit(void) {
     sui_menu_store_init(&g_sui.app_menus);

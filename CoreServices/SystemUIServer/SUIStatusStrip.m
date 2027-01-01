@@ -34,8 +34,6 @@ static const double kSUIStripClientIconSlotW = 20.0;
 static const double kSUIStripClientIconPt = 16.0;
 static const double kSUIStripClientPadPt = 14.0;
 static const double kSUIStripClientMinW = 26.0;
-static const double kSUIStripPillInsetYPt = 3.0;
-static const double kSUIStripPillRadiusPt = 4.5;
 static const double kSUIStripBuiltinSymbolPt = 16.0;
 static const double kSUIStripAudioSymbolPt = 16.5;
 static const double kSUIStripClockFontPt = 13.0;
@@ -268,11 +266,17 @@ static void sui_strip_draw_pill(HSUICanvas *canvas, const HSUITheme *theme, HSUI
         }
         return;
     }
+    double inset = theme->metrics.menuBarSelectionInsetY;
+    double radius = theme->metrics.menuBarSelectionRadius;
+    if (inset < 0.0)
+        inset = 0.0;
+    if (radius < 0.0)
+        radius = 0.0;
     double alpha = active ? (theme->dark ? 0.23 : 0.17) : (theme->dark ? 0.14 : 0.10);
-    HSUIColor fill = HSUIColorScaleAlpha(theme->palette.label, alpha);
-    HSUIRectPt pill = HSUIRectMake(slot.x, kSUIStripPillInsetYPt, slot.width,
-                                   slot.height - 2.0 * kSUIStripPillInsetYPt);
-    HSUICanvasFillRoundedRectPt(canvas, pill, kSUIStripPillRadiusPt, fill);
+    HSUIColor fill = active ? theme->palette.menuBarSelectionTop
+                            : HSUIColorScaleAlpha(theme->palette.label, alpha);
+    HSUIRectPt pill = HSUIRectMake(slot.x, inset, slot.width, slot.height - 2.0 * inset);
+    HSUICanvasFillRoundedRectPt(canvas, pill, radius, fill);
 }
 
 bool SUIStatusStripDrawCanvas(HSUICanvas *canvas, const HSUITheme *theme,
@@ -283,21 +287,7 @@ bool SUIStatusStripDrawCanvas(HSUICanvas *canvas, const HSUITheme *theme,
 
     bool classicBar = sui_strip_is_classic(theme);
     const double h = layout->heightPt;
-    if (classicBar) {
-        /* Solid metallic grey Mavericks vertical gradient + bright specular crown + dark bottom
-         * hairline (zero blur). */
-        sui_strip_fill_vgrad_pt(canvas, HSUIRectMake(0.0, 0.0, layout->widthPt, h - 1.0),
-                                theme->palette.menuBarTop, theme->palette.menuBarBottom);
-        if (!theme->dark)
-            HSUICanvasFillRectPx(canvas, 0, 0, canvas->widthPx, 1,
-                                 HSUIColorFromRGBA8(255, 255, 255, 185));
-        HSUICanvasFillRectPt(canvas, HSUIRectMake(0.0, h - 1.0, layout->widthPt, 1.0),
-                             theme->palette.menuBarSeparator);
-    } else {
-        /* Transparent surface so SkyLightServer's frosted translucent menubar shows
-         * seamlessly beneath all status icons and CoreText clock. */
-        HSUICanvasClear(canvas, HSUIColorFromRGBA8(0, 0, 0, 0));
-    }
+    HSUICanvasClear(canvas, HSUIColorFromRGBA8(0, 0, 0, 0));
 
     bool classicLight = classicBar && !theme->dark;
     HSUIColor fg = classicLight ? HSUIColorFromRGBA8(0, 0, 0, 255) : theme->palette.label;
@@ -386,12 +376,17 @@ bool SUIStatusStripDrawCanvas(HSUICanvas *canvas, const HSUITheme *theme,
                     canvas, HSUIRectMake(slot.x, 0.0, slot.width, slot.height - 1.0), fill);
             }
         } else {
+            double inset = theme->metrics.menuBarSelectionInsetY;
+            double radius = theme->metrics.menuBarSelectionRadius;
+            if (inset < 0.0)
+                inset = 0.0;
+            if (radius < 0.0)
+                radius = 0.0;
             HSUIColor pillFill =
-                hovered ? HSUIColorScaleAlpha(theme->palette.accent, 0.38)
+                hovered ? theme->palette.menuBarSelectionTop
                         : HSUIColorScaleAlpha(theme->palette.label, theme->dark ? 0.09 : 0.06);
-            HSUIRectPt pill = HSUIRectMake(slot.x, kSUIStripPillInsetYPt, slot.width,
-                                           slot.height - 2.0 * kSUIStripPillInsetYPt);
-            HSUICanvasFillRoundedRectPt(canvas, pill, kSUIStripPillRadiusPt, pillFill);
+            HSUIRectPt pill = HSUIRectMake(slot.x, inset, slot.width, slot.height - 2.0 * inset);
+            HSUICanvasFillRoundedRectPt(canvas, pill, radius, pillFill);
         }
 
         bool hasIcon = (it->iconSurface != NULL || it->iconPixels != NULL);
@@ -575,8 +570,8 @@ bool SUIStatusStripApplyTheme(SUIStatusStrip *strip, const HSUITheme *theme) {
         return false;
     strip->theme = *theme;
     strip->hasTheme = true;
-    /* Keep status strip backdrop transparent (no blur/shadow) over SkyLight's
-     * menubar; only cache the live theme palette for rendering. */
+    if (theme->metrics.menuBarHeight > 0.0)
+        strip->heightPt = theme->metrics.menuBarHeight;
     return true;
 }
 

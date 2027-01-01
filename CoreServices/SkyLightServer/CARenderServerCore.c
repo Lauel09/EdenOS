@@ -15,6 +15,7 @@
 _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
                "HM_WIN_LEVEL_SHIELD must match CA_SHIELDING_WINDOW_LEVEL");
 #include "SLChromeRender.h"
+#include "SLMenuBar.h"
 #include "SLVulkanCompositor.h"
 
 #include <stdio.h>
@@ -479,6 +480,14 @@ static float compute_default_scale(uint32_t w, uint32_t h) {
     if (w >= 2560u && h >= 1440u)
         return 2.0f;
     return 1.0f;
+}
+
+int32_t ca_scaled_menubar_h(float scale) {
+    const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
+    double pt = (td != NULL) ? (double)td->menu_bar_height_pt : (double)CA_MENUBAR_HEIGHT;
+    if (!(pt > 0.0))
+        pt = (double)CA_MENUBAR_HEIGHT;
+    return hm_pt_to_px(pt, (double)scale);
 }
 
 int32_t ca_render_server_get_titlebar_height(void) {
@@ -2761,15 +2770,20 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t st
         return;
 
     int dark = (desk != NULL && desk->dark_mode);
-    /* Real separable frosted-glass Menu Bar backdrop blur + vibrancy (P7-VF1) */
-    apply_backdrop_fast_or_blur_bgra(base, w, h, stride, bar, 0xFFFF0001u, 0, 0, (int32_t)w, mb_h,
-                                     SL_BACKDROP_MATERIAL_MENU, dark, 0.0f, 0.0f, -1.0f, 1.0f,
-                                     g_disp.backing_scale);
-    if (mb_h >= 1) {
-        if (dark)
-            fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 255, 255, 255, 30);
-        else
-            fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 0, 0, 0, 26);
+    const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
+    if (td != NULL && td->menu_bar_classic) {
+        sl_menubar_draw_classic_bgra(base, stride, bar.x0, bar.y0, bar.x1, bar.y1, (int)w, mb_h, td,
+                                     dark);
+    } else {
+        apply_backdrop_fast_or_blur_bgra(base, w, h, stride, bar, 0xFFFF0001u, 0, 0, (int32_t)w,
+                                         mb_h, SL_BACKDROP_MATERIAL_MENU, dark, 0.0f, 0.0f, -1.0f,
+                                         1.0f, g_disp.backing_scale);
+        if (td != NULL && mb_h >= 1 && bar.y0 <= mb_h - 1) {
+            const uint8_t *sep = td->menu_bar_separator[dark ? 1 : 0];
+            if (sep[3] > 0)
+                fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, sep[0], sep[1], sep[2],
+                                sep[3]);
+        }
     }
 
     /* When SystemUIServer owns the menu bar (has_status_bar == 1), it draws both

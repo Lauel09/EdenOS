@@ -69,6 +69,7 @@ extern void _objc_autoreleasePoolPrint(void);
 #include <sys/socket.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <eden/HarmonyMetrics.h>
 #include <eden/ScrollEvent.h>
 #include "../../CoreServices/SystemUIServer/StatusBarIPC.h"
 #include "../../CoreServices/SystemUIServer/AppMenuIPC.h"
@@ -157,6 +158,7 @@ static BOOL sSystemIncreaseContrast = NO;
 static NSInteger sHarmonyThemeFamily = CUIHarmonyThemeFamilyModern;
 static char sHarmonyThemeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
 static uint32_t sHarmonyThemeGeneration = 0;
+static CGFloat sHarmonyMenuBarHeight = HM_MENUBAR_HEIGHT_PT;
 static NSInteger sHarmonyAccent = CUIHarmonyAccentTeal;
 static BOOL sHarmonyBackdropBlur = NO;
 static NSAppearance *sCachedAqua = nil;
@@ -207,6 +209,11 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     char resolvedThemeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
     (void)CUIHarmonyThemeResolveId(reqThemeId, resolvedThemeId, sizeof(resolvedThemeId));
     NSInteger family = (NSInteger)CUIHarmonyThemeLegacyFamilyFromId(resolvedThemeId);
+    CGFloat menuBarHeight = (CGFloat)HM_MENUBAR_HEIGHT_PT;
+    double menuBarHeightVal = 0.0;
+    if (CUIHarmonyThemeGetMetricForId(resolvedThemeId, "menuBarHeight", &menuBarHeightVal) &&
+        menuBarHeightVal > 0.0)
+        menuBarHeight = (CGFloat)menuBarHeightVal;
 
     NSInteger accent = CUIHarmonyAccentTeal;
     CFPropertyListRef accVal = CFPreferencesCopyAppValue(CFSTR("AccentColor"), CFSTR("org.edenos.Harmony"));
@@ -251,6 +258,7 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     sSystemIncreaseContrast = increaseContrast;
     sHarmonyThemeFamily = family;
     snprintf(sHarmonyThemeId, sizeof(sHarmonyThemeId), "%s", resolvedThemeId);
+    sHarmonyMenuBarHeight = menuBarHeight;
     sHarmonyThemeGeneration++;
     sHarmonyAccent = accent;
     sHarmonyBackdropBlur = blurEnabled;
@@ -290,6 +298,14 @@ static NSAppearance *sCachedHCDarkAqua = nil;
     uint32_t g = sHarmonyThemeGeneration;
     os_unfair_lock_unlock(&sSystemAppearanceLock);
     return g;
+}
+
++ (CGFloat)_harmonyMenuBarHeight {
+    [self _ensureSystemAppearanceInitialized];
+    os_unfair_lock_lock(&sSystemAppearanceLock);
+    CGFloat h = sHarmonyMenuBarHeight;
+    os_unfair_lock_unlock(&sSystemAppearanceLock);
+    return h;
 }
 
 static void _nsAppLoadRGBA(const char *tid, CUIHarmonyAppearance appCode,
@@ -1162,7 +1178,7 @@ BOOL _appkit_should_deliver_pointer(double x, double y, double backingScale,
         return NO;
     }
     double scale = (backingScale > 0.0) ? backingScale : 1.0;
-    double menuBarH = (double)CA_MENUBAR_HEIGHT * scale;
+    double menuBarH = (double)[NSAppearance _harmonyMenuBarHeight] * scale;
     if (y < menuBarH && !processOwnsShield)
         return NO;
     uint32_t topWid = _appkit_topmost_wid_at_point(x, y, scale, wins, count);
@@ -1823,7 +1839,7 @@ static BOOL appkit_hid_lookup_window(AppKitHIDState *st, NSApplication *app,
                     deliver = NO;
             } else if(!deliver && activeCapture == 0 &&
                       !_appkit_win_list_has_grab_blocker(slWins, slCount) &&
-                      (st->curY >= (double)CA_MENUBAR_HEIGHT * backingScale || processOwnsShield)) {
+                      (st->curY >= (double)[NSAppearance _harmonyMenuBarHeight] * backingScale || processOwnsShield)) {
                 NSWindow *popup = [app _highLevelPopupWindowAtScreenPoint:screenPt];
                 if(popup != nil) {
                     win = popup;
