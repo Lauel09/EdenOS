@@ -1284,9 +1284,14 @@ void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer, CFNoti
     g_sui.last_sls_dark = dark;
     HSUITheme refreshed;
     memset(&refreshed, 0, sizeof(refreshed));
-    bool got_theme = HSUIThemeLoadFor((CUIHarmonyThemeFamily)fam,
-                                      dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
-                                      (CUIHarmonyAccent)acc, blur != 0, false, &refreshed);
+    /* Load via HSUIThemeLoadCurrent so IncreaseContrast / Reduce Transparency
+     * resolves HighContrastLight / HighContrastDark accurately. */
+    bool got_theme = HSUIThemeLoadCurrent(&refreshed);
+    if (!got_theme) {
+        got_theme = HSUIThemeLoadFor((CUIHarmonyThemeFamily)fam,
+                                     dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
+                                     (CUIHarmonyAccent)acc, blur != 0, false, &refreshed);
+    }
 
     pthread_mutex_lock(&g_sui.lock);
     g_sui.dark_mode = dark;

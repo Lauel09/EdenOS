@@ -90,18 +90,22 @@ static void dock_harmony_map(const HSUITheme *t, DockTheme *out) {
         out->shelfHighlight = dock_color_alpha(dock_color_mix(ctrlTop, titleTop, 0.4), 0.96);
         out->shelfShadow = dock_color_alpha(dock_color_mix(ctrlBottom, winBg, 0.35), 0.94);
         out->shelfStroke = dock_color_alpha(ctrlBorder, t->highContrast ? 0.95 : 0.72);
-    } else {
-        double baseAlpha = out->backdropBlur ? 0.50 : (t->dark ? 0.64 : 0.60);
-        if (t->highContrast) baseAlpha = 0.86;
-        out->shelfBase = dock_color_alpha(dock_color_mix(titleTop, winBg, 0.35), baseAlpha);
-        out->shelfHighlight = dock_color_alpha(dock_color_mix(titleTop, ctrlTop, 0.25), out->backdropBlur ? 0.42 : 0.58);
-        out->shelfShadow = dock_color_alpha(dock_color_mix(titleBottom, winBg, 0.5), out->backdropBlur ? 0.44 : 0.60);
-        double borderAlpha = t->dark ? m->dockBorderAlphaDark : m->dockBorderAlphaLight;
-        if (borderAlpha <= 0.0) borderAlpha = 0.28;
-        if (t->highContrast) borderAlpha = 0.85;
+    } else if (t->highContrast) {
+        out->shelfBase = dock_color_alpha(dock_color_mix(titleTop, winBg, 0.35), 0.90);
+        out->shelfHighlight = dock_color_alpha(dock_color_mix(titleTop, ctrlTop, 0.25), 0.92);
+        out->shelfShadow = dock_color_alpha(dock_color_mix(titleBottom, winBg, 0.5), 0.94);
         out->shelfStroke = dock_color_alpha(dock_color_mix(dock_color_from_hsui(p->separator, 1.0),
                                                           dock_color_from_hsui(p->label, 1.0), 0.25),
-                                            borderAlpha);
+                                            0.85);
+    } else {
+        /* Modern FluidTouch Dock: leave interior completely transparent so
+         * SkyLightServer's SL_BACKDROP_MATERIAL_DOCK renders FluidTouch optical
+         * glass directly behind the icons, while DockRenderService draws a
+         * single crisp luminous glass rim. */
+        out->shelfBase = DockColorMake(1.0, 1.0, 1.0, 0.0);
+        out->shelfHighlight = DockColorMake(1.0, 1.0, 1.0, 0.0);
+        out->shelfShadow = DockColorMake(1.0, 1.0, 1.0, 0.0);
+        out->shelfStroke = DockColorMake(1.0, 1.0, 1.0, t->dark ? 0.26 : 0.34);
     }
 
     /* Hover label cartouche */

@@ -33,7 +33,7 @@
     "cardCornerRadius": 10.0,
     "menuCornerRadius": 9.0,
     "menuSurfaceCornerRadius": 9.0,
-    "popoverCornerRadius": 12.0,
+    "popoverCornerRadius": 16.0,
     "dockCornerRadius": 18.0,
     "tooltipCornerRadius": 8.0,
     "dockTooltipCornerRadius": 9.0,
@@ -85,22 +85,22 @@
       "darkOpacity": 0.7
     },
     "menu": {
-      "blurRadius": 32.0,
+      "blurRadius": 34.0,
       "saturation": 1.2,
-      "cornerRadius": 9.0,
-      "lightTint": "#F2F2F4",
-      "lightOpacity": 0.72,
-      "darkTint": "#242426",
+      "cornerRadius": 10.0,
+      "lightTint": "#F5F5F7",
+      "lightOpacity": 0.66,
+      "darkTint": "#1E1E20",
       "darkOpacity": 0.76
     },
     "popover": {
-      "blurRadius": 24.0,
-      "saturation": 1.24,
-      "cornerRadius": 12.0,
-      "lightTint": "#FAF7F2",
-      "lightOpacity": 0.46,
-      "darkTint": "#23211E",
-      "darkOpacity": 0.49
+      "blurRadius": 36.0,
+      "saturation": 1.2,
+      "cornerRadius": 16.0,
+      "lightTint": "#F5F5F7",
+      "lightOpacity": 0.62,
+      "darkTint": "#1C1C1E",
+      "darkOpacity": 0.74
     },
     "sidebar": {
       "blurRadius": 10.0,

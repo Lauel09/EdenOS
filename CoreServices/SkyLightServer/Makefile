@@ -2,7 +2,7 @@ PROG = SkyLightServer
 MAN =
 MK_WERROR = no
 MK_PIE = no
-SRCS = SkyLightServer.c CARenderServerCore.c SLBackdropBlur.c SLChromeRender.c SLDisplayBackend.c SLMenuBar.c SLVulkanCompositor.c ../cfprefsd/bplist.c
+SRCS = SkyLightServer.c CARenderServerCore.c SLBackdropBlur.c SLChromeRender.c SLDisplayBackend.c SLFluidTouch.c SLMenuBar.c SLVulkanCompositor.c ../cfprefsd/bplist.c
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-DSL_USE_COREUI_THEME=1 \
 	-I${.OBJDIR} -I${.CURDIR} -I${ROOT_SOURCE_DIR}/include -I${ROOT_SOURCE_DIR}/Frameworks \
@@ -19,6 +19,7 @@ SLBackdropBlur.o: HarmonyThemeFallback.h
 # backdrop renderer optimized so software compositing meets the frame-time
 # budgets (#149).
 CFLAGS.SLBackdropBlur.c += -O2
+CFLAGS.SLFluidTouch.c += -O2
 CFLAGS.CARenderServerCore.c += -O2
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fuse-ld=${LD} -L${EDEN_SDKROOT}/usr/lib/system -L${SYSROOT_DIR}/usr/lib \

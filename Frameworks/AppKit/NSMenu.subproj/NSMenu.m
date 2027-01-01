@@ -603,10 +603,18 @@ static BOOL _menuBarVisible=YES;
 }
 
 -(void)cancelTracking {
+   if(_isTracking){
+    _isTracking=NO;
+    return;
+   }
    [self _closeTrackingWindow];
 }
 
 -(void)cancelTrackingWithoutAnimation {
+   if(_isTracking){
+    _isTracking=NO;
+    return;
+   }
    [self _closeTrackingWindow];
 }
 

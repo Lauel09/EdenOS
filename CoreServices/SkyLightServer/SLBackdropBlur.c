@@ -4,6 +4,7 @@
  * inner rim rendering engine (Phase 7 P7-VF1).
  */
 #include "SLBackdropBlur.h"
+#include "SLFluidTouch.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -1185,9 +1186,9 @@ static void sl_blur_transform_lowres(const uint8_t *src, int32_t count,
     float lr = 0.2126f * inv_sat;
     float lg = 0.7152f * inv_sat;
     float lb = 0.0722f * inv_sat;
-    float scale_r = dark_mode ? 0.90f : 0.95f;
-    float scale_g = dark_mode ? 0.90f : 0.95f;
-    float scale_b = dark_mode ? 0.92f : 0.95f;
+    float scale_r = dark_mode ? 0.86f : 0.98f;
+    float scale_g = dark_mode ? 0.86f : 0.98f;
+    float scale_b = dark_mode ? 0.88f : 0.98f;
     /* Fold the colour calibration, intermediate clamp bounds and final tint
      * alpha into the saturation matrix.  Clamping each pre-tint channel to
      * [0, 255] then blending with the tint is the same as clamping the folded
@@ -1214,11 +1215,11 @@ static void sl_blur_transform_lowres(const uint8_t *src, int32_t count,
     int32_t tint_g_fp = (int32_t)lroundf(tg * tint_a * 65536.0f);
     int32_t tint_b_fp = (int32_t)lroundf(tb * tint_a * 65536.0f);
     int32_t off_r_fp =
-        (int32_t)lroundf((dark_mode ? 0.0f : 12.0f) * inv_tint * 65536.0f) + tint_r_fp;
+        (int32_t)lroundf((dark_mode ? 0.0f : 18.0f) * inv_tint * 65536.0f) + tint_r_fp;
     int32_t off_g_fp =
-        (int32_t)lroundf((dark_mode ? 0.0f : 12.0f) * inv_tint * 65536.0f) + tint_g_fp;
+        (int32_t)lroundf((dark_mode ? 0.0f : 18.0f) * inv_tint * 65536.0f) + tint_g_fp;
     int32_t off_b_fp =
-        (int32_t)lroundf((dark_mode ? 0.0f : 13.0f) * inv_tint * 65536.0f) + tint_b_fp;
+        (int32_t)lroundf((dark_mode ? 0.0f : 19.0f) * inv_tint * 65536.0f) + tint_b_fp;
     int32_t lo_r = (tint_r_fp + 32768) >> 16;
     int32_t lo_g = (tint_g_fp + 32768) >> 16;
     int32_t lo_b = (tint_b_fp + 32768) >> 16;
@@ -1567,173 +1568,6 @@ static void sl_blur_apply_cached(uint8_t *base, uint32_t stride, const uint32_t 
     }
 }
 
-static inline uint32_t sl_sample_bgra_bilinear(const uint32_t *src, int32_t sw, int32_t sh,
-                                               float fx, float fy) {
-    if (fx < 0.0f)
-        fx = 0.0f;
-    if (fy < 0.0f)
-        fy = 0.0f;
-    if (fx > (float)(sw - 1))
-        fx = (float)(sw - 1);
-    if (fy > (float)(sh - 1))
-        fy = (float)(sh - 1);
-    int32_t x0 = (int32_t)fx;
-    int32_t y0 = (int32_t)fy;
-    int32_t x1 = (x0 + 1 < sw) ? (x0 + 1) : x0;
-    int32_t y1 = (y0 + 1 < sh) ? (y0 + 1) : y0;
-    float tx = fx - (float)x0;
-    float ty = fy - (float)y0;
-    uint32_t c00 = src[(size_t)y0 * (size_t)sw + (size_t)x0];
-    uint32_t c10 = src[(size_t)y0 * (size_t)sw + (size_t)x1];
-    uint32_t c01 = src[(size_t)y1 * (size_t)sw + (size_t)x0];
-    uint32_t c11 = src[(size_t)y1 * (size_t)sw + (size_t)x1];
-    float w00 = (1.0f - tx) * (1.0f - ty);
-    float w10 = tx * (1.0f - ty);
-    float w01 = (1.0f - tx) * ty;
-    float w11 = tx * ty;
-    float b = (float)(c00 & 0xFFu) * w00 + (float)(c10 & 0xFFu) * w10 +
-              (float)(c01 & 0xFFu) * w01 + (float)(c11 & 0xFFu) * w11;
-    float g = (float)((c00 >> 8) & 0xFFu) * w00 + (float)((c10 >> 8) & 0xFFu) * w10 +
-              (float)((c01 >> 8) & 0xFFu) * w01 + (float)((c11 >> 8) & 0xFFu) * w11;
-    float r = (float)((c00 >> 16) & 0xFFu) * w00 + (float)((c10 >> 16) & 0xFFu) * w10 +
-              (float)((c01 >> 16) & 0xFFu) * w01 + (float)((c11 >> 16) & 0xFFu) * w11;
-    uint32_t rb = (uint32_t)(b < 0.0f ? 0.0f : (b > 255.0f ? 255.0f : b + 0.5f));
-    uint32_t rg = (uint32_t)(g < 0.0f ? 0.0f : (g > 255.0f ? 255.0f : g + 0.5f));
-    uint32_t rr = (uint32_t)(r < 0.0f ? 0.0f : (r > 255.0f ? 255.0f : r + 0.5f));
-    return 0xFF000000u | (rr << 16) | (rg << 8) | rb;
-}
-
-/* Golden Gate Liquid Glass lens refraction for SL_BACKDROP_MATERIAL_DOCK:
- * warps live framebuffer pixels inward along the rounded-pill SDF perimeter
- * meniscus, applies gentle glass vibrancy + low-opacity tint, and adds a
- * subtle top/bottom Fresnel specular rim. */
-static void sl_backdrop_dock_liquid_lens_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h,
-                                              uint32_t stride, sl_clip_rect_t vis, int32_t wx,
-                                              int32_t wy, int32_t ww, int32_t wh,
-                                              float corner_radius, uint32_t tr, uint32_t tg,
-                                              uint32_t tb, uint32_t a_u8, float sat,
-                                              float window_alpha, float scale) {
-    float max_disp = 7.5f * scale;
-    int32_t pad = (int32_t)ceilf(max_disp) + 2;
-    int32_t sx0 = vis.x0 - pad;
-    int32_t sy0 = vis.y0 - pad;
-    int32_t sx1 = vis.x1 + pad;
-    int32_t sy1 = vis.y1 + pad;
-    if (sx0 < 0)
-        sx0 = 0;
-    if (sy0 < 0)
-        sy0 = 0;
-    if (sx1 > (int32_t)fb_w)
-        sx1 = (int32_t)fb_w;
-    if (sy1 > (int32_t)fb_h)
-        sy1 = (int32_t)fb_h;
-    int32_t sw = sx1 - sx0;
-    int32_t sh = sy1 - sy0;
-    if (sw <= 0 || sh <= 0)
-        return;
-
-    uint32_t *snap = (uint32_t *)malloc((size_t)sw * (size_t)sh * sizeof(uint32_t));
-    if (snap == NULL)
-        return;
-    for (int32_t y = 0; y < sh; y++) {
-        const uint32_t *srow = (const uint32_t *)(base + (size_t)(sy0 + y) * stride);
-        memcpy(snap + (size_t)y * (size_t)sw, srow + sx0, (size_t)sw * sizeof(uint32_t));
-    }
-
-    float cx = (float)wx + (float)ww * 0.5f;
-    float cy = (float)wy + (float)wh * 0.5f;
-    float hw = (float)ww * 0.5f;
-    float hh = (float)wh * 0.5f;
-    float cr = corner_radius;
-    if (cr < 0.0f)
-        cr = 0.0f;
-    if (cr > hw)
-        cr = hw;
-    if (cr > hh)
-        cr = hh;
-    float rim_band = 13.0f * scale;
-    if (rim_band > hh * 0.45f)
-        rim_band = hh * 0.45f;
-    if (rim_band < 4.0f)
-        rim_band = 4.0f;
-    float win_a = sl_clampf(window_alpha, 0.0f, 1.0f);
-    if (sat < 1.0f)
-        sat = 1.0f;
-    if (sat > 1.6f)
-        sat = 1.6f;
-
-    for (int32_t py = vis.y0; py < vis.y1; py++) {
-        uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
-        float fy = (float)py + 0.5f;
-        for (int32_t px = vis.x0; px < vis.x1; px++) {
-            float fx = (float)px + 0.5f;
-            float d = rounded_rect_sdf(fx, fy, cx, cy, hw, hh, cr);
-            if (d >= 0.5f)
-                continue;
-            float cov = (d > -0.5f) ? (0.5f - d) : 1.0f;
-            float eff_cov = cov * win_a;
-            if (eff_cov <= 0.002f)
-                continue;
-
-            float depth = -d;
-            uint32_t bg = snap[(size_t)(py - sy0) * (size_t)sw + (size_t)(px - sx0)];
-            uint32_t glass_px = bg;
-            float rim_spec = 0.0f;
-
-            if (depth < rim_band) {
-                /* Analytic SDF outward normal via central difference (fast & smooth). */
-                float gx = rounded_rect_sdf(fx + 0.5f, fy, cx, cy, hw, hh, cr) -
-                           rounded_rect_sdf(fx - 0.5f, fy, cx, cy, hw, hh, cr);
-                float gy = rounded_rect_sdf(fx, fy + 0.5f, cx, cy, hw, hh, cr) -
-                           rounded_rect_sdf(fx, fy - 0.5f, cx, cy, hw, hh, cr);
-                float glen = sqrtf(gx * gx + gy * gy);
-                if (glen > 1e-4f) {
-                    gx /= glen;
-                    gy /= glen;
-                }
-                float u = sl_clampf(1.0f - (depth / rim_band), 0.0f, 1.0f);
-                /* Cubic meniscus refraction profile: strongest bend at glass edge. */
-                float disp = u * u * (3.0f - 2.0f * u) * max_disp;
-                float u_x = (float)(px - sx0) - gx * disp;
-                float u_y = (float)(py - sy0) - gy * disp;
-                glass_px = sl_sample_bgra_bilinear(snap, sw, sh, u_x, u_y);
-
-                /* Fresnel specular highlight along top/bottom glass rim. */
-                float edge_hi = (depth < 2.5f * scale) ? (1.0f - depth / (2.5f * scale)) : 0.0f;
-                float dir_boost = (gy < -0.25f) ? 1.0f : ((gy > 0.25f) ? 0.55f : 0.35f);
-                rim_spec = edge_hi * edge_hi * dir_boost * 0.26f;
-            }
-
-            /* Gentle saturation/vibrancy lift through the glass. */
-            float pb = (float)(glass_px & 0xFFu);
-            float pg = (float)((glass_px >> 8) & 0xFFu);
-            float pr = (float)((glass_px >> 16) & 0xFFu);
-            float luma = 0.299f * pr + 0.587f * pg + 0.114f * pb;
-            pr = luma + (pr - luma) * sat;
-            pg = luma + (pg - luma) * sat;
-            pb = luma + (pb - luma) * sat;
-            if (rim_spec > 0.001f) {
-                pr += (255.0f - pr) * rim_spec;
-                pg += (255.0f - pg) * rim_spec;
-                pb += (255.0f - pb) * rim_spec;
-            }
-            uint32_t gr = (uint32_t)(pr < 0.0f ? 0.0f : (pr > 255.0f ? 255.0f : pr + 0.5f));
-            uint32_t gg = (uint32_t)(pg < 0.0f ? 0.0f : (pg > 255.0f ? 255.0f : pg + 0.5f));
-            uint32_t gb = (uint32_t)(pb < 0.0f ? 0.0f : (pb > 255.0f ? 255.0f : pb + 0.5f));
-            uint32_t out_px = 0xFF000000u | (gr << 16) | (gg << 8) | gb;
-            if (a_u8 > 0)
-                out_px = blend_straight_over_bgra(out_px, tr, tg, tb, a_u8);
-            if (eff_cov < 0.999f) {
-                uint32_t ca = (uint32_t)lroundf(eff_cov * 255.0f);
-                out_px = blend_straight_over_bgra(bg, (out_px >> 16) & 0xFFu,
-                                                  (out_px >> 8) & 0xFFu, out_px & 0xFFu, ca);
-            }
-            drow[px] = out_px;
-        }
-    }
-    free(snap);
-}
-
 void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_t stride,
                             sl_clip_rect_t dirty, uint32_t cache_key, int32_t wx, int32_t wy,
                             int32_t ww, int32_t wh, int32_t material, int dark_mode,
@@ -1758,8 +1592,21 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
     if (scale < 1.0f)
         scale = 1.0f;
 
-    /* Fast path (DEFAULT): backdrop blur is OFF -> allocate 0 blur bytes and
-     * render crisp warm elevated Harmony materials with AA SDF rounded corners. */
+    /* Modern non-High-Contrast Dock, Popover, Menu, and HUD surfaces use the
+     * unified parameter-driven FluidTouch optical glass pipeline. */
+    if (sl_backdrop_theme_supports_blur() && !sl_backdrop_get_harmony_high_contrast() &&
+        (material == SL_BACKDROP_MATERIAL_DOCK || material == SL_BACKDROP_MATERIAL_POPOVER ||
+         material == SL_BACKDROP_MATERIAL_MENU || material == SL_BACKDROP_MATERIAL_HUD_WINDOW)) {
+        sl_fluid_touch_params_t ft_params;
+        sl_fluid_touch_preset_for_material(material, &preset, dark_mode, g_bd_glass_level,
+                                           tint_opacity_override, scale, &ft_params);
+        sl_fluid_touch_apply_bgra(base, fb_w, fb_h, stride, vis, wx, wy, ww, wh, corner_radius,
+                                  window_alpha, scale, &ft_params);
+        return;
+    }
+
+    /* Fast path (DEFAULT): backdrop blur is OFF -> allocate 0 blur bytes for
+     * windows/titlebars. */
     if (!sl_backdrop_blur_is_enabled()) {
         float tint_a;
         if (tint_opacity_override >= 0.0f) {
@@ -1773,13 +1620,10 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
         } else if (material == SL_BACKDROP_MATERIAL_DOCK || material == SL_BACKDROP_MATERIAL_MENU ||
                    material == SL_BACKDROP_MATERIAL_POPOVER ||
                    material == SL_BACKDROP_MATERIAL_HUD_WINDOW) {
-            /* Tahoe / Golden Gate glass: preserve translucent tint from theme material */
             tint_a = dark_mode ? preset.dark_tint_alpha : preset.light_tint_alpha;
         } else if (material == SL_BACKDROP_MATERIAL_MENUBAR) {
-            /* Tahoe / Golden Gate top bar: fully transparent when blur is OFF */
             tint_a = 0.0f;
         } else {
-            /* Fallback: crisp elevated surface from theme data */
             tint_a = sl_backdrop_get_theme_data()->no_blur_tint_alpha[dark_mode ? 1 : 0];
         }
         if (sl_backdrop_get_harmony_high_contrast() &&
@@ -1790,13 +1634,6 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
         uint32_t tg = (uint32_t)(dark_mode ? preset.dark_g : preset.light_g);
         uint32_t tb = (uint32_t)(dark_mode ? preset.dark_b : preset.light_b);
         uint32_t a_u8 = (uint32_t)lroundf(eff_a * 255.0f);
-
-        if (material == SL_BACKDROP_MATERIAL_DOCK && !sl_backdrop_get_harmony_high_contrast()) {
-            sl_backdrop_dock_liquid_lens_bgra(base, fb_w, fb_h, stride, vis, wx, wy, ww, wh,
-                                              corner_radius, tr, tg, tb, a_u8, preset.saturation,
-                                              window_alpha, scale);
-            return;
-        }
 
         float cx = (float)wx + (float)ww * 0.5f;
         float cy = (float)wy + (float)wh * 0.5f;
@@ -1886,9 +1723,34 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
     if (!low_hit) {
         g_bd_src_misses++;
         downsample_4x_rgb(base, stride, rx0, ry0, rx1, ry1, ce->buf_a, dw, dh);
-        /* 2-pass separable box blur at 4x downsample (fast & smooth Gaussian approx). */
-        int32_t r1 = rad_qtr;
-        int32_t r2 = rad_qtr > 1 ? rad_qtr : 1;
+        /* 3-pass separable box blur approximating a true Gaussian kernel
+         * (Kovesi boxesForGauss, sigma_q = blur_r * 0.145 at 4x downsample).
+         * C^2 smooth falloff eliminates boxy banding on popovers and menus. */
+        float sigma_q = blur_r * 0.145f;
+        if (sigma_q < 0.8f)
+            sigma_q = 0.8f;
+        float w_ideal = sqrtf((12.0f * sigma_q * sigma_q / 3.0f) + 1.0f);
+        int32_t wl = (int32_t)floorf(w_ideal);
+        if ((wl & 1) == 0)
+            wl--;
+        if (wl < 1)
+            wl = 1;
+        int32_t wu = wl + 2;
+        float m_ideal =
+            (12.0f * sigma_q * sigma_q - 3.0f * (float)(wl * wl) - 12.0f * (float)wl - 9.0f) /
+            (-4.0f * (float)wl - 4.0f);
+        int32_t m = (int32_t)lroundf(m_ideal);
+        int32_t r0 = ((0 < m ? wl : wu) - 1) / 2;
+        int32_t r1 = ((1 < m ? wl : wu) - 1) / 2;
+        int32_t r2 = ((2 < m ? wl : wu) - 1) / 2;
+        if (r0 < 1)
+            r0 = 1;
+        if (r1 < 1)
+            r1 = 1;
+        if (r2 < 1)
+            r2 = 1;
+        box_blur_h_rgb(ce->buf_a, ce->buf_b, dw, dh, r0);
+        box_blur_v_rgb(ce->buf_b, ce->buf_a, dw, dh, r0);
         box_blur_h_rgb(ce->buf_a, ce->buf_b, dw, dh, r1);
         box_blur_v_rgb(ce->buf_b, ce->buf_a, dw, dh, r1);
         box_blur_h_rgb(ce->buf_a, ce->buf_b, dw, dh, r2);
@@ -1937,11 +1799,6 @@ void sl_backdrop_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint32_
             g_bd_out_hits++;
             sl_blur_apply_cached(base, stride, (const uint32_t *)ce->out_buf, fvw, fvis.x0, fvis.y0,
                                  vis, wy, ww, wh, corner_radius, window_alpha);
-        }
-        if (material == SL_BACKDROP_MATERIAL_DOCK && !sl_backdrop_get_harmony_high_contrast()) {
-            sl_backdrop_dock_liquid_lens_bgra(base, fb_w, fb_h, stride, vis, wx, wy, ww, wh,
-                                              corner_radius, 0, 0, 0, 0, 1.04f, window_alpha,
-                                              scale);
         }
         return;
     }

@@ -131,6 +131,7 @@ static int g_leftbar_surf_h = 0;
 static int g_leftbar_theme_dark = -1;
 static uint32_t g_leftbar_theme_family = 0;
 static uint32_t g_leftbar_theme_accent = 0;
+static int g_leftbar_theme_high_contrast = -1;
 static int g_leftbar_theme_h = 0;
 
 /* Multi-level dynamic dropdown & submenu stack */
@@ -1408,8 +1409,10 @@ void sui_render_locked(void) {
     }
     if (layout.widthPt > 0.0)
         sui_sync_strip_layout_locked(&layout);
+    int cur_hc = (g_sui.hsui_theme_valid && g_sui.hsui_theme.highContrast) ? 1 : 0;
     if (g_sui.dark_mode != g_leftbar_theme_dark || g_sui.harmony_family != g_leftbar_theme_family ||
-        g_sui.harmony_accent != g_leftbar_theme_accent || g_leftbar_theme_h != SUI_STRIP_H)
+        g_sui.harmony_accent != g_leftbar_theme_accent ||
+        cur_hc != g_leftbar_theme_high_contrast || g_leftbar_theme_h != SUI_STRIP_H)
         sui_render_leftbar_locked();
     sui_write_ready_locked();
 }
@@ -1715,6 +1718,8 @@ static void sui_render_leftbar_locked(void) {
     g_leftbar_theme_dark = g_sui.dark_mode;
     g_leftbar_theme_family = g_sui.harmony_family;
     g_leftbar_theme_accent = g_sui.harmony_accent;
+    g_leftbar_theme_high_contrast =
+        (g_sui.hsui_theme_valid && g_sui.hsui_theme.highContrast) ? 1 : 0;
     g_leftbar_theme_h = H;
 }
 

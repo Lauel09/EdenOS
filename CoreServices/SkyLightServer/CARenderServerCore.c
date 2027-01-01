@@ -1517,7 +1517,12 @@ static void apply_backdrop_fast_or_blur_bgra(uint8_t *base, uint32_t fb_w, uint3
     if (material <= SL_BACKDROP_MATERIAL_NONE || material > SL_BACKDROP_MATERIAL_MAX)
         return;
     if (!sl_backdrop_blur_is_enabled()) {
-        if (material == SL_BACKDROP_MATERIAL_DOCK && !sl_backdrop_get_harmony_high_contrast()) {
+        int force_blur = (sl_backdrop_theme_supports_blur() &&
+                          !sl_backdrop_get_harmony_high_contrast() &&
+                          (material == SL_BACKDROP_MATERIAL_DOCK ||
+                           material == SL_BACKDROP_MATERIAL_POPOVER ||
+                           material == SL_BACKDROP_MATERIAL_MENU));
+        if (force_blur) {
             sl_clip_rect_t sl_dirty = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
             sl_backdrop_apply_bgra(base, fb_w, fb_h, stride, sl_dirty, cache_key, wx, wy, ww, wh,
                                    material, dark_mode, blur_radius_override, corner_radius,

@@ -16,21 +16,26 @@ static void hsui_modern_draw_surface_chrome(HSUICanvas *canvas, const HSUITheme 
     HSUIRectPt bounds = HSUIRectMake(0.0, 0.0, layout->widthPt, layout->totalHeightPt);
     HSUIColor bg = (layout->surfaceKind == HM_SHELL_SURFACE_MENU) ? theme->palette.menuBackground
                                                                   : theme->palette.windowBackground;
-    /* Modern non-High-Contrast surfaces let SkyLightServer's backdrop material
-     * provide the Golden Gate translucent glass (Clear, Frosted, or Tinted),
-     * keeping a subtle 22% surface wash so interior pixels stay legible in
-     * offscreen tests and combine with SkyLight's popover/menu tint (~58-60%
-     * total). High Contrast / Reduce Transparency paints a solid opaque surface. */
+    /* Modern non-High-Contrast popovers and menus let SkyLightServer's 3-pass
+     * Gaussian backdrop blur + material tint provide the clean macOS glass
+     * surface with no muddy client wash. High Contrast / Reduce Transparency
+     * paints a solid opaque surface. */
     if (!theme->highContrast) {
-        bg = HSUIColorWithAlpha(bg, 0.22);
+        /* Ultra-subtle 6% glass wash keeps interior pixels non-zero for
+         * offscreen hit/alpha tests while letting SkyLight's 3-pass Gaussian
+         * blur + material tint dominate the visual surface. */
+        HSUICanvasFillRoundedRectPt(canvas, bounds, layout->cornerRadiusPt,
+                                    HSUIColorWithAlpha(bg, 0.06));
+        HSUIColor rim = theme->dark ? HSUIColorFromRGBA8(255, 255, 255, 42)
+                                    : HSUIColorFromRGBA8(255, 255, 255, 132);
+        HSUICanvasStrokeRoundedRectPt(canvas, bounds, layout->cornerRadiusPt, 1.0, rim);
     } else {
         bg = HSUIColorWithAlpha(bg, 1.0);
+        HSUICanvasFillRoundedRectPt(canvas, bounds, layout->cornerRadiusPt, bg);
+        double bw = (theme->metrics.borderWidth > 0.0) ? theme->metrics.borderWidth : 1.0;
+        HSUICanvasStrokeRoundedRectPt(canvas, bounds, layout->cornerRadiusPt, bw,
+                                      theme->palette.separator);
     }
-    HSUICanvasFillRoundedRectPt(canvas, bounds, layout->cornerRadiusPt, bg);
-
-    double bw = (theme->metrics.borderWidth > 0.0) ? theme->metrics.borderWidth : 1.0;
-    HSUICanvasStrokeRoundedRectPt(canvas, bounds, layout->cornerRadiusPt, bw,
-                                  theme->palette.separator);
 }
 
 static void hsui_modern_draw_surface_accent(HSUICanvas *canvas, const HSUITheme *theme,
