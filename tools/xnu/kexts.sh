@@ -100,6 +100,11 @@ echo "kexts: $DEST"
 [ -z "$failed" ] || { echo "kexts.sh: failed:$failed" >&2; exit 1; }
 # System.kext: the build leaves the symbol set binaries beside its bundles.
 CONFIG=$OBJ/$CONFIGDIR/config
+# The kernel and the kexts pass structs and function tables to each other;
+# their DWARF has to agree on the layouts.
+/usr/bin/python3 -I "$ROOT/tools/xnu/check-kext-abi.py" \
+    "$OBJ/$CONFIGDIR"/kernel*.dSYM/Contents/Resources/DWARF/kernel* \
+    "$OUT/obj" "$ARCH"
 rm -rf "$OUT/System.kext"
 cp -R "$CONFIG/System.kext" "$OUT/System.kext"
 for p in "$OUT/System.kext/PlugIns"/*.kext; do
