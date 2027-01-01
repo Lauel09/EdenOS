@@ -563,7 +563,7 @@ jobs:
           BUILD_DIR="$(cd ../build && pwd -P)"
           TOOLCHAIN="$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
           if [ "$ARCH" = "arm64" ]; then
-            SDKROOT="$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+            SDKROOT="$( (CDPATH= cd -P -- "$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$BUILD_DIR/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")"
           elif [ -f "$PWD/out/amd64-sdk/usr/lib/libSystem.B.dylib" ]; then
             SDKROOT="$PWD/out/amd64-sdk"
           else

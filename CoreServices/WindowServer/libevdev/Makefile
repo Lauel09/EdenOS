@@ -34,7 +34,7 @@ CFLAGS+=        --sysroot=${EDEN_SDKROOT} \
                 -DHAVE_UNISTD_H \
                 -DSTDC_HEADERS \
                 -D_GNU_SOURCE \
-                -D__ravynos__ \
+                -D__edenos__ -D__ravynos__ \
                 -Wno-error=macro-redefined \
                 -Wno-nullability-completeness
 WARNS?=	2

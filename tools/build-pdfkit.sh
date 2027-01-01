@@ -92,7 +92,7 @@ build_one_arch() {
     if [ "$_arch" = "arm64" ]; then
         _ta="arm64"
         _tr="aarch64-apple-darwin"
-        _sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        _sdk="$( (CDPATH= cd -P -- "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")"
         _arch_cflags=""
     else
         _ta="x86_64"

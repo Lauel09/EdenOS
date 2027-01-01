@@ -81,7 +81,7 @@ for _a in $ARCHES; do
     [ "$_carch" = "x86_64" ] && _extra="-mno-avx -mno-avx2 -mno-fma"
 
     /usr/bin/clang -arch "$_carch" $_extra -O2 -Wall -Wextra \
-        -D__RAVYNOS__=1 \
+        -D__EDENOS__=1 -D__RAVYNOS__=1 \
         -isysroot "$SDK" \
         -mmacosx-version-min=11.0 \
         -c "$PROBE_SRC" -o "$WORK/probe-$_carch.o"

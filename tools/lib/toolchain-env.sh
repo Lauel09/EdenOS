@@ -278,7 +278,7 @@ eden_find_sdk() {
         return 1
     fi
     for _cand in \
-        "$_broot/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk" \
+        "$( (CDPATH= cd -P -- "$_broot/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$_broot/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")" \
         "$_broot/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS.sdk"; do
         if [ -n "$_broot" ] && [ -d "$_cand" ]; then
             printf '%s\n' "$_cand"
@@ -344,7 +344,7 @@ eden_toolchain_init() {
     EDEN_SYSROOT="${EDEN_SYSROOT:-$BUILD_ROOT/sysroot-$EDEN_ARCH}"
     if [ -z "${EDEN_SDKROOT:-}" ]; then
         if [ "$EDEN_ARCH" = arm64 ]; then
-            EDEN_SDKROOT="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+            EDEN_SDKROOT="$( (CDPATH= cd -P -- "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")"
         else
             EDEN_SDKROOT="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
         fi
