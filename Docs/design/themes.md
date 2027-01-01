@@ -4,8 +4,8 @@ Harmony themes are plug-in data files paired with small, stateless style modules
 
 ## Definitions
 
-- **Classic** = OS X 10.9 Mavericks: look, buttons, menus, Dock. It changes rarely.
-- **Modern** = macOS Big Sur to Sequoia: translucent, blurred, rounded. It keeps getting updates. Tahoe's glass is not part of this work.
+- **Classic** = hybrid of OS X 10.9 Mavericks with worthwhile quality-of-life refinements from later Mavericks+ releases: look, buttons, menus, Dock. It changes rarely.
+- **Modern** = the latest macOS, currently Golden Gate: translucent, blurred, rounded. It keeps getting updates with each macOS release.
 - **Artwork** = our own icons and artwork in both themes. Never copy Apple bitmaps. Do not commit reference photos; link them.
 
 ## Architecture

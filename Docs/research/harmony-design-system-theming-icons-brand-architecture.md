@@ -18,8 +18,8 @@ Phase 7 (`P7-VF1..VF6`) proved that EdenOS can composite Retina `2x` windows, lo
 
 **Architectural Resolution:**
 - **Single Token Source (`HarmonyTheme.car`):** One theme = one JSON file in `Resources/HarmonyTheme/` compiled by `tools/build-harmony-theme.py` into `/System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/HarmonyTheme.car` (HTHM v2), with a build-time generated Modern fallback blob.
-  - **Harmony Modern** (default) = macOS Big Sur to Sequoia: translucent, blurred, rounded. It keeps getting updates. Tahoe's glass is not part of this work.
-  - **Harmony Classic** = OS X 10.9 Mavericks: look, buttons, menus, Dock. It changes rarely.
+  - **Harmony Modern** (default) = the latest macOS, currently Golden Gate: translucent, blurred, rounded. It keeps getting updates with each macOS release.
+  - **Harmony Classic** = hybrid of OS X 10.9 Mavericks with worthwhile quality-of-life refinements from later Mavericks+ releases: look, buttons, menus, Dock. It changes rarely.
   - **Artwork:** our own icons and artwork in both themes. Never copy Apple bitmaps. Do not commit reference photos; link them.
   - Resolved through `CoreUI` (`HarmonyTheme`) by `AppKit`, `SkyLightServer` (which loads themes directly by ID once per change), `SwiftUI`, `Dock`, `HarmonyShellUI`, `SystemSettings`, and `SystemUIServer`. See `Docs/design/themes.md`.
 - **Two-Tier Opt-In Material System:** Default **Blur OFF** renders crisp, warm, subtly tinted opaque/translucent surfaces with `0.5pt`/`1px` hairline rims and zero Gaussian blur overhead. **Opt-In Blur ON** (Settings toggle via `org.edenos.Harmony.EnableBackdropBlur` in `cfprefsd` + `notifyd` + SkyLight IPC) activates a 2-pass Dual-Kawase GPU blur via `P8-GPU-4` (`SLVulkanCompositor`) or a bounded 4x-downsampled CPU fallback.
