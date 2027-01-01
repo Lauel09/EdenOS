@@ -258,7 +258,7 @@ if [ -n "${GATE_QMP_SCRIPT:-}" ] && [ -n "${QMP_PID:-}" ]; then
 fi
 rm -f "$SER_SOCK"
 rm -f "$OUT/loader.log"
-mcopy -i "$ESP_IMG" ::/ravyn/loader.log "$OUT/loader.log" >/dev/null 2>&1 || true
+mcopy -i "$ESP_IMG" ::/eden/loader.log "$OUT/loader.log" >/dev/null 2>&1 || true
 release_locks
 trap - EXIT INT TERM
 

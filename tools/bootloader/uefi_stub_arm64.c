@@ -1,11 +1,11 @@
 /*
- * ravynOS AArch64 UEFI loader (lane A2) -- Docs/arm64/BOOT-CONTRACT.md.
+ * EdenOS AArch64 UEFI loader (lane A2) -- Docs/arm64/BOOT-CONTRACT.md.
  *
  * Port of uefi_stub.c (x86_64) to AArch64/QEMU virt: PL011 MMIO console at
  * 0x09000000 replaces the 16550, EFIAPI is empty (AAPCS64), and the payload
  * is an arm64 Mach-O handed the arm64 boot_args (pexpert/arm64/boot.h)
  * plus an Apple device tree built from the live EFI memory map.
- * The [loader] log format and the D3 black box (\ravyn\loader.log on the
+ * The [loader] log format and the D3 black box (\eden\loader.log on the
  * ESP, flushed before ExitBootServices) are unchanged from uefi_stub.c.
  *
  * Build: ./build-arm64.sh   (zig cc, or clang + lld-link -machine:arm64)
@@ -468,25 +468,25 @@ static void blackbox_flush_to_esp(void)
     EFI_FILE *root = 0, *f = 0;
     UINTN written;
     if (gBlackboxFlushed || !gFs) { return; }
-    loader_log(LOG_INFO, "blackbox: appending %llu bytes to \\ravyn\\loader.log", (UINT64)gBlackboxLen);
+    loader_log(LOG_INFO, "blackbox: appending %llu bytes to \\eden\\loader.log", (UINT64)gBlackboxLen);
     gBlackboxFlushed = 1;
     if (EFI_ERROR(gFs->OpenVolume(gFs, &root))) {
         loader_log(LOG_ERROR, "blackbox: OpenVolume failed");
         return;
     }
-    if (EFI_ERROR(root->Open(root, &f, u"\\ravyn\\loader.log",
+    if (EFI_ERROR(root->Open(root, &f, u"\\eden\\loader.log",
                              EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) {
         EFI_FILE *dir = 0;
-        if (!EFI_ERROR(root->Open(root, &dir, u"\\ravyn",
+        if (!EFI_ERROR(root->Open(root, &dir, u"\\eden",
                                   EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE,
                                   EFI_FILE_DIRECTORY))) {
             dir->Close(dir);
-            root->Open(root, &f, u"\\ravyn\\loader.log",
+            root->Open(root, &f, u"\\eden\\loader.log",
                        EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0);
         }
     }
     if (!f) {
-        loader_log(LOG_ERROR, "blackbox: open \\ravyn\\loader.log failed");
+        loader_log(LOG_ERROR, "blackbox: open \\eden\\loader.log failed");
         root->Close(root);
         return;
     }
@@ -507,7 +507,7 @@ static void blackbox_flush_to_esp(void)
 
 /* xnu_handoff_arm64.S: masks DAIF, installs sp, branches to entry with
  * x0 = boot_args phys. Never returns. */
-extern void ravyn_handoff_arm64(UINT64 boot_args_phys, UINT64 entry_phys, UINT64 stack_top);
+extern void eden_handoff_arm64(UINT64 boot_args_phys, UINT64 entry_phys, UINT64 stack_top);
 
 /* ---- Mach-O arm64 payload ---- */
 #pragma pack(push, 1)
@@ -557,28 +557,29 @@ _Static_assert(__builtin_offsetof(boot_args_arm64_t, CommandLine) == 108, "Comma
 _Static_assert(__builtin_offsetof(boot_args_arm64_t, bootFlags) == 720, "bootFlags");
 _Static_assert(__builtin_offsetof(boot_args_arm64_t, memSizeActual) == 728, "memSizeActual");
 
-/* ravyn loader -> kernel handoff extension (lane X3): immediately after the
+/* EdenOS loader -> kernel handoff extension (lane X3): immediately after the
  * Apple boot_args in the same boot-data window. Mirrors
  * Kernel/xnu/pexpert/pexpert/arm64/eden_handoff.h (the loader has no kernel
  * headers); the offsets are the contract (BOOT-CONTRACT.md §4). The window is
  * zeroed first, so an older loader leaves magic 0 and the kernel falls back. */
-#define RAVYN_HANDOFF_MAGIC   0x48564152u
-#define RAVYN_HANDOFF_VERSION 1u
-#define RAVYN_FW_FDT          (1u << 0)
-#define RAVYN_FW_ACPI         (1u << 1)
-#define RAVYN_FW_FABRICATED   (1u << 2)
+/* The value is shared with the kernel's start.s; change both sides together. */
+#define EDEN_HANDOFF_MAGIC   0x48564152u
+#define EDEN_HANDOFF_VERSION 1u
+#define EDEN_FW_FDT          (1u << 0)
+#define EDEN_FW_ACPI         (1u << 1)
+#define EDEN_FW_FABRICATED   (1u << 2)
 typedef struct {
     UINT32 magic;
     UINT32 version;
     UINT64 early_uart_pa;
     UINT32 fw_source;
     UINT32 reserved;
-} ravyn_handoff_arm64_t;
-_Static_assert(sizeof(ravyn_handoff_arm64_t) == 24, "ravyn handoff size");
-_Static_assert(__builtin_offsetof(ravyn_handoff_arm64_t, magic) == 0, "handoff magic");
-_Static_assert(__builtin_offsetof(ravyn_handoff_arm64_t, version) == 4, "handoff version");
-_Static_assert(__builtin_offsetof(ravyn_handoff_arm64_t, early_uart_pa) == 8, "handoff uart");
-_Static_assert(__builtin_offsetof(ravyn_handoff_arm64_t, fw_source) == 16, "handoff fw_source");
+} eden_handoff_arm64_t;
+_Static_assert(sizeof(eden_handoff_arm64_t) == 24, "eden handoff size");
+_Static_assert(__builtin_offsetof(eden_handoff_arm64_t, magic) == 0, "handoff magic");
+_Static_assert(__builtin_offsetof(eden_handoff_arm64_t, version) == 4, "handoff version");
+_Static_assert(__builtin_offsetof(eden_handoff_arm64_t, early_uart_pa) == 8, "handoff uart");
+_Static_assert(__builtin_offsetof(eden_handoff_arm64_t, fw_source) == 16, "handoff fw_source");
 
 /* EFI GOP -> boot_args.Video (lane A12 proposal, applied by X3). Walks every
  * GOP handle and keeps the first with a real linear framebuffer (the console
@@ -612,7 +613,12 @@ typedef struct {
 #define GRAPHICS_MODE_ARM64 1 /* pe_init.c:522 selects graphics iff nonzero */
 typedef EFI_STATUS (EFIAPI *LHB_FN)(UINTN, EFI_GUID *, void *, UINTN *, EFI_HANDLE **);
 
+#include "eden_boot_splash.h"
+
 static edenboot_display_info_t gDisplayInfo;
+static eden_splash_t gBootSplash;
+static int gBootSplashEnabled = 0;
+static int gBootDebugMode = 0;
 static edenboot_fw_tables_t gFwTables;
 
 static void discover_gop_arm64(EFI_BOOT_SERVICES *bs)
@@ -732,7 +738,7 @@ static void fill_video_from_gop_arm64(boot_args_arm64_t *ba)
     if (!gDisplayInfo.valid || !gDisplayInfo.fb_base) {
         return;
     }
-    ba->Video.v_display  = GRAPHICS_MODE_ARM64;
+    ba->Video.v_display  = (gBootSplashEnabled && gBootDebugMode) ? 2 : GRAPHICS_MODE_ARM64;
     ba->Video.v_baseAddr = gDisplayInfo.fb_base;
     ba->Video.v_rowBytes = (UINT64)gDisplayInfo.row_bytes;
     ba->Video.v_width    = gDisplayInfo.width;
@@ -1346,9 +1352,9 @@ static void firmware_root_model(EFI_SYSTEM_TABLE *st)
  * SPCR -> serial, MCFG -> PCI ECAM). QEMU-virt values are the LAST
  * fallback, and each fallback is logged. This replaces the previous
  * unconditional fabrication of QEMU-virt addresses. */
-#define RAVYN_FW_FDT        (1u << 0)
-#define RAVYN_FW_ACPI       (1u << 1)
-#define RAVYN_FW_FABRICATED (1u << 2)
+#define EDEN_FW_FDT        (1u << 0)
+#define EDEN_FW_ACPI       (1u << 1)
+#define EDEN_FW_FABRICATED (1u << 2)
 
 typedef struct {
     UINT32 fw_source;
@@ -1861,7 +1867,7 @@ static void acpi_parse_mcfg(const UINT8 *t, UINT32 len)
  *           DWord/QWord Memory (0x87/0x8A type 0) and DWord IO (0x87
  *           type 1) windows; CPU base = RangeMinimum + Translation.
  * Both are also accepted in the Method form (flags byte, ReturnOp).
- * The ravyn DT map is exact dev/fn, so a wildcard fn expands to fn 0
+ * The EdenOS DT map is exact dev/fn, so a wildcard fn expands to fn 0
  * only (the pre-X5 QEMU fallback likewise covered fn 0). Any shape we
  * do not understand discards the whole object: the caller keeps the
  * documented QEMU-virt fallback, so this can never regress it. */
@@ -2617,7 +2623,7 @@ static void fdt_facts(const UINT8 *fdt)
  * for the arm64 Linux boot protocol, and QEMU adds no automatic fw_cfg
  * DTB entry (hw/arm/virt.c create_fw_cfg). So when the config-table
  * scan misses, look for a real flattened DTB over two standard
- * channels, in order: (1) fw_cfg file "opt/ravyn/dtb" (QEMU -fw_cfg
+ * channels, in order: (1) fw_cfg file "opt/eden/dtb" (QEMU -fw_cfg
  * name=...,file=...; opt/ prefix for externally provided items), or
  * "etc/dtb" if a producer used that name; (2) ESP file \EFI\DTB staged
  * by the image builder. Both are header-validated against the bytes
@@ -2784,7 +2790,7 @@ static int fdt_fwcfg_reg(const UINT8 *fdt, UINT64 *addr, UINT64 *size)
 /* x10-probe:end */
 static int fwcfg_try_dtb(EFI_SYSTEM_TABLE *st, UINT64 base, const char *base_src)
 {
-    static const char *names[2] = { "opt/ravyn/dtb", "etc/dtb" };
+    static const char *names[2] = { "opt/eden/dtb", "etc/dtb" };
     UINT16 sels[2] = { 0, 0 };
     UINT32 sizes[2] = { 0, 0 };
     UINT8 sig[4];
@@ -2834,7 +2840,7 @@ static int fwcfg_try_dtb(EFI_SYSTEM_TABLE *st, UINT64 base, const char *base_src
     }
     gFacts.fdt = buf;
     gFacts.have_fdt = 1;
-    gFacts.fw_source |= RAVYN_FW_FDT;
+    gFacts.fw_source |= EDEN_FW_FDT;
     gFwAltFdt = buf;
     gFwAltFdtChan = "fw_cfg";
     gFwAltFdtBytes = sizes[hit];
@@ -2872,7 +2878,7 @@ static void esp_accept_dtb(const UINT8 *buf, UINT64 sz)
 {
     gFacts.fdt = buf;
     gFacts.have_fdt = 1;
-    gFacts.fw_source |= RAVYN_FW_FDT;
+    gFacts.fw_source |= EDEN_FW_FDT;
     gFwAltFdt = buf;
     gFwAltFdtChan = "ESP";
     gFwAltFdtBytes = sz;
@@ -2917,7 +2923,7 @@ static void platform_discover(EFI_SYSTEM_TABLE *st, EFI_HANDLE image_handle)
     gFacts.fdt = (const UINT8 *)config_table(st, &dt_guid);
     if (gFacts.fdt) {
         gFacts.have_fdt = 1;
-        gFacts.fw_source |= RAVYN_FW_FDT;
+        gFacts.fw_source |= EDEN_FW_FDT;
         fdt_facts(gFacts.fdt);
     } else {
         /* Lane X10: peek the ESP FDT for its fw-cfg node first. A DT
@@ -2979,7 +2985,7 @@ static void platform_discover(EFI_SYSTEM_TABLE *st, EFI_HANDLE image_handle)
     {
         UINT32 l2 = 0;
         if (acpi_find(st, "APIC", &l2) || acpi_find(st, "SPCR", &l2)) {
-            gFacts.fw_source |= RAVYN_FW_ACPI;
+            gFacts.fw_source |= EDEN_FW_ACPI;
         }
     }
 
@@ -2990,19 +2996,19 @@ static void platform_discover(EFI_SYSTEM_TABLE *st, EFI_HANDLE image_handle)
         gFacts.uart_irq = 33;
         gFacts.uart_is_pl011 = 1;
         gFacts.uart_src = "fallback QEMU virt";
-        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+        gFacts.fw_source |= EDEN_FW_FABRICATED;
     }
     if (!gFacts.have_gic) {
         gFacts.gicd_base = GICD_BASE_FALLBACK; gFacts.gicd_size = 0x10000ULL;
         gFacts.gicr_base = GICR_SCAN_BASE_FALLBACK; gFacts.gicr_size = 0;
         gFacts.gic_src = "fallback QEMU virt";
-        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+        gFacts.fw_source |= EDEN_FW_FABRICATED;
     }
     if (!gFacts.have_timer) {
         gFacts.timer_irq[0] = 30; gFacts.timer_irq[1] = 27;
         gFacts.timer_irq[2] = 26; gFacts.timer_irq[3] = 29;
         gFacts.timer_src = "fallback QEMU virt (EL2 virt PPI 29 always)";
-        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+        gFacts.fw_source |= EDEN_FW_FABRICATED;
     }
     if (!gFacts.have_pci) {
         /* Lane X12: the virt ECAM geometry is a last resort accepted
@@ -3014,7 +3020,7 @@ static void platform_discover(EFI_SYSTEM_TABLE *st, EFI_HANDLE image_handle)
             gFacts.ecam_base = ECAM_BASE_FALLBACK; gFacts.ecam_size = 0x10000000ULL;
             gFacts.pci_fallback_valid = 1;
             gFacts.pci_src = "fallback QEMU virt (ECAM probe-validated)";
-            gFacts.fw_source |= RAVYN_FW_FABRICATED;
+            gFacts.fw_source |= EDEN_FW_FABRICATED;
         } else {
             gFacts.ecam_base = 0; gFacts.ecam_size = 0;
             gFacts.pci_src = "none (QEMU-virt ECAM fallback refused: no host bridge)";
@@ -3028,17 +3034,17 @@ static void platform_discover(EFI_SYSTEM_TABLE *st, EFI_HANDLE image_handle)
     if (!gFacts.have_mmio32 && gFacts.pci_fallback_valid) {
         gFacts.mmio32_base = MMIO32_BASE_FALLBACK; gFacts.mmio32_size = 0x2eff0000ULL;
         gFacts.mmio32_fallback_valid = 1;
-        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+        gFacts.fw_source |= EDEN_FW_FABRICATED;
     }
     if (!gFacts.have_pio && gFacts.pci_fallback_valid) {
         gFacts.pio_base = PIO_BASE_FALLBACK; gFacts.pio_size = 0x00010000ULL;
         gFacts.pio_fallback_valid = 1;
-        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+        gFacts.fw_source |= EDEN_FW_FABRICATED;
     }
     if (!gFacts.ncpu) {
         gFacts.ncpu = 1;
         gFacts.cpu_src = "fallback (GICR scan / PSCI probe)";
-        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+        gFacts.fw_source |= EDEN_FW_FABRICATED;
     }
 
     /* Discover SMBIOS 3.x / 2.x and ACPI 2.0 / 1.0 configuration tables. */
@@ -3074,9 +3080,9 @@ static void platform_discover(EFI_SYSTEM_TABLE *st, EFI_HANDLE image_handle)
 static void platform_log(void)
 {
     loader_log(LOG_INFO, "platform: firmware source%s%s%s",
-               (gFacts.fw_source & RAVYN_FW_FDT) ? " FDT" : "",
-               (gFacts.fw_source & RAVYN_FW_ACPI) ? " ACPI" : "",
-               (gFacts.fw_source & RAVYN_FW_FABRICATED) ? " + fabricating fallbacks" : "");
+               (gFacts.fw_source & EDEN_FW_FDT) ? " FDT" : "",
+               (gFacts.fw_source & EDEN_FW_ACPI) ? " ACPI" : "",
+               (gFacts.fw_source & EDEN_FW_FABRICATED) ? " + fabricating fallbacks" : "");
     if (gFwAltFdt) {
         loader_log(LOG_INFO, "platform: FDT via %s %llu bytes (source firmware FDT)",
                    gFwAltFdtChan, (unsigned long long)gFwAltFdtBytes);
@@ -3300,7 +3306,7 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
     /* pci (root child, lane A2f per A7.md §5): ECAM from MCFG or firmware
      * FDT when described; QEMU virt values are the logged fallback.
      * Lane X5: mmio64-reg published when firmware describes it (_CRS
-     * QWordMemory / FDT ranges). interrupt-map is the ravyn 5xu64
+     * QWordMemory / FDT ranges). interrupt-map is the EdenOS 5xu64
      * encoding ({bus,dev,fn,pin,GIC INTID}) from firmware _PRT or FDT
      * interrupt-map when present; the fallback synthesis below stays
      * the QEMU virt map (INTID = 35 + ((pin-1+dev) % 4), AHCI dev2
@@ -3465,6 +3471,133 @@ static void persist_edenboot_state(EFI_SYSTEM_TABLE *st, EFI_SIMPLE_FILE_SYSTEM 
     mirror_nvram_state(st, plist_out, (UINTN)n);
 }
 
+static int boot_args_has_tok_arm64(const char *tok)
+{
+    UINTN i = 0, tlen = 0;
+    if (!tok || !tok[0] || !gBootArgsFileLen) return 0;
+    while (tok[tlen]) tlen++;
+    while (i + tlen <= gBootArgsFileLen) {
+        UINTN k = 0;
+        if (i == 0 || gBootArgsFile[i - 1] == ' ') {
+            while (k < tlen && gBootArgsFile[i + k] == tok[k]) k++;
+            if (k == tlen &&
+                (i + tlen == gBootArgsFileLen || gBootArgsFile[i + tlen] == ' ')) {
+                return 1;
+            }
+        }
+        i++;
+    }
+    return 0;
+}
+
+static void strip_verbose_arg_arm64(char *cmdline)
+{
+    UINTN r = 0, w = 0;
+    if (!cmdline) return;
+    while (cmdline[r]) {
+        if ((r == 0 || cmdline[r - 1] == ' ') &&
+            cmdline[r] == '-' && cmdline[r + 1] == 'v' &&
+            (cmdline[r + 2] == ' ' || cmdline[r + 2] == 0)) {
+            r += 2;
+            while (cmdline[r] == ' ') r++;
+            continue;
+        }
+        cmdline[w++] = cmdline[r++];
+    }
+    while (w > 0 && cmdline[w - 1] == ' ') w--;
+    cmdline[w] = 0;
+}
+
+static void init_boot_splash_arm64(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st)
+{
+    EFI_INPUT_KEY key;
+    int is_ci = boot_args_has_tok_arm64("eden_ci_probe=1") ||
+                boot_args_has_tok_arm64("eden_ebs_test=1");
+    int opened = 0;
+    int step;
+
+    if (!bs || !st || is_ci) return;
+    discover_gop_arm64(bs);
+    if (!gDisplayInfo.valid || !gDisplayInfo.fb_base ||
+        gDisplayInfo.width < 320 || gDisplayInfo.height < 240) {
+        return;
+    }
+
+    gMirrorConOut = 0;
+    gBootSplashEnabled = 1;
+    gBootDebugMode = 0;
+    eden_splash_begin(&gBootSplash, gDisplayInfo.fb_base, gDisplayInfo.pitch,
+                      gDisplayInfo.width, gDisplayInfo.height, 1);
+
+    if (st->ConIn && st->ConIn->ReadKeyStroke) {
+        while (!EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
+            opened = 1;
+        }
+    }
+
+    for (step = 0; !opened && step < 80; step++) {
+        if (st->ConIn && st->ConIn->ReadKeyStroke &&
+            !EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
+            opened = 1;
+            break;
+        }
+        if ((step % 8) == 0) {
+            eden_splash_progress(&gBootSplash, (UINT32)(4 + (step * 14) / 80));
+        }
+        if (bs->Stall) ((EFI_STATUS (*)(UINTN))bs->Stall)(25000);
+    }
+
+    if (!opened) {
+        strip_verbose_arg_arm64(gBootArgsFile);
+        gBootArgsFileLen = 0;
+        while (gBootArgsFile[gBootArgsFileLen]) gBootArgsFileLen++;
+        eden_splash_clear_hint(&gBootSplash);
+        eden_splash_progress(&gBootSplash, 20);
+        return;
+    }
+
+    {
+        int selected = 0;
+        eden_splash_draw_menu(&gBootSplash, selected);
+        for (;;) {
+            if (st->ConIn && st->ConIn->ReadKeyStroke &&
+                !EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
+                if (key.ScanCode == 0x01 || key.ScanCode == 0x02 ||
+                    key.UnicodeChar == L'j' || key.UnicodeChar == L'k' ||
+                    key.UnicodeChar == L' ' || key.UnicodeChar == L'\t') {
+                    selected ^= 1;
+                    eden_splash_draw_menu(&gBootSplash, selected);
+                } else if (key.UnicodeChar == L'1') {
+                    selected = 0;
+                    break;
+                } else if (key.UnicodeChar == L'2') {
+                    selected = 1;
+                    break;
+                } else if (key.UnicodeChar == L'\r' || key.UnicodeChar == L'\n') {
+                    break;
+                } else if (key.ScanCode == 0x17) {
+                    selected = 0;
+                    break;
+                }
+            }
+            if (bs->Stall) ((EFI_STATUS (*)(UINTN))bs->Stall)(15000);
+        }
+        gBootDebugMode = selected;
+        if (gBootDebugMode) {
+            eden_splash_fill_rect(&gBootSplash, 0, 0, gDisplayInfo.width, gDisplayInfo.height, 0x00);
+            gBootSplash.active = 0;
+            gMirrorConOut = 1;
+            loader_log(LOG_INFO, "Boot Options: Debug Mode (Verbose) selected");
+        } else {
+            strip_verbose_arg_arm64(gBootArgsFile);
+            gBootArgsFileLen = 0;
+            while (gBootArgsFile[gBootArgsFileLen]) gBootArgsFileLen++;
+            eden_splash_restore_bar(&gBootSplash, 20);
+            loader_log(LOG_INFO, "Boot Options: Normal Boot selected");
+        }
+    }
+}
+
 static void run_boot_picker_if_requested(EFI_SYSTEM_TABLE *st, edenboot_state_t *eb_st,
                                          edenboot_decision_t *dec)
 {
@@ -3599,6 +3732,9 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
         }
     }
 
+    /* Show minimal Apple-style EdenOS boot splash & optional boot menu. */
+    init_boot_splash_arm64(bs, st);
+
     /* A/B slot state machine (\EFI\EDEN\EdenBoot.plist) + zero-delay picker. */
     edenboot_state_init(&eb_state);
     {
@@ -3626,7 +3762,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     cntfrq = rd_cntfrq();
     mpidr = rd_mpidr();
     loader_log(LOG_INFO, "cntfrq_el0=%llu mpidr=0x%016llx", cntfrq, mpidr);
-    loader_log(LOG_INFO, "RAVYNOS-LOADER-OK64");
+    loader_log(LOG_INFO, "EDENOS-LOADER-OK64");
 
     /* Kernel payload: A/B slot path first when EdenBoot.plist is present,
      * with panic-safe rollback if a pending slot's kernelcache is missing or
@@ -3733,11 +3869,21 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
         if (eb_dec.extra_boot_args[0]) {
             edenboot_append_args(cmdline, sizeof(cmdline), eb_dec.extra_boot_args);
         }
+        if (gBootSplashEnabled) {
+            if (gBootDebugMode) {
+                edenboot_append_args(cmdline, sizeof(cmdline), "-v");
+            } else {
+                strip_verbose_arg_arm64(cmdline);
+            }
+        }
         cmd_i = 0;
         while (cmdline[cmd_i]) { cmd_i++; }
     }
 
-    discover_gop_arm64(bs);
+    eden_splash_progress(&gBootSplash, 65);
+    if (!gDisplayInfo.valid) {
+        discover_gop_arm64(bs);
+    }
     boot_time = rtc_utc_seconds(st);
     { UINT64 redist_sz; UINT32 ncpu_found;
       scan_gicr_frames(gFacts.gicr_base, gFacts.gicr_size, &redist_sz, &ncpu_found);
@@ -3753,6 +3899,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     loader_log(LOG_INFO, "handoff: dram-base 0x%016llx dram-size 0x%016llx",
                ram_base, ram_end > ram_base ? ram_end - ram_base : 0);
     loader_log(LOG_NOTE, "DT bytes %llu (detail in contract §6)", dt_len);
+    eden_splash_progress(&gBootSplash, 90);
 
     ba = (boot_args_arm64_t *)(void *)(window + BD_BA_OFF);
     bs->SetMem(ba, sizeof(*ba), 0);
@@ -3767,13 +3914,13 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     /* A1c proposal 2: sum of usable EFI RAM (was ram_end - 0x40000000). */
     ba->memSizeActual = mem_actual ? mem_actual : ba->memSize;
     fill_video_from_gop_arm64(ba);   /* D14: zeroed Video if no GOP */
-    /* ravyn handoff extension (lane X3): early UART for start.s before it can
+    /* EdenOS handoff extension (lane X3): early UART for start.s before it can
      * read the DT, plus the firmware source bits for diagnostics. */
     {
-        ravyn_handoff_arm64_t *ho = (ravyn_handoff_arm64_t *)(void *)
+        eden_handoff_arm64_t *ho = (eden_handoff_arm64_t *)(void *)
             (window + BD_BA_OFF + sizeof(boot_args_arm64_t));
-        ho->magic = RAVYN_HANDOFF_MAGIC;
-        ho->version = RAVYN_HANDOFF_VERSION;
+        ho->magic = EDEN_HANDOFF_MAGIC;
+        ho->version = EDEN_HANDOFF_VERSION;
         /* start.s drives this as a PL011 (DR+0, FR+0x18): publish the
          * address only when the firmware console really is one, else 0
          * (early trace disabled) rather than poking a foreign UART. */
@@ -3785,7 +3932,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     { UINTN i; for (i = 0; i <= cmd_i; i++) { ba->CommandLine[i] = cmdline[i]; } }
     loader_log(LOG_INFO, "handoff: kernel phys 0x%016llx entry 0x%016llx boot_args 0x%016llx cmdline=%s",
                phys_base, entry, (UINT64)(UINTN)ba, ba->CommandLine);
-    loader_log(LOG_INFO, "RAVYNOS-KERNEL-LOAD64 phys=0x%llx entry=0x%llx", phys_base, entry);
+    loader_log(LOG_INFO, "EDENOS-KERNEL-LOAD64 phys=0x%llx entry=0x%llx", phys_base, entry);
 
     /* Pre-allocate the ExitBootServices memory-map buffer ONCE with generous
      * slack (+64 descriptors) BEFORE flushing the blackbox and entering the
@@ -3796,7 +3943,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
         UINT32 descver = 0;
         EFI_MEMORY_DESCRIPTOR *map = 0;
         int ebs_test = edenboot_args_has_token(cmdline, "eden_ebs_test=1") ||
-                       edenboot_args_has_token(cmdline, "ravyn_ebs_test=1");
+                       edenboot_args_has_token(cmdline, "eden_ebs_test=1");
         UINT64 boot_stack_top = ba->topOfKernelData + BOOTKSTACK_SIZE;
         int attempt;
 
@@ -3835,7 +3982,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                 UINT64 ba_phys = (UINT64)(UINTN)ba;
                 gBootServicesGone = 1;
                 gMirrorConOut = 0;
-                ravyn_handoff_arm64(ba_phys, entry, boot_stack_top);
+                eden_handoff_arm64(ba_phys, entry, boot_stack_top);
                 for (;;) { __asm__ volatile("wfi"); }
             }
             loader_log(LOG_WARN, "handoff: ExitBootServices refused (0x%llx), retrying", (UINT64)stt);

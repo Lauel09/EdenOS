@@ -34,6 +34,7 @@ typedef enum SUIHudKind {
     SUI_HUD_KEYBOARD_BRIGHTNESS = 1,
     SUI_HUD_VOLUME = 2,
     SUI_HUD_MUTE = 3,
+    SUI_HUD_SCREENSHOT = 4,
 } SUIHudKind;
 
 typedef struct SUIHudLayout {

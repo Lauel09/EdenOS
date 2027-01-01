@@ -70,3 +70,6 @@ extern void SSAddKeyValueRow(NSView *card, CGFloat y, CGFloat cardW, NSString *k
 
 @interface SSPrivacyPaneController : SSBasePaneController
 @end
+
+@interface SSDateTimePaneController : SSBasePaneController
+@end

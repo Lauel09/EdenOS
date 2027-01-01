@@ -158,6 +158,7 @@ static double PLContrastRatio(NSColor *c1, NSColor *c2) {
     NSMutableDictionary<NSString *, NSNumber *> *_savedWidthsByTab[5];
     BOOL _userResizedTab[5];
     BOOL _suppressColumnResizeSave;
+    pl_overview_visual_key_t _lastSummaryKey;
 }
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) PLToolbarView *toolbarView;
@@ -205,6 +206,7 @@ static double PLContrastRatio(NSColor *c1, NSColor *c2) {
         _harmonyNotifyToken = -1;
         atomic_init(&_themeRefreshPending, false);
         memset(&_idleState, 0, sizeof(_idleState));
+        pl_overview_visual_key_init(&_lastSummaryKey);
         _collector = [[PLMetricsCollector alloc] init];
         _refreshInterval = 2.0;
         _activeTab = PLTabCPU;
@@ -1093,13 +1095,36 @@ static uint64_t PLProcessMemMetric(PLProcessInfo *p) {
 
 #pragma mark - Sampling & Timer Lifecycle
 
+- (BOOL)_windowIsOccluded {
+    if (!self.window) return NO;
+    if ([self.window respondsToSelector:@selector(occlusionState)]) {
+        return (([self.window occlusionState] & NSWindowOcclusionStateVisible) == 0);
+    }
+    return NO;
+}
+
+- (BOOL)_appIsForegroundActive {
+    if (self.forcedInactive) return NO;
+    if (NSApp && [NSApp respondsToSelector:@selector(isActive)]) {
+        return [NSApp isActive];
+    }
+    return self.window ? [self.window isKeyWindow] : YES;
+}
+
 - (void)_startRefreshTimer {
     if (self.refreshTimer) return;
-    self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:self.refreshInterval
+    NSTimeInterval eff = pl_idle_effective_interval(self.refreshInterval, [self _appIsForegroundActive]);
+    self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:eff
                                                          target:self
                                                        selector:@selector(_onTimerTick:)
                                                        userInfo:nil
                                                         repeats:YES];
+}
+
+- (void)_rescheduleRefreshTimerIfRunning {
+    if (!self.refreshTimer) return;
+    [self _stopRefreshTimer];
+    [self _startRefreshTimer];
 }
 
 - (void)_stopRefreshTimer {
@@ -1114,7 +1139,8 @@ static uint64_t PLProcessMemMetric(PLProcessInfo *p) {
     BOOL hasWin = (self.window != nil);
     BOOL visible = hasWin && [self.window isVisible] && (!NSApp || ![NSApp isHidden]);
     BOOL mini = hasWin && [self.window isMiniaturized];
-    if (!pl_idle_window_is_drawable(hasWin, visible, mini)) {
+    BOOL occluded = [self _windowIsOccluded];
+    if (!pl_idle_window_is_visible_and_unoccluded(hasWin, visible, mini, occluded)) {
         [self _stopRefreshTimer];
         _idleState.deferred_refresh = true;
         _idleState.skipped_redraws++;
@@ -1126,7 +1152,8 @@ static uint64_t PLProcessMemMetric(PLProcessInfo *p) {
 - (void)_sampleAndUpdateUIForce:(BOOL)forceRefresh {
     @autoreleasepool {
         BOOL hasWin = (self.window != nil);
-        BOOL visible = hasWin && [self.window isVisible] && (!NSApp || ![NSApp isHidden]);
+        BOOL visible = hasWin && [self.window isVisible] && (!NSApp || ![NSApp isHidden]) &&
+                       ![self _windowIsOccluded];
         BOOL mini = hasWin && [self.window isMiniaturized];
         if (!pl_idle_should_redraw_on_sample(&_idleState, hasWin, visible, mini, forceRefresh)) {
             [self _stopRefreshTimer];
@@ -1137,14 +1164,42 @@ static uint64_t PLProcessMemMetric(PLProcessInfo *p) {
             [self _refreshThemeIfNeeded];
         }
 
-        /* Always sample all scopes once per tick for unified graph history and live inspectors */
-        PLSystemSnapshot *snap = [self.collector collectSnapshotForScope:PLMetricScopeAll];
+        BOOL hasInspectors = (self.inspectorsByPID.count > 0);
+        PLMetricScope scope = PLMetricScopeAll;
+        if (!forceRefresh && !hasInspectors) {
+            if (!pl_idle_scope_needs_processes((int)self.activeTab, hasInspectors, forceRefresh)) {
+                scope = PLMetricScopeNetwork;
+            } else if (pl_idle_scope_needs_disk_io((int)self.activeTab, hasInspectors, forceRefresh)) {
+                scope = PLMetricScopeDisk;
+            } else {
+                scope = (PLMetricScope)self.activeTab;
+            }
+        }
+        PLSystemSnapshot *snap = [self.collector collectSnapshotForScope:scope];
         if (!snap) return;
 
         self.latestSnapshot = snap;
         [self.summaryView pushSampleFromSnapshot:snap];
         self.summaryView.snapshot = snap;
-        [self.summaryView setNeedsDisplay:YES];
+        pl_overview_visual_key_t curKey;
+        pl_overview_visual_key_init(&curKey);
+        curKey.valid = true;
+        curKey.cpu_total_tenths = (int32_t)llround(snap.cpuTotalPercent * 10.0);
+        curKey.cpu_user_tenths = (int32_t)llround(snap.cpuUserPercent * 10.0);
+        curKey.cpu_sys_tenths = (int32_t)llround(snap.cpuSystemPercent * 10.0);
+        curKey.mem_used_mb = snap.memUsedBytes / (1024ULL * 1024ULL);
+        curKey.mem_active_mb = snap.memActiveBytes / (1024ULL * 1024ULL);
+        curKey.mem_wired_mb = snap.memWiredBytes / (1024ULL * 1024ULL);
+        curKey.mem_compressed_mb = snap.memCompressedBytes / (1024ULL * 1024ULL);
+        curKey.disk_used_mb = snap.diskUsedBytes / (1024ULL * 1024ULL);
+        curKey.process_count = (uint32_t)snap.processes.count;
+        if (forceRefresh || pl_overview_visual_needs_redraw(&_lastSummaryKey, &curKey)) {
+            _lastSummaryKey = curKey;
+            _idleState.performed_redraws++;
+            [self.summaryView setNeedsDisplay:YES];
+        } else {
+            _idleState.skipped_unchanged_redraws++;
+        }
         if (self.cpuHistoryController) {
             [self.cpuHistoryController pushSampleFromSnapshot:snap];
         }
@@ -1248,9 +1303,14 @@ static uint64_t PLProcessMemMetric(PLProcessInfo *p) {
     self.summaryView.activeTab = tab;
     [self _updateWindowTitle];
     [self _rebuildColumnsForActiveTab];
-    /* Re-render from current snapshot without pushing extra graph samples or sleeping */
-    [self _updateTableDiffOnly];
-    [self.summaryView setNeedsDisplay:YES];
+    /* Re-render from current snapshot; force a fresh sample if switching to a
+     * tab whose scoped metrics (e.g. Disk or Processes) may have been skipped. */
+    if (tab == PLTabDisk || (tab != PLTabNetwork && self.latestSnapshot.processes.count == 0)) {
+        [self _sampleAndUpdateUIForce:YES];
+    } else {
+        [self _updateTableDiffOnly];
+        [self.summaryView setNeedsDisplay:YES];
+    }
 }
 
 - (void)onTabChanged:(id)sender {
@@ -1506,9 +1566,10 @@ static uint64_t PLProcessMemMetric(PLProcessInfo *p) {
     (void)notification;
     [self _refreshThemeIfNeeded];
     BOOL hasWin = (self.window != nil);
-    BOOL visible = hasWin && [self.window isVisible];
+    BOOL visible = hasWin && [self.window isVisible] && ![self _windowIsOccluded];
     BOOL mini = hasWin && [self.window isMiniaturized];
     if (pl_idle_window_is_drawable(hasWin, visible, mini)) {
+        [self _stopRefreshTimer];
         [self _startRefreshTimer];
         if (pl_idle_consume_deferred_on_reveal(&_idleState, hasWin, visible, mini)) {
             [self _sampleAndUpdateUIForce:YES];
@@ -1519,6 +1580,44 @@ static uint64_t PLProcessMemMetric(PLProcessInfo *p) {
 - (void)windowDidResignKey:(NSNotification *)notification {
     (void)notification;
     [self _refreshThemeIfNeeded];
+    [self _rescheduleRefreshTimerIfRunning];
+}
+
+- (void)windowDidChangeOcclusionState:(NSNotification *)notification {
+    (void)notification;
+    BOOL hasWin = (self.window != nil);
+    BOOL visible = hasWin && [self.window isVisible] && (!NSApp || ![NSApp isHidden]);
+    BOOL mini = hasWin && [self.window isMiniaturized];
+    BOOL occluded = [self _windowIsOccluded];
+    if (!pl_idle_window_is_visible_and_unoccluded(hasWin, visible, mini, occluded)) {
+        [self _stopRefreshTimer];
+        _idleState.deferred_refresh = true;
+    } else {
+        [self _startRefreshTimer];
+        if (pl_idle_consume_deferred_on_reveal(&_idleState, hasWin, visible, mini)) {
+            [self _sampleAndUpdateUIForce:YES];
+        }
+    }
+}
+
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+    (void)notification;
+    BOOL hasWin = (self.window != nil);
+    BOOL visible = hasWin && [self.window isVisible] && (!NSApp || ![NSApp isHidden]) &&
+                   ![self _windowIsOccluded];
+    BOOL mini = hasWin && [self.window isMiniaturized];
+    if (pl_idle_window_is_drawable(hasWin, visible, mini)) {
+        [self _stopRefreshTimer];
+        [self _startRefreshTimer];
+        if (pl_idle_consume_deferred_on_reveal(&_idleState, hasWin, visible, mini)) {
+            [self _sampleAndUpdateUIForce:YES];
+        }
+    }
+}
+
+- (void)applicationDidResignActive:(NSNotification *)notification {
+    (void)notification;
+    [self _rescheduleRefreshTimerIfRunning];
 }
 
 - (void)windowDidMiniaturize:(NSNotification *)notification {

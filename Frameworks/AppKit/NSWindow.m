@@ -4248,7 +4248,11 @@ static char kEdenActiveCursorRectKey;
     NSScreen *screen = [self screen];
     if (screen == nil)
         screen = [NSScreen mainScreen];
-    NSRect zoomedFrame = (screen != nil) ? [screen visibleFrame] : _frame;
+    NSRect zoomedFrame = (screen != nil) ? [screen visibleFrame] : NSZeroRect;
+    if (NSIsEmptyRect(zoomedFrame) && screen != nil)
+        zoomedFrame = [screen frame];
+    if (NSIsEmptyRect(zoomedFrame))
+        zoomedFrame = _frame;
 
     if (_delegate && [_delegate respondsToSelector: @selector(windowWillUseStandardFrame:defaultFrame:)]) {
         zoomedFrame = [_delegate windowWillUseStandardFrame: self defaultFrame: zoomedFrame];
@@ -4263,8 +4267,14 @@ static char kEdenActiveCursorRectKey;
 -(void)zoom:sender {
     [self _syncFrameFromSkyLight];
     NSRect zoomedFrame = [self zoomedFrame];
-    BOOL currentlyZoomed = _isZoomed || NSEqualRects( _frame, zoomedFrame );
+    if (NSIsEmptyRect(zoomedFrame))
+        return;
+
+    BOOL hasSaved = !NSIsEmptyRect(_savedFrame);
+    BOOL currentlyZoomed = hasSaved && (_isZoomed || NSEqualRects( _frame, zoomedFrame ));
     NSRect targetFrame = currentlyZoomed ? _savedFrame : zoomedFrame;
+    if (NSIsEmptyRect(targetFrame))
+        return;
 
     // Make sure we obey our minimums
     NSSize minSize = [self minSize];

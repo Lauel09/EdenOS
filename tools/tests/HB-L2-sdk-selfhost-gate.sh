@@ -276,12 +276,12 @@ PY
 
     _rf=0
     check_r() { if grep -a -q -E "$2" "$_ser" 2>/dev/null; then echo "R-CHECK[$_a] $1 PASS"; else echo "R-CHECK[$_a] $1 FAIL"; _rf=$((_rf + 1)); fi; }
-    check_r R1 'RAVYNOS-LOADER-OK'
+    check_r R1 'EDENOS-LOADER-OK'
     rm -f "$_out/loader.log"
-    if command -v mcopy >/dev/null 2>&1 && mcopy -o -i "$_esp" '::/ravyn/loader.log' "$_out/loader.log" </dev/null >/dev/null 2>&1 && [ -s "$_out/loader.log" ]; then
+    if command -v mcopy >/dev/null 2>&1 && mcopy -o -i "$_esp" '::/eden/loader.log' "$_out/loader.log" </dev/null >/dev/null 2>&1 && [ -s "$_out/loader.log" ]; then
         echo "R-CHECK[$_a] R2 PASS"
     else echo "R-CHECK[$_a] R2 FAIL"; _rf=$((_rf + 1)); fi
-    check_r R3 'RAVYNOS-KERNEL-LOAD'
+    check_r R3 'EDENOS-KERNEL-LOAD'
     check_r R4 'Darwin Kernel Version|kernel_bootstrap:'
     check_r R5 'pe_arm_map_interrupt_controller: found interrupt-controller|Reallocated master cpu data:.*interrupt stack'
     check_r R6 'corecrypto loaded|Starting pthread kext'

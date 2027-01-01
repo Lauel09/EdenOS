@@ -2,7 +2,7 @@
 """Dependency-free FAT16 + GPT disk image writer.
 
 Second fallback backend for ``tools/mkimage.sh``: builds the dd-able ``.img``
-variant of a ravynOS image -- a GPT-partitioned disk with a FAT filesystem
+variant of a EdenOS image -- a GPT-partitioned disk with a FAT filesystem
 holding the staged boot tree -- without root, mounts, ``mdconfig``, ``gpart``
 or mtools.  When mtools is installed the pipeline can use it instead
 (``mkimage.sh --backend mtools``); this module is the reference implementation
@@ -29,7 +29,7 @@ outgrows FAT16's 2 GiB limit, which is checked and rejected.
 Usage
 -----
     fat.py build <srcdir> -o disk.img [--size-mb N] [--offset-sectors 2048]
-                   [--label RAVYNOS] [--partition-name "EFI System Partition"]
+                   [--label EDENOS] [--partition-name "EFI System Partition"]
                    [--no-gpt] [--timestamp EPOCH] [--print-manifest PATH]
 
 Exit status: 0 on success, 1 on a rejected input, 2 on usage error.
@@ -68,7 +68,7 @@ def sectors_for(nbytes: int, sector: int = SECTOR) -> int:
 
 def deterministic_guid(seed: str) -> uuid.UUID:
     """A stable GUID, so repeated builds are byte-identical."""
-    digest = hashlib.sha256(("ravynos-image:" + seed).encode()).digest()
+    digest = hashlib.sha256(("edenos-image:" + seed).encode()).digest()
     return uuid.UUID(bytes=digest[:16], version=4)
 
 
@@ -437,7 +437,7 @@ class Fat16Volume:
     def _boot_sector(self) -> bytes:
         bs = bytearray(SECTOR)
         bs[0:3] = b"\xEB\x3C\x90"                 # jmp short +0x3C, nop
-        bs[3:11] = b"RAVYNOS "                    # OEM name
+        bs[3:11] = b"EDENOS  "                    # OEM name
         struct.pack_into("<H", bs, 11, self.bps)
         bs[13] = self.spc
         struct.pack_into("<H", bs, 14, self.reserved)
@@ -457,7 +457,7 @@ class Fat16Volume:
         bs[37] = 0
         bs[38] = 0x29                             # extended boot signature
         serial = int.from_bytes(
-            hashlib.sha256(("ravynos-fat:" + self.label).encode()).digest()[:4],
+            hashlib.sha256(("edenos-fat:" + self.label).encode()).digest()[:4],
             "little")
         struct.pack_into("<I", bs, 39, serial)
         bs[43:54] = f"{self.label:<11}"[:11].encode("ascii", "replace")
@@ -469,7 +469,7 @@ class Fat16Volume:
         # executed an unrelated BIOS vector instead of trapping.  We place a
         # guaranteed invalid opcode (UD2, 0F FF) at the very entry point so
         # the CPU faults deterministically into the firmware exception
-        # handler; ravynOS' BOOTX64.EFI detects that handoff context and
+        # handler; EdenOS' BOOTX64.EFI detects that handoff context and
         # rescues the boot from the firmware stack.  See Docs/BootLoader.md
         # §"Legacy-handoff rescue".
         bs[62] = 0x0F   # UD2 -- reserved opcode, always #UD
@@ -628,7 +628,7 @@ def choose_image_sectors(tree: FatDir, size_mb: int | None,
 
 
 def build_disk_image(tree: FatDir, *, size_mb: int | None = None,
-                     offset_sectors: int = 2048, label: str = "RAVYNOS",
+                     offset_sectors: int = 2048, label: str = "EDENOS",
                      partition_name: str = "EFI System Partition",
                      epoch: int = DEFAULT_EPOCH, gpt: bool = True,
                      spc: int | None = None) -> tuple[bytes, dict]:
@@ -678,7 +678,7 @@ def build_disk_image(tree: FatDir, *, size_mb: int | None = None,
 
 
 def manifest_text(meta: dict) -> str:
-    lines = ["# ravynos disk image manifest"]
+    lines = ["# edenos disk image manifest"]
     for key in ("label", "total_sectors", "partition_start_lba",
                 "partition_sectors", "sectors_per_cluster", "cluster_count",
                 "sectors_per_fat", "used_clusters", "gpt"):
@@ -769,7 +769,7 @@ def main(argv: list[str]) -> int:
     b.add_argument("-o", "--output", required=True)
     b.add_argument("--size-mb", type=int)
     b.add_argument("--offset-sectors", type=int, default=2048)
-    b.add_argument("--label", default="RAVYNOS")
+    b.add_argument("--label", default="EDENOS")
     b.add_argument("--partition-name", default="EFI System Partition")
     b.add_argument("--no-gpt", action="store_true",
                    help="write a bare FAT image (no MBR/GPT)")
@@ -785,7 +785,7 @@ def main(argv: list[str]) -> int:
     w.add_argument("-o", "--output", required=True)
     w.add_argument("--offset-sectors", type=int, default=2048)
     w.add_argument("--size-mb", type=int)
-    w.add_argument("--label", default="RAVYNOS")
+    w.add_argument("--label", default="EDENOS")
     w.add_argument("--partition-name", default="EFI System Partition")
     w.set_defaults(func=cmd_wrap)
 

@@ -175,30 +175,41 @@ final class LogStreamer {
         let level = includeDebug ? "debug" : (includeInfo ? "info" : "default")
         let process = Process()
         let pipe = Pipe()
-        guard configure(process, args: ["stream", "--style", "ndjson", "--level", level], stdout: pipe, stderr: nil) else {
+        let errPipe = Pipe()
+        guard configure(process, args: ["stream", "--style", "ndjson", "--level", level], stdout: pipe, stderr: errPipe) else {
             return "Unable to launch /usr/bin/log."
         }
         streamProcess = process
         isStreaming = true
 
-        process.terminationHandler = { [weak self, weak process] proc in
-            DispatchQueue.main.async {
-                guard let self = self, let process = process, self.streamProcess === process else { return }
-                if self.isStreaming {
-                    self.isStreaming = false
-                    self.streamProcess = nil
-                    let reason = proc.terminationReason == .uncaughtSignal ? "Log streaming was interrupted." : "Log streaming stopped unexpectedly."
-                    self.delegate?.logStreamer(self, didStopUnexpectedly: reason)
-                }
-            }
-        }
-
-        launchReader(process: process, pipe: pipe, errorPipe: nil, queue: streamReadQueue, gen: gen) { [weak self] line, formatter, gen in
-            guard let self = self else { return }
-            if let message = LogMessage.parse(ndjsonLine: line, formatter: formatter) {
-                self.enqueue(messages: [message], gen: gen)
-            }
-        }
+        launchReader(process: process,
+                     pipe: pipe,
+                     errorPipe: errPipe,
+                     queue: streamReadQueue,
+                     gen: gen,
+                     onLine: { [weak self] line, formatter, gen in
+                         guard let self = self else { return }
+                         if let message = LogMessage.parse(ndjsonLine: line, formatter: formatter) {
+                             self.enqueue(messages: [message], gen: gen)
+                         }
+                     },
+                     completion: { [weak self, weak process] _, errorText in
+                         guard let self = self, let process = process, self.streamProcess === process else { return }
+                         if self.isStreaming {
+                             self.isStreaming = false
+                             self.streamProcess = nil
+                             let trimmed = errorText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                             let reason: String
+                             if !trimmed.isEmpty {
+                                 reason = trimmed
+                             } else if process.terminationReason == .uncaughtSignal {
+                                 reason = "Log streaming was interrupted."
+                             } else {
+                                 reason = "Log streaming stopped unexpectedly."
+                             }
+                             self.delegate?.logStreamer(self, didStopUnexpectedly: reason)
+                         }
+                     })
 
         if tracksActivities { startActivityStream(gen: gen) }
         return nil

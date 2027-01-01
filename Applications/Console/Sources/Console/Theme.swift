@@ -53,6 +53,8 @@ final class HarmonyThemeBridge {
     private var getMetricFn: GetMetricFn?
     private var getStyleFn: GetStyleFn?
     private var notifyToken: Int32 = -1
+    private var appearanceNotifyToken: Int32 = -1
+    private var distributedThemeObserver: NSObjectProtocol?
     private var observing = false
 
     private(set) var themeId: String = "modern"
@@ -142,15 +144,38 @@ final class HarmonyThemeBridge {
             if status == 0 {
                 notifyToken = tok
             }
+            var appTok: Int32 = -1
+            let appStatus = "com.apple.Appearance.themeChanged".withCString { topic in
+                regFn(topic, &appTok, DispatchQueue.main) { [weak self] _ in
+                    self?.reload(notify: true)
+                }
+            }
+            if appStatus == 0 {
+                appearanceNotifyToken = appTok
+            }
+        }
+
+        distributedThemeObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.reload(notify: true)
         }
     }
 
     deinit {
-        if notifyToken >= 0 {
-            let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
-            if let cancelSym = dlsym(rtldDefault, "notify_cancel") {
-                let cancelFn = unsafeBitCast(cancelSym, to: NotifyCancelFn.self)
+        if let obs = distributedThemeObserver {
+            DistributedNotificationCenter.default().removeObserver(obs)
+        }
+        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+        if let cancelSym = dlsym(rtldDefault, "notify_cancel") {
+            let cancelFn = unsafeBitCast(cancelSym, to: NotifyCancelFn.self)
+            if notifyToken >= 0 {
                 _ = cancelFn(notifyToken)
+            }
+            if appearanceNotifyToken >= 0 {
+                _ = cancelFn(appearanceNotifyToken)
             }
         }
     }

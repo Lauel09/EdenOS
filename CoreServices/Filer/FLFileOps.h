@@ -9,6 +9,11 @@
 
 + (BOOL)openItem:(FLFileItem *)item error:(NSError * _Nullable * _Nullable)error;
 + (BOOL)openURLAtPath:(NSString *)path error:(NSError * _Nullable * _Nullable)error;
++ (nullable NSURL *)defaultApplicationURLForItemAtPath:(NSString *)path;
++ (NSArray<NSURL *> *)applicationURLsForItemAtPath:(NSString *)path;
++ (BOOL)openItemAtPath:(NSString *)path
+    withApplicationURL:(NSURL *)appURL
+                 error:(NSError * _Nullable * _Nullable)error;
 
 + (BOOL)createNewFolderInDirectory:(NSString *)dirPath
                           baseName:(nullable NSString *)baseName
@@ -29,6 +34,11 @@
 + (BOOL)pasteItemsIntoDirectory:(NSString *)destDir
                    createdPaths:(NSArray<NSString *> * _Nullable * _Nullable)createdPaths
                           error:(NSError * _Nullable * _Nullable)error;
+
++ (BOOL)moveItemsAtPaths:(NSArray<NSString *> *)paths
+             toDirectory:(NSString *)destDir
+              movedPaths:(NSArray<NSString *> * _Nullable * _Nullable)movedPaths
+                   error:(NSError * _Nullable * _Nullable)error;
 
 + (BOOL)moveItemToTrash:(NSString *)sourcePath
             trashedPath:(NSString * _Nullable * _Nullable)trashedPath

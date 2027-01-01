@@ -43,6 +43,8 @@
 #include <mach/notify.h>
 #include <servers/bootstrap.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include "SUIScreenshot.h"
+#include "SUIEdenEmblem.h"
 #include <IOSurface/IOSurface.h>
 #include <IOKit/hid/IOHIDEvent.h>
 #include <IOKit/hid/IOHIDEventTypes.h>
@@ -1534,20 +1536,27 @@ static void sui_draw_menubar_text_pt(uint8_t *base, size_t bpr, int W_px, int H_
     [pool release];
 }
 
-/* Draw Eden geometric leaf/diamond emblem centered inside [x..x+w, 0..SUI_STRIP_H] */
+/* Draw solid EdenOS fig-leaf emblem centered inside [x..x+w, 0..SUI_STRIP_H].
+ * Uses pre-rasterized 16x16 (@1x) and 32x32 (@2x) anti-aliased alpha masks,
+ * tinted dynamically to the menu bar foreground color (white in dark mode,
+ * black in light mode). */
 static void sui_draw_eden_emblem_pt(uint8_t *base, size_t bpr, int W_px, int H_px, int cx_pt,
                                     int cy_pt, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    if (sui_draw_symbol_pt(base, bpr, W_px, H_px, cx_pt, cy_pt, "leaf.fill", 14.0, r, g, b, a))
-        return;
-    /* Crisp geometric diamond-leaf fallback (12x12 pt, Harmony identity, zero Apple artwork) */
-    int sc = g_sui.scale_i;
-    int cx = cx_pt * sc;
-    int cy = cy_pt * sc;
-    int rad = 6 * sc;
-    for (int dy = -rad; dy <= rad; dy++) {
-        int span = rad - abs(dy);
-        for (int dx = -span; dx <= span; dx++)
-            sui_put_px(base, bpr, W_px, H_px, cx + dx, cy + dy, r, g, b, a);
+    int sc = (g_sui.scale_i >= 2) ? 2 : 1;
+    const uint8_t *mask = (sc >= 2) ? kSUIEdenEmblem2x : kSUIEdenEmblem1x;
+    int dim = (sc >= 2) ? SUI_EDEN_EMBLEM_2X_DIM : SUI_EDEN_EMBLEM_1X_DIM;
+    int ox = cx_pt * g_sui.scale_i - dim / 2;
+    int oy = cy_pt * g_sui.scale_i - dim / 2;
+    for (int y = 0; y < dim; y++) {
+        for (int x = 0; x < dim; x++) {
+            uint8_t ma = mask[y * dim + x];
+            if (ma == 0)
+                continue;
+            uint8_t ea = (uint8_t)(((unsigned)a * (unsigned)ma + 127u) / 255u);
+            if (ea == 0)
+                continue;
+            sui_put_px(base, bpr, W_px, H_px, ox + x, oy + y, r, g, b, ea);
+        }
     }
 }
 
@@ -5052,6 +5061,18 @@ static void sui_clock_rearm_timer(void *ctx, double delay_s) {
     (void)ctx;
     if (g_sui.stop || g_sui.main_runloop == NULL)
         return;
+    pthread_mutex_lock(&g_sui.lock);
+    int show_sec = g_sui.clock_show_seconds;
+    pthread_mutex_unlock(&g_sui.lock);
+    if (show_sec && delay_s > 1.0) {
+        double now = sui_clock_now_epoch_sec(NULL);
+        double rem = fmod(now, 1.0);
+        if (rem < 0.0)
+            rem += 1.0;
+        delay_s = (rem < 1e-6) ? 1.0 : (1.0 - rem);
+        if (delay_s < 0.05)
+            delay_s = 0.05;
+    }
     CFAbsoluteTime fire_at = CFAbsoluteTimeGetCurrent() + delay_s;
     if (g_sui.clock_timer == NULL) {
         /* Use a large fallback interval (1 day) so the timer stays valid while
@@ -5329,6 +5350,43 @@ void sui_server_start_services(mach_port_t svc) {
                                        (void)tok;
                                        sui_dispatch_clock_system_event(SUI_CLOCK_EVENT_WAKE);
                                    });
+    (void)notify_register_dispatch(
+        SUI_SCREENSHOT_NOTIFY_NAME, &g_sui.screenshot_notify_tok,
+        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(int tok) {
+            (void)tok;
+            static volatile int32_t s_capturing = 0;
+            if (!__sync_bool_compare_and_swap(&s_capturing, 0, 1))
+                return;
+            uint32_t w = 0, h = 0, bpr = 0;
+            uint8_t *bgra = NULL;
+            uint64_t nonblack = 0;
+            if (SUIScreenshotCaptureDisplay(&w, &h, &bpr, &bgra, &nonblack) == 0 && bgra != NULL) {
+                char desktop_path[PATH_MAX];
+                char usb_path[PATH_MAX];
+                size_t png_bytes = 0;
+                if (SUIScreenshotSaveToDesktopAndUSB(bgra, bpr, w, h, NULL, "/Volumes", NULL,
+                                                     desktop_path, sizeof(desktop_path), usb_path,
+                                                     sizeof(usb_path), &png_bytes) == 0) {
+                    fprintf(stderr,
+                            "SYSTEMUISERVER: screenshot saved path=%s usb=%s size=%ux%u "
+                            "bytes=%zu nonblack=%llu\n",
+                            desktop_path, usb_path[0] ? usb_path : "(none)", w, h, png_bytes,
+                            (unsigned long long)nonblack);
+                    if (g_sui.ui_queue != NULL) {
+                        dispatch_async(g_sui.ui_queue, ^{
+                            if (g_sui.hud_osd != NULL)
+                                SUIHudOSDShow(g_sui.hud_osd, SUI_HUD_SCREENSHOT, 1.0f, false);
+                        });
+                    }
+                } else {
+                    fprintf(stderr, "SYSTEMUISERVER: screenshot save failed\n");
+                }
+                free(bgra);
+            } else {
+                fprintf(stderr, "SYSTEMUISERVER: screenshot capture failed\n");
+            }
+            __sync_lock_release(&s_capturing);
+        });
 
     /* Minute-boundary clock scheduler: re-arms to the exact next minute boundary
      * on every fire as well as on clock step, wake, and time zone change. */

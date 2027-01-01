@@ -687,6 +687,7 @@ typedef struct sls_switcher_state {
     int suppress_esc_up;
     int suppress_lock_q_up;
     int suppress_beacon_space_up;
+    int suppress_screenshot_s_up;
 } sls_switcher_state_t;
 
 typedef enum {
@@ -698,6 +699,7 @@ typedef enum {
     SLS_SW_ACT_SHIELD_BLOCKED = 5,
     SLS_SW_ACT_LOCK_SCREEN = 6,
     SLS_SW_ACT_TOGGLE_BEACON = 7,
+    SLS_SW_ACT_SCREENSHOT = 8,
 } sls_switcher_key_action_t;
 
 static inline sls_switcher_key_action_t sls_switcher_handle_key(sls_switcher_state_t *st,
@@ -749,13 +751,23 @@ static inline sls_switcher_key_action_t sls_switcher_handle_key(sls_switcher_sta
         return SLS_SW_ACT_SWALLOW;
     }
 
+    /* Swallow the matching 's' key-up from Cmd+Shift+S so the previously
+     * focused app never receives a stray key-up (#509). */
+    if (usage == 0x16u && down == 0 && st->suppress_screenshot_s_up) {
+        st->suppress_screenshot_s_up = 0;
+        if (out_consumed != NULL)
+            *out_consumed = 1;
+        return SLS_SW_ACT_SWALLOW;
+    }
+
     if (shield_active) {
         st->active = 0;
         st->suppress_tab_up = 0;
         st->suppress_esc_up = 0;
         if (cmd_held && down != 0 &&
             (usage == 0x2Bu || usage == 0x14u || usage == 0x1Au || usage == 0x10u ||
-             usage == 0x0Bu || usage == 0x35u || usage == 0x2Cu)) {
+             usage == 0x0Bu || usage == 0x35u || usage == 0x2Cu ||
+             (usage == 0x16u && shift_held))) {
             if (out_consumed != NULL)
                 *out_consumed = 1;
             return SLS_SW_ACT_SHIELD_BLOCKED;
@@ -777,6 +789,15 @@ static inline sls_switcher_key_action_t sls_switcher_handle_key(sls_switcher_sta
         if (out_consumed != NULL)
             *out_consumed = 1;
         return SLS_SW_ACT_TOGGLE_BEACON;
+    }
+
+    /* Cmd+Shift+S: trigger lossless display screenshot (#509). */
+    if (!st->active && cmd_held && shift_held && !ctrl_held && !alt_held && usage == 0x16u &&
+        down != 0) {
+        st->suppress_screenshot_s_up = 1;
+        if (out_consumed != NULL)
+            *out_consumed = 1;
+        return SLS_SW_ACT_SCREENSHOT;
     }
 
     if (cmd_held && usage == 0x2Bu && down != 0) {

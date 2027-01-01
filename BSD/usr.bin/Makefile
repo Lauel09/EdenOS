@@ -17,7 +17,7 @@ LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 # man/mandoc render the tools' man pages.
 SUBDIR = apptrace awk basename bsdtar cmp codesign comm cut dirname ditto du env false find fold fs_usage grep head \
          diff hexdump id install join killall latency log logger lsbom man md5 mkbom mkfifo nc nice nl notifyutil paste \
-         patch pkgbuild powermetrics printenv printf productbuild rev sc_usage security sed shasum sort spindump split stat strings sw_vers \
+         patch pkgbuild powermetrics printenv printf productbuild rev sc_usage security sed shasum sort spindump split stat strings su sudo sw_vers \
          sysdiagnose tail tee time touch tr true uname uniq wc which xargs xattr xxd yes
 # mandoc is a compiled leaf; keep it separate from the SCRIPTS-only man leaf.
 SUBDIR += mandoc

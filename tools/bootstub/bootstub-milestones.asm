@@ -1,4 +1,4 @@
-; RAVYNOS boot milestone stub (El Torito "no emulation" boot image).
+; EDENOS boot milestone stub (El Torito "no emulation" boot image).
 ;
 ; The multi-marker counterpart of bootstub.asm: it prints the full boot
 ; milestone chain that tools/bootcheck.sh --milestones expects, with a busy
@@ -55,10 +55,10 @@ abs_start:
     mov al, 0x03
     out dx, al
 
-    MARKER "RAVYNOS-LOADER-OK"
+    MARKER "EDENOS-LOADER-OK"
     MARKER "RAVYNOS-KERNEL-OK"
-    MARKER "RAVYNOS-ROOT-MOUNT-OK"
-    MARKER "RAVYNOS-USERSPACE-OK"
+    MARKER "EDENOS-ROOT-MOUNT-OK"
+    MARKER "EDENOS-USERSPACE-OK"
 
 .halt:
     hlt

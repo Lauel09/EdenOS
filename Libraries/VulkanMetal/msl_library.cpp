@@ -246,6 +246,9 @@ FunctionReflection function(const json::Object &entry) {
     if (auto pt = entry.getString("patch_type")) {
         f.patchType = pick<PatchType>(pt->str(), {
             { "triangle", PatchType::Triangle }, { "quad", PatchType::Quad } });
+        if (f.functionType == FunctionType::Vertex) {
+            f.functionType = FunctionType::PostTessellationVertex;
+        }
     }
     if (entry.get("patch_control_point_count"))
         f.patchControlPointCount = static_cast<uint32_t>(number(entry, "patch_control_point_count"));
@@ -256,12 +259,13 @@ FunctionReflection function(const json::Object &entry) {
             static_cast<uint32_t>(number(*flags, "push_constant_offset")), static_cast<uint32_t>(number(*flags, "push_constant_size")),
             static_cast<uint32_t>(number(*flags, "null_mask_offset")), static_cast<uint32_t>(number(*flags, "srgb_write_mask_offset")) };
     }
-    if (auto mips = entry.getArray("storage_mip_counts"); mips && !mips->empty()) {
-        static std::atomic<bool> loggedStorageMipCounts{false};
-        if (!loggedStorageMipCounts.exchange(true)) {
-            std::fprintf(stderr,
-                         "eden_vkmetal: storage_mip_counts reflection key not yet wired; "
-                         "get_num_mip_levels() on writable textures reads as 0\n");
+    if (auto mips = entry.getArray("storage_mip_counts")) {
+        for (const auto &value : *mips) {
+            const auto &m = object(value);
+            f.storageMipCounts.push_back({
+                number(m, "metal_index"),
+                static_cast<uint32_t>(number(m, "push_constant_offset"))
+            });
         }
     }
     for (const auto &kv : entry) {
@@ -297,6 +301,7 @@ bool eden_msl_compile(const std::string &source, const std::vector<std::pair<std
     options.macroValues = values.data();
     options.macroCount = macros.size();
     options.maskGridSize = 1;  // dispatchThreads: of a grid that is not a multiple of the threadgroup
+    options.storageMipCounts = 1;
 
     uint8_t *spirv = nullptr;
     size_t size = 0;

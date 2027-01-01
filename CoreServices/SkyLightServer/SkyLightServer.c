@@ -226,6 +226,7 @@ struct swin {
     char title[CA_TITLE_MAX];
     IOSurfaceRef surface;      /* client IOSurface backing store (retained) */
     IOSurfaceRef prev_surface; /* cached same-size swap partner (avoids remap churn) */
+    int64_t prev_surface_ns;   /* monotonic timestamp when prev_surface was last swapped */
 };
 
 struct sconn {
@@ -918,6 +919,46 @@ static void release_win_surface(IOSurfaceRef surf) {
     if (sid != 0)
         ca_render_server_evict_surface(sid);
     CFRelease(surf);
+}
+
+#define SWIN_PREV_SURFACE_IDLE_NS (5000000000LL)  /* 5 s without swap -> release swap partner */
+#define SWIN_PREV_SURFACE_SWEEP_NS (2000000000LL) /* sweep at most every 2 s */
+
+static int64_t g_last_prev_surface_sweep_ns = 0;
+
+/* Reap cached prev_surface swap partners for windows that have been idle or
+ * offscreen/minimized. Never touches active s->surface; release_win_surface()
+ * acquires g_ca_lock and evicts from the Vulkan compositor before CFRelease so
+ * an in-flight composite or scanout is never disturbed. */
+static void swin_reap_idle_prev_surfaces(int64_t now_ns) {
+    IOSurfaceRef to_rel[MAX_WIN];
+    int nrel = 0;
+
+    pthread_mutex_lock(&g_wlock);
+    if (now_ns - g_last_prev_surface_sweep_ns < SWIN_PREV_SURFACE_SWEEP_NS) {
+        pthread_mutex_unlock(&g_wlock);
+        return;
+    }
+    g_last_prev_surface_sweep_ns = now_ns;
+    for (int i = 0; i < MAX_WIN && nrel < MAX_WIN; i++) {
+        struct swin *w = &g_wins[i];
+        if (!w->used || w->prev_surface == NULL)
+            continue;
+        if (w->prev_surface == w->surface)
+            continue;
+        int idle = (!w->onscreen || w->minimized || w->hidden_by_app ||
+                    (w->prev_surface_ns > 0 &&
+                     (now_ns - w->prev_surface_ns) >= SWIN_PREV_SURFACE_IDLE_NS));
+        if (idle) {
+            to_rel[nrel++] = w->prev_surface;
+            w->prev_surface = NULL;
+            w->prev_surface_ns = 0;
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+
+    for (int i = 0; i < nrel; i++)
+        release_win_surface(to_rel[i]);
 }
 
 static void wm_raise_app_windows_locked(struct swin *s);
@@ -5002,12 +5043,14 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
             /* Double-buffer ping-pong hit: swap cached wrapper with zero unmap/remap churn. */
             IOSurfaceRef reuse = s->prev_surface;
             s->prev_surface = old_surf;
+            s->prev_surface_ns = sky_mono_ns();
             s->surface = reuse;
             s->content_rev++;
             drop_dup = surf;
         } else {
             drop_evict_a = s->prev_surface;
             s->prev_surface = old_surf;
+            s->prev_surface_ns = (old_surf != NULL) ? sky_mono_ns() : 0;
             s->surface = surf;
             s->content_rev++;
         }
@@ -6290,6 +6333,7 @@ static void handle_desktop_control(mach_port_t reply_port, mach_msg_header_t *h,
     pthread_mutex_unlock(&g_wlock);
 
     if (req->action == CA_DESKTOP_ACT_TICK) {
+        swin_reap_idle_prev_surfaces(sky_mono_ns());
         if (!ca_render_server_check_clock_dirty())
             async_notify = 0;
     }
@@ -9173,6 +9217,7 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         int pub_winlist = 0;
         int consumed = 0;
         int trigger_lock = 0;
+        int trigger_screenshot = 0;
         int beacon_action = 0; /* 1=toggle notify, 2=launch posix_spawn */
         pid_t beacon_pid = 0;
         pthread_mutex_lock(&g_wlock);
@@ -9199,6 +9244,10 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
         case SLS_SW_ACT_LOCK_SCREEN:
             trigger_lock = 1;
             fprintf(stderr, "W7SKY wm ctrl-cmd-q lock-screen\n");
+            break;
+        case SLS_SW_ACT_SCREENSHOT:
+            trigger_screenshot = 1;
+            fprintf(stderr, "W7SKY wm cmd-shift-s screenshot\n");
             break;
         case SLS_SW_ACT_TOGGLE_BEACON: {
             int64_t now_ns = sky_mono_ns();
@@ -9385,6 +9434,8 @@ static void hid_event_cb(void *target, void *refcon, void *sender, void *event) 
             sls_window_list_notify_publish();
         if (trigger_lock)
             (void)notify_post("org.edenos.loginwindow.lockScreen");
+        if (trigger_screenshot)
+            (void)notify_post("org.edenos.screenshot.capture");
         if (beacon_action == 1) {
             (void)notify_post("org.edenos.beacon.toggle");
         } else if (beacon_action == 2) {

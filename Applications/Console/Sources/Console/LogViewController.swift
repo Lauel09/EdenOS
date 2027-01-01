@@ -157,16 +157,30 @@ final class LogViewController: NSViewController, NSTableViewDataSource, NSTableV
         rootView.setLayerBackground(Theme.contentBackground)
         if mode == .systemLog {
             systemLogScroll.backgroundColor = Theme.contentBackground
+            systemLogTextView.textColor = Theme.text
+            systemLogTextView.needsDisplay = true
             return
         }
         tableScroll.backgroundColor = Theme.contentBackground
         tableView.backgroundColor = Theme.contentBackground
+        tableView.headerView?.needsDisplay = true
+        tableView.needsDisplay = true
+        let visibleRows = tableView.rows(in: tableScroll.contentView.bounds)
+        if visibleRows.location != NSNotFound && visibleRows.length > 0 && tableView.numberOfColumns > 0 {
+            let rowIndexes = IndexSet(integersIn: visibleRows.location..<(visibleRows.location + visibleRows.length))
+            let colIndexes = IndexSet(integersIn: 0..<tableView.numberOfColumns)
+            tableView.reloadData(forRowIndexes: rowIndexes, columnIndexes: colIndexes)
+        }
+        tableView.enumerateAvailableRowViews { rowView, _ in
+            rowView.needsDisplay = true
+        }
     }
 
     private func setupSystemLogView() {
         systemLogScroll.translatesAutoresizingMaskIntoConstraints = false
         systemLogScroll.hasVerticalScroller = true
-        systemLogScroll.autohidesScrollers = true
+        systemLogScroll.autohidesScrollers = false
+        systemLogScroll.scrollerStyle = .legacy
         systemLogScroll.drawsBackground = true
         systemLogScroll.backgroundColor = Theme.contentBackground
         systemLogScroll.borderType = .noBorder
@@ -193,7 +207,8 @@ final class LogViewController: NSViewController, NSTableViewDataSource, NSTableV
     private func setupTable() {
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
         tableScroll.hasVerticalScroller = true
-        tableScroll.autohidesScrollers = true
+        tableScroll.autohidesScrollers = false
+        tableScroll.scrollerStyle = .legacy
         tableScroll.drawsBackground = true
         tableScroll.backgroundColor = Theme.contentBackground
         tableScroll.borderType = .noBorder

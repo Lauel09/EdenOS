@@ -134,7 +134,7 @@
 #                    $OUT/usb.img, the exact GPT + FAT32 image that `dd` writes
 #                    to a USB stick (tools/image/usbdisk.py), and boot it from
 #                    a qemu-xhci usb-storage device.  The root file system is
-#                    its own Apple_HFS GPT partition named RAVYNROOT; the
+#                    its own Apple_HFS GPT partition named EDENROOT; the
 #                    loader publishes its unique partition UUID as
 #                    /chosen/boot-uuid and the kernel mounts it through the
 #                    EdenXHCIPort USB storage driver.  Writes persist across
@@ -142,7 +142,7 @@
 #                    4 CPUs, -cpu Skylake-Client unless --cpu is given.  Turns
 #                    off --qcow2/--snapshot.
 #   --ramdisk        with --laptop: keep the old RAM-disk boot option
-#                    (ravyn/root.img in the ESP, boot-args rd=md0, 960 MiB
+#                    (eden/root.img in the ESP, boot-args rd=md0, 960 MiB
 #                    ceiling, writes lost on restart).
 #   --no-serial      remove the COM1 device, as on a laptop without a serial
 #                    port.  serial.log stays empty; check the run with
@@ -456,7 +456,7 @@ emit_phase_table() {
 }
 
 # Z8 boot-time: host-side phase epochs so a gate can build a before/after
-# table for ravyn-made waits (X4 measured ~28 s firmware->login in the guest).
+# table for EdenOS-made waits (X4 measured ~28 s firmware->login in the guest).
 # The bootloader build was formerly before LOG_FILE was set, so its cost was
 # invisible in host.log; move it here where every phase is recorded.
 log_info "SETUP-BEGIN epoch=$(date +%s)"
@@ -728,7 +728,7 @@ if [ "$USE_ROOT" = 1 ]; then
         # _PATH_ESDB/_PATH_CSMAPPER are compiled to /usr/lib/i18n).  The
         # Apple-faithful /usr/share/i18n copy is deliberately not produced, so
         # there is no second ~42 MB csmapper to ship.
-        # D6: Apple man pages for the Apple-open-source tools ravyn ships
+        # D6: Apple man pages for the Apple-open-source tools EdenOS ships
         # (file_cmds, text_cmds, shell_cmds, adv_cmds).  These pages are source
         # files under BSD/usr.bin/man/pages, not sysroot installs, so stage
         # them straight into Apple's fixed man1/man8 paths.  Each page keeps
@@ -757,8 +757,8 @@ if [ "$USE_ROOT" = 1 ]; then
         fi
         # cp -RP drops the setuid bit; hfs.py keeps whatever mode is staged and
         # owns everything as root, so re-apply it for chsh/chpass (they must
-        # write /etc/master.passwd for non-root callers).
-        for f in chpass chsh; do
+        # write /etc/master.passwd for non-root callers) and su/sudo.
+        for f in chpass chsh su sudo; do
             [ -f "$ROOT_STAGE/usr/bin/$f" ] && chmod 4755 "$ROOT_STAGE/usr/bin/$f"
         done
         # Every framework the build installed (CoreFoundation, IOKit since
@@ -819,6 +819,13 @@ if [ "$USE_ROOT" = 1 ]; then
             [ -f "$ROOT/BSD/etc/$f" ] && cp -f "$ROOT/BSD/etc/$f" "$ROOT_STAGE/private/etc/$f"
         done
         chmod 600 "$ROOT_STAGE/private/etc/master.passwd" 2>/dev/null || true
+        # Stage /etc/sudoers with standard 0440 permissions (root:wheel) after
+        # $SYSROOT/private/etc copy so an existing 0440 file cannot block cp.
+        if [ -f "$ROOT/BSD/etc/sudoers" ]; then
+            rm -f "$ROOT_STAGE/private/etc/sudoers"
+            cp -f "$ROOT/BSD/etc/sudoers" "$ROOT_STAGE/private/etc/sudoers"
+            chmod 0440 "$ROOT_STAGE/private/etc/sudoers"
+        fi
         # Login-shell configuration: the BSD/etc "distribution" target is not
         # run by `bmake world`, so stage these straight from the source tree.
         for f in shells profile zprofile zshrc; do
@@ -1004,7 +1011,7 @@ PY
     # 256 MiB minimum (vm_compressor_backing_store.h, non-embedded).  Each
     # failed preallocation logs "vnode_setsize ... failed" (an ERROR), so to
     # match Apple's large Data volume -- where 1 GiB succeeds first try with
-    # no error -- leave 1.2 GiB free on ravynOS's single writable volume.
+    # no error -- leave 1.2 GiB free on EdenOS's single writable volume.
     python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE" --free-mb "$ROOT_FREE_MB"
     log_info "IMAGE-BUILD-DONE epoch=$(date +%s)"
     python3 "$ROOT/tools/image/hfs.py" verify "$ROOT_IMG"
@@ -1683,7 +1690,7 @@ fi
 
 if [ "$INTERACTIVE" = 0 ]; then
 echo "---- serial (filtered, last 35) ----"
-grep -a -E "RAVYNOS|Darwin|panic|Panic|loader:|\[loader\]|\[kernel\]|handoff|kernel:|Exception|RIP|seed|ACPI|Kext|kext|PCI|IOPanic|BSD root|root on|mount|hfs|devfs|load_init_program|launchd" \
+grep -a -E "EDENOS|RAVYNOS|Darwin|panic|Panic|loader:|\[loader\]|\[kernel\]|handoff|kernel:|Exception|RIP|seed|ACPI|Kext|kext|PCI|IOPanic|BSD root|root on|mount|hfs|devfs|load_init_program|launchd" \
     "$OUT/serial.log" 2>/dev/null | tail -35 || true
 echo "---- serial (raw, last 15 lines) ----"
 tail -15 "$OUT/serial.log" 2>/dev/null | LC_ALL=C tr -cd '\11\12\15\40-\176' || true

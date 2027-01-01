@@ -154,9 +154,17 @@ static void eden_layer_request_host_redraw(CALayer *layer, CGRect rect) {
     if ([NSThread isMainThread]) {
         eden_layer_mark_host_dirty(layer, rect);
     } else {
-        [layer performSelectorOnMainThread:@selector(_edenMarkHostDirtyOnMain:)
-                                withObject:eden_layer_rect_value(rect)
-                             waitUntilDone:NO];
+        CALayer *retained = [layer retain];
+        CFRunLoopRef mainRL = CFRunLoopGetMain();
+        if (mainRL != NULL) {
+            CFRunLoopPerformBlock(mainRL, kCFRunLoopCommonModes, ^{
+                eden_layer_mark_host_dirty(retained, rect);
+                [retained release];
+            });
+            CFRunLoopWakeUp(mainRL);
+        } else {
+            [retained release];
+        }
     }
 }
 
@@ -226,9 +234,17 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
     if ([NSThread isMainThread]) {
         [layer _edenScheduleDisplayWithRect:rect];
     } else {
-        [layer performSelectorOnMainThread:@selector(_edenScheduleDisplayOnMain:)
-                                withObject:eden_layer_rect_value(rect)
-                             waitUntilDone:NO];
+        CALayer *retained = [layer retain];
+        CFRunLoopRef mainRL = CFRunLoopGetMain();
+        if (mainRL != NULL) {
+            CFRunLoopPerformBlock(mainRL, kCFRunLoopCommonModes, ^{
+                [retained _edenScheduleDisplayWithRect:rect];
+                [retained release];
+            });
+            CFRunLoopWakeUp(mainRL);
+        } else {
+            [retained release];
+        }
     }
 }
 
@@ -946,26 +962,108 @@ static void eden_draw_image_for_layer(CALayer *self, CGContextRef context, CGRec
       } else if (CFGetTypeID((CFTypeRef)_contents) == IOSurfaceGetTypeID()) {
          IOSurfaceRef surf = (IOSurfaceRef)_contents;
          if (IOSurfaceLock(surf, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
-            void *base = IOSurfaceGetBaseAddress(surf);
             size_t sw = IOSurfaceGetWidth(surf);
             size_t sh = IOSurfaceGetHeight(surf);
-            size_t sbpr = IOSurfaceGetBytesPerRow(surf);
-            if (base != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4) {
-               CFDataRef cfd = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)base, sbpr * sh);
-               if (cfd != NULL) {
-                  CGDataProviderRef prov = CGDataProviderCreateWithCFData(cfd);
-                  CFRelease(cfd);
-                  if (prov != NULL) {
-                     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-                     CGImageRef img = CGImageCreate(
-                        sw, sh, 8, 32, sbpr, cs,
-                        kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
-                        prov, NULL, false, kCGRenderingIntentDefault);
-                     CGColorSpaceRelease(cs);
-                     CGDataProviderRelease(prov);
-                     if (img != NULL) {
-                        eden_draw_image_for_layer(self, context, _bounds, img);
-                        CGImageRelease(img);
+            OSType pf = IOSurfaceGetPixelFormat(surf);
+            if ((pf == '420v' || pf == '420f') && sw > 0 && sh > 0 &&
+                IOSurfaceGetPlaneCount(surf) >= 2) {
+               const uint8_t *yBase = (const uint8_t *)IOSurfaceGetBaseAddressOfPlane(surf, 0);
+               const uint8_t *uvBase = (const uint8_t *)IOSurfaceGetBaseAddressOfPlane(surf, 1);
+               size_t yBpr = IOSurfaceGetBytesPerRowOfPlane(surf, 0);
+               size_t uvBpr = IOSurfaceGetBytesPerRowOfPlane(surf, 1);
+               size_t uvRowMin = ((sw + 1) / 2) * 2;
+               if (yBase != NULL && uvBase != NULL && yBpr >= sw && uvBpr >= uvRowMin &&
+                   sw <= (SIZE_MAX / 4) / sh) {
+                  size_t bgraBpr = sw * 4;
+                  size_t totalBytes = bgraBpr * sh;
+                  uint8_t *bgra = (uint8_t *)malloc(totalBytes);
+                  if (bgra != NULL) {
+                     int fullRange = (pf == '420f');
+                     int bt709 = (sw >= 1280 || sh >= 720);
+                     for (size_t y = 0; y < sh; y++) {
+                        const uint8_t *yRow = yBase + y * yBpr;
+                        const uint8_t *uvRow = uvBase + (y >> 1) * uvBpr;
+                        uint8_t *dst = bgra + y * bgraBpr;
+                        for (size_t x = 0; x < sw; x++) {
+                           int Y = (int)yRow[x];
+                           size_t uvOff = (x >> 1) * 2;
+                           int Cb = (int)uvRow[uvOff] - 128;
+                           int Cr = (int)uvRow[uvOff + 1] - 128;
+                           int r, g, b;
+                           if (fullRange) {
+                              if (bt709) {
+                                 r = Y + ((403 * Cr + 128) >> 8);
+                                 g = Y - ((48 * Cb + 120 * Cr + 128) >> 8);
+                                 b = Y + ((475 * Cb + 128) >> 8);
+                              } else {
+                                 r = Y + ((359 * Cr + 128) >> 8);
+                                 g = Y - ((88 * Cb + 183 * Cr + 128) >> 8);
+                                 b = Y + ((454 * Cb + 128) >> 8);
+                              }
+                           } else {
+                              int C = Y - 16;
+                              if (C < 0) C = 0;
+                              int cy = 298 * C;
+                              if (bt709) {
+                                 r = (cy + 459 * Cr + 128) >> 8;
+                                 g = (cy - 55 * Cb - 136 * Cr + 128) >> 8;
+                                 b = (cy + 541 * Cb + 128) >> 8;
+                              } else {
+                                 r = (cy + 409 * Cr + 128) >> 8;
+                                 g = (cy - 100 * Cb - 208 * Cr + 128) >> 8;
+                                 b = (cy + 516 * Cb + 128) >> 8;
+                              }
+                           }
+                           if (r < 0) r = 0; else if (r > 255) r = 255;
+                           if (g < 0) g = 0; else if (g > 255) g = 255;
+                           if (b < 0) b = 0; else if (b > 255) b = 255;
+                           dst[x * 4 + 0] = (uint8_t)b;
+                           dst[x * 4 + 1] = (uint8_t)g;
+                           dst[x * 4 + 2] = (uint8_t)r;
+                           dst[x * 4 + 3] = 255;
+                        }
+                     }
+                     CFDataRef cfd = CFDataCreate(kCFAllocatorDefault, bgra, (CFIndex)totalBytes);
+                     free(bgra);
+                     if (cfd != NULL) {
+                        CGDataProviderRef prov = CGDataProviderCreateWithCFData(cfd);
+                        CFRelease(cfd);
+                        if (prov != NULL) {
+                           CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                           CGImageRef img = CGImageCreate(
+                              sw, sh, 8, 32, bgraBpr, cs,
+                              kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
+                              prov, NULL, false, kCGRenderingIntentDefault);
+                           CGColorSpaceRelease(cs);
+                           CGDataProviderRelease(prov);
+                           if (img != NULL) {
+                              eden_draw_image_for_layer(self, context, _bounds, img);
+                              CGImageRelease(img);
+                           }
+                        }
+                     }
+                  }
+               }
+            } else {
+               void *base = IOSurfaceGetBaseAddress(surf);
+               size_t sbpr = IOSurfaceGetBytesPerRow(surf);
+               if (base != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4) {
+                  CFDataRef cfd = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)base, sbpr * sh);
+                  if (cfd != NULL) {
+                     CGDataProviderRef prov = CGDataProviderCreateWithCFData(cfd);
+                     CFRelease(cfd);
+                     if (prov != NULL) {
+                        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                        CGImageRef img = CGImageCreate(
+                           sw, sh, 8, 32, sbpr, cs,
+                           kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
+                           prov, NULL, false, kCGRenderingIntentDefault);
+                        CGColorSpaceRelease(cs);
+                        CGDataProviderRelease(prov);
+                        if (img != NULL) {
+                           eden_draw_image_for_layer(self, context, _bounds, img);
+                           CGImageRelease(img);
+                        }
                      }
                   }
                }

@@ -61,7 +61,9 @@ OSDefineMetaClassAndStructors(PDI2CHIDDevice, IOHIDDevice);
 #define HID_OP_SET_REPORT       0x03
 #define HID_OP_SET_POWER        0x08
 #define HID_POWER_ON            0x00
-#define POLL_INTERVAL_MS        8       // 125 Hz
+#define POLL_INTERVAL_MS        8       // 125 Hz active
+#define POLL_INTERVAL_MAX_MS    100     // 10 Hz idle backoff
+#define POLL_IDLE_BACKOFF_TICKS 16      // ~128 ms quiet before stepping down
 #define REPORTS_LOGGED          8       // then quiet. the console may be the only readout
 #define DRAIN_MAX               8       // input reads per interrupt
 #define CONTROLLER_WAIT_NS      (5ULL * 1000 * 1000 * 1000)
@@ -257,8 +259,11 @@ PDI2CHIDDevice::start(IOService *provider)
         OSSafeReleaseNULL(fTimer);
         return false;
     }
-    fTimer->setTimeoutMS(POLL_INTERVAL_MS);
-    IOLog("PDI2CHID: Interrupt setup failed. Fallback to polling every %u ms\n", POLL_INTERVAL_MS);
+    fPollIntervalMs = POLL_INTERVAL_MS;
+    fIdlePolls = 0;
+    fTimer->setTimeoutMS(fPollIntervalMs);
+    IOLog("PDI2CHID: Interrupt setup failed. Fallback to adaptive polling (%u-%u ms)\n",
+          POLL_INTERVAL_MS, POLL_INTERVAL_MAX_MS);
     return true;
 }
 
@@ -362,8 +367,18 @@ PDI2CHIDDevice::timerAction(OSObject *owner, IOTimerEventSource *sender)
     if (self == NULL) {
         return;
     }
-    self->readInput(true);
-    sender->setTimeoutMS(POLL_INTERVAL_MS);
+    if (self->readInput(true)) {
+        self->fIdlePolls = 0;
+        self->fPollIntervalMs = POLL_INTERVAL_MS;
+    } else {
+        if (self->fIdlePolls < POLL_IDLE_BACKOFF_TICKS) {
+            self->fIdlePolls++;
+        } else if (self->fPollIntervalMs < POLL_INTERVAL_MAX_MS) {
+            UInt32 next = self->fPollIntervalMs * 2;
+            self->fPollIntervalMs = (next > POLL_INTERVAL_MAX_MS) ? POLL_INTERVAL_MAX_MS : next;
+        }
+    }
+    sender->setTimeoutMS(self->fPollIntervalMs);
 }
 
 IOReturn

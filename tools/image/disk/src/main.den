@@ -72,7 +72,7 @@ fn err_prefix(level: int) -> string {
 fn print_top_help() {
     print("usage: disk.py [-h] \{build,verify\} ...")
     print("")
-    print("Assemble and verify a two-partition MBR disk for real ravynOS boots.")
+    print("Assemble and verify a two-partition MBR disk for real EdenOS boots.")
     print("")
     print("positional arguments:")
     print("  \{build,verify\}")

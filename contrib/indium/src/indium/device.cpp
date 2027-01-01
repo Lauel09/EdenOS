@@ -2455,6 +2455,12 @@ std::shared_ptr<Indium::Library> Indium::PrivateDevice::newLibrary(const void* s
 				}
 				functionInfo.textureFlags = flags;
 			}
+			for (const auto& mip: functionReflection.storageMipCounts) {
+				if (mip.pushConstantOffset % 4 != 0 || mip.pushConstantOffset + sizeof(uint32_t) > properties().limits.maxPushConstantsSize) {
+					return fail("function '" + name + "' has storage mip count beyond the push constants the device allows");
+				}
+			}
+			functionInfo.storageMipCounts = functionReflection.storageMipCounts;
 
 			if (!functionReflection.threadgroupArguments.empty() && functionReflection.functionType != FunctionType::Kernel
 				&& functionReflection.functionType != FunctionType::Object) {

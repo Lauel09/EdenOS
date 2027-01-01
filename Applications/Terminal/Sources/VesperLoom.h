@@ -21,6 +21,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSSize)defaultCanvasSizeForStacks:(int)stacks ridges:(int)ridges;
 - (NSSize)beadDimensions;
 - (NSSize)canvasSizeForStacks:(int)stacks ridges:(int)ridges;
+- (NSColor *)defaultPaperColor;
 
 - (void)noteLedgerChanged;
 - (void)discardSelection;

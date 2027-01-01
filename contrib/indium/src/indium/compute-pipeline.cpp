@@ -145,13 +145,27 @@ Indium::PrivateComputePipelineState::PrivateComputePipelineState(std::shared_ptr
 	layoutInfo.setLayoutCount = setLayouts.size();
 	layoutInfo.pSetLayouts = setLayouts.data();
 
-	// the per-draw texture flags, when the kernel reads them (see FunctionReflection::textureFlags)
+	// Merge per-dispatch push constants (textureFlags, storageMipCounts, readsStageInRegion) into one compute range.
+	auto addComputeRange = [&](uint32_t offset, uint32_t size) {
+		if (size == 0) return;
+		if (_pushConstantRange.size == 0) {
+			_pushConstantRange = { VK_SHADER_STAGE_COMPUTE_BIT, offset, size };
+			return;
+		}
+		const uint32_t existingEnd = _pushConstantRange.offset + _pushConstantRange.size;
+		const uint32_t mergedStart = std::min(_pushConstantRange.offset, offset);
+		const uint32_t mergedEnd = std::max(existingEnd, offset + size);
+		_pushConstantRange.offset = mergedStart;
+		_pushConstantRange.size = mergedEnd - mergedStart;
+	};
 	if (auto flags = functionInfo().textureFlags) {
-		_pushConstantRange = { VK_SHADER_STAGE_COMPUTE_BIT, flags->pushConstantOffset, flags->pushConstantSize };
+		addComputeRange(flags->pushConstantOffset, flags->pushConstantSize);
+	}
+	for (const auto& mip: functionInfo().storageMipCounts) {
+		addComputeRange(mip.pushConstantOffset, sizeof(uint32_t));
 	}
 	if (functionInfo().readsStageInRegion) {
-		_pushConstantRange = { VK_SHADER_STAGE_COMPUTE_BIT, 0,
-			Iridium::FunctionInfo::stageInRegionAddressOffset + sizeof(VkDeviceAddress) };
+		addComputeRange(0, Iridium::FunctionInfo::stageInRegionAddressOffset + sizeof(VkDeviceAddress));
 	}
 	if (_pushConstantRange.size) {
 		layoutInfo.pushConstantRangeCount = 1;

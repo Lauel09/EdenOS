@@ -168,7 +168,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
+        scrollView.autohidesScrollers = false
+        scrollView.scrollerStyle = .legacy
         scrollView.drawsBackground = true
         scrollView.backgroundColor = Theme.sidebarBackground
         scrollView.borderType = .noBorder

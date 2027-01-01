@@ -27,8 +27,6 @@ buildFiler:
 	${MAKE} -C ${.CURDIR}/Filer obj all
 
 buildDock:
-	mkdir -p ${MAKEOBJDIR}/Dock/Trash
-	mkdir -p ${MAKEOBJDIR}/Dock/Downloads
 	${MAKE} -C ${.CURDIR}/Dock obj all
 
 buildWindowServer:

@@ -1111,6 +1111,17 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
     return dev;
 }
 
+- (BOOL)setDefaultOutputAudioDevice:(AudioDeviceID)deviceID {
+    if (deviceID == kAudioObjectUnknown)
+        return NO;
+    AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDefaultOutputDevice,
+                                       kAudioObjectPropertyScopeGlobal,
+                                       kAudioObjectPropertyElementMain};
+    OSStatus st = AudioObjectSetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL,
+                                             sizeof(deviceID), &deviceID);
+    return (st == kAudioHardwareNoError);
+}
+
 - (NSArray<SSAudioDeviceInfo *> *)outputAudioDevices {
     NSMutableArray<SSAudioDeviceInfo *> *list = [NSMutableArray array];
     AudioDeviceID defaultOut = [self defaultOutputAudioDevice];
@@ -2508,6 +2519,80 @@ static int SSRunEdenAuth(NSArray<NSString *> *args, NSString *stdinPassword, NSS
 
 - (BOOL)setCloudSyncEnabled:(BOOL)enabled {
     return [self _setHarmonyOptInBool:enabled forKey:CFSTR("EnableCloudSync")];
+}
+
+/* ========================================================================= */
+/* 9. Date & Time (com.apple.menuextra.clock)                                */
+/* ========================================================================= */
+
+static CFStringRef const kSSClockDomain = CFSTR("com.apple.menuextra.clock");
+
+- (BOOL)_clockBoolForKey:(CFStringRef)key defaultValue:(BOOL)defVal {
+    CFPreferencesSynchronize(kSSClockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPropertyListRef pv =
+        CFPreferencesCopyValue(key, kSSClockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    BOOL val = defVal;
+    if (pv) {
+        if (CFGetTypeID(pv) == CFBooleanGetTypeID()) {
+            val = CFBooleanGetValue((CFBooleanRef)pv) ? YES : NO;
+        } else if (CFGetTypeID(pv) == CFNumberGetTypeID()) {
+            int n = 0;
+            CFNumberGetValue((CFNumberRef)pv, kCFNumberIntType, &n);
+            val = (n != 0);
+        }
+        CFRelease(pv);
+    }
+    return val;
+}
+
+- (BOOL)_setClockBool:(BOOL)enabled forKey:(CFStringRef)key {
+    CFBooleanRef b = enabled ? kCFBooleanTrue : kCFBooleanFalse;
+    CFPreferencesSetValue(key, b, kSSClockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    BOOL ok =
+        CFPreferencesSynchronize(kSSClockDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    /* org.edenos.system.clockChanged is unprivileged (com.apple.system.* is root-only in notifyd). */
+    notify_post("org.edenos.system.clockChanged");
+    notify_post("com.apple.system.clock_set");
+    return ok;
+}
+
+- (BOOL)isClock24HourEnabled {
+    return [self _clockBoolForKey:CFSTR("Show24Hour") defaultValue:NO];
+}
+
+- (BOOL)setClock24HourEnabled:(BOOL)enabled {
+    return [self _setClockBool:enabled forKey:CFSTR("Show24Hour")];
+}
+
+- (BOOL)isClockShowSecondsEnabled {
+    return [self _clockBoolForKey:CFSTR("ShowSeconds") defaultValue:NO];
+}
+
+- (BOOL)setClockShowSecondsEnabled:(BOOL)enabled {
+    return [self _setClockBool:enabled forKey:CFSTR("ShowSeconds")];
+}
+
+- (BOOL)isClockShowDayOfWeekEnabled {
+    return [self _clockBoolForKey:CFSTR("ShowDayOfWeek") defaultValue:YES];
+}
+
+- (BOOL)setClockShowDayOfWeekEnabled:(BOOL)enabled {
+    return [self _setClockBool:enabled forKey:CFSTR("ShowDayOfWeek")];
+}
+
++ (NSString *)formatClockSampleFor24Hour:(BOOL)is24Hour
+                             showSeconds:(BOOL)showSeconds
+                           showDayOfWeek:(BOOL)showDay
+                                    date:(NSDate *)date
+                                timeZone:(NSTimeZone *)tz {
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    [fmt setLocale:[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]];
+    [fmt setTimeZone:(tz ?: [NSTimeZone systemTimeZone])];
+    NSString *dayPrefix = showDay ? @"EEE " : @"";
+    NSString *timeFmt = is24Hour ? (showSeconds ? @"HH:mm:ss" : @"HH:mm")
+                                 : (showSeconds ? @"h:mm:ss a" : @"h:mm a");
+    [fmt setDateFormat:[dayPrefix stringByAppendingString:timeFmt]];
+    return [fmt stringFromDate:(date ?: [NSDate date])];
 }
 
 @end

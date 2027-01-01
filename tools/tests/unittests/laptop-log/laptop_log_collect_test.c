@@ -96,6 +96,55 @@ int main(int argc, char **argv) {
     }
     check("named_pipe_dock_log_skipped", dock_pipe_skipped);
 
+    /* Verify Desktop screenshot sync to EDENUSB/Screenshots (idempotent + symlink-safe). */
+    char ss_desktop[PATH_MAX];
+    char ss_file[PATH_MAX];
+    char ss_other[PATH_MAX];
+    char ss_symlink[PATH_MAX];
+    char ss_usb[PATH_MAX];
+    char ss_usb_file[PATH_MAX];
+    char ss_usb_other[PATH_MAX];
+    char ss_usb_symlink[PATH_MAX];
+    snprintf(ss_desktop, sizeof(ss_desktop), "%s/eden/Desktop", EDEN_USERS_DIR);
+    mkdir(ss_desktop, 0755);
+    snprintf(ss_file, sizeof(ss_file), "%s/Screenshot 2026-01-15 at 14.30.00.png", ss_desktop);
+    snprintf(ss_other, sizeof(ss_other), "%s/notes.txt", ss_desktop);
+    snprintf(ss_symlink, sizeof(ss_symlink), "%s/Screenshot 2026-01-15 at 14.30.01.png", ss_desktop);
+    snprintf(ss_usb, sizeof(ss_usb), "%s.usb", out_path);
+    mkdir(ss_usb, 0755);
+    {
+        FILE *sf = fopen(ss_file, "wb");
+        if (sf) {
+            fwrite("PNGDATA1234", 1, 11, sf);
+            fclose(sf);
+        }
+        FILE *of = fopen(ss_other, "wb");
+        if (of) {
+            fwrite("ignore-me", 1, 9, of);
+            fclose(of);
+        }
+        (void)symlink(ss_file, ss_symlink);
+    }
+    int first_copied = sync_screenshots_to_usb(ss_usb);
+    int second_copied = sync_screenshots_to_usb(ss_usb);
+    snprintf(ss_usb_file, sizeof(ss_usb_file),
+             "%s/Screenshots/Screenshot 2026-01-15 at 14.30.00.png", ss_usb);
+    snprintf(ss_usb_other, sizeof(ss_usb_other), "%s/Screenshots/notes.txt", ss_usb);
+    snprintf(ss_usb_symlink, sizeof(ss_usb_symlink),
+             "%s/Screenshots/Screenshot 2026-01-15 at 14.30.01.png", ss_usb);
+    char ss_read[32] = {0};
+    struct stat st_other, st_sym;
+    check("screenshot_sync_copies_png",
+          first_copied == 1 && read_text(ss_usb_file, ss_read, sizeof(ss_read)) &&
+              strcmp(ss_read, "PNGDATA1234") == 0);
+    check("screenshot_sync_idempotent", second_copied == 0);
+    check("screenshot_sync_ignores_non_screenshot", stat(ss_usb_other, &st_other) != 0);
+    check("screenshot_sync_skips_symlink", lstat(ss_usb_symlink, &st_sym) != 0);
+    remove(ss_usb_file);
+    snprintf(ss_usb_other, sizeof(ss_usb_other), "%s/Screenshots", ss_usb);
+    rmdir(ss_usb_other);
+    rmdir(ss_usb);
+
     remove(out_path);
     printf("CHECKS=%d\nFAILS=%d\nLAPTOP-LOG-COLLECT-PROBE-DONE\n", g_checks, g_fails);
     fflush(stdout);

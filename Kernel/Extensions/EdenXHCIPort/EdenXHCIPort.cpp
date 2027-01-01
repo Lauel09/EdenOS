@@ -379,6 +379,7 @@ bool EdenXHCIPort::start(IOService *provider)
     fInterruptsEnabled = false;
     fEventWaitLock = NULL;
     fEventWaitChannel = 0;
+    fEventSeq = 0;
     fUSBBus = NULL;
     fControllerOrphanedDma = NULL;
 
@@ -866,8 +867,12 @@ void EdenXHCIPort::interruptOccurred(IOInterruptEventSource *sender, int count)
 
     serviceEventRing();
 
-    if (fEventWaitLock)
+    if (fEventWaitLock) {
+        IOLockLock(fEventWaitLock);
+        fEventSeq++;
         IOLockWakeup(fEventWaitLock, &fEventWaitChannel, false);
+        IOLockUnlock(fEventWaitLock);
+    }
 }
 
 void EdenXHCIPort::serviceEventRing()
@@ -1152,13 +1157,14 @@ bool EdenXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, 
     if (slotId >= 64 || epDCI >= 32) return false;
     AbsoluteTime endDeadline = 0;
     clock_interval_to_deadline(timeoutMs, kMillisecondScale, &endDeadline);
-    AbsoluteTime nextDoorbell = 0;
-    clock_interval_to_deadline(50, kMillisecondScale, &nextDoorbell);
+    UInt32 pollIter = 0;
 
     for (;;) {
+        UInt64 seenSeq = 0;
         if (fEventWaitLock) {
             IOLockLock(fEventWaitLock);
             bool aborted = fAbortRequested[slotId][epDCI];
+            seenSeq = fEventSeq;
             IOLockUnlock(fEventWaitLock);
             if (aborted) {
                 if (outAborted) *outAborted = true;
@@ -1180,19 +1186,41 @@ bool EdenXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, 
         if (now >= endDeadline)
             return false;
 
-        /* Defend against a lost doorbell: real hardware intermittently
-         * strands a Running endpoint whose queued TD never gets sampled (the
-         * single doorbell we rang at submit time raced the TRB store, so the
-         * controller saw an empty ring and went idle). Periodically re-ring
-         * the doorbell for this endpoint so the controller re-examines the
-         * ring. Harmless if the transfer is already progressing. */
-        if (now >= nextDoorbell) {
-            ringDoorbell(slotId, epDCI);
-            clock_interval_to_deadline(50, kMillisecondScale, &nextDoorbell);
+        if (fInterruptsEnabled && fEventWaitLock) {
+            /* Interrupt-driven wait: ringDoorbell() already issued a full
+             * memory barrier before its MMIO write, so sleep until an
+             * interrupt advances fEventSeq, an abort arrives, or endDeadline
+             * expires. */
+            IOLockLock(fEventWaitLock);
+            if (fAbortRequested[slotId][epDCI]) {
+                IOLockUnlock(fEventWaitLock);
+                if (outAborted) *outAborted = true;
+                return false;
+            }
+            if (fEventSeq == seenSeq) {
+                IOLockSleepDeadline(fEventWaitLock, &fEventWaitChannel, endDeadline, THREAD_UNINT);
+            }
+            bool aborted = fAbortRequested[slotId][epDCI];
+            IOLockUnlock(fEventWaitLock);
+            if (aborted) {
+                if (outAborted) *outAborted = true;
+                return false;
+            }
+            continue;
         }
 
+        /* Polling fallback when MSI is unavailable: stay responsive at 1 ms
+         * for the first few ticks, then back off up to 16 ms while idle. */
+        UInt32 pollMs = 1;
+        if (pollIter >= 4) {
+            UInt32 shift = pollIter - 3;
+            if (shift > 4) shift = 4;
+            pollMs = 1U << shift;
+        }
+        pollIter++;
+
         AbsoluteTime sliceDeadline = 0;
-        clock_interval_to_deadline(1, kMillisecondScale, &sliceDeadline);
+        clock_interval_to_deadline(pollMs, kMillisecondScale, &sliceDeadline);
         if (sliceDeadline > endDeadline)
             sliceDeadline = endDeadline;
         if (fEventWaitLock) {
@@ -1210,7 +1238,7 @@ bool EdenXHCIPort::waitTransferEvent(UInt32 slotId, UInt32 epDCI, UInt8 *outCC, 
                 return false;
             }
         } else {
-            IOSleep(1);
+            IOSleep(pollMs);
         }
     }
 }

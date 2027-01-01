@@ -2109,9 +2109,19 @@ static void write_ready_marker(const char *path, const char *user, uint32_t dw, 
 
 static void lw_ensure_dir_owned(const char *path, mode_t mode, uid_t uid, gid_t gid) {
     if (mkdir(path, mode) == 0) {
-        (void)chmod(path, mode);
         if (geteuid() == 0) {
             (void)chown(path, uid, gid);
+        }
+        (void)chmod(path, mode);
+        return;
+    }
+    if (errno == EEXIST) {
+        struct stat st;
+        if (lstat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+            if (geteuid() == 0 && uid != 0 && st.st_uid == 0) {
+                (void)chown(path, uid, gid);
+                (void)chmod(path, mode);
+            }
         }
     }
 }

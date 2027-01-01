@@ -514,3 +514,5 @@ tier1 | METAL-shader-compiler | arm64 | sh tools/tests/HB-METAL-shader-compiler-
 tier1 | METAL-gpu-events | arm64 | sh tools/tests/HB-METAL-gpu-events-gate.sh --arch {ARCH}
 
 tier1 | METAL-encoder-state | arm64 | sh tools/tests/HB-METAL-encoder-state-gate.sh --arch {ARCH}
+tier1 | KERNEL-large-kernelcache | arm64 | sh tools/tests/HB-KERNEL-large-kernelcache-gate.sh --arch {ARCH}
+tier1 | PR5-video-timing-nv12 | arm64 | sh tools/tests/HB-PR5-video-timing-nv12-gate.sh --arch {ARCH}

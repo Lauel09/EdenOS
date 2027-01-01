@@ -74,6 +74,8 @@ const char *SUIHudSymbolForKind(SUIHudKind kind, float level, bool muted) {
         return "keyboard";
     case SUI_HUD_MUTE:
         return "speaker.slash.fill";
+    case SUI_HUD_SCREENSHOT:
+        return "camera.fill";
     case SUI_HUD_VOLUME:
     default:
         if (muted)
@@ -96,6 +98,8 @@ const char *SUIHudLabelForKind(SUIHudKind kind, bool muted) {
         return "Keyboard";
     case SUI_HUD_MUTE:
         return "Muted";
+    case SUI_HUD_SCREENSHOT:
+        return "Screenshot";
     case SUI_HUD_VOLUME:
     default:
         return muted ? "Muted" : "Sound";
@@ -252,7 +256,9 @@ void SUIHudDrawContent(HSUICanvas *canvas, const HSUITheme *theme, const SUIHudS
 
     /* Percentage readout on the right side of the header row. */
     char pctBuf[16];
-    if (state->muted) {
+    if (state->kind == SUI_HUD_SCREENSHOT) {
+        snprintf(pctBuf, sizeof(pctBuf), "Saved");
+    } else if (state->muted) {
         snprintf(pctBuf, sizeof(pctBuf), "Off");
     } else {
         int pct = (int)llroundf(SUIHudClampLevel(state->level) * 100.0f);

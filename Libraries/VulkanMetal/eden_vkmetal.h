@@ -242,6 +242,28 @@ int                 eden_vkm_texture_readback_ex(eden_vkm_device_t *dev, eden_vk
                                                  size_t bytes_per_image);
 int                 eden_vkm_texture_sync_external(eden_vkm_device_t *dev, eden_vkm_texture_t *tex);
 
+/* Zero-copy IOSurface <-> Metal texture bridge (Mach-port sharing + EdenSyncObj) */
+eden_vkm_texture_t *eden_vkm_texture_create_from_iosurface(eden_vkm_device_t *dev,
+                                                           void *iosurface_ref,
+                                                           uint32_t usage_flags);
+eden_vkm_texture_t *eden_vkm_texture_create_from_iosurface_mach_port(eden_vkm_device_t *dev,
+                                                                     uint32_t mach_port,
+                                                                     uint32_t usage_flags);
+int                 eden_vkm_texture_is_zero_copy(eden_vkm_texture_t *tex);
+uint32_t            eden_vkm_texture_get_virtio_res_id(eden_vkm_texture_t *tex);
+uint32_t            eden_vkm_texture_get_sync_id(eden_vkm_texture_t *tex);
+int                 eden_vkm_texture_signal_iosurface(eden_vkm_device_t *dev,
+                                                      eden_vkm_texture_t *tex,
+                                                      uint64_t fence_seq);
+int                 eden_vkm_texture_wait_iosurface(eden_vkm_device_t *dev,
+                                                    eden_vkm_texture_t *tex,
+                                                    uint64_t target_seq,
+                                                    uint32_t timeout_ms);
+void                eden_vkm_shared_event_bind_eden_sync(eden_vkm_event_t *ev, uint32_t sync_id);
+uint32_t            eden_vkm_shared_event_get_eden_sync_id(eden_vkm_event_t *ev);
+uint32_t            eden_vkm_shared_event_export_sync_id(eden_vkm_event_t *ev);
+eden_vkm_event_t   *eden_vkm_shared_event_import(eden_vkm_device_t *dev, uint32_t sync_id);
+
 /* Samplers */
 eden_vkm_sampler_t *eden_vkm_sampler_create(eden_vkm_device_t *dev,
                                             int linear_min, int linear_mag,
@@ -427,6 +449,12 @@ void eden_vkm_render_enc_draw_indexed(eden_vkm_render_enc_t *enc, eden_vkm_prim_
                                       size_t index_count, eden_vkm_index_type_t index_type,
                                       eden_vkm_buffer_t *index_buf, size_t index_offset,
                                       size_t instance_count, int64_t base_vertex, size_t base_instance);
+void eden_vkm_render_enc_draw_indirect(eden_vkm_render_enc_t *enc, eden_vkm_prim_t prim,
+                                       eden_vkm_buffer_t *indirect_buf, size_t indirect_offset);
+void eden_vkm_render_enc_draw_indexed_indirect(eden_vkm_render_enc_t *enc, eden_vkm_prim_t prim,
+                                               eden_vkm_index_type_t index_type,
+                                               eden_vkm_buffer_t *index_buf, size_t index_offset,
+                                               eden_vkm_buffer_t *indirect_buf, size_t indirect_offset);
 void eden_vkm_render_enc_end(eden_vkm_render_enc_t *enc);
 
 /* ComputeCommandEncoder */

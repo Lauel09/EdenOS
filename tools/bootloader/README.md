@@ -25,7 +25,7 @@ cd tools/bootloader
 make                      # same thing, under GNU make or bmake
 ```
 
-Requirements: clang and `lld-link` (they ship with the ravynOS toolchain, Xcode
+Requirements: clang and `lld-link` (they ship with the EdenOS toolchain, Xcode
 and LLVM/Homebrew), **or** a `zig` binary — `pip install ziglang` provides one —
 whose bundled clang and COFF linker build the same PE32+ image.  `build.sh`
 picks whichever exists, builds, and then runs `tools/image/pe.py` on the output
@@ -45,7 +45,7 @@ mkdir -p "$stage/EFI/BOOT"
 ./build.sh -o "$stage/EFI/BOOT/BOOTX64.EFI"
 tools/mkimage.sh --root "$stage" --format both \
     --efi-image EFI/BOOT/BOOTX64.EFI -o out/uefi --verify
-tools/bootcheck.sh out/uefi.img --uefi --expect RAVYNOS-LOADER-OK
+tools/bootcheck.sh out/uefi.img --uefi --expect EDENOS-LOADER-OK
 ```
 
 `mkimage.sh` refuses an `--efi-image` that is not a PE32+ EFI application, and

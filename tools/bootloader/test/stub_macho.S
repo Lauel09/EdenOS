@@ -29,4 +29,4 @@ _start:
 	jmp	.Ldone
 
 msg:
-	.asciz	"RAVYNOS-MACHO-OK\n"
+	.asciz	"EDENOS-MACHO-OK\n"

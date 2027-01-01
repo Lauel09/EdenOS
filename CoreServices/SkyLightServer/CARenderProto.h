@@ -83,6 +83,8 @@
 #define CA_APP_HIDDEN_ACT_GET 2u
 /* Mach-port IOSurface render target (PR 3, #447). */
 #define CA_MSG_RENDER_TO_SURF_PORT 50145
+/* Issue #509: Screenshot capture returning OOL BGRA snapshot of comp_surface. */
+#define CA_MSG_CAPTURE_SNAPSHOT 50146
 
 #define CA_DRAG_PBOARD_MAX 128
 
@@ -898,6 +900,21 @@ typedef struct ca_msg_capture_client_rep {
     uint32_t disp_width;
     uint32_t disp_height;
 } ca_msg_capture_client_rep_t;
+
+typedef struct ca_msg_capture_snapshot_req {
+    mach_msg_header_t header;
+    uint32_t reserved;
+} ca_msg_capture_snapshot_req_t;
+
+typedef struct ca_msg_capture_snapshot_rep {
+    mach_msg_header_t header;
+    mach_msg_body_t body;
+    mach_msg_ool_descriptor_t pixels;
+    int32_t status;
+    uint32_t disp_width;
+    uint32_t disp_height;
+    uint32_t disp_bpr;
+} ca_msg_capture_snapshot_rep_t;
 
 typedef struct ca_msg_win_set_size_limits_req {
     mach_msg_header_t header;

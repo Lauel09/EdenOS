@@ -50,7 +50,7 @@ In order, with the milestone each step emits:
 
 | # | Step | Emits |
 |---|---|---|
-| 1 | Locate the console (EFI `SerialIo` on the ACPI SPCR port, else `ConOut`) and write a banner | `RAVYNOS-LOADER-OK` |
+| 1 | Locate the console (EFI `SerialIo` on the ACPI SPCR port, else `ConOut`) and write a banner | `EDENOS-LOADER-OK` |
 | 2 | Open the volume it was loaded from; read `/BOOT/KERNEL` (Mach-O) | — |
 | 3 | Allocate contiguous memory at the kernel's preferred base, copy `__TEXT`/`__DATA`, apply relocations, zero `__BSS` | `RAVYNOS-KERNEL-OK` |
 | 4 | Build `boot_args`: memory map (`boot_args.MemoryMap`, `MemoryMapSize`), device tree, video info, EFI system table pointer, boot flags, command line | — |
@@ -97,11 +97,11 @@ milestone chain.
 
 A ~350-line freestanding PE32+ application, built with clang
 (`-target x86_64-unknown-windows -ffreestanding -fshort-wchar -mno-red-zone`),
-that prints `RAVYNOS-LOADER-OK` over `SerialIo`, then `EFI_SUCCESS`.
+that prints `EDENOS-LOADER-OK` over `SerialIo`, then `EFI_SUCCESS`.
 
 In tree: `tools/bootloader/uefi_stub.c`, `build.sh`, a Makefile that works under
 both GNU make and bmake, and `README.md`.  The skeleton declares the UEFI tables
-it uses inline — no gnu-efi, no EDK2 checkout — prints `RAVYNOS-LOADER-OK` over
+it uses inline — no gnu-efi, no EDK2 checkout — prints `EDENOS-LOADER-OK` over
 the serial protocol with a `ConOut` mirror, and returns.  Package it with
 `mkimage.sh --efi-image EFI/BOOT/BOOTX64.EFI`.
 
@@ -127,7 +127,7 @@ turned out to be broken:
    the loader with clang+lld-link, verifies the PE headers, stages an ESP,
    builds both images, and boots each under OVMF.
 
-**Exit:** `tools/bootcheck.sh out/uefi.img --uefi --expect RAVYNOS-LOADER-OK`
+**Exit:** `tools/bootcheck.sh out/uefi.img --uefi --expect EDENOS-LOADER-OK`
 passes under OVMF, for the disk image *and* for the ISO's UEFI El Torito entry.
 That validates the ESP construction and the catalog entry in one shot — before
 any kernel work.  The CI job is the arbiter; a local host with QEMU and OVMF
@@ -151,7 +151,7 @@ run at kernel build time, at image build time, and again by `verify.py` on the
 bytes inside the finished ISO/ESP.
 
 **Exit:** a deliberately corrupted kernel must make the boot log say why; the
-loader prints `RAVYNOS-KERNEL-LOAD …` only after the payload is validated.
+loader prints `EDENOS-KERNEL-LOAD …` only after the payload is validated.
 
 ### Step D — ELF load and handoff *(implemented for the stub kernel)*
 
