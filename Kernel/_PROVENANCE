@@ -1,10 +1,17 @@
+* Imported from GitHub: apple-oss-distributions/xnu
+* Tag: xnu-12377.121.6
+* Commit: ac9718fb1af618d5ce8678d0dc6e8a58f252216f
+- xnu (SPDX:APSL-2.0), with the EdenOS changes on top. Left out: tests, doc.
+- libkmod and libkxld build sources in xnu/libkern.
+
 * Imported from GitHub: PureDarwin/PureDarwin.git
-- CMake build scripts
-- libkmod (SPDX:APSL-2.0)
+* Commit: 03eebbd9
+- Parts of src/Kernel/xnu ported to xnu (SPDX:APSL-2.0): x2APIC, CPU start,
+  TSC synchronization, Intel stolen memory, CPU topology from APIC id shifts
+  (without the hybrid and Zhaoxin handling).
 
 * Imported from GitHub: apple-oss-distributions/distribution-macOS.git
 * Branch: rel/macOS-12
-- xnu (SPDX:APSL-2.0)
 - Extensions/AppleAPIC (SPDX:APSL-2.0)
 - Extensions/AppleI386GenericPlatform (SPDX:APSL-1.1)
 - Extensions/AppleIntelPIIXATA (SPDX:APSL-1.1)
@@ -20,15 +27,6 @@
 * Extensions/ApplePS2Controller/ApplePS2Keyboard.{cpp,h}, ApplePS2ScanCodes.h
   and ApplePS2ToADBMap.h from apple-oss-distributions/ApplePS2Keyboard,
   commit dae070ae4ef644e8952eec53aada7274fe4a901d (SPDX:APSL-1.1).
-
-* Imported from GitHub: PureDarwin/PureDarwin.git
-* Commit: 03eebbd9
-- xnu/osfmk/i386/pd_boot_mark.c from src/Kernel/xnu/osfmk/i386/pd_boot_mark.c
-  (no licence header in the file). Changed: maps a framebuffer above 4 GB in
-  64-bit C code; adds pd_boot_mark_stop and pd_boot_mark_trap.
-- Parts of src/Kernel/xnu ported to xnu (SPDX:APSL-2.0): boot marks, panic
-  console, x2APIC, CPU start, TSC synchronization, Intel stolen memory,
-  CPU topology from APIC id shifts (without the hybrid and Zhaoxin handling).
 
 * Imported from GitHub: openbsd/src (https://github.com/openbsd/src)
 * Commit: 856edbca5f7bed896a9209757efa0ad078091b80

@@ -11,9 +11,7 @@ imported at `b78040a57`. Files written by the ravynOS authors keep their
 original names and attribution.
 
 EdenOS also contains code from [PureDarwin](https://github.com/PureDarwin/PureDarwin).
-Its own files are listed in the table. `Kernel/_PROVENANCE` and
-`Developer/Default.xctoolchain/_PROVENANCE` name the parts that were
-imported through its repository.
+`Kernel/_PROVENANCE` names the parts.
 
 | Component | License (SPDX) | Evidence |
 |---|---|---|

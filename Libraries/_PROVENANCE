@@ -19,3 +19,8 @@ Imported from icu4c-78.3-sources.tgz
 Imported from GitHub: starwing/amoeba.git
 Commit: 9b1aacd47cdcea5d5af1bf2a960f3ab3be8ffaec
 - amoeba/amoeba.h (SPDX:MIT)
+
+Imported from GitHub: apple-oss-distributions/xnu.git
+Tag: xnu-6153.141.1
+- Libsystem/libsystem_trace/log_encode.h, log_encode_types.h from libkern/os,
+  unmodified (SPDX:APSL-2.0)

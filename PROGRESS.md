@@ -36,7 +36,7 @@ boot to a login, then graphics.
 7. Kernel crypto clean room (corecrypto steps 2-4); no Xcode for `actool`.
 
 ## Gotchas (each cost hours)
-- Kernel-only rebuild: `bmake -f tools/kbuild-safe.mk kseq`.
+- Kernel-only rebuild: see the commands in `Kernel/AGENTS.md`.
 - Never run `bmake world`/`Libraries`/`Kernel` in a worktree (rebuilds LLVM).
 - bmake does not rebuild on header or CFLAGS changes: delete the component's
   objects (objc4 after `NSObject.h`, hfs after flags).
