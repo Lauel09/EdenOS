@@ -13,11 +13,14 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <assert.h>
+#include <dispatch/dispatch.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include "DiskArbitration.c"
 
@@ -97,8 +100,99 @@ static void test_approval_unregister_during_dispatch(void) {
     printf("CHECK da_approval_unregister_uaf: PASS\n");
 }
 
+static void noop_appeared_cb(DADiskRef disk, void *context) {
+    (void)disk;
+    int *hits = (int *)context;
+    if (hits)
+        __sync_fetch_and_add(hits, 1);
+}
+
+static CFDataRef make_appeared_payload(void) {
+    CFMutableDictionaryRef desc = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(desc, kDADiskDescriptionMediaBSDNameKey, CFSTR("disk9s1"));
+
+    CFMutableDictionaryRef evt = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(evt, CFSTR("bsd"), CFSTR("disk9s1"));
+    CFDictionarySetValue(evt, CFSTR("desc"), desc);
+    CFRelease(desc);
+
+    CFDataRef data = da_serialize_plist(evt);
+    CFRelease(evt);
+    return data;
+}
+
+static void test_session_teardown_during_event(void) {
+    CFDataRef payload = make_appeared_payload();
+    assert(payload != NULL);
+    const uint8_t *bytes = CFDataGetBytePtr(payload);
+    uint32_t len = (uint32_t)CFDataGetLength(payload);
+
+    dispatch_queue_t q =
+        dispatch_queue_create("org.edenos.da.teardown.test", DISPATCH_QUEUE_SERIAL);
+    assert(q != NULL);
+    int hits = 0;
+
+    for (int iter = 0; iter < 500; iter++) {
+        int sv[2];
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+
+        DASessionRef session = DASessionCreate(kCFAllocatorDefault);
+        assert(session != NULL);
+        DASessionSetDispatchQueue(session, q);
+        DARegisterDiskDisappearedCallback(session, NULL, noop_appeared_cb, &hits);
+
+        /* Attach a synthetic event socket and start the real event thread. */
+        da_session_core_t *core = session->core;
+        pthread_mutex_lock(&core->lock);
+        core->evt_fd = sv[0];
+        da_core_retain(core);
+        assert(pthread_create(&session->evt_thread, NULL, da_session_event_thread, core) == 0);
+        session->evt_thread_started = true;
+        pthread_mutex_unlock(&core->lock);
+
+        /* Send an event frame and sweep release timing across the event-thread
+         * read/deserialize/deliver window. */
+        (void)da_send_frame(sv[1], DA_EVT_DISK_DISAPPEARED, (uint32_t)iter, bytes, len);
+        unsigned delay_us = (unsigned)(iter % 64);
+        if (delay_us > 0)
+            usleep(delay_us);
+        CFRelease(session);
+        close(sv[1]);
+
+        /* Drain the queue so any in-flight blocks execute before next iteration. */
+        dispatch_sync(q, ^{
+                      });
+    }
+
+    /* Verify delivering an event onto an already-invalidated core does not
+     * touch any freed session and does not leak desc. */
+    {
+        da_session_core_t *core = da_core_create();
+        assert(core != NULL);
+        pthread_mutex_lock(&core->lock);
+        core->invalidated = true;
+        pthread_mutex_unlock(&core->lock);
+
+        CFDictionaryRef desc =
+            CFDictionaryCreate(kCFAllocatorDefault, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                               &kCFTypeDictionaryValueCallBacks);
+        CFIndex rc_before = CFGetRetainCount(desc);
+        da_session_deliver_event(core, DA_EVT_DISK_APPEARED, "disk9s1", desc, NULL);
+        assert(CFGetRetainCount(desc) == rc_before);
+        CFRelease(desc);
+        da_core_release(core);
+    }
+
+    dispatch_release(q);
+    CFRelease(payload);
+    printf("CHECK da_session_teardown_during_event: PASS (hits=%d)\n", hits);
+}
+
 int main(void) {
     test_approval_unregister_during_dispatch();
+    test_session_teardown_during_event();
     printf("DA_CALLBACK_LIFECYCLE_TEST: ALL PASS\n");
     return 0;
 }
