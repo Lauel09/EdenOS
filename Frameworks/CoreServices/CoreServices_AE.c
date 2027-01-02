@@ -1420,6 +1420,11 @@ static void ae_dispatch_pending_event(const eden_ae_pending_event_t *ev) {
 
 static void ae_pending_source_perform(void *info) {
     (void)info;
+    (void)_AEDrainPendingEvents();
+}
+
+Boolean _AEDrainPendingEvents(void) {
+    Boolean dispatched = 0;
     for (;;) {
         pthread_mutex_lock(&s_ae_pending_lock);
         eden_ae_pending_event_t *ev = s_ae_pending_head;
@@ -1433,7 +1438,9 @@ static void ae_pending_source_perform(void *info) {
             break;
         ae_dispatch_pending_event(ev);
         ae_pending_event_free(ev);
+        dispatched = 1;
     }
+    return dispatched;
 }
 
 static CFDataRef ae_port_callout(CFMessagePortRef local, SInt32 msgid, CFDataRef data, void *info,

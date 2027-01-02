@@ -1033,6 +1033,8 @@ static NSArray *_edenOpenDocumentItemsFromAppleEvent(const AppleEvent *event) {
     return items;
 }
 
+static BOOL sEdenOpenedDocsFromAE = NO;
+
 static OSErr _edenOpenDocumentsAppleEventHandler(const AppleEvent *event, AppleEvent *reply,
                                                  SRefCon refcon) {
     (void)reply;
@@ -1041,7 +1043,9 @@ static OSErr _edenOpenDocumentsAppleEventHandler(const AppleEvent *event, AppleE
     NSApplication *app = NSApp;
     NSArray *items = _edenOpenDocumentItemsFromAppleEvent(event);
     if (app != nil && [items count] > 0) {
-        [app _edenHandleOpenDocumentsPaths:items];
+        if ([app _edenHandleOpenDocumentsPaths:items]) {
+            sEdenOpenedDocsFromAE = YES;
+        }
         [app _wakeUp];
     }
     [pool release];
@@ -3754,7 +3758,12 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
     }
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"NSOpen"];
 
-    return [self _edenHandleOpenDocumentsPaths:openFiles];
+    BOOL opened = [self _edenHandleOpenDocumentsPaths:openFiles];
+    sEdenOpenedDocsFromAE = NO;
+    if (_AEDrainPendingEvents() && sEdenOpenedDocsFromAE) {
+        opened = YES;
+    }
+    return opened;
 }
 
 -(void)finishLaunching {

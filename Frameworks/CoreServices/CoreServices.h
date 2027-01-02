@@ -759,6 +759,7 @@ extern OSErr AEInstallEventHandler(AEEventClass theAEEventClass,
                                    AEEventHandlerUPP handler,
                                    SRefCon handlerRefcon,
                                    Boolean isSysHandler);
+extern Boolean _AEDrainPendingEvents(void);
 extern OSErr AERemoveEventHandler(AEEventClass theAEEventClass,
                                   AEEventID theAEEventID,
                                   AEEventHandlerUPP handler,

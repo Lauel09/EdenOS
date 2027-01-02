@@ -5,11 +5,28 @@
 
 import AppKit
 
-final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMenuItemValidation {
+private final class EditorRootContainerView: NSView {
+    var onLayout: (() -> Void)?
+    override var isFlipped: Bool { true }
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        super.resizeSubviews(withOldSize: oldSize)
+        onLayout?()
+    }
+    override func layout() {
+        super.layout()
+        onLayout?()
+    }
+}
+
+final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMenuItemValidation, EditorFormatBarDelegate, EditorRulerBarDelegate {
     private(set) var textView: NSTextView!
     private var contentStorage: NSTextContentStorage!
     private var textLayoutManager: NSTextLayoutManager!
     private(set) var scrollView: ScalingScrollView!
+    private var rootContainer: EditorRootContainerView!
+    private var formatBar: EditorFormatBar!
+    private var rulerBar: EditorRulerBar!
+    private var showsRuler = true
     private var usesDarkBackground = false
     private var themeObserver: NSObjectProtocol?
 
@@ -49,8 +66,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         let font = rich ? EditorDefaults.richFont(in: defaults) : EditorDefaults.plainFont(in: defaults)
         let charWidth = max(font.maximumAdvancement.width > 0 ? font.advancement(forGlyph: font.glyph(withName: "n")).width : 7.2, 6.0)
         let lineHeight = max(font.ascender - font.descender + font.leading, font.pointSize * 1.3)
-        let width = min(max(CGFloat(chars) * charWidth + 44, 360), 1200)
-        let height = min(max(CGFloat(lines) * lineHeight + 60, 260), 900)
+        let width = min(max(CGFloat(chars) * charWidth + 44, rich ? 720 : 480), 1200)
+        let height = min(max(CGFloat(lines) * lineHeight + 100, 420), 900)
         return NSSize(width: width.rounded(), height: height.rounded())
     }
 
@@ -83,8 +100,10 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         tv.usesFindBar = true
         tv.isIncrementalSearchingEnabled = true
         tv.usesFontPanel = true
-        tv.usesRuler = true
-        tv.isRulerVisible = editorDocument.isRichText && defaults.bool(forKey: EditorDefaults.Key.showRuler)
+        tv.usesRuler = false
+        tv.isRulerVisible = false
+        let showRulerDefault = defaults.object(forKey: EditorDefaults.Key.showRuler) as? Bool ?? true
+        showsRuler = editorDocument.isRichText && showRulerDefault
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = false
         tv.autoresizingMask = [.width]
@@ -117,20 +136,78 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         scroll.onScaleChanged = { [weak self] factor in
             self?.editorDocument.scaleFactor = factor
         }
-        window?.contentView = scroll
-        tv.frame = NSRect(origin: .zero, size: scroll.contentSize)
+        let containerView = EditorRootContainerView(frame: NSRect(origin: .zero, size: initialSize))
+        containerView.autoresizingMask = [.width, .height]
+
+        let fmtBar = EditorFormatBar(frame: NSRect(x: 0, y: 0, width: initialSize.width, height: 36))
+        fmtBar.delegate = self
+
+        let rlrBar = EditorRulerBar(frame: NSRect(x: 0, y: 36, width: initialSize.width, height: 28))
+        rlrBar.delegate = self
+
+        containerView.addSubview(fmtBar)
+        containerView.addSubview(rlrBar)
+        containerView.addSubview(scroll)
+        containerView.onLayout = { [weak self] in
+            self?.layoutChrome()
+        }
+
+        window?.contentView = containerView
 
         self.contentStorage = content
         self.textLayoutManager = layout
         self.textView = tv
         self.scrollView = scroll
+        self.rootContainer = containerView
+        self.formatBar = fmtBar
+        self.rulerBar = rlrBar
+
+        layoutChrome()
+        formatBar.sync(from: tv)
+        rulerBar.sync(from: tv)
+    }
+
+    private func layoutChrome() {
+        guard let rootContainer, let formatBar, let rulerBar, let scrollView else { return }
+        let bounds = rootContainer.bounds
+        var y: CGFloat = 0
+
+        if editorDocument.isRichText {
+            let fmtH = formatBar.preferredHeight
+            formatBar.isHidden = false
+            formatBar.frame = NSRect(x: 0, y: y, width: bounds.width, height: fmtH)
+            y += fmtH
+
+            if showsRuler {
+                let rlrH = rulerBar.preferredHeight
+                rulerBar.isHidden = false
+                rulerBar.frame = NSRect(x: 0, y: y, width: bounds.width, height: rlrH)
+                y += rlrH
+            } else {
+                rulerBar.isHidden = true
+            }
+        } else {
+            formatBar.isHidden = true
+            rulerBar.isHidden = true
+        }
+
+        let scrollH = max(40, bounds.height - y)
+        scrollView.frame = NSRect(x: 0, y: y, width: bounds.width, height: scrollH)
+        let contentW = max(100, scrollView.contentSize.width)
+        if abs(textView.frame.width - contentW) > 0.5 || textView.frame.height < scrollView.contentSize.height {
+            textView.frame = NSRect(origin: .zero, size: NSSize(width: contentW, height: max(textView.frame.height, scrollView.contentSize.height)))
+        }
     }
 
     private func configureWindow() {
         guard let window else { return }
         window.title = editorDocument.displayName
         window.representedURL = editorDocument.fileURL
+        window.center()
         window.setFrameAutosaveName("Editor Document Window")
+        if window.frame.origin.x <= 1 && window.frame.origin.y <= 1 {
+            window.center()
+        }
         window.makeFirstResponder(textView)
         applyTheme()
     }
@@ -158,20 +235,43 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
 
     func applyTheme() {
         let theme = HarmonyTheme.shared
+        let classic = theme.isClassic
         let darkWindow = usesDarkBackground || theme.isDark
-        let background = usesDarkBackground ? NSColor(hex: 0x141716) : theme.editorBackground
-        let foreground = darkWindow ? NSColor(hex: 0xE8ECEA) : theme.text
+        let background: NSColor
+        if classic {
+            background = darkWindow ? NSColor(hex: 0x202020) : NSColor.white
+        } else {
+            background = darkWindow ? NSColor(hex: 0x1B1D1E) : theme.editorBackground
+        }
+        let foreground = darkWindow ? NSColor(hex: 0xECECEC) : (classic ? NSColor.black : theme.text)
         textView.backgroundColor = background
         scrollView.backgroundColor = background
-        window?.backgroundColor = usesDarkBackground ? NSColor(hex: 0x141716) : theme.windowBackground
+        window?.backgroundColor = classic
+            ? (darkWindow ? NSColor(hex: 0x585858) : NSColor(hex: 0xDCDCDC))
+            : (darkWindow ? NSColor(hex: 0x26282A) : theme.windowBackground)
         textView.textColor = foreground
-        textView.insertionPointColor = usesDarkBackground ? NSColor(hex: 0xE8ECEA) : theme.text
+        textView.insertionPointColor = darkWindow ? theme.accent : (classic ? NSColor.black : theme.text)
+        if editorDocument.textStorage.length == 0 {
+            var attrs = textView.typingAttributes
+            attrs[.foregroundColor] = foreground
+            textView.typingAttributes = attrs
+        }
+        layoutChrome()
+        formatBar?.sync(from: textView)
+        rulerBar?.sync(from: textView)
+        formatBar?.needsDisplay = true
+        rulerBar?.needsDisplay = true
     }
 
     // MARK: NSTextViewDelegate
 
     func textDidChange(_ notification: Notification) {
         editorDocument.updateChangeCount(.changeDone)
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        formatBar?.sync(from: textView)
+        rulerBar?.sync(from: textView)
     }
 
     // MARK: Document actions
@@ -197,7 +297,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         editorDocument.convertToPlainText()
         textView.isRichText = false
         textView.importsGraphics = false
-        textView.isRulerVisible = false
+        showsRuler = false
         textView.typingAttributes = EditorDocument.defaultTypingAttributes(rich: false)
         textView.undoManager?.removeAllActions()
         applyTheme()
@@ -211,7 +311,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         editorDocument.convertToRichText()
         textView.isRichText = true
         textView.importsGraphics = true
-        textView.isRulerVisible = UserDefaults.standard.bool(forKey: EditorDefaults.Key.showRuler)
+        showsRuler = UserDefaults.standard.object(forKey: EditorDefaults.Key.showRuler) as? Bool ?? true
         textView.typingAttributes = EditorDocument.defaultTypingAttributes(rich: true)
         textView.undoManager?.removeAllActions()
         applyTheme()
@@ -256,7 +356,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
 
     @objc func toggleRulerVisible(_ sender: Any?) {
         guard editorDocument.isRichText else { return }
-        textView.isRulerVisible.toggle()
+        showsRuler.toggle()
+        layoutChrome()
     }
 
     // MARK: Insert breaks, attachments and links
@@ -544,7 +645,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
             menuItem.state = textView.isAutomaticSpellingCorrectionEnabled ? .on : .off
             return true
         case #selector(toggleRulerVisible(_:)):
-            menuItem.title = textView.isRulerVisible ? "Hide Ruler" : "Show Ruler"
+            menuItem.title = showsRuler ? "Hide Ruler" : "Show Ruler"
             return editorDocument.isRichText
         case #selector(zoomIn(_:)):
             return scrollView.scaleFactor < ScalingScrollView.maxScale - 0.001
@@ -564,5 +665,252 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         default:
             return true
         }
+    }
+
+    // MARK: EditorFormatBarDelegate
+
+    private func applyAttribute(_ key: NSAttributedString.Key, value: Any?) {
+        guard editorDocument.isRichText else { return }
+        let range = textView.selectedRange()
+        if range.length == 0 {
+            var attrs = textView.typingAttributes
+            if let value {
+                attrs[key] = value
+            } else {
+                attrs.removeValue(forKey: key)
+            }
+            textView.typingAttributes = attrs
+            formatBar?.sync(from: textView)
+            return
+        }
+        guard let storage = textView.textStorage else { return }
+        if textView.shouldChangeText(in: range, replacementString: nil) {
+            storage.beginEditing()
+            if let value {
+                storage.addAttribute(key, value: value, range: range)
+            } else {
+                storage.removeAttribute(key, range: range)
+            }
+            storage.endEditing()
+            textView.didChangeText()
+        }
+        formatBar?.sync(from: textView)
+    }
+
+    private func transformSelectedFont(_ transform: (NSFont) -> NSFont) {
+        guard editorDocument.isRichText else { return }
+        let range = textView.selectedRange()
+        if range.length == 0 {
+            let current = textView.typingAttributes[.font] as? NSFont ?? EditorDocument.richFont()
+            textView.typingAttributes[.font] = transform(current)
+            formatBar?.sync(from: textView)
+            return
+        }
+        guard let storage = textView.textStorage else { return }
+        var runs: [(NSRange, NSFont)] = []
+        storage.enumerateAttribute(.font, in: range, options: []) { value, subrange, _ in
+            let font = (value as? NSFont) ?? EditorDocument.richFont()
+            runs.append((subrange, transform(font)))
+        }
+        if textView.shouldChangeText(in: range, replacementString: nil) {
+            storage.beginEditing()
+            for (subrange, font) in runs {
+                storage.addAttribute(.font, value: font, range: subrange)
+            }
+            storage.endEditing()
+            textView.didChangeText()
+        }
+        formatBar?.sync(from: textView)
+    }
+
+    func formatBar(_ bar: EditorFormatBar, didSelectParagraphStyle preset: EditorFormatBar.StylePreset) {
+        let baseSize: CGFloat
+        let bold: Bool
+        let family: String?
+        switch preset {
+        case .defaultStyle, .body:
+            baseSize = 14; bold = false; family = "Helvetica"
+        case .title:
+            baseSize = 24; bold = true; family = "Helvetica"
+        case .heading:
+            baseSize = 18; bold = true; family = "Helvetica"
+        case .subheading:
+            baseSize = 15; bold = true; family = "Helvetica"
+        case .monospace:
+            baseSize = 13; bold = false; family = "Menlo"
+        }
+        let targetFont: NSFont
+        if let fam = family, let f = NSFont(name: fam, size: baseSize) {
+            targetFont = bold ? NSFontManager.shared.convert(f, toHaveTrait: .boldFontMask) : f
+        } else {
+            targetFont = bold ? NSFont.boldSystemFont(ofSize: baseSize) : NSFont.systemFont(ofSize: baseSize)
+        }
+        applyAttribute(.font, value: targetFont)
+        window?.makeFirstResponder(textView)
+    }
+
+    func formatBar(_ bar: EditorFormatBar, didSelectFontFamily family: String) {
+        transformSelectedFont { current in
+            let size = current.pointSize
+            let traits = NSFontManager.shared.traits(of: current)
+            let base: NSFont
+            if family == "System" {
+                base = NSFont.systemFont(ofSize: size)
+            } else {
+                base = NSFont(name: family, size: size) ?? NSFontManager.shared.convert(current, toFamily: family)
+            }
+            return NSFontManager.shared.convert(base, toHaveTrait: traits)
+        }
+        window?.makeFirstResponder(textView)
+    }
+
+    func formatBar(_ bar: EditorFormatBar, didSelectTypeface typeface: EditorFormatBar.Typeface) {
+        transformSelectedFont { current in
+            var f = NSFontManager.shared.convert(current, toNotHaveTrait: [.boldFontMask, .italicFontMask])
+            switch typeface {
+            case .regular:
+                break
+            case .bold:
+                f = NSFontManager.shared.convert(f, toHaveTrait: .boldFontMask)
+            case .italic:
+                f = NSFontManager.shared.convert(f, toHaveTrait: .italicFontMask)
+            case .boldItalic:
+                f = NSFontManager.shared.convert(f, toHaveTrait: [.boldFontMask, .italicFontMask])
+            }
+            return f
+        }
+        window?.makeFirstResponder(textView)
+    }
+
+    func formatBar(_ bar: EditorFormatBar, didSelectFontSize size: CGFloat) {
+        transformSelectedFont { current in
+            NSFontManager.shared.convert(current, toSize: size)
+        }
+        window?.makeFirstResponder(textView)
+    }
+
+    func formatBarDidToggleBold(_ bar: EditorFormatBar) {
+        transformSelectedFont { current in
+            let traits = NSFontManager.shared.traits(of: current)
+            if traits.contains(.boldFontMask) {
+                return NSFontManager.shared.convert(current, toNotHaveTrait: .boldFontMask)
+            }
+            return NSFontManager.shared.convert(current, toHaveTrait: .boldFontMask)
+        }
+        window?.makeFirstResponder(textView)
+    }
+
+    func formatBarDidToggleItalic(_ bar: EditorFormatBar) {
+        transformSelectedFont { current in
+            let traits = NSFontManager.shared.traits(of: current)
+            if traits.contains(.italicFontMask) {
+                return NSFontManager.shared.convert(current, toNotHaveTrait: .italicFontMask)
+            }
+            return NSFontManager.shared.convert(current, toHaveTrait: .italicFontMask)
+        }
+        window?.makeFirstResponder(textView)
+    }
+
+    func formatBarDidToggleUnderline(_ bar: EditorFormatBar) {
+        toggleUnderline(nil)
+        formatBar?.sync(from: textView)
+        window?.makeFirstResponder(textView)
+    }
+
+    func formatBarDidToggleStrikethrough(_ bar: EditorFormatBar) {
+        guard editorDocument.isRichText else { return }
+        let range = textView.selectedRange()
+        let current: Int
+        if range.length > 0, let storage = textView.textStorage, range.location < storage.length {
+            current = storage.attribute(.strikethroughStyle, at: range.location, effectiveRange: nil) as? Int ?? 0
+        } else {
+            current = textView.typingAttributes[.strikethroughStyle] as? Int ?? 0
+        }
+        applyAttribute(.strikethroughStyle, value: current == 0 ? NSUnderlineStyle.single.rawValue : 0)
+        window?.makeFirstResponder(textView)
+    }
+
+    func formatBar(_ bar: EditorFormatBar, didSelectTextColor color: NSColor) {
+        applyAttribute(.foregroundColor, value: color)
+        window?.makeFirstResponder(textView)
+    }
+
+    func formatBar(_ bar: EditorFormatBar, didSelectHighlightColor color: NSColor?) {
+        applyAttribute(.backgroundColor, value: color)
+        window?.makeFirstResponder(textView)
+    }
+
+    func formatBar(_ bar: EditorFormatBar, didSelectAlignment alignment: NSTextAlignment) {
+        setAlignment(alignment)
+        formatBar?.sync(from: textView)
+        window?.makeFirstResponder(textView)
+    }
+
+    func formatBar(_ bar: EditorFormatBar, didSelectLineSpacing multiple: CGFloat) {
+        updateActiveParagraphStyle { style in
+            style.lineHeightMultiple = multiple
+        }
+        formatBar?.sync(from: textView)
+        window?.makeFirstResponder(textView)
+    }
+
+    func formatBar(_ bar: EditorFormatBar, didSelectListStyle listStyle: EditorFormatBar.ListStyle) {
+        guard editorDocument.isRichText, !editorDocument.isReadOnly else { return }
+        let prefix: String
+        switch listStyle {
+        case .none:     return
+        case .bullet:   prefix = "•\t"
+        case .hyphen:   prefix = "-\t"
+        case .numbered: prefix = "1.\t"
+        }
+        let range = textView.selectedRange()
+        let ns = textView.string as NSString
+        let paraRange = ns.paragraphRange(for: range)
+        let insertRange = NSRange(location: paraRange.location, length: 0)
+        if textView.shouldChangeText(in: insertRange, replacementString: prefix) {
+            textView.textStorage?.replaceCharacters(in: insertRange, with: prefix)
+            textView.didChangeText()
+            textView.setSelectedRange(NSRange(location: range.location + (prefix as NSString).length, length: range.length))
+        }
+        window?.makeFirstResponder(textView)
+    }
+
+    // MARK: EditorRulerBarDelegate
+
+    func rulerBar(_ bar: EditorRulerBar, didChangeFirstLineIndent firstLine: CGFloat, headIndent: CGFloat) {
+        updateActiveParagraphStyle { style in
+            style.firstLineHeadIndent = firstLine
+            style.headIndent = headIndent
+        }
+    }
+
+    func rulerBar(_ bar: EditorRulerBar, didChangeTabStops locations: [CGFloat]) {
+        updateActiveParagraphStyle { style in
+            style.tabStops = locations.map { NSTextTab(textAlignment: .left, location: $0, options: [:]) }
+        }
+    }
+
+    private func updateActiveParagraphStyle(_ mutate: (NSMutableParagraphStyle) -> Void) {
+        guard editorDocument.isRichText, let storage = textView.textStorage else { return }
+        let range = textView.selectedRange()
+        let ns = textView.string as NSString
+        let paraRange = ns.length > 0 ? ns.paragraphRange(for: NSRange(location: min(range.location, ns.length), length: min(range.length, ns.length - min(range.location, ns.length)))) : NSRange(location: 0, length: 0)
+        let existing: NSParagraphStyle
+        if paraRange.length > 0, let p = storage.attribute(.paragraphStyle, at: paraRange.location, effectiveRange: nil) as? NSParagraphStyle {
+            existing = p
+        } else if let p = textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle {
+            existing = p
+        } else {
+            existing = textView.defaultParagraphStyle ?? NSParagraphStyle.default
+        }
+        let style = (existing.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+        mutate(style)
+        if paraRange.length > 0 && textView.shouldChangeText(in: paraRange, replacementString: nil) {
+            storage.beginEditing()
+            storage.addAttribute(.paragraphStyle, value: style, range: paraRange)
+            storage.endEditing()
+            textView.didChangeText()
+        }
+        textView.typingAttributes[.paragraphStyle] = style
     }
 }

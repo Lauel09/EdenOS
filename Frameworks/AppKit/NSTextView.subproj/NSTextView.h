@@ -82,6 +82,7 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
     BOOL _usesRuler;
     BOOL _rulerVisible;
     BOOL _usesFontPanel;
+    BOOL _importsGraphics;
     BOOL _allowsUndo;
 
     NSMutableArray *_selectedRanges;
@@ -118,6 +119,8 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
     BOOL _smartInsertDeleteEnabled;
     BOOL _automaticQuoteSubstitutionEnabled;
     BOOL _automaticDashSubstitutionEnabled;
+    BOOL _automaticLinkDetectionEnabled;
+    BOOL _automaticDataDetectionEnabled;
     BOOL _automaticTextReplacementEnabled;
     BOOL _automaticPeriodSubstitutionEnabled;
     BOOL _grammarCheckingEnabled;
@@ -128,6 +131,8 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
     NSWritingDirection _baseWritingDirection;
     NSRange _markedRange;
     NSRange _selectedRangeForMarkedText;
+    NSLayoutManager *_tk2BridgeLayoutManager;
+    NSTextContainer *_tk2BridgeContainer;
 }
 
 - (id)initWithFrame:(NSRect)frame textContainer:(NSTextContainer *)container;
@@ -191,6 +196,7 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 - (NSRect)unionRectInVisibleSelectedRange;
 - (NSAttributedString *)attributedString;
 - (NSString *)smartInsertBeforeStringForString:(NSString *)string replacingRange:(NSRange)range;
+- (id)textLayoutManager;
 - (id)textContentStorage;
 + (NSScrollView *)scrollableTextView;
 + (NSScrollView *)scrollablePlainDocumentContentTextView;
@@ -270,6 +276,11 @@ APPKIT_EXPORT NSString *const NSOldSelectedCharacterRange;
 - (BOOL)isAutomaticSpellingCorrectionEnabled;
 - (void)setAutomaticSpellingCorrectionEnabled:(BOOL)value;
 - (void)toggleAutomaticSpellingCorrection:sender;
+
+- (BOOL)isAutomaticLinkDetectionEnabled;
+- (void)setAutomaticLinkDetectionEnabled:(BOOL)flag;
+- (BOOL)isAutomaticDataDetectionEnabled;
+- (void)setAutomaticDataDetectionEnabled:(BOOL)flag;
 
 - (NSTextCheckingTypes)enabledTextCheckingTypes;
 - (void)setEnabledTextCheckingTypes:(NSTextCheckingTypes)checkingTypes;
