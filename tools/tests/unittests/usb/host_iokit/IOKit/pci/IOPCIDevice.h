@@ -10,6 +10,10 @@
 #include <IOKit/IOInterruptEventSource.h>
 
 enum {
+    kIOInterruptTypePCIMessaged = 0x00010000,
+};
+
+enum {
     kIOPCIConfigVendorID = 0x00,
     kIOPCIConfigDeviceID = 0x02,
     kIOPCIConfigCommand = 0x04,
@@ -70,6 +74,24 @@ class IOPCIDevice : public IOService {
     }
     void setRegisteredInterrupt(IOInterruptEventSource *src) {
         fInterruptSource = src;
+    }
+    int registeredInterruptIndex() const {
+        return fInterruptSource ? fInterruptSource->intIndex() : -1;
+    }
+    virtual IOReturn getInterruptType(int source, int *interruptType) {
+        if (!interruptType)
+            return kIOReturnBadArgument;
+        /* Match IOPCIBridge::getNubResources() (msiDefault == false):
+         * index 0 is legacy INTx, index 1 is MSI. */
+        if (source == 0) {
+            *interruptType = 0;
+            return kIOReturnSuccess;
+        }
+        if (source == 1) {
+            *interruptType = kIOInterruptTypePCIMessaged;
+            return kIOReturnSuccess;
+        }
+        return kIOReturnUnsupported;
     }
     void triggerMSI() {
         if (fInterruptSource)
