@@ -35,7 +35,7 @@ Rules for all EdenOS contributors and AI agents. `Kernel/`, `CoreServices/SkyLig
 - Expected test values come from upstream or macOS, never from the header under test.
 
 ## Harmony Brand & UI
-- **Names:** desktop = **Harmony**, Finder = **Atlas**, Spotlight = **Beacon**, QuickLook = **Glance** (UI and docs only; the `QuickLook` API/framework and `quicklookd` keep their names), Activity Monitor = **Pulse**, Settings = **Settings**. **Disk Utility**, **System Information**, **Console**, **TextEdit** and **Journal** keep those names. List any other Apple name that needs a decision; do not invent one.
+- **Names:** desktop = **Harmony**, Finder = **Atlas**, Spotlight = **Beacon**, QuickLook = **Glance** (UI and docs only; the `QuickLook` API/framework and `quicklookd` keep their names), Activity Monitor = **Pulse**, Settings = **Settings**. **Disk Utility**, **System Information**, **Console**, **Editor** and **Journal** keep those names. List any other Apple name that needs a decision; do not invent one.
 - **Themes:**
   - **Classic** = OS X 10.9 Mavericks: look, buttons, menus, Dock. It changes rarely.
   - **Modern** = macOS Big Sur to Sequoia: translucent, blurred, rounded. It keeps getting updates. Tahoe's glass is not part of this work.
@@ -54,7 +54,7 @@ Rules for all EdenOS contributors and AI agents. `Kernel/`, `CoreServices/SkyLig
 
 - **Match Apple's ABI:** check struct sizes, offsets and constants against the host `MacOSX.sdk` (`sh tools/tests/abi-check.sh --arch both`, `tools/tests/diff-oracle.sh`). Never invent a Darwin, Mach or framework constant or layout; if the SDK, Apple OSS and host probes do not answer, report `INFO_NEEDED`.
 - **Never use** leaked source, GPL code or Apple `corecrypto`.
-- **Clean-room apps (Disk Utility, System Information, Console, TextEdit, Journal):** match the macOS app's layout, menus, shortcuts, sheets, states and behaviour as closely as possible.
+- **Clean-room apps (Disk Utility, System Information, Console, Editor, Journal):** match the macOS app's layout, menus, shortcuts, sheets, states and behaviour as closely as possible.
   - Allowed: using the app on macOS, screenshots, measurements, the accessibility tree, public documentation, SDK headers, host comparison.
   - Not allowed: disassembly, decompiling, leaked source, or copying nibs, artwork, icons, sounds or help text. Never commit host screenshots or personal identifiers.
 - **Code quality:** format Eden C/C++/ObjC with `sh tools/fleet/check-format.sh --staged`, never vendored trees. Fix adjacent real bugs in place. Revert failed approaches and delete superseded code. Check concurrency, lock order, teardown races and OOM/error paths. Use `include/eden/EdenDiag.h` (`EDEN_LOG_*`, `EDEN_ASSERT`, `EDEN_STATIC_ASSERT`).

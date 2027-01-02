@@ -15,7 +15,7 @@ EdenOS is a **rock-solid macOS-compatible OS** with real hardware drivers (Ether
   - `/System/Library/CoreServices/SystemUIServer` (right-side menu bar clock, network, audio, and `NSStatusBar` host for third-party menu bar extras)
   - File Manager = **Atlas** (Eden name for Finder), Global Search = **Beacon** (Eden name for Spotlight), Preview Panel = **Glance** (Eden name for QuickLook in UI and documents; keep `QuickLook` API/framework and `quicklookd` daemon names unchanged for Mac app compatibility), System Monitor = **Pulse** (Eden name for Activity Monitor). List any other Apple brand name that needs a decision; do not invent one.
 - **IN SCOPE — Approved first-party apps (generic names kept):**
-  - **Disk Utility**, **System Information**, **Console**, **TextEdit**, and **Journal** are in scope and keep these generic names.
+  - **Disk Utility**, **System Information**, **Console**, **Editor**, and **Journal** are in scope and keep these generic names.
   - Their layout, menus, shortcuts, sheets, states, and behaviour must match the macOS apps as closely as possible.
   - **Clean-room rule:** These are clean-room rewrites.
     - *Allowed:* using the host macOS app, screenshots (never committed to the repo), measurements, the accessibility tree, public documentation and SDK headers, and host comparison.
