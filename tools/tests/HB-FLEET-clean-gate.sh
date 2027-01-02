@@ -529,5 +529,60 @@ else
     check list-merged-tracks-defined false
 fi
 
+# --- 17. Extended track_sweep / reclaim_to_target / user_tmp opencode full sweep / drop outside lock ---
+mkdir -p \
+    "$X/tracks/t-ext/build/debug-img" \
+    "$X/tracks/t-ext/build/test148-out2/img" \
+    "$X/tracks/t-ext/build/images/amd64" \
+    "$X/tracks/t-ext/build/manual-check-after/img" \
+    "$X/tracks/t-ext/build/persist-img" \
+    "$X/build/manual-check-1227/main-img" \
+    "$X/utmp-full/opencode/stale-cache" \
+    "$X/utmp-full/opencode/fresh-cache" \
+    "$X/utmp-full/opencode/persist-cache"
+for f in \
+    "$X/tracks/t-ext/build/debug-img/desktop.hfs.img" \
+    "$X/tracks/t-ext/build/debug-img/run.log" \
+    "$X/tracks/t-ext/build/test148-out2/img/desktop.hfs.img" \
+    "$X/tracks/t-ext/build/images/amd64/edenos-amd64.img" \
+    "$X/tracks/t-ext/build/manual-check-after/img/desktop.hfs.img" \
+    "$X/tracks/t-ext/build/persist-img/.persistent-vm" \
+    "$X/tracks/t-ext/build/persist-img/saved.img" \
+    "$X/build/manual-check-1227/main-img/desktop.hfs.img" \
+    "$X/utmp-full/opencode/stale-cache/blob.o" \
+    "$X/utmp-full/opencode/fresh-cache/blob.o" \
+    "$X/utmp-full/opencode/persist-cache/.persistent-vm" \
+    "$X/utmp-full/opencode/persist-cache/saved.img"; do
+    echo data > "$f"
+done
+find "$X/tracks/t-ext" "$X/build/manual-check-1227" "$X/utmp-full" -exec touch -t 202601010000 {} +
+touch "$X/utmp-full/opencode/fresh-cache/blob.o" "$X/utmp-full/opencode/fresh-cache"
+DRY=0
+track_sweep
+check ext-debug-img-removed gone "$X/tracks/t-ext/build/debug-img/desktop.hfs.img"
+check ext-debug-img-log-kept [ -f "$X/tracks/t-ext/build/debug-img/run.log" ]
+check ext-out-img-removed gone "$X/tracks/t-ext/build/test148-out2/img/desktop.hfs.img"
+check ext-images-deliverable-kept [ -f "$X/tracks/t-ext/build/images/amd64/edenos-amd64.img" ]
+check ext-manual-check-removed gone "$X/tracks/t-ext/build/manual-check-after/img/desktop.hfs.img"
+check ext-persist-img-kept [ -f "$X/tracks/t-ext/build/persist-img/saved.img" ]
+
+FAKE_FREE_KB=$((10 * 1048576))
+START_KB=$FAKE_FREE_KB
+reclaim_to_target
+check reclaim-manual-check-img-removed gone "$X/build/manual-check-1227/main-img/desktop.hfs.img"
+check reclaim-images-deliverable-kept [ -f "$X/tracks/t-ext/build/images/amd64/edenos-amd64.img" ]
+
+TMP_SWEEP_ROOT="$X/empty-tmp" USER_TMP_SWEEP_ROOT="$X/utmp-full" tmp_sweep
+check tmp-sweep-opencode-stale-removed gone "$X/utmp-full/opencode/stale-cache"
+check tmp-sweep-opencode-fresh-kept [ -d "$X/utmp-full/opencode/fresh-cache" ]
+check tmp-sweep-opencode-persist-kept [ -f "$X/utmp-full/opencode/persist-cache/saved.img" ]
+
+check drop-outside-quick-lock python3 -c '
+s = open(r"'"$FL"'/clean.sh").read()
+i_rel = s.index("release_lock \"$QUICK_LOCK\"")
+i_drop = s.rindex("track_free_drop")
+assert i_drop > i_rel
+'
+
 echo "FAILS=$FAILS"
 [ "$FAILS" = 0 ]

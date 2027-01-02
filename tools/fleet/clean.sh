@@ -276,11 +276,14 @@ track_sweep() {
     cmds=$(ps -axww -o command= 2>/dev/null)
     for d in "$root"/tracks/*/build/evidence "$root"/tracks/*/build/out \
              "$root"/tracks/*/build/gate-* "$root"/tracks/*/build/vm-img-* \
+             "$root"/tracks/*/build/*-img "$root"/tracks/*/build/*-img-* \
+             "$root"/tracks/*/build/*-out "$root"/tracks/*/build/*-out[0-9]* \
+             "$root"/tracks/*/build/manual-check-* \
              "$root"/tracks/*/out "$root"/tracks/*/EdenOS/out; do
         [ -d "$d" ] && dirs+=("$d")
     done
     if [ "${#dirs[@]}" -gt 0 ]; then
-        find "${dirs[@]}" \( -name artifacts -o -name '.A4-image-cache' \) -prune -o -type f \
+        find "${dirs[@]}" \( -name artifacts -o -name images -o -name '.A4-image-cache' \) -prune -o -type f \
             \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) -mmin +"$age" -print 2>/dev/null |
         while IFS= read -r f; do
             is_staging_root "$f" && continue
@@ -313,8 +316,11 @@ reclaim_to_target() {
 
     # 1. idle disk images anywhere in a build folder (gate and live-check images)
     find "$ROOT"/build "$ROOT"/tracks/*/build \
-        \( -name app-corpus -o -name third_party -o -name last-good -o -name ccache \) -prune -o \
-        -type f \( -name '*.img' -o -name '*.qcow2' \) \( -path '*/img/*' -o -path '*/img[0-9]*/*' \) -mmin +30 -print 2>/dev/null |
+        \( -name app-corpus -o -name third_party -o -name last-good -o -name ccache -o -name images \
+           -o -name Developer -o -name 'llvm-*' -o -name 'obj*' -o -name 'ninja-*' -o -name 'sysroot*' \) -prune -o \
+        -type f \( -name '*.img' -o -name '*.qcow2' -o -name '*.hfs' \) \
+        \( -path '*/img/*' -o -path '*/img[0-9]*/*' -o -path '*/img-*/*' -o -path '*/*-img/*' \) \
+        -mmin +30 -print 2>/dev/null |
     while IFS= read -r f; do
         is_staging_root "$f" && continue
         has_persistent_vm "$f" && continue
@@ -569,14 +575,22 @@ track_free_drop() {
     while IFS= read -r line; do
         [ -n "$line" ] && log "$line"
     done < <(python3 -c '
-import os, sys
+import os, sys, time
 roots = [r for r in sys.argv[1].split(":") if r and os.path.isdir(r)]
 cutoff = float(sys.argv[2])
-skip = {".git", "node_modules", "EdenOS"}
+deadline = time.monotonic() + float(sys.argv[3])
+skip = {".git", "node_modules", "EdenOS", "ccache", "third_party", "Developer", "app-corpus", "llvm-arm64", "llvm-x86_64"}
 totals = {}
+timed_out = False
 for root in roots:
+    if time.monotonic() > deadline:
+        timed_out = True
+        break
     root = os.path.realpath(root)
     for dp, dns, fns in os.walk(root):
+        if time.monotonic() > deadline:
+            timed_out = True
+            break
         dns[:] = [d for d in dns if d not in skip and not d.startswith("com.apple.")]
         rel = os.path.relpath(dp, root)
         bucket = root if rel == "." else os.path.join(root, *rel.split(os.sep)[:2])
@@ -592,22 +606,37 @@ for root in roots:
                     totals[bucket] = totals.get(bucket, 0) + sz
 for idx, (folder, b) in enumerate(sorted(totals.items(), key=lambda kv: kv[1], reverse=True)[:5], 1):
     print(f"DROP top #{idx}: +{b / 1048576.0:.1f} MiB {folder}")
-' "$roots" "$((now_s - win_s))")
+if timed_out:
+    print("DROP scan reached time budget; top folders above are partial")
+' "$roots" "$((now_s - win_s))" "${DROP_SCAN_TIMEOUT_S:-20}")
 }
 
-# Everything else of ours left in /private/tmp: anything idle for a day, large files idle for
-# 2 hours, and agent session scratch folders idle for a day.
+# Everything else of ours left in /private/tmp (and idle opencode/ scratch in user temp):
+# anything idle for a day, large files idle for 2 hours, and agent session scratch folders idle for a day.
 tmp_sweep() {
-    local open_all cmds tmp_root d
+    local open_all cmds tmp_root raw_ut user_tmp d
     open_all=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
     [ -n "$open_all" ] || return 0
     cmds=$(ps -axww -o command= 2>/dev/null)
     tmp_root=${TMP_SWEEP_ROOT:-/private/tmp}
-    [ -d "$tmp_root" ] || return 0
+    user_tmp=""
+    if [ -n "${USER_TMP_SWEEP_ROOT:-}" ]; then
+        raw_ut=${USER_TMP_SWEEP_ROOT%/}
+        [ -d "$raw_ut" ] && user_tmp=$(cd "$raw_ut" 2>/dev/null && pwd -P || echo "$raw_ut")
+    elif [ -z "${TMP_SWEEP_ROOT:-}" ]; then
+        raw_ut=$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)
+        raw_ut=${raw_ut%/}
+        [ -n "$raw_ut" ] && [ -d "$raw_ut" ] && user_tmp=$(cd "$raw_ut" 2>/dev/null && pwd -P || echo "$raw_ut")
+    fi
     {
-        find "$tmp_root" -mindepth 1 -maxdepth 1 -user "$(id -u)" \( -type f -o -type d \) ! -name 'claude-*' ! -name 'com.apple.*' -mmin +1440 2>/dev/null
-        find "$tmp_root"/claude-*/*/* -mindepth 0 -maxdepth 0 -type d -user "$(id -u)" 2>/dev/null
-        find "$tmp_root" -mindepth 1 -maxdepth 1 -user "$(id -u)" -type f -size +20M -mmin +120 2>/dev/null
+        if [ -d "$tmp_root" ]; then
+            find "$tmp_root" -mindepth 1 -maxdepth 1 -user "$(id -u)" \( -type f -o -type d \) ! -name 'claude-*' ! -name 'com.apple.*' -mmin +1440 2>/dev/null
+            find "$tmp_root"/claude-*/*/* -mindepth 0 -maxdepth 0 -type d -user "$(id -u)" 2>/dev/null
+            find "$tmp_root" -mindepth 1 -maxdepth 1 -user "$(id -u)" -type f -size +20M -mmin +120 2>/dev/null
+        fi
+        if [ -n "$user_tmp" ] && [ -d "$user_tmp/opencode" ]; then
+            find "$user_tmp/opencode" -mindepth 1 -maxdepth 1 -user "$(id -u)" \( -type f -o -type d \) -mmin +1440 2>/dev/null
+        fi
     } | sort -u |
     while IFS= read -r d; do
         if [ -d "$d" ]; then
@@ -646,10 +675,10 @@ if acquire_lock "$QUICK_LOCK"; then
     quick_sweep
     track_sweep
     alert_urgent
-    track_free_drop
     [ "$DRY" = 1 ] || [ "$QUICK" != 1 ] || log "quick pass done (free=$(( $(free_kb) / 1048576 )) GiB)"
     release_lock "$QUICK_LOCK"
     HELD_QUICK_LOCK=0
+    track_free_drop
 fi
 [ "$QUICK" = 0 ] || exit 0
 
