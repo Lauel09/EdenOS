@@ -1284,6 +1284,10 @@ scDeliverNotification(eden_sc_session_t *sess)
 	CFArrayRef		changed;
 
 	pthread_mutex_lock(&sess->lock);
+	if ((sess->notifyQueue == NULL) && (sess->notifyRls == NULL)) {
+		pthread_mutex_unlock(&sess->lock);
+		return;
+	}
 	cb = sess->callout;
 	store = sess->storeRef;
 	info = sess->context.info;
@@ -1359,9 +1363,14 @@ SCDynamicStoreSetDispatchQueue(SCDynamicStoreRef store, dispatch_queue_t queue)
 		errorSet(kSCStatusFailed);
 		return FALSE;
 	}
+	CFRetain(store);
 	dispatch_source_set_event_handler(src, ^{
+		if (dispatch_source_testcancel(src)) return;
 		scDrainNotifyPort(nport);
 		scDeliverNotification(sess);
+	});
+	dispatch_source_set_cancel_handler(src, ^{
+		CFRelease(store);
 	});
 	sess->notifySource = src;
 	dispatch_resume(src);
@@ -2185,23 +2194,35 @@ reachEvaluateAndNotify(eden_reach_t *r)
 	SCNetworkReachabilityCallBack	cb = NULL;
 	SCNetworkReachabilityRef	target = NULL;
 	void				*info = NULL;
+	void				(*infoRelease)(const void *) = NULL;
 	Boolean				changed = FALSE;
 
 	if (!SCNetworkReachabilityGetFlags(r->targetRef, &newFlags)) return;
 
 	pthread_mutex_lock(&r->lock);
+	if ((r->queue == NULL) && (r->rtRls == NULL) && (r->dsRls == NULL)) {
+		pthread_mutex_unlock(&r->lock);
+		return;
+	}
 	if (!r->haveLastFlags || (newFlags != r->lastFlags)) {
 		r->lastFlags = newFlags;
 		r->haveLastFlags = TRUE;
 		cb = r->callout;
 		target = r->targetRef;
 		info = r->context.info;
+		if ((info != NULL) && (r->context.retain != NULL) && (r->context.release != NULL)) {
+			info = (void *)r->context.retain(info);
+			infoRelease = r->context.release;
+		}
 		changed = TRUE;
 	}
 	pthread_mutex_unlock(&r->lock);
 
 	if (changed && (cb != NULL)) {
 		cb(target, newFlags, info);
+	}
+	if ((infoRelease != NULL) && (info != NULL)) {
+		infoRelease(info);
 	}
 }
 
@@ -2218,7 +2239,7 @@ reachStoreCallback(SCDynamicStoreRef store, CFArrayRef changedKeys, void *info)
 }
 
 static SCDynamicStoreRef
-reachCreateStore(eden_reach_t *r)
+reachCreateStore(eden_reach_t *r, Boolean retainTarget)
 {
 	SCDynamicStoreContext	ctx;
 	SCDynamicStoreRef	ds;
@@ -2230,6 +2251,10 @@ reachCreateStore(eden_reach_t *r)
 
 	memset(&ctx, 0, sizeof(ctx));
 	ctx.info = r;
+	if (retainTarget) {
+		ctx.retain = CFRetain;
+		ctx.release = CFRelease;
+	}
 	ds = SCDynamicStoreCreate(NULL, CFSTR("SCNetworkReachability"), reachStoreCallback, &ctx);
 	if (ds == NULL) return NULL;
 	patArr = CFArrayCreate(NULL, (const void **)pats, 2, &kCFTypeArrayCallBacks);
@@ -2294,7 +2319,9 @@ SCNetworkReachabilitySetDispatchQueue(SCNetworkReachabilityRef target, dispatch_
 		r->rtFd = rtFd;
 		dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)rtFd, 0, queue);
 		if (src != NULL) {
+			CFRetain(target);
 			dispatch_source_set_event_handler(src, ^{
+				if (dispatch_source_testcancel(src)) return;
 				char buf[2048];
 				while (read(rtFd, buf, sizeof(buf)) > 0) {
 					/* drain routing messages */
@@ -2303,6 +2330,7 @@ SCNetworkReachabilitySetDispatchQueue(SCNetworkReachabilityRef target, dispatch_
 			});
 			dispatch_source_set_cancel_handler(src, ^{
 				close(rtFd);
+				CFRelease(target);
 			});
 			r->rtSource = src;
 			dispatch_resume(src);
@@ -2312,9 +2340,12 @@ SCNetworkReachabilitySetDispatchQueue(SCNetworkReachabilityRef target, dispatch_
 		}
 	}
 
-	r->ds = reachCreateStore(r);
+	r->ds = reachCreateStore(r, TRUE);
 	if (r->ds != NULL) {
-		(void)SCDynamicStoreSetDispatchQueue(r->ds, queue);
+		if (!SCDynamicStoreSetDispatchQueue(r->ds, queue)) {
+			CFRelease(r->ds);
+			r->ds = NULL;
+		}
 	}
 	pthread_mutex_unlock(&r->lock);
 
@@ -2384,7 +2415,7 @@ SCNetworkReachabilityScheduleWithRunLoop(SCNetworkReachabilityRef target,
 	}
 
 	if (r->ds == NULL) {
-		r->ds = reachCreateStore(r);
+		r->ds = reachCreateStore(r, FALSE);
 		if (r->ds != NULL) {
 			r->dsRls = SCDynamicStoreCreateRunLoopSource(NULL, r->ds, 0);
 		}
