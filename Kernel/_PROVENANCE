@@ -18,23 +18,6 @@
 - kext_tools (SPDX:APSL-2.0)
 
 * Imported from GitHub: PureDarwin/PureDarwin.git
-* Commit: 37aa1bf7ac26b17fa62f9d4c22433b0975fba8a0
-* Copyright (c) 2007-Present The PureDarwin Project and its contributors.
-  Each file keeps its own header. EdenOS added only the kext Makefiles.
-- Extensions/PDI2CFamily from src/Kernel/Extensions/PDI2CFamily, unmodified
-  (MIT, TheNightmanCodeth)
-- Extensions/PDI2CHID from src/Kernel/Extensions/PDI2CHID, unmodified
-  (MIT, TheNightmanCodeth)
-- Extensions/PDDesignWareI2C from src/Kernel/Extensions/PDDesignWareI2C,
-  unmodified (header: MPL-2.0 OR BSD-2-Clause, BSD-2-Clause taken;
-  PDDesignWareI2C.cpp: MPL-2.0; The PureDarwin Project)
-- Extensions/IOACPIFamily/PDACPII2C.cpp from
-  src/Kernel/Extensions/PDACPIPlatform/PDACPII2C.cpp (MPL-2.0, The PureDarwin
-  Project). Changed: the PDACPIPlatformExpert.h include is replaced by a
-  prototype; ACPIPlatformExpert calls it after namespace enumeration; the
-  controller nub is a subclass of IOPlatformDevice.
-
-* Imported from GitHub: PureDarwin/PureDarwin.git
 * Commit: 03eebbd9
 - xnu/osfmk/i386/pd_boot_mark.c from src/Kernel/xnu/osfmk/i386/pd_boot_mark.c
   (no licence header in the file). Changed: maps a framebuffer above 4 GB in
@@ -49,3 +32,38 @@
   Extensions/EdenXHCIPort/EdenXHCIPort.cpp (SPDX:MIT, The PureDarwin Project):
   the 8-byte device descriptor read with evaluateEP0MaxPacket, and the byte
   count of short control transfers.
+
+* Imported from GitHub: openbsd/src (https://github.com/openbsd/src)
+* Commit: 856edbca5f7bed896a9209757efa0ad078091b80
+* ISC and BSD licences. Notices are kept.
+- Extensions/EdenDesignWareI2C/dwiicreg.h from sys/dev/ic/dwiicreg.h and
+  lpssreg.h from sys/dev/pci/lpssreg.h, unmodified.
+- Extensions/EdenDesignWareI2C/dwiic.c, dwiicvar.h from sys/dev/ic. Changed:
+  host calls go through eden_dwiic_os.h; autoconf, suspend/resume and bus
+  locking removed (EdenI2CController locks); transmit aborts are recorded and
+  fail the transfer; a failed transfer disables the controller; the wait for
+  STOP is bounded.
+- Extensions/EdenDesignWareI2C/EdenDesignWareI2C.cpp, .h: PCI attachment from
+  sys/dev/pci/dwiic_pci.c and ACPI attachment from sys/dev/acpi/dwiic_acpi.c,
+  rewritten as an IOKit driver. PCI IDs in Info.plist are the dwiic_pci.c list
+  with values from sys/dev/pci/pcidevs.
+- Extensions/IOACPIFamily/EdenDesignWareI2CACPI.cpp: controller, SSCN/FMCN,
+  _PS0, HID over I2C discovery and the device's Interrupt() resource from
+  sys/dev/acpi/dwiic_acpi.c, on uACPI. PCI controllers are matched to ACPI by
+  _ADR under the root bridge.
+- Extensions/EdenI2C/i2cvar.h, i2c_io.h, i2c_exec.c from sys/dev/i2c.
+  Changed: include lines only. EdenI2CController.cpp, .h implement the
+  i2c_controller in IOKit. Left out: i2c.c (autoconf bus scan).
+- Extensions/EdenI2CHID/ihidev.c, ihidev.h from sys/dev/i2c. Changed: autoconf
+  removed, reports go to one callback; descriptor, report and response lengths
+  from the device are checked; a failed input read delivers nothing;
+  GET_REPORT and SET_REPORT handle reports without an ID; output reports over
+  the output register and the debug dumps removed.
+- Extensions/EdenI2CHID/hid.c, hid.h from sys/dev/hid. hid.h unmodified.
+  hid.c: allocation failure handled, report sizes bounded, shifts made defined.
+- Extensions/EdenI2CHID/hidms.c, hidmsvar.h from sys/dev/hid. Changed: Wacom
+  setup and the wscons attach, ioctl and open calls removed; absolute bounds
+  taken from the report being set up; values from the device negated safely.
+  eden_hidptr.c picks reports as sys/dev/i2c/ims.c does.
+- Left out: hidmt (the device stays in mouse mode), ietp, iatp and other
+  non-HID I2C devices, GpioInt interrupts, the iosf bus semaphore.

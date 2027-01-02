@@ -30,7 +30,7 @@ COMMON_SRCS = acpi_tables_parser.c \
 	ACPIPlatformExpert.cpp \
 	IOACPIPlatformDevice.cpp \
 	util.cpp \
-	PDACPII2C.cpp \
+	EdenDesignWareI2CACPI.cpp \
 	${UACPI_SRCS}
 
 .if ${TARGET_ARCH} == "arm64"
@@ -70,6 +70,7 @@ CFLAGS = -Wall -Wno-implicit-int-conversion -Wno-sign-conversion \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS \
 	-I${.CURDIR:H}/IOPCIFamily \
 	-I${.CURDIR:H}/EdenAHCIPort \
+	-I${.CURDIR:H}/EdenDesignWareI2C \
 	${ARCH_CFLAGS}
 
 LDFLAGS = ${ARCH_LDFLAGS} ${EXTRA_LDFLAGS} -mmacos-version-min=${MACOS_VERSION_MIN} \
