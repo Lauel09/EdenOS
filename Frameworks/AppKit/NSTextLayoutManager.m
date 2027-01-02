@@ -212,9 +212,22 @@ static NSArray *EdenTextLayoutSegmentRanges(NSString *string, NSUInteger granula
 }
 
 - (void)setTextContainer:(NSTextContainer *)textContainer {
+    if (_textContainer == textContainer)
+        return;
+    NSTextContainer *oldContainer = _textContainer;
+    if (oldContainer != nil &&
+        [oldContainer respondsToSelector:@selector(textLayoutManager)] &&
+        [(id)oldContainer textLayoutManager] == self &&
+        [oldContainer respondsToSelector:@selector(setTextLayoutManager:)]) {
+        [(id)oldContainer setTextLayoutManager:nil];
+    }
     NSTextContainer *retained = [textContainer retain];
     [_textContainer release];
     _textContainer = retained;
+    if (_textContainer != nil &&
+        [_textContainer respondsToSelector:@selector(setTextLayoutManager:)]) {
+        [(id)_textContainer setTextLayoutManager:self];
+    }
     [_layoutFragments release];
     _layoutFragments = nil;
     _cachedDocumentLength = -1;

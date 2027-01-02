@@ -21,6 +21,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSCustomImageRep.h>
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSAppearance.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSGradient.h>
+#import <CoreUI/HarmonyTheme.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSRaise.h>
@@ -519,9 +523,227 @@ static void _edenPopulateSymbolReps(NSImage *image,
     return image;
 }
 
+static CGPathRef _edenCreateRoundedTrianglePath(NSRect rect, CGFloat radius) {
+   CGFloat minX = NSMinX(rect);
+   CGFloat maxX = NSMaxX(rect);
+   CGFloat minY = NSMinY(rect);
+   CGFloat maxY = NSMaxY(rect);
+   CGFloat midX = NSMidX(rect);
+
+   /* Vertices in AppKit non-flipped coordinates (origin bottom-left):
+      top apex, bottom-right, bottom-left. */
+   CGPoint top = CGPointMake(midX, maxY);
+   CGPoint br  = CGPointMake(maxX, minY);
+   CGPoint bl  = CGPointMake(minX, minY);
+
+   CGMutablePathRef path = CGPathCreateMutable();
+   CGPathMoveToPoint(path, NULL, (bl.x + top.x) * 0.5, (bl.y + top.y) * 0.5);
+   CGPathAddArcToPoint(path, NULL, top.x, top.y, br.x, br.y, radius);
+   CGPathAddArcToPoint(path, NULL, br.x, br.y, bl.x, bl.y, radius);
+   CGPathAddArcToPoint(path, NULL, bl.x, bl.y, top.x, top.y, radius);
+   CGPathCloseSubpath(path);
+   return path;
+}
+
+static NSImage *_edenCreateSystemWarningEmblem(BOOL isCritical) {
+   return [NSImage imageWithSize:NSMakeSize(64.0, 64.0) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
+      CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+      if (ctx == NULL)
+         return NO;
+
+      CUIHarmonyThemeFamily family = (CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily];
+      BOOL isClassic = (family == CUIHarmonyThemeFamilyClassic);
+      NSAppearance *app = [NSAppearance currentDrawingAppearance];
+      BOOL isDark = (app != nil && [app _harmonyAppearanceCode] == CUIHarmonyAppearanceDark);
+
+      CGFloat side = MIN(dstRect.size.width, dstRect.size.height);
+      if (side <= 1.0)
+         return NO;
+
+      CGFloat triW = side * 0.86;
+      CGFloat triH = side * 0.78;
+      NSRect triRect = NSMakeRect(NSMidX(dstRect) - triW * 0.5,
+                                  NSMidY(dstRect) - triH * 0.5 + side * 0.02,
+                                  triW, triH);
+      CGFloat cornerR = side * (isClassic ? 0.095 : 0.115);
+      CGPathRef triPath = _edenCreateRoundedTrianglePath(triRect, cornerR);
+
+      CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+
+      /* 1. Soft drop shadow */
+      CGContextSaveGState(ctx);
+      CGFloat shadowAlpha = isDark ? 0.42 : 0.24;
+      CGFloat shadowComps[4] = { 0.0, 0.0, 0.0, shadowAlpha };
+      CGColorRef shadowColor = CGColorCreate(cs, shadowComps);
+      CGContextSetShadowWithColor(ctx, CGSizeMake(0.0, -side * 0.025), side * 0.05, shadowColor);
+      CGContextAddPath(ctx, triPath);
+      CGContextSetRGBFillColor(ctx, 0.0, 0.0, 0.0, 1.0);
+      CGContextFillPath(ctx);
+      CGColorRelease(shadowColor);
+      CGContextRestoreGState(ctx);
+
+      /* 2. Gradient fill clipped to rounded triangle */
+      CGContextSaveGState(ctx);
+      CGContextAddPath(ctx, triPath);
+      CGContextClip(ctx);
+
+      CGFloat gradComps[8];
+      if (isCritical) {
+         if (isClassic) {
+            /* Classic glossy crimson */
+            gradComps[0] = 0.93; gradComps[1] = 0.39; gradComps[2] = 0.36; gradComps[3] = 1.0;
+            gradComps[4] = 0.76; gradComps[5] = 0.19; gradComps[6] = 0.17; gradComps[7] = 1.0;
+         } else if (isDark) {
+            /* Modern dark critical red */
+            gradComps[0] = 0.87; gradComps[1] = 0.35; gradComps[2] = 0.35; gradComps[3] = 1.0;
+            gradComps[4] = 0.72; gradComps[5] = 0.24; gradComps[6] = 0.24; gradComps[7] = 1.0;
+         } else {
+            /* Modern light critical red (#C94A4A family) */
+            gradComps[0] = 0.88; gradComps[1] = 0.36; gradComps[2] = 0.36; gradComps[3] = 1.0;
+            gradComps[4] = 0.77; gradComps[5] = 0.26; gradComps[6] = 0.26; gradComps[7] = 1.0;
+         }
+      } else {
+         if (isClassic) {
+            if (isDark) {
+               /* Classic dark brushed amber */
+               gradComps[0] = 0.93; gradComps[1] = 0.76; gradComps[2] = 0.27; gradComps[3] = 1.0;
+               gradComps[4] = 0.79; gradComps[5] = 0.55; gradComps[6] = 0.10; gradComps[7] = 1.0;
+            } else {
+               /* Classic Mavericks Aqua amber-gold */
+               gradComps[0] = 1.00; gradComps[1] = 0.87; gradComps[2] = 0.37; gradComps[3] = 1.0;
+               gradComps[4] = 0.91; gradComps[5] = 0.66; gradComps[6] = 0.12; gradComps[7] = 1.0;
+            }
+         } else if (isDark) {
+            /* Modern dark warm amber (#C88A2E family) */
+            gradComps[0] = 0.95; gradComps[1] = 0.73; gradComps[2] = 0.29; gradComps[3] = 1.0;
+            gradComps[4] = 0.79; gradComps[5] = 0.54; gradComps[6] = 0.18; gradComps[7] = 1.0;
+         } else {
+            /* Modern light warm amber */
+            gradComps[0] = 0.96; gradComps[1] = 0.75; gradComps[2] = 0.31; gradComps[3] = 1.0;
+            gradComps[4] = 0.84; gradComps[5] = 0.57; gradComps[6] = 0.16; gradComps[7] = 1.0;
+         }
+      }
+      CGFloat locs[2] = { 0.0, 1.0 };
+      CGGradientRef grad = CGGradientCreateWithColorComponents(cs, gradComps, locs, 2);
+      CGContextDrawLinearGradient(ctx, grad,
+                                  CGPointMake(NSMidX(triRect), NSMaxY(triRect)),
+                                  CGPointMake(NSMidX(triRect), NSMinY(triRect)),
+                                  0);
+      CGGradientRelease(grad);
+
+      /* 3. Top highlight sheen (stronger Aqua glass sheen in Classic, subtle rim in Modern) */
+      if (isClassic) {
+         CGFloat sheenComps[8] = {
+            1.0, 1.0, 1.0, isDark ? 0.30 : 0.44,
+            1.0, 1.0, 1.0, 0.04
+         };
+         CGGradientRef sheen = CGGradientCreateWithColorComponents(cs, sheenComps, locs, 2);
+         CGFloat midY = NSMinY(triRect) + triH * 0.48;
+         CGContextSaveGState(ctx);
+         CGContextBeginPath(ctx);
+         CGContextMoveToPoint(ctx, NSMinX(triRect), NSMaxY(triRect));
+         CGContextAddLineToPoint(ctx, NSMaxX(triRect), NSMaxY(triRect));
+         CGContextAddLineToPoint(ctx, NSMaxX(triRect), midY);
+         CGContextAddQuadCurveToPoint(ctx, NSMidX(triRect), midY - triH * 0.08, NSMinX(triRect), midY);
+         CGContextClosePath(ctx);
+         CGContextClip(ctx);
+         CGContextDrawLinearGradient(ctx, sheen,
+                                     CGPointMake(NSMidX(triRect), NSMaxY(triRect)),
+                                     CGPointMake(NSMidX(triRect), midY),
+                                     0);
+         CGContextRestoreGState(ctx);
+         CGGradientRelease(sheen);
+      } else {
+         /* Subtle inner top-light bevel in Modern */
+         NSRect innerRect = NSInsetRect(triRect, side * 0.018, side * 0.018);
+         CGPathRef innerPath = _edenCreateRoundedTrianglePath(innerRect, MAX(2.0, cornerR - side * 0.015));
+         CGContextAddPath(ctx, innerPath);
+         CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, isDark ? 0.22 : 0.35);
+         CGContextSetLineWidth(ctx, MAX(1.0, side * 0.016));
+         CGContextStrokePath(ctx);
+         CGPathRelease(innerPath);
+      }
+      CGContextRestoreGState(ctx);
+
+      /* 4. Crisp outer border */
+      CGContextSaveGState(ctx);
+      CGContextAddPath(ctx, triPath);
+      if (isCritical) {
+         CGContextSetRGBStrokeColor(ctx, 0.49, 0.11, 0.09, isDark ? 0.85 : 0.72);
+      } else if (isClassic) {
+         CGContextSetRGBStrokeColor(ctx, 0.48, 0.34, 0.06, isDark ? 0.88 : 0.78);
+      } else {
+         CGContextSetRGBStrokeColor(ctx, 0.62, 0.41, 0.09, isDark ? 0.75 : 0.55);
+      }
+      CGContextSetLineWidth(ctx, MAX(1.0, side * (isClassic ? 0.024 : 0.018)));
+      CGContextStrokePath(ctx);
+      CGContextRestoreGState(ctx);
+
+      /* 5. Crisp centered exclamation mark */
+      CGFloat cx = NSMidX(triRect);
+      CGFloat stemTop = NSMinY(triRect) + triH * 0.67;
+      CGFloat stemBot = NSMinY(triRect) + triH * 0.33;
+      CGFloat stemWTop = side * 0.092;
+      CGFloat stemWBot = side * 0.062;
+      CGFloat dotR = side * 0.048;
+      CGFloat dotCY = NSMinY(triRect) + triH * 0.18;
+
+      CGMutablePathRef exclPath = CGPathCreateMutable();
+      /* Tapered rounded stem */
+      CGFloat topR = stemWTop * 0.5;
+      CGFloat botR = stemWBot * 0.5;
+      CGPathMoveToPoint(exclPath, NULL, cx - topR, stemTop - topR);
+      CGPathAddArc(exclPath, NULL, cx, stemTop - topR, topR, (CGFloat)M_PI, 0.0, true);
+      CGPathAddLineToPoint(exclPath, NULL, cx + botR, stemBot + botR);
+      CGPathAddArc(exclPath, NULL, cx, stemBot + botR, botR, 0.0, (CGFloat)M_PI, true);
+      CGPathCloseSubpath(exclPath);
+      /* Dot */
+      CGPathAddEllipseInRect(exclPath, NULL, CGRectMake(cx - dotR, dotCY - dotR, dotR * 2.0, dotR * 2.0));
+
+      /* Classic engraved highlight under exclamation */
+      if (isClassic && !isCritical) {
+         CGContextSaveGState(ctx);
+         CGContextTranslateCTM(ctx, 0.0, -MAX(0.75, side * 0.014));
+         CGContextAddPath(ctx, exclPath);
+         CGContextSetRGBFillColor(ctx, 1.0, 0.96, 0.78, 0.55);
+         CGContextFillPath(ctx);
+         CGContextRestoreGState(ctx);
+      }
+
+      CGContextSaveGState(ctx);
+      CGContextAddPath(ctx, exclPath);
+      if (isCritical) {
+         CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.97);
+      } else {
+         CGContextSetRGBFillColor(ctx, 0.13, 0.10, 0.06, 0.94);
+      }
+      CGContextFillPath(ctx);
+      CGContextRestoreGState(ctx);
+
+      CGPathRelease(exclPath);
+      CGPathRelease(triPath);
+      CGColorSpaceRelease(cs);
+      return YES;
+   }];
+}
+
 +(id)imageNamed:(NSString *)name {
    NSImage *image=[[self allImages] objectForKey:name];
    if(image==nil){
+    if ([name isEqualToString:@"NSAlertPanelExclamation"] ||
+        [name isEqualToString:NSImageNameCaution]) {
+     image = _edenCreateSystemWarningEmblem(NO);
+     if (image != nil) {
+      [image setName:name];
+      return image;
+     }
+    } else if ([name isEqualToString:@"NSAlertPanelCritical"]) {
+     image = _edenCreateSystemWarningEmblem(YES);
+     if (image != nil) {
+      [image setName:name];
+      return image;
+     }
+    }
     NSArray *bundles=[self _checkBundles];
     int      i,count=[bundles count];
 

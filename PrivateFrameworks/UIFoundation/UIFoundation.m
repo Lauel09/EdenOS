@@ -3057,6 +3057,10 @@ static CGRect _UIFIntersectionRect(CGRect proposed, NSSize container) {
         [self _resizeAccordingToTextView:_textView];
 }
 
+- (void)_edenSetBridgeTextView:(nullable id)textView {
+    _textView = textView;
+}
+
 - (id)textView {
     return _textView;
 }

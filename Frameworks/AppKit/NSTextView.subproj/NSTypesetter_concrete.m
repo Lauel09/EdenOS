@@ -1703,9 +1703,33 @@ static CGFloat EdenTypesetterResolveBlockInset(NSTextBlock *block,
         if (range.length == 0) {
             return;
         }
-        uint8_t *bidiLevels = malloc(range.length * sizeof(uint8_t));
         unichar *buffer = malloc(range.length * sizeof(unichar));
+        if (buffer == NULL) {
+            return;
+        }
         [string getCharacters:buffer range:range];
+
+        /* Fast path: pure LTR (ASCII / Latin / Greek / Cyrillic) needs no ICU BiDi pass
+         * when no prior RTL bidi levels exist. */
+        if (_bidiLevels == NULL) {
+            BOOL hasPotentialBidi = NO;
+            for (NSUInteger i = 0; i < range.length; i++) {
+                if (buffer[i] >= 0x0590) {
+                    hasPotentialBidi = YES;
+                    break;
+                }
+            }
+            if (!hasPotentialBidi) {
+                free(buffer);
+                return;
+            }
+        }
+
+        uint8_t *bidiLevels = malloc(range.length * sizeof(uint8_t));
+        if (bidiLevels == NULL) {
+            free(buffer);
+            return;
+        }
 
         int level = -1;
         NSBidiHelperParagraph(&level, buffer, bidiLevels, range.length);

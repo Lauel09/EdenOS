@@ -1054,7 +1054,7 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
     if(textView==nil)
      continue;
 
-    if(storageLen==0){
+    if(storageLen==0 || _layoutInvalid){
      [textView setNeedsDisplayInRect:[textView visibleRect]];
      continue;
     }
@@ -1133,16 +1133,112 @@ static EdenTextBlockRectEntry *EdenFindOrCreateTextBlockEntry(NSLayoutManager *s
 
    NSRange actualRange;
 
+   BOOL hadValidLayout = !_layoutInvalid;
+   NSTextContainer *singleContainer = ([_textContainers count] == 1) ? [_textContainers objectAtIndex:0] : nil;
+   NSTextView *singleTextView = (singleContainer != nil) ? [singleContainer textView] : nil;
+   NSRect oldVisibleRect = (singleTextView != nil) ? [singleTextView visibleRect] : NSZeroRect;
+   BOOL canNarrowDirty = (hadValidLayout && singleTextView != nil && !NSIsEmptyRect(oldVisibleRect));
+   NSRect oldLineRect = NSZeroRect;
+   CGFloat oldUsedMaxY = 0.0;
+
+   if (canNarrowDirty) {
+       NSUInteger oldNumGlyphs = [self numberOfGlyphs];
+       NSUInteger probeIdx = range.location;
+       if (probeIdx > 0 && probeIdx >= oldNumGlyphs)
+           probeIdx = oldNumGlyphs - 1;
+       if (oldNumGlyphs > 0 && probeIdx < oldNumGlyphs) {
+           oldLineRect = [self lineFragmentRectForGlyphAtIndex:(unsigned)probeIdx effectiveRange:NULL];
+       } else if (singleContainer == _extraLineFragmentTextContainer && !NSIsEmptyRect(_extraLineFragmentRect)) {
+           oldLineRect = _extraLineFragmentRect;
+       }
+       NSRangeEnumerator st = NSRangeEntryEnumerator(_glyphFragments);
+       NSRange fragRange;
+       NSGlyphFragment *frag;
+       while (NSNextRangeEnumeratorEntry(&st, &fragRange, (void **)&frag)) {
+           if (frag->container == singleContainer) {
+               CGFloat maxY = NSMaxY(frag->rect);
+               if (maxY > oldUsedMaxY)
+                   oldUsedMaxY = maxY;
+           }
+       }
+       if (singleContainer == _extraLineFragmentTextContainer && !NSIsEmptyRect(_extraLineFragmentRect)) {
+           CGFloat extraMaxY = NSMaxY(_extraLineFragmentRect);
+           if (extraMaxY > oldUsedMaxY)
+               oldUsedMaxY = extraMaxY;
+       }
+   }
+
    [self invalidateGlyphsForCharacterRange:invalidateRange changeInLength:changeInLength actualCharacterRange:&actualRange];
 
    [self invalidateLayoutForCharacterRange:actualRange isSoft:NO actualCharacterRange:&actualRange];
 
-   [self invalidateDisplayForCharacterRange:actualRange];
+   if (canNarrowDirty && !NSIsEmptyRect(oldLineRect)) {
+       NSUInteger newStorageLen = [_textStorage length];
+       if (newStorageLen == 0) {
+           [singleTextView setNeedsDisplayInRect:oldVisibleRect];
+       } else {
+           [self validateGlyphsAndLayoutForContainer:singleContainer];
+           NSUInteger newNumGlyphs = [self numberOfGlyphs];
+           NSUInteger probeIdx = range.location;
+           if (probeIdx > 0 && probeIdx >= newNumGlyphs)
+               probeIdx = newNumGlyphs - 1;
+           NSRect newLineRect = NSZeroRect;
+           if (newNumGlyphs > 0 && probeIdx < newNumGlyphs) {
+               newLineRect = [self lineFragmentRectForGlyphAtIndex:(unsigned)probeIdx effectiveRange:NULL];
+           } else if (singleContainer == _extraLineFragmentTextContainer && !NSIsEmptyRect(_extraLineFragmentRect)) {
+               newLineRect = _extraLineFragmentRect;
+           }
+           CGFloat newUsedMaxY = 0.0;
+           NSRangeEnumerator st = NSRangeEntryEnumerator(_glyphFragments);
+           NSRange fragRange;
+           NSGlyphFragment *frag;
+           while (NSNextRangeEnumeratorEntry(&st, &fragRange, (void **)&frag)) {
+               if (frag->container == singleContainer) {
+                   CGFloat maxY = NSMaxY(frag->rect);
+                   if (maxY > newUsedMaxY)
+                       newUsedMaxY = maxY;
+               }
+           }
+           if (singleContainer == _extraLineFragmentTextContainer && !NSIsEmptyRect(_extraLineFragmentRect)) {
+               CGFloat extraMaxY = NSMaxY(_extraLineFragmentRect);
+               if (extraMaxY > newUsedMaxY)
+                   newUsedMaxY = extraMaxY;
+           }
+
+           NSPoint origin = [singleTextView textContainerOrigin];
+           NSRect dirtyRect;
+           if (!NSIsEmptyRect(newLineRect) &&
+               fabs(oldUsedMaxY - newUsedMaxY) < 0.5 &&
+               fabs(oldLineRect.origin.y - newLineRect.origin.y) < 0.5 &&
+               fabs(oldLineRect.size.height - newLineRect.size.height) < 0.5) {
+               /* Single-line edit: only redraw the edited line strip. */
+               CGFloat minY = origin.y + newLineRect.origin.y - 2.0;
+               CGFloat height = newLineRect.size.height + 4.0;
+               dirtyRect = NSMakeRect(oldVisibleRect.origin.x, minY, oldVisibleRect.size.width, height);
+           } else {
+               /* Multi-line / wrap / newline edit: redraw from edited line downward only. */
+               CGFloat minY = oldLineRect.origin.y;
+               if (!NSIsEmptyRect(newLineRect) && newLineRect.origin.y < minY)
+                   minY = newLineRect.origin.y;
+               minY += origin.y - 2.0;
+               if (minY < oldVisibleRect.origin.y)
+                   minY = oldVisibleRect.origin.y;
+               CGFloat maxY = NSMaxY(oldVisibleRect);
+               dirtyRect = NSMakeRect(oldVisibleRect.origin.x, minY, oldVisibleRect.size.width,
+                                      (maxY > minY) ? (maxY - minY) : 0.0);
+           }
+           dirtyRect = NSIntersectionRect(dirtyRect, oldVisibleRect);
+           if (!NSIsEmptyRect(dirtyRect))
+               [singleTextView setNeedsDisplayInRect:dirtyRect];
+       }
+   } else {
+       [self invalidateDisplayForCharacterRange:actualRange];
+   }
 
    [self fixupSelectionInRange:range changeInLength:changeInLength];
 
         // We also have to fix the temporary attributes on that range
-        if (editedMask & NSTextStorageEditedCharacters) {
+        if ((editedMask & NSTextStorageEditedCharacters) && NSCountRangeEntries(_rangeToTemporaryAttributes) > 0) {
 #if DEBUG_textStorage_edited_range_changeInLength_invalidatedRange
         NSLog(@"fixing temporary attributes on that range...");
 #endif
@@ -1753,7 +1849,8 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
    if(range.length==0)
     return;
 
-   rectArray=[self rectArrayForGlyphRange:range withinSelectedGlyphRange:range inTextContainer:[textView textContainer] rectCount:&rectCount];
+   NSTextContainer *selContainer = ([_textContainers count] > 0) ? [_textContainers objectAtIndex:0] : [textView textContainer];
+   rectArray=[self rectArrayForGlyphRange:range withinSelectedGlyphRange:range inTextContainer:selContainer rectCount:&rectCount];
 
 #if DEBUG_LM_DRAWSELECTIONATPOINT
     NSLog(@"    rectArray: %@", rectArray);
@@ -2393,9 +2490,12 @@ static inline void _appendRectToCache(NSLayoutManager *self,NSRect rect){
                 NSUInteger index = characterRange.location;
                                 NSRange tempRange = NSMakeRange(0, 0);
                 while (tempAttributesInRange == NO && index < NSMaxRange(characterRange)) {
-                    if (NSRangeEntryAtIndex(_rangeToTemporaryAttributes, index, &tempRange) != nil) {
+                    NSDictionary *entry = NSRangeEntryAtIndex(_rangeToTemporaryAttributes, index, &tempRange);
+                    if (entry != nil && [entry count] > 0) {
                         tempAttributesInRange = YES;
                         tempAttributesIndex = index;
+                    } else if (tempRange.length > 0 && NSMaxRange(tempRange) > index) {
+                        index = NSMaxRange(tempRange);
                     } else {
                         index++;
                     }
@@ -2569,10 +2669,9 @@ static CGFloat _ak_defaultBaselineOffsetForFont(id self, SEL _cmd, NSFont *font)
 
 - (void)setTemporaryAttributes:(NSDictionary *)attrs forCharacterRange:(NSRange)charRange
 {
-        if (attrs == nil) {
-                attrs = [NSDictionary dictionary];
-        } else {
-                attrs = [[attrs copy] autorelease];
+        BOOL isEmpty = (attrs == nil || [attrs count] == 0);
+        if (isEmpty && NSCountRangeEntries(_rangeToTemporaryAttributes) == 0) {
+                return;
         }
 
         if ([_textStorage length] == 0) {
@@ -2582,8 +2681,13 @@ static CGFloat _ak_defaultBaselineOffsetForFont(id self, SEL _cmd, NSFont *font)
                 // Make sure we don't go beyond the actual text storage range
                 NSRange intersect = NSIntersectionRange(NSMakeRange(0, [_textStorage length]), charRange);
 
-                NSRangeEntriesDivideAndConquer(_rangeToTemporaryAttributes, intersect);
-                NSRangeEntryInsert(_rangeToTemporaryAttributes, intersect, attrs);
+                if (intersect.length > 0) {
+                        NSRangeEntriesDivideAndConquer(_rangeToTemporaryAttributes, intersect);
+                        if (!isEmpty) {
+                                NSDictionary *copied = [[attrs copy] autorelease];
+                                NSRangeEntryInsert(_rangeToTemporaryAttributes, intersect, copied);
+                        }
+                }
         }
 
         NSRangeEntriesVerify(_rangeToTemporaryAttributes, [_textStorage length]);
@@ -2616,7 +2720,7 @@ static CGFloat _ak_defaultBaselineOffsetForFont(id self, SEL _cmd, NSFont *font)
 
 - (void)removeTemporaryAttribute:(NSString *)attrName forCharacterRange:(NSRange)charRange
 {
-        if ([_textStorage length] == 0) {
+        if ([_textStorage length] == 0 || NSCountRangeEntries(_rangeToTemporaryAttributes) == 0) {
                 // Nothing to do
                 return;
         }

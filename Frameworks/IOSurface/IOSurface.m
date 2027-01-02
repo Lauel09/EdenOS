@@ -3070,7 +3070,7 @@ static id Z2Autoreleased(CFTypeRef v) {
 }
 - (id)retain { return (id)CFRetain((CFTypeRef)self); }
 - (oneway void)release { CFRelease((CFTypeRef)self); }
-- (id)autorelease { return (id)CFAutorelease((CFTypeRef)self); }
+- (id)autorelease { return [super autorelease]; }
 - (NSUInteger)retainCount { return (NSUInteger)CFGetRetainCount((CFTypeRef)self); }
 - (NSUInteger)hash { return (NSUInteger)CFHash((CFTypeRef)self); }
 - (BOOL)isEqual:(id)other { return (BOOL)CFEqual((CFTypeRef)self, (CFTypeRef)other); }

@@ -4637,6 +4637,27 @@ static CGFloat uif_measure_hyphenated_line(CTTypesetterRef typesetter, CFIndex p
                forKey:@"NS.resolvesNaturalAlignmentWithBaseWritingDirection"];
 }
 
+- (void)setTextContainer:(nullable NSTextContainer *)textContainer {
+    if (_textContainer == textContainer)
+        return;
+    NSTextContainer *oldContainer = _textContainer;
+    if (oldContainer != nil &&
+        [oldContainer respondsToSelector:@selector(textLayoutManager)] &&
+        [oldContainer textLayoutManager] == self &&
+        [oldContainer respondsToSelector:@selector(setTextLayoutManager:)]) {
+        [oldContainer setTextLayoutManager:nil];
+    }
+    _textContainer = textContainer;
+    if (textContainer != nil &&
+        [textContainer respondsToSelector:@selector(setTextLayoutManager:)]) {
+        [textContainer setTextLayoutManager:self];
+    }
+    _vpLayoutController = nil;
+    [_fragments removeAllObjects];
+    _fragmentsBuilt = NO;
+    _usageBoundsForTextContainer = NSZeroRect;
+}
+
 - (id)textViewportLayoutController {
     return _vpLayoutController;
 }

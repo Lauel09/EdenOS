@@ -213,6 +213,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     _ownsTextStorage=NO;
     _textContainer=[container retain];
     [_textContainer setTextView:self];
+    [self _edenSyncTK2Bridge];
     _textContainerInset=NSMakeSize(0,0);
 
     _isEditable=YES;
@@ -293,6 +294,20 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         // Be sure to remove our delegate as an observer before we die
         [self setDelegate:nil];
     }
+    if (_tk2BridgeLayoutManager != nil) {
+        if (_textStorage != nil) {
+            [_textStorage removeLayoutManager:_tk2BridgeLayoutManager];
+        }
+        [_tk2BridgeLayoutManager release];
+        _tk2BridgeLayoutManager = nil;
+    }
+    if (_tk2BridgeContainer != nil) {
+        if ([_tk2BridgeContainer respondsToSelector:@selector(_edenSetBridgeTextView:)]) {
+            [(id)_tk2BridgeContainer performSelector:@selector(_edenSetBridgeTextView:) withObject:nil];
+        }
+        [_tk2BridgeContainer release];
+        _tk2BridgeContainer = nil;
+    }
     if(_ownsTextStorage) {
         [_textStorage release];
     }
@@ -353,8 +368,58 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     return NSMakePoint(_textContainerInset.width,_textContainerInset.height);
 }
 
+-(void)_edenTeardownTK2Bridge {
+    if (_tk2BridgeLayoutManager != nil) {
+        if (_textStorage != nil) {
+            [_textStorage removeLayoutManager:_tk2BridgeLayoutManager];
+        }
+        [_tk2BridgeLayoutManager release];
+        _tk2BridgeLayoutManager = nil;
+    }
+    if (_tk2BridgeContainer != nil) {
+        if ([_tk2BridgeContainer respondsToSelector:@selector(_edenSetBridgeTextView:)]) {
+            [(id)_tk2BridgeContainer performSelector:@selector(_edenSetBridgeTextView:) withObject:nil];
+        }
+        [_tk2BridgeContainer release];
+        _tk2BridgeContainer = nil;
+    }
+}
+
+-(void)_edenSyncTK2Bridge {
+    [self _edenTeardownTK2Bridge];
+    if (_textContainer == nil || [_textContainer layoutManager] != nil)
+        return;
+    id tlm = [self textLayoutManager];
+    if (tlm == nil)
+        return;
+    id tcs = [self textContentStorage];
+    if (_textStorage == nil && tcs != nil &&
+        [tcs respondsToSelector:@selector(textStorage)]) {
+        _textStorage = [tcs textStorage];
+    }
+    if (_textStorage != nil) {
+        _tk2BridgeLayoutManager = [[NSLayoutManager alloc] init];
+        _tk2BridgeContainer = [[NSTextContainer alloc]
+            initWithContainerSize:[_textContainer containerSize]];
+        [_tk2BridgeContainer setWidthTracksTextView:[_textContainer widthTracksTextView]];
+        [_tk2BridgeContainer setHeightTracksTextView:[_textContainer heightTracksTextView]];
+        [_tk2BridgeContainer setLineFragmentPadding:[_textContainer lineFragmentPadding]];
+        if ([_tk2BridgeContainer respondsToSelector:@selector(_edenSetBridgeTextView:)]) {
+            [(id)_tk2BridgeContainer performSelector:@selector(_edenSetBridgeTextView:) withObject:self];
+        }
+        [_textStorage addLayoutManager:_tk2BridgeLayoutManager];
+        [_tk2BridgeLayoutManager addTextContainer:_tk2BridgeContainer];
+        [self _configureTextContainerSize];
+    }
+}
+
+-(NSTextContainer *)_edenLayoutContainer {
+    return ([_textContainer layoutManager] != nil) ? _textContainer : _tk2BridgeContainer;
+}
+
 -(NSLayoutManager *)layoutManager {
-    return [_textContainer layoutManager];
+    NSLayoutManager *lm = [_textContainer layoutManager];
+    return lm != nil ? lm : _tk2BridgeLayoutManager;
 }
 
 -(NSTextStorage *)textStorage {
@@ -395,6 +460,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
 -(void)setTextContainer:(NSTextContainer *)container {
     if(container!=_textContainer){
+        [self _edenTeardownTK2Bridge];
         container=[container retain];
         [_textContainer release];
         _textContainer=container;
@@ -404,11 +470,14 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
             _ownsTextStorage=NO;
         }
         _textStorage = [[_textContainer layoutManager] textStorage];
+        [self _edenSyncTK2Bridge];
     }
 }
 
 -(void)setTextContainerInset:(NSSize)size {
     _textContainerInset=size;
+    [self _configureTextContainerSize];
+    [self setNeedsDisplay:YES];
 }
 
 -(void)setUsesRuler:(BOOL)flag {
@@ -554,10 +623,16 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     [self setNeedsDisplayInRect:rect];
 }
 
+- (BOOL)importsGraphics { return _importsGraphics; }
+- (void)setImportsGraphics:(BOOL)flag { _importsGraphics = flag; }
 - (BOOL)isAutomaticQuoteSubstitutionEnabled { return _automaticQuoteSubstitutionEnabled; }
 - (void)setAutomaticQuoteSubstitutionEnabled:(BOOL)flag { _automaticQuoteSubstitutionEnabled = flag; }
 - (BOOL)isAutomaticDashSubstitutionEnabled { return _automaticDashSubstitutionEnabled; }
 - (void)setAutomaticDashSubstitutionEnabled:(BOOL)flag { _automaticDashSubstitutionEnabled = flag; }
+- (BOOL)isAutomaticLinkDetectionEnabled { return _automaticLinkDetectionEnabled; }
+- (void)setAutomaticLinkDetectionEnabled:(BOOL)flag { _automaticLinkDetectionEnabled = flag; }
+- (BOOL)isAutomaticDataDetectionEnabled { return _automaticDataDetectionEnabled; }
+- (void)setAutomaticDataDetectionEnabled:(BOOL)flag { _automaticDataDetectionEnabled = flag; }
 - (BOOL)isAutomaticTextReplacementEnabled { return _automaticTextReplacementEnabled; }
 - (void)setAutomaticTextReplacementEnabled:(BOOL)flag { _automaticTextReplacementEnabled = flag; }
 - (BOOL)isAutomaticPeriodSubstitutionEnabled { return _automaticPeriodSubstitutionEnabled; }
@@ -597,7 +672,24 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     (void)range;
     return string;
 }
-- (id)textContentStorage { return nil; }
+- (id)textLayoutManager {
+    if (_textContainer != nil &&
+        [_textContainer respondsToSelector:@selector(textLayoutManager)]) {
+        return [(id)_textContainer textLayoutManager];
+    }
+    return nil;
+}
+- (id)textContentStorage {
+    id tlm = [self textLayoutManager];
+    if (tlm != nil && [tlm respondsToSelector:@selector(textContentManager)]) {
+        id cm = [tlm textContentManager];
+        Class tcsClass = NSClassFromString(@"NSTextContentStorage");
+        if (cm != nil && (tcsClass == Nil || [cm isKindOfClass:tcsClass])) {
+            return cm;
+        }
+    }
+    return nil;
+}
 - (id)textFinder { return _textFinder; }
 - (void)setTextFinder:(id)finder {
     if (_textFinder != finder) {
@@ -721,7 +813,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         return;
 
     NSLayoutManager *layoutManager = [self layoutManager];
-    NSTextContainer *container = [self textContainer];
+    NSTextContainer *container = [self _edenLayoutContainer];
     if (layoutManager == nil || container == nil)
         return;
 
@@ -1006,7 +1098,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         glyphRange.length=1;
     }
     else {
-        glyphRange=[layoutManager glyphRangeForBoundingRect:glyphRect inTextContainer:[self textContainer]];
+        glyphRange=[layoutManager glyphRangeForBoundingRect:glyphRect inTextContainer:[self _edenLayoutContainer]];
     }
     [layoutManager drawBackgroundForGlyphRange:glyphRange atPoint:origin];
     [layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:origin];
@@ -1046,7 +1138,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
             result.size.width=1;
         } else {
             NSUInteger  rectCount=0;
-            NSRect * rectArray=[[self layoutManager] rectArrayForCharacterRange:range withinSelectedCharacterRange:range inTextContainer:[self textContainer] rectCount:&rectCount];
+            NSRect * rectArray=[[self layoutManager] rectArrayForCharacterRange:range withinSelectedCharacterRange:range inTextContainer:[self _edenLayoutContainer] rectCount:&rectCount];
             result=rectArray[0];
         }
         result.size.width=1;
@@ -1056,7 +1148,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         } else {
             NSRange glyphRange=[[self layoutManager] glyphRangeForCharacterRange:range actualCharacterRange:NULL];
 
-            result=[[self layoutManager] boundingRectForGlyphRange:glyphRange inTextContainer:[self textContainer]];
+            result=[[self layoutManager] boundingRectForGlyphRange:glyphRange inTextContainer:[self _edenLayoutContainer]];
         }
     }
 
@@ -2041,7 +2133,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     point.x-=_textContainerInset.width;
     point.y-=_textContainerInset.height;
 
-    return [[self layoutManager] glyphIndexForPoint:point inTextContainer:_textContainer fractionOfDistanceThroughGlyph:fraction];
+    return [[self layoutManager] glyphIndexForPoint:point inTextContainer:[self _edenLayoutContainer] fractionOfDistanceThroughGlyph:fraction];
 }
 
 - (void)pageUp:sender {
@@ -2501,6 +2593,9 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 // Add attributes with undo support
 -(void)_addAttributes:(NSDictionary *)attributes range:(NSRange)range
 {
+    if (range.length == 0) {
+        return;
+    }
     if (_allowsUndo && self.undoManager) {
         [self breakUndoCoalescing];
 
@@ -2520,6 +2615,9 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 // Remove attributes with undo support
 -(void)_removeAttribute:(NSString *)key range:(NSRange)range
 {
+    if (range.length == 0) {
+        return;
+    }
     if (_allowsUndo && self.undoManager) {
         [self breakUndoCoalescing];
 
@@ -2781,6 +2879,9 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
         containerSize.height=[self bounds].size.height-_textContainerInset.height*2;
 
     [[self textContainer] setContainerSize:containerSize];
+    if (_tk2BridgeContainer != nil) {
+        [_tk2BridgeContainer setContainerSize:containerSize];
+    }
 }
 
 -(void)sizeToFit {
@@ -2789,7 +2890,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 
     [self _configureTextContainerSize];
 
-    usedRect=[[self layoutManager] usedRectForTextContainer:[self textContainer]];
+    usedRect=[[self layoutManager] usedRectForTextContainer:[self _edenLayoutContainer]];
     extraRect=[[self layoutManager] extraLineFragmentUsedRect];
     if (!NSEqualRects(extraRect, NSZeroRect)) {
         extraRect.size.width=NSMaxX(usedRect)-NSMinX(extraRect);
@@ -3129,7 +3230,7 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
     NSRect          glyphRect=rect;
     glyphRect.origin.x-=_textContainerInset.width;
     glyphRect.origin.y-=_textContainerInset.height;
-    NSRange gRange = gRange=[layoutManager glyphRangeForBoundingRect:glyphRect inTextContainer:[self textContainer]];
+    NSRange gRange = [layoutManager glyphRangeForBoundingRect:glyphRect inTextContainer:[self _edenLayoutContainer]];
 
     if([self drawsBackground]){
         [_backgroundColor setFill];
@@ -3412,10 +3513,15 @@ NSString * const NSOldSelectedCharacterRange=@"NSOldSelectedCharacterRange";
 }
 
 -(void)_continuousSpellCheckWithInvalidatedRange:(NSRange)invalidatedRange {
+    if (!_isContinuousSpellCheckingEnabled) {
+        if (invalidatedRange.length > 0) {
+            [[self layoutManager] removeTemporaryAttribute:NSSpellingStateAttributeName forCharacterRange:invalidatedRange];
+        }
+        return;
+    }
+
     NSString *string=[self string];
     NSUInteger start, end;
-
-    // TODO, truncate invalidated range to string size if needed
 
     // round range to nearest paragraphs
 
