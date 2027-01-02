@@ -1,11 +1,11 @@
 /* F11 cg-render probe (extends F3 diff-cg cgprobe): offscreen CGBitmapContext renders, PNG out.
-   Same source builds on macOS host (SDK) and ravynOS guest (sysroot).
+   Same source builds on macOS host (SDK) and EdenOS guest (sysroot).
    Each probe prints FNV-1a over bitmap bytes + 4 sample pixels, writes
    <out>/pNN.png and a base64 line `PNG64 NN <chars>` (chunked) so a
    serial-only guest run can be reconstructed host-side for SSIM.
    Build host: clang -x objective-c -DF3_HOST cgprobe.c -framework CoreGraphics
      -framework CoreText -framework ImageIO -framework Foundation
-   Build guest: ravyn clang --sysroot=<ravyn sdk> -F<sysroot>/.../Frameworks
+   Build guest: Eden clang --sysroot=<EdenOS sdk> -F<sysroot>/.../Frameworks
      cgprobe.c -framework CoreGraphics -framework CoreText
      -framework ImageIO -framework Foundation -lobjc
    Only public SDK API is used (CG/CT/ImageIO headers). */
@@ -252,7 +252,7 @@ int main(int argc, char **argv)
 #ifdef F3_HOST
         CFAttributedStringRef as = CFAttributedStringCreate(NULL, str, attrs);
 #else
-        /* ravyn Foundation lacks CFAttributedStringCreate; NSAttributedString
+        /* Eden Foundation lacks CFAttributedStringCreate; NSAttributedString
            is the toll-free-bridged type CTLineCreateWithAttributedString
            consumes on this platform too. */
         CFAttributedStringRef as = (CFAttributedStringRef)[[NSAttributedString alloc] initWithString:(NSString *)str attributes:(NSDictionary *)attrs];

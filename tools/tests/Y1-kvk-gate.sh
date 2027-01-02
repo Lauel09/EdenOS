@@ -1,7 +1,7 @@
 #!/bin/sh
 # Y1 gate: WSInput's evdev->kVK projection must match Apple HIToolbox Events.h.
 # Compiles a probe against the REAL CoreServices/WindowServer/WSInput.h with
-# the private ravyn toolchain, then checks kVK_ANSI_A / Return / LeftArrow and
+# the private Eden toolchain, then checks kVK_ANSI_A / Return / LeftArrow and
 # the unmapped sentinel against the host SDK.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

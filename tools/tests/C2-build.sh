@@ -70,7 +70,7 @@ CFLAGS_COMMON=(
 )
 LDFLAGS_COMMON=($ARCHFLAG --sysroot="$SDK" -mmacos-version-min=10.15 -fuse-ld="$LD")
 
-# Apple libarchive sources (BSD-2 / Apple headers retained) + ravyn shims that
+# Apple libarchive sources (BSD-2 / Apple headers retained) + Eden shims that
 # are NOT iconv/libxml2 (those are now real dylibs).
 LIB_SRCS=()
 for f in contrib/libarchive/libarchive/*.c; do

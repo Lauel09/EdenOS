@@ -1,5 +1,5 @@
 /*-
- * logger(1) for ravynOS -- clean-room implementation of Apple's logger(1).
+ * logger(1) for EdenOS -- clean-room implementation of Apple's logger(1).
  *
  * Uses the Apple syslog(3) API in libSystem (which routes through ASL to
  * syslogd), with logger's -p facility.level, -t tag and -i pid options.  The

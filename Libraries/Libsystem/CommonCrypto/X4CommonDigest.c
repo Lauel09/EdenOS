@@ -1,10 +1,10 @@
 /*
- * X4CommonDigest.c - user-space CommonCrypto digest bridge for ravynOS.
+ * X4CommonDigest.c - user-space CommonCrypto digest bridge for EdenOS.
  *
  * Implements the Apple CommonCrypto digest ABI (the CC_{MD5,SHA1,SHA224,
  * SHA256,SHA384,SHA512}_{Init,Update,Final} and one-shot symbols) on top of
  * the corecrypto digest model sprint 1 added in corecrypto_stubs.c.  This is
- * ravyn-original glue: the algorithms are the published FIPS 180-4 / RFC 1321
+ * EdenOS-original glue: the algorithms are the published FIPS 180-4 / RFC 1321
  * digests and the context layouts are Apple's *public* ABI.
  *
  * Apple: /usr/include/CommonCrypto/CommonDigest.h (CC_MD5_CTX, CC_SHA1_CTX,
@@ -364,9 +364,9 @@ int CC_SHA384_Final(unsigned char *md,CC_SHA512_CTX *c){sha512_final_ctx(md,c,48
 unsigned char *CC_SHA512(const void*d,CC_LONG n,unsigned char*md){if(!md)return NULL;CC_SHA512_CTX c;CC_SHA512_Init(&c);CC_SHA512_Update(&c,d,n);CC_SHA512_Final(md,&c);return md;}
 unsigned char *CC_SHA384(const void*d,CC_LONG n,unsigned char*md){if(!md)return NULL;CC_SHA512_CTX c;CC_SHA384_Init(&c);CC_SHA384_Update(&c,d,n);CC_SHA384_Final(md,&c);return md;}
 
-/* Preserve the existing ravyn libcommonCrypto stub so replacing this dylib
+/* Preserve the existing Eden libcommonCrypto stub so replacing this dylib
  * does not regress libsystem_c's arc4_init (undefined _ccrng from libdyld).
- * Apple: real libcommonCrypto/corecrypto supplies ccrng(); ravyn keeps the
+ * Apple: real libcommonCrypto/corecrypto supplies ccrng(); Eden keeps the
  * historical stub behavior (return 0) until corecrypto supplies a real RNG. */
 int ccrng(void) { return 0; }
 

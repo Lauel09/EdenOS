@@ -3,7 +3,7 @@
  * AES-CMAC, the CCDigest* context API and CCKeyDerivationHMac (PBKDF2, HKDF,
  * counter-mode and ANSI X9.63).
  *
- * ravyn-original.  Sources: public standards (RFC 3394, RFC 4493, RFC 5869,
+ * EdenOS-original.  Sources: public standards (RFC 3394, RFC 4493, RFC 5869,
  * RFC 8018, SP 800-108, ANSI X9.63), SDK CommonSymmetricKeywrap.h and
  * CommonHMAC.h, and the Apple OSS public header declarations in
  * include/Private/*.h (declarations only).  No Apple implementation source

@@ -1,4 +1,4 @@
-/* NSJSONSerialization.m -- compact JSON writer for ravynOS Foundation.
+/* NSJSONSerialization.m -- compact JSON writer for EdenOS Foundation.
  *
  * Apple's NSJSONSerialization is part of the closed Foundation framework, so
  * this implementation is written against its public API and host-probe
@@ -650,7 +650,7 @@ static void appendJSONValue(NSMutableData *data, id obj, NSJSONWritingOptions op
 }
 
 /* D5's host-built JSON probe reads the parsed dictionary with `o[@"a"]`.
- * ravyn's NSDictionary does not implement the Foundation subscripting
+ * Eden's NSDictionary does not implement the Foundation subscripting
  * selector yet; supply the one-method compatibility shim here so the
  * unmodified host binary runs.  The proper home is NSDictionary itself
  * (cross-lane request in the E8 handoff). */

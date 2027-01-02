@@ -1,4 +1,4 @@
-/* ravynOS Foundation constant strings and helpers that macOS binaries
+/* EdenOS Foundation constant strings and helpers that macOS binaries
    import from Foundation; values from host probes (tools/tests/diff-cf). */
 #import <Foundation/NSData.h>
 #import <Foundation/NSError.h>

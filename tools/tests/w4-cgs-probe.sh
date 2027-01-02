@@ -1,6 +1,6 @@
 #!/bin/sh
 # W4 item 4 gate: compile tools/tests/w4-cgs-probe.c unchanged for the macOS
-# host and the ravynOS guest, boot the guest, and require every deterministic
+# host and the EdenOS guest, boot the guest, and require every deterministic
 # line to match.  A mismatch prints the differing keys (never a guessed cause).
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

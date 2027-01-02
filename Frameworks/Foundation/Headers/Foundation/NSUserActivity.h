@@ -1,4 +1,4 @@
-/* ravynOS NSUserActivity: API per macOS SDK Foundation/NSUserActivity.h. */
+/* EdenOS NSUserActivity: API per macOS SDK Foundation/NSUserActivity.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>

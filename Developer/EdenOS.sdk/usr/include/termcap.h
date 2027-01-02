@@ -1,5 +1,5 @@
 /*
- * termcap.h stub for ravynOS SDK.
+ * termcap.h stub for EdenOS SDK.
  *
  * libedit is built without -lncurses; termcap functions (tgetent, tgetstr,
  * tgoto, tputs, ...) are declared as extern in libedit/src/terminal.c and are

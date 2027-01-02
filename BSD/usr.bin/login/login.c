@@ -1,7 +1,7 @@
 /*-
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * login(1) for ravynOS: the multi-user console login that getty(8) execs.
+ * login(1) for EdenOS: the multi-user console login that getty(8) execs.
  * Deliberately small -- no utmp/utmpx accounting, no PAM, no Kerberos -- but
  * it does the parts the console gate needs: read the name, check the local
  * password field, become the user, and exec the login shell.

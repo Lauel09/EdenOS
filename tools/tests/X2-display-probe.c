@@ -1,14 +1,14 @@
 /*
  * X2 display-services host-vs-guest probe.
  *
- * Compiled unchanged for the macOS host and the ravynOS guest.  Lines named
+ * Compiled unchanged for the macOS host and the EdenOS guest.  Lines named
  * DSP_*OK / DSP_*RC / DSP_*VALID are deterministic observations of Apple's
  * public Quartz Display Services behavior and are compared between host and
  * guest.  DSP_*VALUE lines are machine-specific values; the shell gate checks
  * those against the guest's 1280x800 framebuffer instead.
  *
  * The platform's public CGGeometry.h supplies CGRect/CGSize/CGFloat (its
- * CGFloat is the ABI-correct width: double on Apple 64-bit, float in ravyn's
+ * CGFloat is the ABI-correct width: double on Apple 64-bit, float in Eden's
  * current header).  Function declarations are the public ABI shapes from
  * Apple's CGDirectDisplay.h.  No closed binary was inspected.
  */

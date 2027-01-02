@@ -4,7 +4,7 @@
 
 # EdenDesktopApp — AppKit desktop shell (guest arm64 + host validation).
 #
-#   make            ravynOS arm64 SDK (needs staged AppKit: A14 build)
+#   make            EdenOS arm64 SDK (needs staged AppKit: A14 build)
 #   make host       host Mac AppKit, output host-build/EdenDesktopApp
 #   make install    stage EdenDesktop.app into $(SYSROOT)/Applications
 

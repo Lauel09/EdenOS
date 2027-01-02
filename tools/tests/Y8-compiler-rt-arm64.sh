@@ -1,7 +1,7 @@
 #!/bin/sh
-# Y8: compiler-rt arm64 slices compile against the ravyn SDK.
+# Y8: compiler-rt arm64 slices compile against the Eden SDK.
 #
-# Regression probe for the SDK arm64-header gap: the ravyn SDK lacked
+# Regression probe for the SDK arm64-header gap: the Eden SDK lacked
 # TargetConditionals arm64 support, arm/*.h, machine/_endian.h and
 # libkern/arm/OSByteOrder.h, and carried a machine/arm/_types.h stub
 # that shadowed arm/_types.h.  Upstream compiler-rt builds

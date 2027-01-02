@@ -1,4 +1,4 @@
-/* ravynOS NSURLSession: API per macOS SDK Foundation/NSURLSession.h (core session, task, data/upload/download tasks, configuration and delegate protocols). */
+/* EdenOS NSURLSession: API per macOS SDK Foundation/NSURLSession.h (core session, task, data/upload/download tasks, configuration and delegate protocols). */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSURLRequest.h>
 #import <Foundation/NSHTTPCookieStorage.h>

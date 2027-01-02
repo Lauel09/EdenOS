@@ -1,5 +1,5 @@
 #!/bin/sh
-# Z1 host gate: ravynOS's Apple-derived keyboard constants must equal the
+# Z1 host gate: EdenOS's Apple-derived keyboard constants must equal the
 # values measured on the host Mac.  No guest boot needed.
 #   - key repeat delay / interval come from NXKeyRepeatThreshold() and
 #     NXKeyRepeatInterval() (Apple IOKit hidsystem; host probe ground truth).
@@ -36,7 +36,7 @@ clang -w -x objective-c -fobjc-arc -framework IOKit -framework AppKit -o "$T/pro
 host=$("$T/probe")
 echo "Z1-kbddefaults: $host"
 
-# ravyn constants under test.
+# Eden constants under test.
 delay=$(sed -n 's/^#define Z1_INITIAL_REPEAT_DELAY \([0-9.]*\).*/\1/p' \
         "$ROOT/CoreServices/WindowServer/WSInput.m")
 interval=$(sed -n 's/^#define Z1_KEY_REPEAT_INTERVAL  *(1.0 \/ \([0-9]*\).*/\1/p' \
@@ -63,7 +63,7 @@ for k, v in want.items():
     m = re.search(k + r"=0x([0-9a-fA-F]+)", line)
     if not m or int(m.group(1), 16) != v:
         sys.exit("Z1-kbddefaults: FAIL %s host != 0x%x" % (k, v))
-# The ravyn definitions must use the same bit numbers.
+# The Eden definitions must use the same bit numbers.
 hdr = open(os.path.join(root, "Frameworks/AppKit/NSEvent.subproj/NSEvent.h")).read()
 for name, bit in (("NSAlphaShiftKeyMask",16),("NSShiftKeyMask",17),
                   ("NSControlKeyMask",18),("NSAlternateKeyMask",19),

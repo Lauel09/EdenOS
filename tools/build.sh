@@ -159,7 +159,7 @@ set_options() {
             exec > >(tee -a ${logfile}) 2>&1
         fi
     fi
-    echo ":: ravynOS Build Tool [Prefix ${PREFIX} Cores ${CORES} Platform ${PLATFORM}]"
+    echo ":: EdenOS Build Tool [Prefix ${PREFIX} Cores ${CORES} Platform ${PLATFORM}]"
     echo ":: Host OS [${OSNAME}]"
     logdate "Starting"
 }

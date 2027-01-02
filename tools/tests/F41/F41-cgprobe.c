@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: MPL-2.0
  * F41 differential probe: CoreGraphics offscreen breadth.
  * Each line is "<check> = <value>"; values print floats as %a so the
- * output is exact and comparable between the macOS host and ravynOS.
- * Build on the host against the SDK, in the guest against ravynOS.
+ * output is exact and comparable between the macOS host and EdenOS.
+ * Build on the host against the SDK, in the guest against EdenOS.
  */
 #ifndef _XOPEN_SOURCE
 #define _XOPEN_SOURCE 600

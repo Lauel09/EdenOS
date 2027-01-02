@@ -1,5 +1,5 @@
 /* F9 text probe: offscreen CoreGraphics/CoreText text into a bitmap context.
-   Stock SDK only, so the same source runs on the macOS host and ravynOS.
+   Stock SDK only, so the same source runs on the macOS host and EdenOS.
    Prints per-check metrics (font creation, advances, text position, CT line
    bounds), ink statistics and the rendered bitmap as PNG64 for SSIM.
    Compare rules live in compare-text.py; thresholds are stated there. */

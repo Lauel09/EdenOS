@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* ravynOS NSOrderedCollectionDifference: clean-room from the public SDK
+/* EdenOS NSOrderedCollectionDifference: clean-room from the public SDK
    header and host behaviour probes (tools/tests/F42-probe/ordered.m). */
 #import <Foundation/NSOrderedCollectionDifference.h>
 #import <Foundation/NSOrderedCollectionChange.h>

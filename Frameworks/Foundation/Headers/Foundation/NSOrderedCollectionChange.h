@@ -1,4 +1,4 @@
-/* ravynOS NSOrderedCollectionChange: API per macOS SDK
+/* EdenOS NSOrderedCollectionChange: API per macOS SDK
    Foundation/NSOrderedCollectionChange.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSObjCRuntime.h>

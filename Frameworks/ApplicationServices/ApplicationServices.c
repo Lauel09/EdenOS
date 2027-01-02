@@ -1,4 +1,4 @@
-/* ravynOS: ApplicationServices umbrella translation unit (re-exports only). */
+/* EdenOS: ApplicationServices umbrella translation unit (re-exports only). */
 
 double ApplicationServicesVersionNumber = 66.0;
 char ApplicationServicesVersionString[] =

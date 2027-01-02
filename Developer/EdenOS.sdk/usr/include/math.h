@@ -1,5 +1,5 @@
 /*
- * <math.h> for ravynOS (x86_64), compatible with macOS's: same FP_* values,
+ * <math.h> for EdenOS (x86_64), compatible with macOS's: same FP_* values,
  * classification as type-generic macros (compiler builtins, so nothing is
  * imported), math_errhandling via __math_errhandling(), and the macOS
  * extensions (__sincos_stret, __exp10, __sinpi ...).  Implemented by

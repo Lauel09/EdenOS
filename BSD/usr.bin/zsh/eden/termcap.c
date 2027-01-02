@@ -5,9 +5,9 @@
  */
 
 /*
- * termcap.c - minimal built-in termcap library for the ravynOS zsh build.
+ * termcap.c - minimal built-in termcap library for the EdenOS zsh build.
  *
- * The ravynOS sysroot has no curses/termcap library and no terminfo or
+ * The EdenOS sysroot has no curses/termcap library and no terminfo or
  * /etc/termcap database (libedit only carries no-op stubs).  zsh's ZLE needs
  * a working tgetent()/tgetstr()/tgetnum()/tgetflag()/tgoto()/tputs(), so this
  * provides them over a small table of built-in entries (the terminals seen on

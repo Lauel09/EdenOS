@@ -1,5 +1,5 @@
 /*
- * curses.h stub for ravynOS SDK.
+ * curses.h stub for EdenOS SDK.
  *
  * libedit is built without -lncurses/-lcurses.  Its config.h defines
  * HAVE_CURSES_H / HAVE_NCURSES_H, so it tries to include these headers.

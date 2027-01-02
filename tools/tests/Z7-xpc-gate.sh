@@ -1,6 +1,6 @@
 #!/bin/bash
 # Z7 gate: xpc_dictionary_{get,set}_data host/guest parity.  Same probe source
-# built with Apple's toolchain and the ravyn cross toolchain; one foreground
+# built with Apple's toolchain and the Eden cross toolchain; one foreground
 # boot under a shared bootslot.
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

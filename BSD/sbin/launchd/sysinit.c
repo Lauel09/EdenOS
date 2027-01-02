@@ -12,10 +12,10 @@
  *     from /System/Library/CoreServices/SystemVersion.plist.
  * The XNU sysctl handler for kern.osproductversion (kern_sysctl.c) documents
  * that the value "Can only ever be set by launchd, and only once at boot".
- * The ravyn launchd port omitted this initialization, leaving all three
+ * The Eden launchd port omitted this initialization, leaving all three
  * sysctls empty (PROGRESS.md defect 3; Z5/Z6 cross-lane requests).
  *
- * This is a ravyn-original helper so the Apple-derived launchd sources stay
+ * This is an EdenOS-original helper so the Apple-derived launchd sources stay
  * untouched apart from a single call site.  It deliberately avoids a
  * CoreFoundation dependency: PID 1 launchd here links only libSystem, and
  * CoreFoundation is not safe before launchd has finished setting up its Mach
@@ -128,7 +128,7 @@ read_systemversion_plist(void)
 }
 
 void
-ravyn_pid1_sysinit(void)
+eden_pid1_sysinit(void)
 {
 	char cur[256];
 	char value[128];

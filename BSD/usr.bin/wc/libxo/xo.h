@@ -1,6 +1,6 @@
 /*-
  * X1 port note: Apple's wc (text_cmds) uses libxo text-style output, but the
- * ravynOS SDK has no libxo.  This header declares the small subset the tool
+ * EdenOS SDK has no libxo.  This header declares the small subset the tool
  * uses; xo.c implements text-style formatting identically to libxo's XO_STYLE_TEXT.
  */
 #ifndef _X1_LIBXO_XO_H_

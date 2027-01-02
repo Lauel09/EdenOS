@@ -2,7 +2,7 @@
 # Y6 item 5: one-boot kernel-parity gate.
 #
 # Builds tools/tests/Y6-{sysctl,libproc,limits,time}.c for the macOS host and
-# the ravynOS guest, boots once, and prints one table comparing host vs guest.
+# the EdenOS guest, boots once, and prints one table comparing host vs guest.
 # Arch/RAM/CPU/launchd-dependent values are recorded as INFO, not compared:
 # the host is arm64/16 GB/10 CPU+launchd, the guest is x86_64/2 GB/1 CPU.
 #

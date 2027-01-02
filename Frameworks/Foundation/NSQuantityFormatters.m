@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* ravynOS NSEnergyFormatter, NSLengthFormatter, NSMassFormatter: clean-room
+/* EdenOS NSEnergyFormatter, NSLengthFormatter, NSMassFormatter: clean-room
    from the public SDK headers and en_US host behaviour probes
    (tools/tests/F42-probe/formatters.m and its committed golden). */
 #import <Foundation/NSEnergyFormatter.h>

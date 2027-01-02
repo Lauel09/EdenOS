@@ -210,7 +210,7 @@ int __isinf(double x) { return c61_d_isinf_raising(x); }
 int isinf(double x) { return c61_d_isinf_raising(x); }	/* legacy export */
 
 /*
- * ravynOS legacy ABI: the SDK's math.h before 2026-11-11 declared these
+ * EdenOS legacy ABI: the SDK's math.h before 2026-11-11 declared these
  * classification macros as double-argument functions, and binaries built
  * against it (libsystem_c, ICU, CoreFoundation, Foundation, /bin/sleep)
  * import them.  macOS has none of these except isinf; the current math.h

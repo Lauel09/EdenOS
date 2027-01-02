@@ -1,5 +1,5 @@
 /*
- * A8CFStringTokenizer.c -- CFStringTokenizer for ravynOS.
+ * A8CFStringTokenizer.c -- CFStringTokenizer for EdenOS.
  *
  * Clean-room implementation from the public CFStringTokenizer.h interface
  * and host-observed behaviour (tools/tests/diff-cf/probes/32-cfstringtokenizer.m),

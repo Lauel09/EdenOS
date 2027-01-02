@@ -4,14 +4,14 @@
  * Licensed under this file's existing license terms.
  */
 
-/* ravynOS build compat for Apple open-source libxml2 2.9.13.
+/* EdenOS build compat for Apple open-source libxml2 2.9.13.
  *
  * This is ravyn-side build glue only: Apple's sources are unmodified.  It
- * supplies macros that Apple's internal SDK provides but the ravynOS SDK's
+ * supplies macros that Apple's internal SDK provides but the EdenOS SDK's
  * original os/log.h and older dyld_priv.h do not.
  */
-#ifndef RAVYN_C2_LIBXML2_COMPAT_H
-#define RAVYN_C2_LIBXML2_COMPAT_H
+#ifndef EDEN_C2_LIBXML2_COMPAT_H
+#define EDEN_C2_LIBXML2_COMPAT_H
 
 #include <errno.h>
 
@@ -25,7 +25,7 @@
 #define OS_COLD
 #endif
 
-/* The ravynOS SDK predates these dyld version aliases.  These two symbols are
+/* The EdenOS SDK predates these dyld version aliases.  These two symbols are
  * used only by Apple's internal linkedOnOrAfter* helpers, which are not part
  * of the public ABI (they are absent from libxml2.exp / libxml2.2.tbd). */
 #ifndef dyld_fall_2022_os_versions
