@@ -5395,24 +5395,31 @@ static void sls_persist_harmony_prefs(const char *theme_id, uint32_t theme, uint
         accent_str = CFSTR("Teal");
         break;
     }
-    if (theme_id_str) {
-        CFPreferencesSetAppValue(CFSTR("ThemeId"), theme_id_str, domain);
-        CFRelease(theme_id_str);
-    }
-    CFPreferencesSetAppValue(CFSTR("ThemeFamily"), theme_str, domain);
-    CFPreferencesSetAppValue(CFSTR("AccentColor"), accent_str, domain);
-    CFPreferencesSetAppValue(CFSTR("EnableBackdropBlur"),
-                             (blur > 0u) ? kCFBooleanTrue : kCFBooleanFalse, domain);
     int32_t glass_lvl = (blur > 2u) ? 2 : (int32_t)blur;
     CFNumberRef glass_num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &glass_lvl);
-    if (glass_num) {
-        CFPreferencesSetAppValue(CFSTR("GlassStyle"), glass_num, domain);
-        CFRelease(glass_num);
+    CFMutableDictionaryRef batch = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 8, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (batch != NULL) {
+        if (theme_id_str != NULL)
+            CFDictionarySetValue(batch, CFSTR("ThemeId"), theme_id_str);
+        CFDictionarySetValue(batch, CFSTR("ThemeFamily"), theme_str);
+        CFDictionarySetValue(batch, CFSTR("AccentColor"), accent_str);
+        CFDictionarySetValue(batch, CFSTR("EnableBackdropBlur"),
+                             (blur > 0u) ? kCFBooleanTrue : kCFBooleanFalse);
+        if (glass_num != NULL)
+            CFDictionarySetValue(batch, CFSTR("GlassStyle"), glass_num);
+        CFDictionarySetValue(batch, CFSTR("ReduceMotion"),
+                             reduce_motion ? kCFBooleanTrue : kCFBooleanFalse);
+        CFDictionarySetValue(batch, CFSTR("IncreaseContrast"),
+                             high_contrast ? kCFBooleanTrue : kCFBooleanFalse);
+        CFPreferencesSetMultiple(batch, NULL, domain, kCFPreferencesCurrentUser,
+                                 kCFPreferencesAnyHost);
+        CFRelease(batch);
     }
-    CFPreferencesSetAppValue(CFSTR("ReduceMotion"),
-                             reduce_motion ? kCFBooleanTrue : kCFBooleanFalse, domain);
-    CFPreferencesSetAppValue(CFSTR("IncreaseContrast"),
-                             high_contrast ? kCFBooleanTrue : kCFBooleanFalse, domain);
+    if (theme_id_str != NULL)
+        CFRelease(theme_id_str);
+    if (glass_num != NULL)
+        CFRelease(glass_num);
     (void)CFPreferencesAppSynchronize(domain);
 }
 

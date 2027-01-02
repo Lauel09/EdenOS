@@ -701,10 +701,10 @@ final class DockController: NSObject, NSApplicationDelegate {
         var cTheme = harmony.currentTheme()
         let new = ThemeSnapshot(cTheme: cTheme, generation: harmony.themeGeneration())
         theme = new
-        if old.family != new.family || old.dark != new.dark || old.accent != new.accent ||
-            old.classic != new.classic || old.highContrast != new.highContrast {
+        if old.family != new.family || old.classic != new.classic {
             // Icon art (Harmony family, procedural fallback colours) is keyed
-            // by theme family only, so any art-affecting change drops the cache.
+            // by theme family only, so Light/Dark, accent, and high-contrast
+            // switches reuse existing icon textures.
             DockHost.invalidateIconTextures()
         }
         let now = clockNow()

@@ -4949,6 +4949,11 @@ static void sui_handle_harmony_notify(void) {
                          (CUIHarmonyAccent)cur_acc, cur_blur != 0, false, &refreshed);
 
     pthread_mutex_lock(&g_sui.lock);
+    if (g_sui.hsui_theme_valid && g_sui.dark_mode == cur_dark && g_sui.harmony_family == cur_fam &&
+        g_sui.harmony_accent == cur_acc && g_sui.harmony_blur == cur_blur) {
+        pthread_mutex_unlock(&g_sui.lock);
+        return;
+    }
     g_sui.dark_mode = cur_dark;
     g_sui.last_sls_dark = cur_dark;
     g_sui.harmony_family = cur_fam;

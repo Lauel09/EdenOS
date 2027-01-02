@@ -582,7 +582,7 @@ static void ca_commit_client_slot(int slot_idx)
     req.surface_ports_ool.type = MACH_MSG_OOL_PORTS_DESCRIPTOR;
     req.context_id = context_id;
     req.node_count = sb->count;
-    req.present_now = 1;
+    req.present_now = 0;
     req.surface_port_count = req.surface_ports_ool.count;
 
     struct {

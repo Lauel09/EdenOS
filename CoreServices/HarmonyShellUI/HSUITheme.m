@@ -284,11 +284,10 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
     bool reduceMotion = false;
     CUIHarmonyThemeFamily family = CUIHarmonyThemeFamilyModern;
     CUIHarmonyAccent accent = CUIHarmonyAccentTeal;
+    char themeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
+    bool blurEnabled = true;
 
-    CFStringRef harmonyDomain = CFSTR("org.edenos.Harmony");
-    CFPreferencesAppSynchronize(harmonyDomain);
     CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
-
     CFPropertyListRef style =
         CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"), kCFPreferencesAnyApplication);
     if (style) {
@@ -300,58 +299,7 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
         CFRelease(style);
     }
 
-    char themeId[CUI_HARMONY_THEME_ID_MAX] = "modern";
-    CFPropertyListRef idStr = CFPreferencesCopyAppValue(CFSTR("ThemeId"), harmonyDomain);
-    if (idStr) {
-        if (CFGetTypeID(idStr) == CFStringGetTypeID()) {
-            char buf[CUI_HARMONY_THEME_ID_MAX] = {0};
-            if (CFStringGetCString((CFStringRef)idStr, buf, (CFIndex)sizeof(buf),
-                                   kCFStringEncodingUTF8) &&
-                buf[0] != '\0') {
-                snprintf(themeId, sizeof(themeId), "%s", buf);
-                family = CUIHarmonyThemeLegacyFamilyFromId(themeId);
-            }
-        }
-        CFRelease(idStr);
-    } else {
-        uint32_t rawFamily = 0;
-        if (hsui_cf_read_uint32(CFSTR("ThemeFamily"), harmonyDomain, &rawFamily)) {
-            family = hsui_sanitize_family(rawFamily);
-            snprintf(themeId, sizeof(themeId), "%s", CUIHarmonyThemeIdFromLegacyFamily(family));
-        } else {
-            CFPropertyListRef famStr =
-                CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), harmonyDomain);
-            if (famStr) {
-                if (CFGetTypeID(famStr) == CFStringGetTypeID()) {
-                    char buf[CUI_HARMONY_THEME_ID_MAX] = {0};
-                    if (CFStringGetCString((CFStringRef)famStr, buf, (CFIndex)sizeof(buf),
-                                           kCFStringEncodingUTF8) &&
-                        buf[0] != '\0') {
-                        snprintf(themeId, sizeof(themeId), "%s", buf);
-                        family = CUIHarmonyThemeLegacyFamilyFromId(themeId);
-                    }
-                }
-                CFRelease(famStr);
-            }
-        }
-    }
-
-    char resolvedId[CUI_HARMONY_THEME_ID_MAX] = "modern";
-    (void)CUIHarmonyThemeResolveId(themeId, resolvedId, sizeof(resolvedId));
-    snprintf(themeId, sizeof(themeId), "%s", resolvedId);
-    family = CUIHarmonyThemeLegacyFamilyFromId(resolvedId);
-
-    bool blurEnabled = CUIHarmonyThemeDefaultBackdropBlurForId(resolvedId);
-
-    uint32_t rawAccent = 0;
-    if (hsui_cf_read_uint32(CFSTR("AccentColor"), harmonyDomain, &rawAccent)) {
-        accent = hsui_sanitize_accent(rawAccent);
-    }
-
-    (void)hsui_cf_read_bool(CFSTR("EnableBackdropBlur"), harmonyDomain, &blurEnabled);
-    (void)hsui_cf_read_bool(CFSTR("ReduceMotion"), harmonyDomain, &reduceMotion);
-    (void)hsui_cf_read_bool(CFSTR("IncreaseContrast"), harmonyDomain, &highContrast);
-
+    bool gotFromSLS = false;
 #if !defined(HSUI_HOST_TEST)
     SLHarmonyPreferences hp;
     memset(&hp, 0, sizeof(hp));
@@ -364,12 +312,73 @@ bool HSUIThemeReadSystemPreferences(HSUIThemePreferences *outPrefs) {
             family = hsui_sanitize_family(hp.theme_family);
             snprintf(themeId, sizeof(themeId), "%s", CUIHarmonyThemeIdFromLegacyFamily(family));
         }
+        char resolvedId[CUI_HARMONY_THEME_ID_MAX] = "modern";
+        (void)CUIHarmonyThemeResolveId(themeId, resolvedId, sizeof(resolvedId));
+        snprintf(themeId, sizeof(themeId), "%s", resolvedId);
+        family = CUIHarmonyThemeLegacyFamilyFromId(resolvedId);
         accent = hsui_sanitize_accent(hp.accent_color);
         blurEnabled = (hp.enable_backdrop_blur != 0);
         reduceMotion = (hp.reduce_motion != 0);
         highContrast = (hp.increase_contrast != 0);
+        gotFromSLS = true;
     }
 #endif
+
+    if (!gotFromSLS) {
+        CFStringRef harmonyDomain = CFSTR("org.edenos.Harmony");
+        CFPreferencesAppSynchronize(harmonyDomain);
+
+        CFPropertyListRef idStr = CFPreferencesCopyAppValue(CFSTR("ThemeId"), harmonyDomain);
+        if (idStr) {
+            if (CFGetTypeID(idStr) == CFStringGetTypeID()) {
+                char buf[CUI_HARMONY_THEME_ID_MAX] = {0};
+                if (CFStringGetCString((CFStringRef)idStr, buf, (CFIndex)sizeof(buf),
+                                       kCFStringEncodingUTF8) &&
+                    buf[0] != '\0') {
+                    snprintf(themeId, sizeof(themeId), "%s", buf);
+                    family = CUIHarmonyThemeLegacyFamilyFromId(themeId);
+                }
+            }
+            CFRelease(idStr);
+        } else {
+            uint32_t rawFamily = 0;
+            if (hsui_cf_read_uint32(CFSTR("ThemeFamily"), harmonyDomain, &rawFamily)) {
+                family = hsui_sanitize_family(rawFamily);
+                snprintf(themeId, sizeof(themeId), "%s", CUIHarmonyThemeIdFromLegacyFamily(family));
+            } else {
+                CFPropertyListRef famStr =
+                    CFPreferencesCopyAppValue(CFSTR("ThemeFamily"), harmonyDomain);
+                if (famStr) {
+                    if (CFGetTypeID(famStr) == CFStringGetTypeID()) {
+                        char buf[CUI_HARMONY_THEME_ID_MAX] = {0};
+                        if (CFStringGetCString((CFStringRef)famStr, buf, (CFIndex)sizeof(buf),
+                                               kCFStringEncodingUTF8) &&
+                            buf[0] != '\0') {
+                            snprintf(themeId, sizeof(themeId), "%s", buf);
+                            family = CUIHarmonyThemeLegacyFamilyFromId(themeId);
+                        }
+                    }
+                    CFRelease(famStr);
+                }
+            }
+        }
+
+        char resolvedId[CUI_HARMONY_THEME_ID_MAX] = "modern";
+        (void)CUIHarmonyThemeResolveId(themeId, resolvedId, sizeof(resolvedId));
+        snprintf(themeId, sizeof(themeId), "%s", resolvedId);
+        family = CUIHarmonyThemeLegacyFamilyFromId(resolvedId);
+
+        blurEnabled = CUIHarmonyThemeDefaultBackdropBlurForId(resolvedId);
+
+        uint32_t rawAccent = 0;
+        if (hsui_cf_read_uint32(CFSTR("AccentColor"), harmonyDomain, &rawAccent)) {
+            accent = hsui_sanitize_accent(rawAccent);
+        }
+
+        (void)hsui_cf_read_bool(CFSTR("EnableBackdropBlur"), harmonyDomain, &blurEnabled);
+        (void)hsui_cf_read_bool(CFSTR("ReduceMotion"), harmonyDomain, &reduceMotion);
+        (void)hsui_cf_read_bool(CFSTR("IncreaseContrast"), harmonyDomain, &highContrast);
+    }
 
     if (!CUIHarmonyThemeSupportsOptionForId(themeId, "backdropBlur")) {
         blurEnabled = false;

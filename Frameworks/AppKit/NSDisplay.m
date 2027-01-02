@@ -2138,10 +2138,22 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
 
 -(void)postEvent:(NSEvent *)event atStart:(BOOL)atStart {
    pthread_mutex_lock(&_eventQueueLock);
-   if(atStart)
+   if(atStart) {
     [_eventQueue insertObject:event atIndex:0];
-   else
-    [_eventQueue addObject:event];
+   } else {
+    NSEventType et = [event type];
+    BOOL coalesced = NO;
+    if ((et == NSMouseMoved || et == NSLeftMouseDragged || et == NSRightMouseDragged) &&
+        [_eventQueue count] > 0) {
+     NSEvent *last = [_eventQueue lastObject];
+     if ([last type] == et && [last window] == [event window]) {
+      [_eventQueue replaceObjectAtIndex:([_eventQueue count] - 1) withObject:event];
+      coalesced = YES;
+     }
+    }
+    if (!coalesced)
+     [_eventQueue addObject:event];
+   }
    pthread_mutex_unlock(&_eventQueueLock);
    if(NSApp != nil)
     [NSApp _wakeUp];

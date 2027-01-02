@@ -204,23 +204,26 @@ stale() { # SYSROOT [IMAGE]
     programs | while IFS='|' read -r name bin _paths src; do
         [ -f "$1/$bin" ] || continue
         built=$(mtime "$1/$bin")
-        newer=$(git_src ls-files -co --exclude-standard | not_code | while IFS= read -r f; do
-            [ ! "$f" -nt "$1/$bin" ] || printf '%s\n' "$f"
-        done)
-        if [ -n "$newer" ]; then
-            # A checkout touches files without changing them: for clean files trust the commit time.
-            edited=$(git_src status --porcelain --no-renames -uall | cut -c4- | tr -d '"')
-            why=$(printf '%s\n' "$newer" | while IFS= read -r f; do
-                if ! printf '%s\n' "$edited" | grep -qxF -- "$f"; then
-                    [ "$(git log -1 --format=%ct -- "$f")" -gt "$built" ] || continue
-                fi
+        # Fast path: one git log per program instead of per-file fork/exec.
+        # Only check dirty/untracked files separately.
+        why=""
+        edited=$(git_src status --porcelain --no-renames -uall | cut -c4- | tr -d '"' | not_code)
+        if [ -n "$edited" ]; then
+            why=$(printf '%s\n' "$edited" | while IFS= read -r f; do
+                [ -e "$f" ] && [ "$f" -nt "$1/$bin" ] || continue
                 printf '%s\n' "$f"
                 break
             done)
-            if [ -n "$why" ]; then
-                echo "$name (built $(when "$built")) is older than its source $why"
-                continue
+        fi
+        if [ -z "$why" ]; then
+            last_ct=$(git_src log -1 --format=%ct 2>/dev/null || echo 0)
+            if [ "${last_ct:-0}" -gt "$built" ]; then
+                why=$(git_src log -1 --name-only --format= 2>/dev/null | not_code | head -n 1)
             fi
+        fi
+        if [ -n "$why" ]; then
+            echo "$name (built $(when "$built")) is older than its source $why"
+            continue
         fi
         if [ -n "${2:-}" ] && [ "$1/$bin" -nt "$2" ]; then
             echo "$name in the cached disk image is older than the sysroot's; run without --reuse-img"

@@ -525,6 +525,7 @@ static void display_flush_rect_locked(int x, int y, int w, int h) {
 }
 
 static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h);
+static void sl_chrome_warmup_async(void);
 struct ca_chrome_lut;
 static const struct ca_chrome_lut *get_chrome_lut(float scale);
 static void vk_render_window_titlebar_cb(uint8_t *dst_bgra, uint32_t dst_stride,
@@ -676,11 +677,11 @@ static void ca_display_probe_internal_locked(int force_reprobe) {
         CA_OSLOG_ERROR("compositor IOSurfaceCreate failed %ux%u", g_disp.width, g_disp.height);
     }
 
-    /* Pre-bake wallpaper cache, 1x/2x AA corner LUTs, and CoreText/CoreUI caches */
+    /* Pre-bake fast wallpaper placeholder & active-scale AA corner LUT;
+     * warm CoreText/CoreUI caches asynchronously off the boot critical path. */
     ensure_wallpaper_cache_locked(g_disp.width, g_disp.height);
-    (void)get_chrome_lut(1.0f);
-    (void)get_chrome_lut(2.0f);
-    sl_chrome_warmup();
+    (void)get_chrome_lut(g_disp.backing_scale >= 1.5f ? 2.0f : 1.0f);
+    sl_chrome_warmup_async();
 
     /* Probe decoupled VirtIO-GPU hardware cursor plane (unless EDEN_HW_CURSOR=0)
      * and upload crisp 1x/2x Harmony pointer arrow bitmap (P0-DESK-2). */
@@ -2255,6 +2256,7 @@ static uint32_t g_wp_req_h;
 
 static void wallpaper_request_async(uint32_t w, uint32_t h);
 static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h);
+static void sl_chrome_warmup_async(void);
 
 static void wp_resolve_pref_and_user(char *pref_out, size_t pref_cap, char *user_out,
                                      size_t user_cap, uid_t *uid_out, gid_t *gid_out) {
@@ -2542,15 +2544,35 @@ static void wallpaper_request_async(uint32_t w, uint32_t h) {
     }
 }
 
+static void *sl_chrome_warmup_thread(void *arg) {
+    (void)arg;
+    sl_chrome_warmup();
+    return NULL;
+}
+
+/* Pre-bake wallpaper cache and active-scale AA corner LUT synchronously;
+ * defer CoreText/CoreUI symbol warmup to a background thread so display
+ * readiness is not stalled during boot. */
+static void sl_chrome_warmup_async(void) {
+    pthread_t th;
+    if (pthread_create(&th, NULL, sl_chrome_warmup_thread, NULL) == 0) {
+        pthread_detach(th);
+    } else {
+        sl_chrome_warmup();
+    }
+}
+
 /* Atmospheric twilight mountain horizon wallpaper (P7-VF6c), cached once per
- * display resolution so dirty-rect wallpaper redraws are a pure memcpy. */
+ * display resolution so dirty-rect wallpaper redraws are a pure memcpy.
+ * Bake at 1/4 resolution and upscale 4x (16x fewer pixels) for instant boot
+ * while /usr/libexec/eden-wallpaper loads the full-res wallpaper async. */
 static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h) {
     if (w == 0 || h == 0)
         return;
     if (g_disp.wallpaper_cache != NULL && g_disp.wallpaper_w == w && g_disp.wallpaper_h == h)
         return;
     free(g_disp.wallpaper_cache);
-    g_disp.wallpaper_cache = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+    g_disp.wallpaper_cache = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
     if (g_disp.wallpaper_cache == NULL) {
         g_disp.wallpaper_w = 0;
         g_disp.wallpaper_h = 0;
@@ -2558,7 +2580,30 @@ static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h) {
     }
     g_disp.wallpaper_w = w;
     g_disp.wallpaper_h = h;
-    sl_chrome_bake_twilight_wallpaper(g_disp.wallpaper_cache, w, h);
+    uint32_t sw = (w >= 4u) ? (w / 4u) : w;
+    uint32_t sh = (h >= 4u) ? (h / 4u) : h;
+    uint32_t *small = (sw < w && sh < h)
+                          ? (uint32_t *)malloc((size_t)sw * (size_t)sh * sizeof(uint32_t))
+                          : NULL;
+    if (small != NULL) {
+        sl_chrome_bake_twilight_wallpaper(small, sw, sh);
+        for (uint32_t y = 0; y < h; y++) {
+            uint32_t sy = (uint32_t)(((uint64_t)y * sh) / h);
+            if (sy >= sh)
+                sy = sh - 1u;
+            const uint32_t *srow = small + (size_t)sy * sw;
+            uint32_t *drow = g_disp.wallpaper_cache + (size_t)y * w;
+            for (uint32_t x = 0; x < w; x++) {
+                uint32_t sx = (uint32_t)(((uint64_t)x * sw) / w);
+                if (sx >= sw)
+                    sx = sw - 1u;
+                drow[x] = srow[sx];
+            }
+        }
+        free(small);
+    } else {
+        sl_chrome_bake_twilight_wallpaper(g_disp.wallpaper_cache, w, h);
+    }
     wallpaper_publish_menubar_luminance(g_disp.wallpaper_cache, w, h);
     wallpaper_request_async(w, h);
 }

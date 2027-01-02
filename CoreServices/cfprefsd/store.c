@@ -699,7 +699,8 @@ int cfprefs_store_sync(cfprefs_store_t *store, const char *domain, cfprefs_user_
         pthread_rwlock_unlock(&store->lock);
         return -ENOMEM;
     }
-    d->loaded = false; /* Force fresh disk stat/reload */
+    /* ensure_loaded_locked already checks stat()/mtime when d->loaded is true;
+     * avoid forcing full disk read + plist decode when mtime is unchanged. */
     rc = ensure_loaded_locked(d);
     if (rc == 0 && out_gen) {
         *out_gen = cfprefs_shmem_read(&store->shmem, d->shmem_slot);

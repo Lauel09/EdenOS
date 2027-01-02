@@ -308,19 +308,32 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
                    });
 }
 
+- (void)_paintTitlebarNowForFocus {
+    self.focusDeferSeq++;
+    self.deferDisplayForPendingClick = NO;
+    self.deferDisplayDeadline = 0.0;
+    self.needsTitlebarPresent = NO;
+    [self clearBackgroundSubtreeNeedsDisplay];
+    if ([self isVisible]) {
+        [self disableFlushWindow];
+        [self paintTitlebarStripOnly];
+        [self enableFlushWindow];
+        [self flushWindow];
+        [self clearBackgroundSubtreeNeedsDisplay];
+    }
+}
+
 - (void)becomeKeyWindow {
     [super becomeKeyWindow];
     if (self.hasPresentedInitialFrame) {
-        [self clearBackgroundSubtreeNeedsDisplay];
-        [self _deferTitlebarForFocusTransition];
+        [self _paintTitlebarNowForFocus];
     }
 }
 
 - (void)becomeMainWindow {
     [super becomeMainWindow];
     if (self.hasPresentedInitialFrame) {
-        [self clearBackgroundSubtreeNeedsDisplay];
-        [self _deferTitlebarForFocusTransition];
+        [self _paintTitlebarNowForFocus];
     }
 }
 
@@ -1119,8 +1132,9 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
             paneView.frame = pf;
             [self.pageScrollView setDocumentView:paneView];
         }
-        [self _fitWindowToCurrentState];
-        [self _presentViewsImmediately:@[ self.contentRoot ]];
+        if (![self _fitWindowToCurrentState]) {
+            [self _presentViewsImmediately:@[ self.contentRoot ]];
+        }
         return YES;
     }
     SSBasePaneController *prev = [self _controllerForCurrentPaneID];
@@ -1254,8 +1268,9 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     }
 
     [self _refreshToolbar];
-    [self _fitWindowToCurrentState];
-    [self _presentViewsImmediately:@[ self.contentRoot ]];
+    if (![self _fitWindowToCurrentState]) {
+        [self _presentViewsImmediately:@[ self.contentRoot ]];
+    }
     if (self.window && [self.window firstResponder] != self.searchField &&
         [[self.window firstResponder] isKindOfClass:[NSView class]]) {
         [self.window makeFirstResponder:self.stateContentView];
@@ -1278,8 +1293,9 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     pf.size.width = [self.pageScrollView bounds].size.width;
     paneView.frame = pf;
     [self.pageScrollView setDocumentView:paneView];
-    [self _fitWindowToCurrentState];
-    [self _presentViewsImmediately:@[ self.contentRoot ]];
+    if (![self _fitWindowToCurrentState]) {
+        [self _presentViewsImmediately:@[ self.contentRoot ]];
+    }
 }
 
 - (void)_refreshToolbar {
@@ -1310,14 +1326,15 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     return [self _fittedContentHeightForCurrentState];
 }
 
-/* The top-left corner stays put and the window stays fully on screen. */
-- (void)_fitWindowToCurrentState {
+/* The top-left corner stays put and the window stays fully on screen.
+   Returns YES if the frame changed (and windowDidResize: already presented). */
+- (BOOL)_fitWindowToCurrentState {
     if (!self.window)
-        return;
+        return NO;
     /* #150 (2)/(5): a zoomed/maximized Settings window keeps its full frame
        while switching panes, Show All, Back or Forward. */
     if ([self.window isZoomed])
-        return;
+        return NO;
     CGFloat wantContentH = [self _fittedContentHeightForCurrentState];
     NSRect f = [self.window frame];
     NSRect contentRect = [self.window contentRectForFrameRect:f];
@@ -1338,7 +1355,7 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     }
     CGFloat newFrameH = cappedContentH + titleH;
     if (fabs(newFrameH - f.size.height) < 0.5)
-        return;
+        return NO;
 
     NSRect nf = f;
     nf.origin.y = NSMaxY(f) - newFrameH;
@@ -1355,12 +1372,10 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
         if (NSMaxX(nf) > NSMaxX(vis))
             nf.origin.x = NSMaxX(vis) - nf.size.width;
     }
-    [self.window setFrame:nf display:YES];
-    /* Resizing re-exposes the native titlebar strip; repaint NSThemeFrame
-       chrome directly (EdenOS leaves it black otherwise). */
-    if ([self.window isKindOfClass:[SSMainWindow class]]) {
-        [(SSMainWindow *)self.window paintTitlebarStripOnly];
-    }
+    /* windowDidResize: paints both titlebar strip and contentRoot atomically
+       inside a single flushWindow batch; avoid extra display:YES pass. */
+    [self.window setFrame:nf display:NO];
+    return YES;
 }
 
 - (void)windowDidResize:(NSNotification *)notification {
@@ -1396,9 +1411,9 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
     if ([self.window isKindOfClass:[SSMainWindow class]]) {
         SSMainWindow *mw = (SSMainWindow *)self.window;
         mw.forceFullBackgroundDisplay = YES;
+        mw.needsTitlebarPresent = YES;
         [self _presentViewsImmediately:@[ self.contentRoot ]];
         mw.forceFullBackgroundDisplay = NO;
-        [mw paintTitlebarStripOnly];
     }
 }
 
@@ -1721,8 +1736,9 @@ static void SSClearNeedsDisplayRecursive(NSView *view) {
                 }
             }
         }
-        [self _fitWindowToCurrentState]; /* heights change with theme (fonts, cards) */
-        [self _presentWindowImmediately];
+        if (![self _fitWindowToCurrentState]) { /* heights change with theme (fonts, cards) */
+            [self _presentWindowImmediately];
+        }
     } while (_localThemeReapplyNeeded && pass < 8);
     _applyingLocalTheme = NO;
     if (self.window) {

@@ -28,7 +28,8 @@ PRESET=""
 CUSTOM_RES=""
 HIDPI=""
 RAM="2G"
-SMP="2"
+SMP="4"
+USE_AHCI=0
 SHARE_DIR=""
 SSH_PORT=""
 NO_NET=0
@@ -170,6 +171,7 @@ while [ $# -gt 0 ]; do
         --ssh-port=*)  SSH_PORT="${1#*=}"; shift ;;
         --no-net)      NO_NET=1; shift ;;
         --no-audio)    NO_AUDIO=1; shift ;;
+        --ahci)        USE_AHCI=1; shift ;;
         --reuse-img)   REUSE_IMG=1; shift ;;
         --img-dir)     [ $# -ge 2 ] || die "--img-dir requires a directory"; IMG_DIR="$2"; shift 2 ;;
         --img-dir=*)   IMG_DIR="${1#*=}"; shift ;;
@@ -376,12 +378,21 @@ if [ "$ARCH" = "arm64" ]; then
         -m "$RAM" \
         -smp "$SMP" \
         -bios "$FW_PATH" \
-        -drive "if=none,id=esp,format=raw,file=${ESP_IMG}${LOCK_OPT}" \
-        -device virtio-blk-device,drive=esp \
-        -device virtio-rng-device \
-        -device ahci,id=ahci0 \
-        -drive "if=none,id=root,format=raw,file=${HFS_IMG}${LOCK_OPT}" \
-        -device ide-hd,drive=root,bus=ahci0.0 \
+        -boot menu=on,splash-time=0 \
+        -drive "if=none,id=esp,format=raw,cache=writeback,file=${ESP_IMG}${LOCK_OPT}" \
+        -device virtio-blk-device,drive=esp,bootindex=0 \
+        -device virtio-rng-device
+    if [ "$USE_AHCI" -eq 1 ]; then
+        set -- "$@" \
+            -device ahci,id=ahci0 \
+            -drive "if=none,id=root,format=raw,cache=writeback,file=${HFS_IMG}${LOCK_OPT}" \
+            -device ide-hd,drive=root,bus=ahci0.0
+    else
+        set -- "$@" \
+            -drive "if=none,id=root,format=raw,cache=writeback,file=${HFS_IMG}${LOCK_OPT}" \
+            -device virtio-blk-pci,drive=root,disable-legacy=on
+    fi
+    set -- "$@" \
         -device "virtio-gpu-pci,xres=${RES_W},yres=${RES_H}"
 else
     set -- "$@" \
@@ -428,7 +439,7 @@ if [ "$NO_NET" -eq 0 ]; then
     fi
     set -- "$@" \
         -netdev "$NETDEV_OPT" \
-        -device virtio-net-pci,netdev=net0
+        -device virtio-net-pci,netdev=net0,romfile=
 fi
 
 # Host-guest shared folder (VirtIO-FS / 9p)

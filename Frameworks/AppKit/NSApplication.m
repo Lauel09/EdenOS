@@ -1858,34 +1858,34 @@ static BOOL appkit_hid_lookup_window(AppKitHIDState *st, NSApplication *app,
     uint32_t slCount = 0;
     BOOL haveList = NO;
     if(haveSL) {
-        haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
-                                                    backingScale, (activeCapture == 0),
-                                                    slWins, &slCount);
-        if(shieldActive && !processOwnsShield) {
+        if((shieldActive && !processOwnsShield) || blockOnOtherDrag) {
             deliver = NO;
-        } else if(blockOnOtherDrag) {
-            deliver = NO;
-        } else if(haveList) {
-            BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
-                NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
-                return (owned != nil && owned != app->_menuBarWindow);
-            };
-            deliver = _appkit_should_deliver_pointer(st->curX, st->curY, backingScale,
-                                                     shieldActive, processOwnsShield,
-                                                     activeCapture, slWins, slCount,
-                                                     ownsWid, &targetWid);
-            if(deliver && targetWid != 0) {
-                win = [app windowWithWindowNumber:(NSInteger)targetWid];
-                if(win == nil)
-                    deliver = NO;
-            } else if(!deliver && activeCapture == 0 &&
-                      !_appkit_win_list_has_grab_blocker(slWins, slCount) &&
-                      (st->curY >= (double)[NSAppearance _harmonyMenuBarHeight] * backingScale || processOwnsShield)) {
-                NSWindow *popup = [app _highLevelPopupWindowAtScreenPoint:screenPt];
-                if(popup != nil) {
-                    win = popup;
-                    targetWid = (uint32_t)[popup windowNumber];
-                    deliver = YES;
+        } else {
+            haveList = appkit_ca_query_windows_at_point(st, st->curX, st->curY,
+                                                        backingScale, (activeCapture == 0),
+                                                        slWins, &slCount);
+            if(haveList) {
+                BOOL (^ownsWid)(uint32_t) = ^BOOL(uint32_t wid) {
+                    NSWindow *owned = [app windowWithWindowNumber:(NSInteger)wid];
+                    return (owned != nil && owned != app->_menuBarWindow);
+                };
+                deliver = _appkit_should_deliver_pointer(st->curX, st->curY, backingScale,
+                                                         shieldActive, processOwnsShield,
+                                                         activeCapture, slWins, slCount,
+                                                         ownsWid, &targetWid);
+                if(deliver && targetWid != 0) {
+                    win = [app windowWithWindowNumber:(NSInteger)targetWid];
+                    if(win == nil)
+                        deliver = NO;
+                } else if(!deliver && activeCapture == 0 &&
+                          !_appkit_win_list_has_grab_blocker(slWins, slCount) &&
+                          (st->curY >= (double)[NSAppearance _harmonyMenuBarHeight] * backingScale || processOwnsShield)) {
+                    NSWindow *popup = [app _highLevelPopupWindowAtScreenPoint:screenPt];
+                    if(popup != nil) {
+                        win = popup;
+                        targetWid = (uint32_t)[popup windowNumber];
+                        deliver = YES;
+                    }
                 }
             }
         }
@@ -1905,8 +1905,13 @@ static BOOL appkit_hid_lookup_window(AppKitHIDState *st, NSApplication *app,
 }
 
 static BOOL appkit_hid_natural_scroll_enabled(void) {
-    CFPreferencesSynchronize(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
+    static BOOL sCached = YES;
+    static CFAbsoluteTime sLastCheck = 0.0;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (sLastCheck != 0.0 && (now - sLastCheck) < 5.0) {
+        return sCached;
+    }
+    sLastCheck = now;
     CFPropertyListRef pv = CFPreferencesCopyValue(CFSTR("com.apple.swipescrolldirection"),
                                                   kCFPreferencesAnyApplication,
                                                   kCFPreferencesCurrentUser,
@@ -1917,6 +1922,7 @@ static BOOL appkit_hid_natural_scroll_enabled(void) {
             enabled = CFBooleanGetValue((CFBooleanRef)pv) ? YES : NO;
         CFRelease(pv);
     }
+    sCached = enabled;
     return enabled;
 }
 
@@ -2036,7 +2042,27 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         BOOL shieldActive = NO;
         double backingScale = 1.0;
         BOOL processOwnsShield = [app _ownsShieldingWindow];
-        BOOL haveSL = appkit_ca_query_stats(st, &shieldActive, &backingScale);
+        uint32_t prev = st->prevBtnMask;
+        st->prevBtnMask = btnMask;
+        int btnTransition = (((prev ^ btnMask) & 3) != 0);
+
+        static BOOL sCachedHaveSL = NO;
+        static BOOL sCachedShield = NO;
+        static double sCachedScale = 1.0;
+        static CFAbsoluteTime sStatsTime = 0.0;
+        CFAbsoluteTime nowStats = CFAbsoluteTimeGetCurrent();
+        BOOL haveSL = NO;
+        if (!btnTransition && sStatsTime != 0.0 && (nowStats - sStatsTime) < 0.10) {
+            haveSL = sCachedHaveSL;
+            shieldActive = sCachedShield;
+            backingScale = sCachedScale;
+        } else {
+            haveSL = appkit_ca_query_stats(st, &shieldActive, &backingScale);
+            sCachedHaveSL = haveSL;
+            sCachedShield = shieldActive;
+            sCachedScale = backingScale;
+            sStatsTime = nowStats;
+        }
         if (!haveSL || backingScale < 1.0) {
             NSScreen *ms = [NSScreen mainScreen];
             backingScale = (ms != nil) ? (double)[ms backingScaleFactor] : 1.0;
@@ -2050,10 +2076,6 @@ static void appkit_iohid_callback(void *target, void *refcon, void *sender, IOHI
         NSPoint screenPt = NSZeroPoint;
         _appkit_hid_physical_to_logical_screen_point(st->curX, st->curY, dispH, backingScale,
                                                      &screenPt);
-
-        uint32_t prev = st->prevBtnMask;
-        st->prevBtnMask = btnMask;
-        int btnTransition = (((prev ^ btnMask) & 3) != 0);
 
         NSWindow *win = nil;
         AppKitSkyLightWinInfo slWins[CA_WIN_LIST_MAX];

@@ -11,6 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSAppearance.h>
 #import <CoreUI/HarmonyTheme.h>
+#include <pthread.h>
 
 @interface NSColor(NSAppKitPrivate)
 -(CGColorRef)CGColorRef;
@@ -85,6 +86,57 @@ static NSColor *_edenHarmonyAccentPaletteColor(CUIHarmonyAccent accent,
    return nil;
 }
 
+static NSColor *_edenResolveSystemCatalogColorUncached(
+    CUIHarmonyThemeFamily family, CUIHarmonyAppearance appearance,
+    CUIHarmonyAccent accent, NSString *colorName) {
+      /* 1. Direct token match in CoreUI HarmonyTheme (covers all primary
+       *    semantic tokens, active accent tokens, and system status colors). */
+      NSColor *direct = _edenHarmonyTokenColor(family, appearance, accent, [colorName UTF8String], 1.0);
+      if (direct != nil)
+         return direct;
+
+      /* 2. Semantic aliases routed through CoreUI HarmonyTheme tokens. */
+      if ([colorName isEqualToString:@"controlTextColor"] ||
+          [colorName isEqualToString:@"headerTextColor"] ||
+          [colorName isEqualToString:@"menuItemTextColor"] ||
+          [colorName isEqualToString:@"windowFrameTextColor"] ||
+          [colorName isEqualToString:@"textColor"] ||
+          [colorName isEqualToString:@"selectedTextColor"] ||
+          [colorName isEqualToString:@"selectedControlTextColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "labelColor", 1.0);
+         if (c != nil) return c;
+      }
+      if ([colorName isEqualToString:@"disabledControlTextColor"] ||
+          [colorName isEqualToString:@"placeholderTextColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "tertiaryLabelColor", 1.0);
+         if (c != nil) return c;
+      }
+      if ([colorName isEqualToString:@"quaternaryLabelColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "tertiaryLabelColor", 0.65);
+         if (c != nil) return c;
+      }
+      if ([colorName isEqualToString:@"alternateSelectedControlTextColor"] ||
+          [colorName isEqualToString:@"selectedMenuItemTextColor"]) {
+         return [NSColor whiteColor];
+      }
+      if ([colorName isEqualToString:@"textBackgroundColor"] ||
+          [colorName isEqualToString:@"headerColor"] ||
+          [colorName isEqualToString:@"controlColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "controlBackgroundColor", 1.0);
+         if (c != nil) return c;
+      }
+      if ([colorName isEqualToString:@"controlAlternatingRowColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "underPageBackgroundColor", 1.0);
+         if (c != nil) return c;
+      }
+      if ([colorName isEqualToString:@"alternateSelectedControlColor"] ||
+          [colorName isEqualToString:@"selectedMenuItemColor"]) {
+         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "selectedContentBackgroundColor", 1.0);
+         if (c != nil) return c;
+      }
+      return nil;
+}
+
 -(NSColor *)_resolvedColor {
    if ([_catalogName isEqualToString:@"System"] && _colorName != nil) {
       NSAppearance *app = [NSAppearance currentDrawingAppearance];
@@ -92,51 +144,37 @@ static NSColor *_edenHarmonyAccentPaletteColor(CUIHarmonyAccent accent,
       CUIHarmonyAppearance appearance = app ? (CUIHarmonyAppearance)[app _harmonyAppearanceCode]
                                             : CUIHarmonyAppearanceLight;
       CUIHarmonyAccent accent = (CUIHarmonyAccent)[NSAppearance _harmonyAccent];
+      uint64_t gen = [NSAppearance _harmonyThemeGeneration];
 
-      /* 1. Direct token match in CoreUI HarmonyTheme (covers all primary
-       *    semantic tokens, active accent tokens, and system status colors). */
-      NSColor *direct = _edenHarmonyTokenColor(family, appearance, accent, [_colorName UTF8String], 1.0);
-      if (direct != nil)
-         return direct;
+      static pthread_mutex_t sCatalogCacheLock = PTHREAD_MUTEX_INITIALIZER;
+      static uint64_t sCatalogCacheGen = UINT64_MAX;
+      static NSMutableDictionary *sCatalogCache = nil;
+      NSString *cacheKey = [NSString stringWithFormat:@"%d:%d:%d:%@",
+                                                      (int)family, (int)appearance, (int)accent,
+                                                      _colorName];
+      pthread_mutex_lock(&sCatalogCacheLock);
+      if (sCatalogCacheGen != gen) {
+         [sCatalogCache removeAllObjects];
+         sCatalogCacheGen = gen;
+      }
+      if (sCatalogCache == nil)
+         sCatalogCache = [[NSMutableDictionary alloc] initWithCapacity:128];
+      NSColor *cached = [sCatalogCache objectForKey:cacheKey];
+      if (cached != nil) {
+         [[cached retain] autorelease];
+         pthread_mutex_unlock(&sCatalogCacheLock);
+         return cached;
+      }
+      pthread_mutex_unlock(&sCatalogCacheLock);
 
-      /* 2. Semantic aliases routed through CoreUI HarmonyTheme tokens. */
-      if ([_colorName isEqualToString:@"controlTextColor"] ||
-          [_colorName isEqualToString:@"headerTextColor"] ||
-          [_colorName isEqualToString:@"menuItemTextColor"] ||
-          [_colorName isEqualToString:@"windowFrameTextColor"] ||
-          [_colorName isEqualToString:@"textColor"] ||
-          [_colorName isEqualToString:@"selectedTextColor"] ||
-          [_colorName isEqualToString:@"selectedControlTextColor"]) {
-         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "labelColor", 1.0);
-         if (c != nil) return c;
-      }
-      if ([_colorName isEqualToString:@"disabledControlTextColor"] ||
-          [_colorName isEqualToString:@"placeholderTextColor"]) {
-         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "tertiaryLabelColor", 1.0);
-         if (c != nil) return c;
-      }
-      if ([_colorName isEqualToString:@"quaternaryLabelColor"]) {
-         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "tertiaryLabelColor", 0.65);
-         if (c != nil) return c;
-      }
-      if ([_colorName isEqualToString:@"alternateSelectedControlTextColor"] ||
-          [_colorName isEqualToString:@"selectedMenuItemTextColor"]) {
-         return [NSColor whiteColor];
-      }
-      if ([_colorName isEqualToString:@"textBackgroundColor"] ||
-          [_colorName isEqualToString:@"headerColor"] ||
-          [_colorName isEqualToString:@"controlColor"]) {
-         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "controlBackgroundColor", 1.0);
-         if (c != nil) return c;
-      }
-      if ([_colorName isEqualToString:@"controlAlternatingRowColor"]) {
-         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "underPageBackgroundColor", 1.0);
-         if (c != nil) return c;
-      }
-      if ([_colorName isEqualToString:@"alternateSelectedControlColor"] ||
-          [_colorName isEqualToString:@"selectedMenuItemColor"]) {
-         NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "selectedContentBackgroundColor", 1.0);
-         if (c != nil) return c;
+      NSColor *resolved = _edenResolveSystemCatalogColorUncached(family, appearance, accent, _colorName);
+      if (resolved != nil) {
+         pthread_mutex_lock(&sCatalogCacheLock);
+         if (sCatalogCacheGen == gen && [sCatalogCache count] < 512) {
+            [sCatalogCache setObject:resolved forKey:cacheKey];
+         }
+         pthread_mutex_unlock(&sCatalogCacheLock);
+         return resolved;
       }
       if ([_colorName isEqualToString:@"secondarySelectedControlColor"]) {
          NSColor *c = _edenHarmonyTokenColor(family, appearance, accent, "unemphasizedSelectedContentBackgroundColor", 1.0);
