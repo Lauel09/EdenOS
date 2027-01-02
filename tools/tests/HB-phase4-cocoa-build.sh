@@ -110,7 +110,6 @@ build_one_arch() {
         export MAKESYSPATH="$ROOT/BSD/share/mk"
         export SYSROOT_DIR="$_sysroot"
         export EDEN_SDKROOT="$_sdk"
-        export RAVYN_SDKROOT="$_sdk"
         export TARGET_ARCH="$_target_arch"
         export HOST_CC=/usr/bin/clang
         export HOST_CXX=/usr/bin/clang++
@@ -124,7 +123,7 @@ LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
 PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
 RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
 XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
-EDEN_SDKROOT_MACOSX RAVYN_SDKROOT_MACOSX TARGET_TRIPLE \
+EDEN_SDKROOT_MACOSX TARGET_TRIPLE \
 TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
 MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
 
@@ -135,11 +134,11 @@ MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_AR HOST_LD"
                 [ -n "$val" ] && set -- "$@" "$v=$val"
             done
             unset SUBDIR
-            set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$_sysroot" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" \
+            set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR="$_sysroot" EDEN_SDKROOT="$_sdk" \
                 MAKEOBJDIRPREFIX="$_objdir" HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
             bmake -C "$ROOT/Frameworks/AppKit" "$@" -j4 all
         else
-            bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" SYSROOT_DIR="$_sysroot" \
+            bmake -C "$ROOT" TARGET_ARCH=x86_64 EDEN_SDKROOT="$_sdk" SYSROOT_DIR="$_sysroot" \
                 MAKEOBJDIRPREFIX="$_objdir" SKIP_STAGE_DEPS=1 \
                 CC="$_wrapdir/clang-$_arch" CXX="$_wrapdir/clang++-$_arch" \
                 -j4 TOP_SUBDIR=Frameworks/AppKit all

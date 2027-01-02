@@ -105,7 +105,7 @@ build_arch() {
         export PATH="$TC/usr/bin:$PATH"
         export CC="$_cc" CXX="$_cxx"
         export MAKEOBJDIRPREFIX="$_obj" MAKESYSPATH="$ROOT/BSD/share/mk"
-        export SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" TARGET_ARCH="$_ta"
+        export SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" TARGET_ARCH="$_ta"
         export ROOT_SOURCE_DIR="$ROOT" MACOS_VERSION_MIN="11.0"
         export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
         unset MACOSX_DEPLOYMENT_TARGET
@@ -113,7 +113,7 @@ build_arch() {
             CC="$_cc" CXX="$_cxx" \
             TOOLCHAIN="$TC" \
             TARGET_ARCH="$_ta" SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" \
-            RAVYN_SDKROOT="$_sdk" MAKEOBJDIRPREFIX="$_obj" \
+            MAKEOBJDIRPREFIX="$_obj" \
             ROOT_SOURCE_DIR="$ROOT" MACOS_VERSION_MIN="11.0" \
             HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ \
             all install > "$OUT_BASE/foundation-build-$_arch.log" 2>&1 \

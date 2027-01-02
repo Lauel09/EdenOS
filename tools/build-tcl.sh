@@ -231,7 +231,7 @@ MK
     local sdk_dir="${EDEN_SDKROOT:-${SDK_DIR:-}}"
     if [ -z "$sdk_dir" ]; then
         if [ "$arch" = "arm64" ]; then
-            sdk_dir="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+            sdk_dir="$( (CDPATH= cd -P -- "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")"
         else
             sdk_dir="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk"
         fi

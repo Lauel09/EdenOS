@@ -174,7 +174,7 @@ if(EXISTS "${_ws_src}/main.m")
         "${_appkit_hdr}"
     )
     target_compile_options(WindowServer PRIVATE
-        -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread
+        -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__edenos__ -D__ravynos__ -pthread
         "-mmacos-version-min=${EDEN_MACOS_VERSION_MIN}"
         "--sysroot=${EDEN_SDKROOT}"
     )

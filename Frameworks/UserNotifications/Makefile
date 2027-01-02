@@ -8,7 +8,7 @@ TC := $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Defa
 
 ifeq ($(ARCH),arm64)
   SYSROOT_DIR ?= $(BUILD_DIR)/sysroot-arm64
-  EDEN_SDKROOT ?= $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+  EDEN_SDKROOT ?= $(or $(realpath $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include/../..),$(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk)
   OBJ_ARCH := arm64
   OBJ_DIR := $(BUILD_DIR)/obj/UserNotifications-arm64
   TARGET_TRIPLE := aarch64-apple-darwin19

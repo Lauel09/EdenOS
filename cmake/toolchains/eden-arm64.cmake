@@ -15,8 +15,14 @@ endif()
 
 set(EDEN_TOOLCHAIN "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
     CACHE PATH "Path to Default.xctoolchain")
-set(EDEN_SDKROOT "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-    CACHE PATH "Path to arm64 ravynOS SDK")
+# EdenOS-arm64.sdk (resolved, it may be a link) or the older folder name.
+set(_eden_sdks "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs")
+if(EXISTS "${_eden_sdks}/EdenOS-arm64.sdk/usr/include")
+    file(REAL_PATH "${_eden_sdks}/EdenOS-arm64.sdk" _eden_arm64_sdk)
+else()
+    set(_eden_arm64_sdk "${_eden_sdks}/ravynOS-arm64.sdk")
+endif()
+set(EDEN_SDKROOT "${_eden_arm64_sdk}" CACHE PATH "Path to arm64 EdenOS SDK")
 set(EDEN_SYSROOT "${EDEN_BUILD_DIR}/sysroot-arm64"
     CACHE PATH "Path to arm64 sysroot")
 # CMake needs the compiler to exist at configure time.

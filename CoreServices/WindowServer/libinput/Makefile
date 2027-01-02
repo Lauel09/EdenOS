@@ -66,7 +66,7 @@ INCS=   include/valgrind/valgrind.h \
 
 MK_WERROR=	no
 WARNS=	        1
-CFLAGS+=	--sysroot=${EDEN_SDKROOT} -D__ravynos__
+CFLAGS+=	--sysroot=${EDEN_SDKROOT} -D__edenos__ -D__ravynos__
 CFLAGS+=	-I${.CURDIR}/src -I${.CURDIR}/include -I${MAKEOBJDIR}
 CFLAGS+=        -I${.CURDIR}/../libevdev -I${.CURDIR}
 CFLAGS+=	-I${.CURDIR}/../mtdev/include

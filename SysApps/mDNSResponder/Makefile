@@ -42,7 +42,7 @@ CFLAGS := \
 	-isysroot $(MDNS_SDKROOT) \
 	-I$(EDEN_ROOT)/include \
 	-w -O2 -Wno-incompatible-sysroot \
-	-D__RAVYNOS__ \
+	-D__EDENOS__ -D__RAVYNOS__ \
 	-DHAVE_IPV6=1 \
 	-DMDNS_UDS_SERVERPATH='"/var/run/mDNSResponder"' \
 	-DPID_FILE='"/var/run/mDNSResponder.pid"' \

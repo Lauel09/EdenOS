@@ -24,7 +24,7 @@ for src in NSApplication NSDisplay NSWindow NSThemeFrame NSBitmapImageRep NSView
            NSButton NSButtonCell NSTextField NSTextFieldCell NSSlider NSProgressIndicator NSMenu.subproj/NSMenu NSMenu.subproj/NSMenuItem; do
   echo "Z0: compiling $src.m"
   base=$(basename "$src")
-  "$TOOLS/clang" -c -fobjc-exceptions -g -D__ravynos__ -D_BuildingFramework \
+  "$TOOLS/clang" -c -fobjc-exceptions -g -D__edenos__ -D__ravynos__ -D_BuildingFramework \
     -DFREETYPE_PRESENT -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
     $IFLAGS -o "$OBJ/$base.o" "$ROOT/Frameworks/AppKit/$src.m"
   OBJS="$OBJS $OBJ/$base.o"

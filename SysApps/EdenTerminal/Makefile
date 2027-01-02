@@ -31,7 +31,7 @@ else
 TRIPLE  = x86_64-apple-darwin
 endif
 
-SDK     ?= $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-$(TARGET_ARCH).sdk
+SDK     ?= $(or $(realpath $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-$(TARGET_ARCH).sdk/usr/include/../..),$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-$(TARGET_ARCH).sdk)
 SYSROOT ?= $(BUILD)/sysroot-$(TARGET_ARCH)
 TC      ?= $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 CC      = $(TC)/usr/bin/clang
