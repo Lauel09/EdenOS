@@ -175,6 +175,41 @@ eden_add_framework_node(ScreenCaptureKit    A CoreFoundation Foundation CoreGrap
 eden_add_framework_node(AVKit               A CoreFoundation Foundation AppKit AVFoundation QuartzCore)
 eden_add_framework_node(DeviceCheck         A CoreFoundation Foundation)
 eden_add_framework_node(OSAKit              A CoreFoundation Foundation)
+# ----------------------------------------------------------------------------
+# PrivateFrameworks (single source of truth for all PrivateFrameworks/*)
+# ----------------------------------------------------------------------------
+if(EDEN_TARGET_ARCH STREQUAL "arm64")
+    set(_eden_gmake_fw_arch "arm64")
+else()
+    set(_eden_gmake_fw_arch "amd64")
+endif()
+
+function(_eden_add_gmake_private_framework NAME)
+    set(_pfw_stamp "${EDEN_STAMP_DIR}/pfw-${NAME}.stamp")
+    set(_pfw_bin "${EDEN_SYSROOT}/System/Library/PrivateFrameworks/${NAME}.framework/Versions/A/${NAME}")
+    file(GLOB_RECURSE _pfw_srcs CONFIGURE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/PrivateFrameworks/${NAME}/*")
+    set(_pfw_deps ${_pfw_srcs})
+    if(NOT EXISTS "${_eden_fw_sdkroot}/usr/lib/libSystem.B.dylib")
+        list(APPEND _pfw_deps eden-libraries)
+    endif()
+    foreach(_dep IN LISTS ARGN)
+        list(APPEND _pfw_deps "${_dep}")
+    endforeach()
+    add_custom_command(
+        OUTPUT "${_pfw_stamp}" "${_pfw_bin}"
+        COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/PrivateFrameworks/${NAME}"
+            "BUILD=${EDEN_BUILD_DIR}"
+            "ARCH=${_eden_gmake_fw_arch}"
+            "SYSROOT_DIR=${EDEN_SYSROOT}"
+            "EDEN_SDKROOT=${_eden_fw_sdkroot}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${_pfw_stamp}"
+        DEPENDS ${_pfw_deps}
+        COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] private framework ${NAME}"
+    )
+    add_custom_target(${NAME} DEPENDS "${_pfw_stamp}" "${_pfw_bin}")
+endfunction()
+
 eden_add_framework_node(CoreAutoLayout      A CoreFoundation Foundation)
 # Post-CoreAutoLayout Foundation relink: CoreAutoLayout links against Foundation,
 # so a clean build produces an initial Foundation without CoreAutoLayout
@@ -214,6 +249,26 @@ add_custom_target(foundation-reexports DEPENDS "${_fdn_reexp_stamp}")
 
 eden_add_framework_node(UIFoundation        A CoreFoundation Foundation)
 eden_add_framework_node(CoreUI              A CoreFoundation Foundation CoreGraphics)
+eden_add_framework_node(PackageKit          A CoreFoundation Foundation CoreServices JavaScriptCore)
+_eden_add_gmake_private_framework(CoreSymbolication CoreFoundation)
+add_custom_target(eden-coresymbolication DEPENDS CoreSymbolication)
+_eden_add_gmake_private_framework(NetworkStatistics CoreFoundation)
+_eden_add_gmake_private_framework(ktrace)
+eden_add_framework(CoreUtils
+    PRIVATE
+    VERSION A
+    INSTALL_NAME_DIR "/System/Library/PrivateFrameworks/CoreUtils.framework/Versions/A"
+    SRCS
+        "PrivateFrameworks/CoreUtils/CoreUtils.c"
+        "PrivateFrameworks/CoreUtils/DebugServices.c"
+    HEADERS
+        "PrivateFrameworks/CoreUtils/CoreUtils.h"
+        "PrivateFrameworks/CoreUtils/DebugServices.h"
+        "PrivateFrameworks/CoreUtils/CommonServices.h"
+    RESOURCES
+        "PrivateFrameworks/CoreUtils/Info.plist"
+    INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/PrivateFrameworks"
+)
 eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation foundation-reexports SkyLight CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D CoreUI UIFoundation CoreAutoLayout ApplicationServices)
 eden_add_framework_node(ApplicationServices A CoreGraphics CoreText ImageIO CoreServices ColorSync)
 eden_add_framework_node(Carbon              A CoreFoundation CoreServices)
@@ -223,12 +278,6 @@ eden_add_framework_node(Quartz              A QuickLookUI QuartzCore)
 eden_add_framework_node(Cocoa               A AppKit CoreData Foundation ApplicationServices)
 
 # Standalone gmake-based frameworks (parameterized for both arm64 and amd64).
-if(EDEN_TARGET_ARCH STREQUAL "arm64")
-    set(_eden_gmake_fw_arch "arm64")
-else()
-    set(_eden_gmake_fw_arch "amd64")
-endif()
-
 foreach(_gfw IN ITEMS ServiceManagement UserNotifications)
     set(_gfw_stamp "${EDEN_STAMP_DIR}/fw-${_gfw}.stamp")
     set(_gfw_bin "${EDEN_SYSROOT}/System/Library/Frameworks/${_gfw}.framework/Versions/A/${_gfw}")
@@ -328,5 +377,5 @@ add_custom_target(eden-frameworks DEPENDS
     SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
     CoreData QuartzCore CoreImage CoreLocation LocalAuthentication Accessibility ScriptingBridge MediaPlayer AppKit ApplicationServices Carbon QuickLook QuickLookUI Quartz Cocoa
     CoreAudio AudioToolbox AudioUnit CoreMIDI AddressBook IOBluetooth UniformTypeIdentifiers AuthenticationServices Vision ${_eden_optional_frameworks} GameController CoreHaptics ForceFeedback CoreBluetooth CoreML SecurityInterface CryptoTokenKit Contacts CoreMediaIO MediaAccessibility ScreenCaptureKit AVKit DeviceCheck OSAKit ServiceManagement UserNotifications Network CFNetwork SystemConfiguration CoreVideo CoreMedia VideoToolbox AVFAudio AVFoundation
-    CoreAutoLayout UIFoundation CoreUI DiskArbitration CoreWLAN OpenDirectory OSLog JavaScriptCore
+    CoreAutoLayout UIFoundation CoreUI PackageKit CoreSymbolication NetworkStatistics ktrace DiskArbitration CoreWLAN OpenDirectory OSLog JavaScriptCore
 )
