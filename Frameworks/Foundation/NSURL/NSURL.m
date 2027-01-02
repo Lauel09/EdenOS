@@ -23,6 +23,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <sys/param.h>
 #include <sys/mount.h>
 #include <sys/attr.h>
+#include <sys/xattr.h>
 
 NSString * const NSURLFileScheme = @"file";
 
@@ -1239,6 +1240,17 @@ static id NSURLValueForResourceKey(NSString *path, const char *cpath, const stru
       if (!hidden && [name hasPrefix:@"."] && ![name isEqualToString:@"."] && ![name isEqualToString:@".."])
          hidden = YES;
       return [NSNumber numberWithBool:hidden];
+   } else if ([key isEqualToString:@"NSURLIsUserImmutableKey"]) {
+      BOOL locked = NO;
+#ifdef UF_IMMUTABLE
+      if ((lst->st_flags & UF_IMMUTABLE) != 0)
+         locked = YES;
+#endif
+      return [NSNumber numberWithBool:locked];
+   } else if ([key isEqualToString:@"NSURLIsExcludedFromBackupKey"]) {
+      ssize_t xr = getxattr(cpath, "com.apple.metadata:com_apple_backup_excludeItem",
+                            NULL, 0, 0, XATTR_NOFOLLOW);
+      return [NSNumber numberWithBool:(xr >= 0) ? YES : NO];
    } else if ([key isEqualToString:NSURLIsReadableKey]) {
       return [NSNumber numberWithBool:(access(cpath, R_OK) == 0) ? YES : NO];
    } else if ([key isEqualToString:NSURLIsWritableKey]) {
@@ -1381,7 +1393,7 @@ static id NSURLValueForResourceKey(NSString *path, const char *cpath, const stru
       memset(&al, 0, sizeof(al));
       al.bitmapcount = ATTR_BIT_MAP_COUNT;
       al.commonattr = ATTR_CMN_CRTIME;
-      if (setattrlist(cpath, &al, &cr, sizeof(cr), 0) != 0 && errno != ENOTSUP) {
+      if (setattrlist(cpath, &al, &cr, sizeof(cr), 0) != 0) {
          if (error != NULL)
             *error = NSURLErrorForErrno(errno, YES);
          return NO;
@@ -1394,14 +1406,46 @@ static id NSURLValueForResourceKey(NSString *path, const char *cpath, const stru
          newFlags |= UF_HIDDEN;
       else
          newFlags &= ~((uint32_t)UF_HIDDEN);
-      if (chflags(cpath, newFlags) != 0 && errno != ENOTSUP) {
+      if (chflags(cpath, newFlags) != 0) {
          if (error != NULL)
             *error = NSURLErrorForErrno(errno, YES);
          return NO;
       }
 #endif
       return YES;
+   } else if ([key isEqualToString:@"NSURLIsUserImmutableKey"]) {
+#ifdef UF_IMMUTABLE
+      uint32_t newFlags = lst.st_flags;
+      if ([value boolValue])
+         newFlags |= UF_IMMUTABLE;
+      else
+         newFlags &= ~((uint32_t)UF_IMMUTABLE);
+      if (chflags(cpath, newFlags) != 0) {
+         if (error != NULL)
+            *error = NSURLErrorForErrno(errno, YES);
+         return NO;
+      }
+#endif
+      return YES;
+   } else if ([key isEqualToString:@"NSURLIsExcludedFromBackupKey"]) {
+      static const char kBackupAttr[] = "com.apple.metadata:com_apple_backup_excludeItem";
+      if ([value boolValue]) {
+         static const char kBackupVal[] = "com.apple.backupd";
+         if (setxattr(cpath, kBackupAttr, kBackupVal, sizeof(kBackupVal) - 1, 0, XATTR_NOFOLLOW) != 0) {
+            if (error != NULL)
+               *error = NSURLErrorForErrno(errno, YES);
+            return NO;
+         }
+      } else {
+         if (removexattr(cpath, kBackupAttr, XATTR_NOFOLLOW) != 0 && errno != ENOATTR) {
+            if (error != NULL)
+               *error = NSURLErrorForErrno(errno, YES);
+            return NO;
+         }
+      }
+      return YES;
    }
+   /* Match macOS: unknown or read-only keys are ignored and return YES. */
    return YES;
 }
 
