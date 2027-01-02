@@ -13,7 +13,7 @@ SRCS =  ApplePS2Controller.cpp \
 
 CFLAGS += -I${.CURDIR}/../../xnu/iokit -I${.CURDIR}/../../xnu/osfmk \
 	-I${.CURDIR}/../../xnu/bsd -I${.CURDIR}/../../xnu/libkern \
-	-I${.OBJDIR}/../../xnu/EXPORT_HDRS/osfmk \
+	-I${XNU_EXPORT_HDRS}/osfmk \
         -I${.CURDIR:H}/IOHIDFamily \
         -I${.CURDIR:H}/IOHIDFamily/IOHIDSystem \
 	-mmacos-version-min=${MACOS_VERSION_MIN} \

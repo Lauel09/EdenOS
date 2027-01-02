@@ -65,7 +65,7 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-inconsistent-missing-override \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk
+	-I${XNU_EXPORT_HDRS}/osfmk
 CXXFLAGS = ${CFLAGS} -std=c++11
 
 

@@ -10,6 +10,17 @@ _KEXT_LIB = ${_KEXT_FOLDER}/Contents/MacOS/${KEXT}
 SDKROOT = ${EDEN_SDKROOT}
 .endif
 
+# The kernel headers use Apple clang's type signature builtins, so kexts are
+# compiled with the Command Line Tools, like the kernel (tools/kbuild-xnu.sh).
+KEXT_CLANG ?= /Library/Developer/CommandLineTools/usr/bin/clang
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+KEXT_TRIPLE = aarch64-apple-darwin
+.else
+KEXT_TRIPLE = x86_64-apple-darwin
+.endif
+CC = /usr/bin/env -u MACOSX_DEPLOYMENT_TARGET ${KEXT_CLANG} --target=${KEXT_TRIPLE}
+CXX = /usr/bin/env -u MACOSX_DEPLOYMENT_TARGET ${KEXT_CLANG}++ --target=${KEXT_TRIPLE}
+
 .PATH: ${.OBJDIR}
 SRCS += kmod_info.c
 OBJS = ${SRCS:C/\..*$/.o/}

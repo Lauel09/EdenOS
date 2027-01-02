@@ -21,14 +21,14 @@ CFLAGS = -DPRIVATE=1 -DXNU_KERNEL_PRIVATE -DACPI_SUPPORT=1 \
 	-Wno-sign-conversion -Wno-shadow \
 	-I${.CURDIR} -I${.CURDIR}/../../xnu/osfmk \
 	-I${.CURDIR}/../../xnu/pexpert \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/pexpert \
+	-I${XNU_EXPORT_HDRS}/osfmk \
+	-I${XNU_EXPORT_HDRS}/pexpert \
 	-I${.CURDIR}/../../xnu/bsd \
 	-I${.CURDIR}/../../xnu/iokit \
 	-I${.CURDIR}/../../xnu/libkern \
 	-I${.CURDIR}/../../xnu \
 	-I${.CURDIR:H}/IOACPIFamily/include \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/libkern \
+	-I${XNU_EXPORT_HDRS}/libkern \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS ${CFLAGS.${.TARGET:T}}
 
 CXXSTD = gnu++11
@@ -67,12 +67,6 @@ LDFLAGS += --target=aarch64-apple-darwin19
 # EdenPCIECAMBridge (lane A7, ravyn file): ECAM host bridge, arm64 only.
 SRCS += EdenPCIECAMBridge.cpp
 
-# 12377 kernel headers: OSMetaClassBase::_ptmf2ptf lost its arm64 PAC
-# discriminator argument. XNU12377_HDRS is prepended so OSMemberFunctionCast
-# binds the two-argument form the 12377 kernel exports.
-.if defined(XNU12377_HDRS)
-CFLAGS := -I${XNU12377_HDRS} ${CFLAGS}
-.endif
 .endif
 
 .include <rvn.kext.mk>

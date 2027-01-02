@@ -10,7 +10,7 @@ SRCS =	Apple8259PIC.cpp AppleAPIC.cpp
 
 CFLAGS += -I${.CURDIR}/../../xnu/iokit -I${.CURDIR}/../../xnu/osfmk \
 	-I${.CURDIR}/../../xnu/bsd -I${.CURDIR}/../../xnu/libkern \
-	-I${.OBJDIR}/../../xnu/EXPORT_HDRS/osfmk \
+	-I${XNU_EXPORT_HDRS}/osfmk \
 	-mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-implicit-int-conversion -Wno-sign-conversion
 

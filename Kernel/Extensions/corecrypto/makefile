@@ -66,16 +66,8 @@ LDFLAGS += --target=aarch64-apple-darwin19
 CFLAGS += -mno-avx -mno-avx2 -mno-fma
 .endif
 
-# 12377 kernel ABI headers (xnu-published, APSL): crypto_functions_t gained
-# random/digest/hmac groups. XNU12377_HDRS is prepended so it wins over the
-# SDK and the Kernel/xnu copies; ccrandom.c implements the random group.
-.if defined(XNU_TARGET_12377)
-CFLAGS := -DCORE_CRYPTO_12377_ABI ${CFLAGS}
+# The random group of the kernel's crypto_functions_t.
 SRCS += algorithms/ccrandom.c
-.endif
-.if defined(XNU12377_HDRS)
-CFLAGS := -I${XNU12377_HDRS} ${CFLAGS}
-.endif
 
 .include <rvn.kext.mk>
 .include <bsd.subdir.mk>

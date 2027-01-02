@@ -26,7 +26,7 @@ CFLAGS = -Wno-implicit-int-conversion \
 	-I${.CURDIR}/../../xnu/bsd \
 	-I${.CURDIR}/../../xnu/libkern \
 	-I${.CURDIR}/../../xnu \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk
+	-I${XNU_EXPORT_HDRS}/osfmk
 
 # The SDK's user-space mach/mach_init.h defines current_task() as a macro,
 # which breaks kern/task.h's current_task() declaration when the generated

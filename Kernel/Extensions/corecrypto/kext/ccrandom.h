@@ -8,7 +8,6 @@
  * and cc_functions.c stay untouched apart from the table entries.
  */
 
-#if defined(CORE_CRYPTO_12377_ABI)
 
 #include <libkern/crypto/register_crypto.h>
 
@@ -17,6 +16,5 @@ void k6_random_uniform(crypto_random_ctx_t ctx, uint64_t bound, uint64_t *random
 size_t k6_random_kmem_ctx_size(void);
 void k6_random_kmem_init(crypto_random_ctx_t ctx);
 
-#endif /* CORE_CRYPTO_12377_ABI */
 
 #endif /* _K6_CCRANDOM_H_ */

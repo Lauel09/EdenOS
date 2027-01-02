@@ -115,11 +115,11 @@ CFLAGS = -DOMITPENDINGKEYCAPS \
 	-I${.CURDIR} -I${.CURDIR:H} -I${.CURDIR:H}/IOHIDFamily \
 	-I${.CURDIR}/IOKit/hidsystem \
         -I${EDEN_SDKROOT}/usr/local/include/kernel \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/iokit \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/bsd \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/libkern \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/san \
+	-I${XNU_EXPORT_HDRS}/iokit \
+	-I${XNU_EXPORT_HDRS}/bsd \
+	-I${XNU_EXPORT_HDRS}/libkern \
+	-I${XNU_EXPORT_HDRS}/osfmk \
+	-I${XNU_EXPORT_HDRS}/san \
 	-include${EDEN_SDKROOT}/usr/include/i386/endian.h \
 	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
 	${CFLAGS.${.TARGET}}

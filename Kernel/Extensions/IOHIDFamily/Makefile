@@ -104,13 +104,13 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion \
 	-I${.CURDIR:H}/IOGraphics/IOGraphicsFamily \
 	-I${.CURDIR}/IOHIDSystem/IOKit/hidsystem \
         -I${EDEN_SDKROOT}/usr/local/include/kernel \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/iokit \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/bsd \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/libkern \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
+	-I${XNU_EXPORT_HDRS}/iokit \
+	-I${XNU_EXPORT_HDRS}/bsd \
+	-I${XNU_EXPORT_HDRS}/libkern \
+	-I${XNU_EXPORT_HDRS}/osfmk \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/iokit \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/san \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/security \
+	-I${XNU_EXPORT_HDRS}/san \
+	-I${XNU_EXPORT_HDRS}/security \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \
 	-include${EDEN_SDKROOT}/usr/include/i386/endian.h \
 	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
@@ -154,12 +154,6 @@ CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:
 	-include${EDEN_SDKROOT}/usr/include/arm/endian.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19
-# 12377 kernel headers: OSMetaClassBase::_ptmf2ptf lost its arm64 PAC
-# discriminator argument. XNU12377_HDRS is prepended so OSMemberFunctionCast
-# binds the two-argument form the 12377 kernel exports.
-.if defined(XNU12377_HDRS)
-CFLAGS := -I${XNU12377_HDRS} ${CFLAGS}
-.endif
 .endif
 
 .include <rvn.kext.mk>

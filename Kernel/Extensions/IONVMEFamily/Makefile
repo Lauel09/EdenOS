@@ -25,7 +25,7 @@ CFLAGS = -DPRIVATE=1 -D__PRIVATE_SPI__ \
 	-I${.CURDIR}/../../xnu/bsd \
 	-I${.CURDIR}/../../xnu/libkern \
 	-I${.CURDIR}/../../xnu \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk
+	-I${XNU_EXPORT_HDRS}/osfmk
 
 .if ${NVME_EDEN_TEST_HOOK:U0} != "0"
 SRCS += nvme_test_hook.c
