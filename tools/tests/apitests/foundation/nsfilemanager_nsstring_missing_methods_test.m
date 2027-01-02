@@ -377,6 +377,31 @@ int main(void) {
                                                                    handler:nil] == NO);
 #pragma clang diagnostic pop
 
+        /* #323: isDeletableFileAtPath: and componentsToDisplayForPath:. */
+        NSString *delNormal = [root stringByAppendingPathComponent:@"deletable.txt"];
+        write_string(@"ok", delNormal);
+        NSString *delRoDir = [root stringByAppendingPathComponent:@"ro-del-dir"];
+        [fileManager createDirectoryAtPath:delRoDir
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:NULL];
+        NSString *delInRoDir = [delRoDir stringByAppendingPathComponent:@"child.txt"];
+        write_string(@"locked", delInRoDir);
+        chmod([delRoDir fileSystemRepresentation], 0555);
+        check("deletable_normal_yes", [fileManager isDeletableFileAtPath:delNormal] == YES);
+        check("deletable_in_ro_dir_no", [fileManager isDeletableFileAtPath:delInRoDir] == NO);
+        check("deletable_root_no", [fileManager isDeletableFileAtPath:@"/"] == NO);
+        chmod([delRoDir fileSystemRepresentation], 0755);
+
+        NSArray *dispNormal = [fileManager componentsToDisplayForPath:delNormal];
+        check("display_components_normal_nonempty",
+              dispNormal != nil && [dispNormal count] >= 2 &&
+                  [[dispNormal lastObject] isEqualToString:@"deletable.txt"]);
+        check("display_components_missing_nil",
+              [fileManager componentsToDisplayForPath:legMissing] == nil);
+        NSArray *dispRoot = [fileManager componentsToDisplayForPath:@"/"];
+        check("display_components_root_one", dispRoot != nil && [dispRoot count] == 1);
+
         [fileManager removeItemAtPath:root error:NULL];
 
         printf("CHECKS=%d\nFAILS=%d\nNSFILEMANAGER-NSSTRING-MISSING-METHODS-DONE\n", g_checks,

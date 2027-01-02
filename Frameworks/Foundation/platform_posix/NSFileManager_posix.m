@@ -785,6 +785,72 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
     return access([path fileSystemRepresentation], X_OK) ? NO : YES;
 }
 
+-(BOOL)isDeletableFileAtPath:(NSString *)path {
+    if (path == nil || [path length] == 0)
+        return NO;
+
+    NSString *std = [path stringByStandardizingPath];
+    if ([std isEqualToString:@"/"])
+        return NO;
+
+    NSString *parent = [std stringByDeletingLastPathComponent];
+    if (parent == nil || [parent length] == 0)
+        parent = @".";
+
+    const char *parentFs = [parent fileSystemRepresentation];
+    if (parentFs == NULL || access(parentFs, W_OK | X_OK) != 0)
+        return NO;
+
+    struct stat parentStat;
+    if (stat(parentFs, &parentStat) != 0)
+        return NO;
+#ifdef UF_IMMUTABLE
+    if ((parentStat.st_flags & (UF_IMMUTABLE | SF_IMMUTABLE)) != 0)
+        return NO;
+#endif
+
+    const char *fsPath = [std fileSystemRepresentation];
+    struct stat fileStat;
+    if (fsPath != NULL && lstat(fsPath, &fileStat) == 0) {
+        if ((parentStat.st_mode & S_ISVTX) != 0) {
+            uid_t uid = geteuid();
+            if (uid != 0 && fileStat.st_uid != uid && parentStat.st_uid != uid)
+                return NO;
+        }
+    }
+    return YES;
+}
+
+-(NSArray *)componentsToDisplayForPath:(NSString *)path {
+    if (path == nil || [path length] == 0)
+        return nil;
+
+    const char *fsPath = [path fileSystemRepresentation];
+    struct stat st;
+    if (fsPath == NULL || lstat(fsPath, &st) != 0)
+        return nil;
+
+    NSArray *comps = [path pathComponents];
+    NSUInteger count = [comps count];
+    if (count == 0)
+        return nil;
+
+    NSMutableArray *display = [NSMutableArray arrayWithCapacity:count];
+    NSString *cur = @"";
+    for (NSUInteger i = 0; i < count; i++) {
+        NSString *comp = [comps objectAtIndex:i];
+        if (i == count - 1 && count > 1 && [comp isEqualToString:@"/"])
+            break;
+        if (i == 0)
+            cur = comp;
+        else
+            cur = [cur stringByAppendingPathComponent:comp];
+        NSString *name = [self displayNameAtPath:cur];
+        [display addObject:(name != nil ? name : comp)];
+    }
+    return display;
+}
+
 -(BOOL)createSymbolicLinkAtPath:(NSString *)path withDestinationPath:(NSString *)destPath error:(NSError **)error {
     if (symlink([destPath fileSystemRepresentation], [path fileSystemRepresentation]) != 0) {
         if (error != NULL)
