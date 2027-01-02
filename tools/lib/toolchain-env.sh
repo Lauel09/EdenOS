@@ -49,11 +49,11 @@ eden_lipo_tool() {
 #   Linux:  a host-native ELF executable (ELF machine matches uname -m); no
 #           lipo is needed or consulted.
 eden_host_arch() {
-    _ha=$(uname -m)
-    case "$_ha" in
+    _HOST_ARCH=$(uname -m)
+    case "$_HOST_ARCH" in
         x86_64|amd64) printf '%s\n' x86_64 ;;
         arm64|aarch64) printf '%s\n' arm64 ;;
-        *) printf '%s\n' "$_ha" ;;
+        *) printf '%s\n' "$_HOST_ARCH" ;;
     esac
 }
 
