@@ -1,5 +1,10 @@
 /*
- * IOUSBPipeV2.cpp - reconstruction of the SuperSpeed-aware pipe class
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2026
+ *
+ * IOUSBPipeV2.cpp - the SuperSpeed-aware pipe class
  * (IOUSBPipeV2.h). Stream 0 goes through the plain controller path, exactly
  * as IOUSBPipe's Read/Write delegate here for stream 0; real streams go to
  * IOUSBControllerV2 stream UIMs, which no controller here implements yet.
