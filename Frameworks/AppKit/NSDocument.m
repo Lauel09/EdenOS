@@ -11,6 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSSavePanel.h>
+#import <AppKit/NSAlert.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSFileWrapper.h>
@@ -1296,23 +1297,29 @@ forSaveOperation:(NSSaveOperationType)operation
   BOOL OKToClose;
   if ([self isDocumentEdited])
     {
-      NSString * fileName = [self fileName];
-      if (fileName == nil)
-        fileName = [self displayName];
-      int result = NSRunAlertPanel([[[NSBundle mainBundle] infoDictionary] objectForKey:@"CFBundleName"],
-                                   NSLocalizedStringFromTableInBundle(@"Save changes to %@?", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
-                                   NSLocalizedStringFromTableInBundle(@"Yes", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
-                                   NSLocalizedStringFromTableInBundle(@"No", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
-                                   NSLocalizedStringFromTableInBundle(@"Cancel", nil, [NSBundle bundleForClass: [NSDocument class]], @""),
-                                   fileName);
-      if (result == NSAlertDefaultReturn)
+      NSString * docName = [self displayName];
+      if (docName == nil || [docName length] == 0)
+        docName = [[self fileName] lastPathComponent];
+      if (docName == nil || [docName length] == 0)
+        docName = @"Untitled";
+
+      NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+      [alert setAlertStyle:NSWarningAlertStyle];
+      [alert setMessageText:[NSString stringWithFormat:@"Do you want to save the changes made to the document \"%@\"?", docName]];
+      [alert setInformativeText:@"Your changes will be lost if you don't save them."];
+      [alert addButtonWithTitle:@"Save"];
+      [alert addButtonWithTitle:@"Cancel"];
+      [alert addButtonWithTitle:@"Don't Save"];
+
+      NSInteger result = [alert runModal];
+      if (result == NSAlertFirstButtonReturn)
         {
           [self saveDocumentWithDelegate:delegate
                          didSaveSelector:selector
                              contextInfo:info];
           return;
         }
-      else if (result == NSAlertAlternateReturn)
+      else if (result == NSAlertThirdButtonReturn)
         {
           // Don't save
           OKToClose = YES;

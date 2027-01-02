@@ -50,6 +50,7 @@ int main(void) {
             [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(100, 100)];
         manager.textContainer = container;
         check(manager.textContainer == container, "text_container_set");
+        check(container.textLayoutManager == manager, "container_text_layout_manager_set");
 
         manager.textSelections = @[ [NSObject new] ];
         check(manager.textSelections.count == 1, "text_selections_set");
@@ -61,6 +62,8 @@ int main(void) {
         NSTextContainer *otherContainer =
             [[NSTextContainer alloc] initWithContainerSize:NSMakeSize(200, 200)];
         manager.textContainer = otherContainer;
+        check(container.textLayoutManager == nil, "old_container_text_layout_manager_cleared");
+        check(otherContainer.textLayoutManager == manager, "new_container_text_layout_manager_set");
         NSTextViewportLayoutController *changedViewport = manager.textViewportLayoutController;
         check(changedViewport != nil && changedViewport != viewport &&
                   changedViewport.textLayoutManager == manager,
@@ -88,6 +91,15 @@ int main(void) {
               "replace_document_range_updated");
         [manager replaceTextContentManager:replacement];
         check(replacement.textLayoutManagers.count == 1, "replace_same_no_duplicate");
+
+        NSTextStorage *ts = [[NSTextStorage alloc] initWithString:@"world!"];
+        replacement.textStorage = ts;
+        NSTextView *tv = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)
+                                             textContainer:otherContainer];
+        check(tv.textLayoutManager == manager, "textview_text_layout_manager_wired");
+        check(tv.textContentStorage == replacement, "textview_text_content_storage_wired");
+        check(tv.textStorage == ts, "textview_text_storage_wired");
+        check([tv.string isEqualToString:@"world!"], "textview_string_from_tk2_storage");
 
         NSTextSelectionNavigation *custom =
             [[NSTextSelectionNavigation alloc] initWithDataSource:nil];

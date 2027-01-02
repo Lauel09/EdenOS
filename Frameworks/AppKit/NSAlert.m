@@ -24,6 +24,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSAppearance.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSGradient.h>
+#import <AppKit/NSGraphicsContext.h>
+#import <CoreUI/HarmonyTheme.h>
 #include <float.h>
 
 @interface _EdenAlertPanel : NSPanel
@@ -32,6 +37,91 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation _EdenAlertPanel
 -(BOOL)canBecomeKeyWindow { return YES; }
 -(BOOL)canBecomeMainWindow { return NO; }
+@end
+
+@interface _EdenAlertContentView : NSView
+@end
+
+@implementation _EdenAlertContentView
+
+-(BOOL)isOpaque {
+   return NO;
+}
+
+-(void)drawRect:(NSRect)dirtyRect {
+   (void)dirtyRect;
+   NSRect bounds = [self bounds];
+   if (NSIsEmptyRect(bounds))
+      return;
+
+   BOOL isClassic = ((CUIHarmonyThemeFamily)[NSAppearance _harmonyThemeFamily] == CUIHarmonyThemeFamilyClassic);
+   NSAppearance *app = [NSAppearance currentDrawingAppearance];
+   if (app == nil)
+      app = [NSApp effectiveAppearance];
+   BOOL isDark = (app != nil && ([app _harmonyAppearanceCode] == CUIHarmonyAppearanceDark ||
+                                 [app _harmonyAppearanceCode] == CUIHarmonyAppearanceHighContrastDark));
+
+   CGFloat radius = isClassic ? 6.0 : 12.0;
+   NSRect outerRect = NSInsetRect(bounds, 0.5, 0.5);
+   NSRect innerRect = NSInsetRect(bounds, 1.5, 1.5);
+   NSBezierPath *outerPath = [NSBezierPath bezierPathWithRoundedRect:outerRect
+                                                             xRadius:radius
+                                                             yRadius:radius];
+   NSBezierPath *innerPath = [NSBezierPath bezierPathWithRoundedRect:innerRect
+                                                             xRadius:MAX(1.0, radius - 1.0)
+                                                             yRadius:MAX(1.0, radius - 1.0)];
+
+   if (isClassic) {
+      /* Pure achromatic Mavericks brushed metallic grey (zero blue tint) */
+      NSColor *topColor = isDark
+          ? [NSColor colorWithCalibratedWhite:0.400 alpha:1.0]  /* #666666 */
+          : [NSColor colorWithCalibratedWhite:0.918 alpha:1.0]; /* #EAEAEA */
+      NSColor *botColor = isDark
+          ? [NSColor colorWithCalibratedWhite:0.282 alpha:1.0]  /* #484848 */
+          : [NSColor colorWithCalibratedWhite:0.776 alpha:1.0]; /* #C6C6C6 */
+      NSGradient *grad = [[[NSGradient alloc] initWithStartingColor:topColor endingColor:botColor] autorelease];
+      [grad drawInBezierPath:outerPath angle:270.0];
+
+      /* Crisp metallic inner bevel highlight */
+      NSColor *innerHighlight = isDark
+          ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.42]
+          : [NSColor colorWithCalibratedWhite:1.0 alpha:0.80];
+      [innerHighlight setStroke];
+      [innerPath setLineWidth:1.0];
+      [innerPath stroke];
+
+      /* Defined metallic outer border */
+      NSColor *outerBorder = isDark
+          ? [NSColor colorWithCalibratedWhite:0.149 alpha:1.0]  /* #262626 */
+          : [NSColor colorWithCalibratedWhite:0.416 alpha:1.0]; /* #6A6A6A */
+      [outerBorder setStroke];
+      [outerPath setLineWidth:1.25];
+      [outerPath stroke];
+   } else {
+      NSColor *bgColor = isDark
+          ? [NSColor colorWithCalibratedRed:0.157 green:0.165 blue:0.176 alpha:1.0]  /* #282A2D */
+          : [NSColor colorWithCalibratedRed:0.965 green:0.961 blue:0.945 alpha:1.0]; /* #F6F5F1 */
+      [bgColor setFill];
+      [outerPath fill];
+
+      /* Subtle crisp inner highlight rim */
+      NSColor *innerRim = isDark
+          ? [NSColor colorWithCalibratedWhite:1.0 alpha:0.22]
+          : [NSColor colorWithCalibratedWhite:1.0 alpha:0.78];
+      [innerRim setStroke];
+      [innerPath setLineWidth:1.0];
+      [innerPath stroke];
+
+      /* Clear, well-defined Modern outer border */
+      NSColor *outerBorder = isDark
+          ? [NSColor colorWithCalibratedWhite:0.0 alpha:0.72]
+          : [NSColor colorWithCalibratedWhite:0.0 alpha:0.24];
+      [outerBorder setStroke];
+      [outerPath setLineWidth:1.0];
+      [outerPath stroke];
+   }
+}
+
 @end
 
 @implementation NSAlert
@@ -54,6 +144,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _buttons=[NSMutableArray new];
    _window=[[_EdenAlertPanel alloc] initWithContentRect:NSMakeRect(0,0,10,10) styleMask:NSBorderlessWindowMask backing:NSBackingStoreBuffered defer:NO];
    [_window setReleasedWhenClosed:NO];
+   [_window setOpaque:NO];
+   [_window setBackgroundColor:[NSColor clearColor]];
+   [_window setHasShadow:YES];
+   _EdenAlertContentView *alertContent = [[[_EdenAlertContentView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)] autorelease];
+   [alertContent setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
+   [_window setContentView:alertContent];
    _suppressionButton=[[NSButton alloc] init];
    [_suppressionButton setButtonType:NSSwitchButton];
    [_suppressionButton setTitle:NSLocalizedStringFromTableInBundle(@"Do not show this message again", nil, [NSBundle bundleForClass: [NSAlert class]], @"Default NSAlert supression button title")];
@@ -165,6 +261,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setAlertStyle:(NSAlertStyle)style {
    _style=style;
+   if (_icon == nil ||
+       [[_icon name] isEqualToString:@"NSAlertPanelExclamation"] ||
+       [[_icon name] isEqualToString:@"NSAlertPanelCritical"]) {
+      NSString *iconName = (style == NSCriticalAlertStyle)
+          ? @"NSAlertPanelCritical" : @"NSAlertPanelExclamation";
+      NSImage *defaultIcon = [[NSImage imageNamed:iconName] retain];
+      [_icon release];
+      _icon = defaultIcon;
+   }
    _needsLayout=YES;
 }
 
@@ -352,8 +457,9 @@ static CGFloat _edenAlertTextHeight(NSString *text, NSDictionary *attrs, CGFloat
    }
 
    if (hasIcon) {
+      CGFloat iconX = floor((width - ICON_SIZE) * 0.5);
       NSImageView *imageView = [[[NSImageView alloc] initWithFrame:
-          NSMakeRect(LEFT_MARGIN, iconY, ICON_SIZE, ICON_SIZE)] autorelease];
+          NSMakeRect(iconX, iconY, ICON_SIZE, ICON_SIZE)] autorelease];
       [imageView setImage:_icon];
       [imageView setImageScaling:NSImageScaleProportionallyUpOrDown];
       [imageView setTag:0xE0A1];

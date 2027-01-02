@@ -14,6 +14,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSButton.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSImageView.h>
+#import <AppKit/NSFont.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSAttributedString.h>
 
 @implementation NSAlertPanel
 
@@ -28,10 +31,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(id)initWithTitle:(NSString *)title message:(NSString *)message defaultButton:(NSString *)defaultTitle alternateButton:(NSString *)alternateTitle otherButton:(NSString *)otherTitle sheet:(BOOL)sheet {
    NSImage        *image=[NSImage imageNamed:@"NSAlertPanelExclamation"];
-   NSSize          imageSize=[image size];
-   NSSize          size={640,480};
+   NSSize          imageSize=(image != nil) ? [image size] : NSMakeSize(32, 32);
+   NSSize          size={420,480};
    NSStringDrawer *drawer=[NSStringDrawer sharedStringDrawer];
-   NSSize          messageSize=[drawer sizeOfString:message withAttributes:nil inSize:size];
+   NSFont         *msgFont=[NSFont systemFontOfSize:13.0];
+   NSDictionary   *msgAttrs=[NSDictionary dictionaryWithObjectsAndKeys:
+                               msgFont, NSFontAttributeName,
+                               [NSColor controlTextColor], NSForegroundColorAttributeName, nil];
+   NSSize          messageSize=(message != nil && [message length] > 0)
+                               ? [drawer sizeOfString:message withAttributes:msgAttrs inSize:size]
+                               : NSMakeSize(220, 20);
+   if (messageSize.width < 180)
+       messageSize.width = 180;
+   if (messageSize.height < 20)
+       messageSize.height = 20;
    NSSize          defaultSize,alternateSize,otherSize;
    NSSize          imageMessageSize=NSZeroSize;
    float           buttonWidth,buttonHeight,buttonTotalWidth,buttonTotalHeight;
@@ -146,22 +159,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 
    viewFrame.origin.x=LEFT_MARGIN;
-   viewFrame.origin.y+=viewFrame.size.height;
-   viewFrame.origin.y+=BUTTONMESSAGE_GAP;
-   if(messageSize.height>imageSize.height)
-    viewFrame.origin.y+=messageSize.height-imageSize.height;
-   viewFrame.size=imageSize;
-   imageView=[[[NSImageView alloc] initWithFrame:viewFrame] autorelease];
+   viewFrame.origin.y=BOTTOM_MARGIN+buttonHeight+BUTTONMESSAGE_GAP;
+   CGFloat contentAreaHeight=MAX(imageSize.height,messageSize.height);
+   NSRect imgFrame=NSMakeRect(LEFT_MARGIN,
+                              viewFrame.origin.y + floor((contentAreaHeight - imageSize.height) * 0.5),
+                              imageSize.width,
+                              imageSize.height);
+   imageView=[[[NSImageView alloc] initWithFrame:imgFrame] autorelease];
    [imageView setImage:image];
    [[self contentView] addSubview:imageView];
 
-   viewFrame.origin.x+=imageSize.width;
-   viewFrame.origin.x+=IMAGEMESSAGE_GAP;
-   viewFrame.origin.y-=messageSize.height-imageSize.height;
-   viewFrame.size=messageSize;
-   viewFrame.size.width += 6; // TextField's like to shrink the title area a bit - so make sure it doesn't make it too small for the message!
-   _messageText=[[[NSTextField alloc] initWithFrame:viewFrame] autorelease];
-   [_messageText setStringValue:message];
+   NSRect msgFrame=NSMakeRect(LEFT_MARGIN + imageSize.width + IMAGEMESSAGE_GAP,
+                              viewFrame.origin.y + floor((contentAreaHeight - messageSize.height) * 0.5),
+                              messageSize.width + 8,
+                              messageSize.height + 4);
+   _messageText=[[[NSTextField alloc] initWithFrame:msgFrame] autorelease];
+   [_messageText setFont:msgFont];
+   [_messageText setTextColor:[NSColor controlTextColor]];
+   [_messageText setDrawsBackground:NO];
+   [_messageText setStringValue:(message != nil) ? message : @""];
    [_messageText setSelectable:YES];
    [_messageText setBordered:NO];
    [_messageText setEditable:NO];

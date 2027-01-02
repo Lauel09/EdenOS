@@ -40,19 +40,22 @@
 {
     if ((self = [super init])) {
         _range = range;
-        _textStorage = [_textStorage retain];
+        _textStorage = [textStorage retain];
 
         _attributesArray = [[NSMutableArray alloc] init];
         NSUInteger location = range.location;
-        do {
-            NSRange effectiveRange;
+        NSUInteger end = MIN(NSMaxRange(range), [textStorage length]);
+        while (location < end) {
+            NSRange effectiveRange = NSMakeRange(location, 0);
             NSDictionary *attrs = [textStorage attributesAtIndex:location effectiveRange:&effectiveRange];
             NSRange attrRange = NSIntersectionRange(range, effectiveRange);
             _NSAttributes *attributes = [[[_NSAttributes alloc] initWithAttributes:attrs range:attrRange] autorelease];
             [_attributesArray addObject:attributes];
-            
+            if (effectiveRange.length == 0) {
+                break;
+            }
             location = NSMaxRange(effectiveRange);
-        } while (location < NSMaxRange(range));
+        }
     }
     return self;
 }

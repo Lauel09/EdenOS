@@ -69,6 +69,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
+-(void)_edenSetBridgeTextView:(NSTextView *)textView {
+    _textView = textView;
+}
+
 -(void)setTextView:(NSTextView *)textView {
     if (_heightTracksTextView || _widthTracksTextView) {
         if (_textView) {

@@ -450,6 +450,27 @@ add_custom_command(
 )
 add_custom_target(eden-app-atlas DEPENDS "${_atlas_bin}")
 
+set(_editor_bin "${EDEN_SYSROOT}/Applications/Editor.app/Contents/MacOS/Editor")
+file(GLOB _editor_srcs CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/Applications/Editor/Sources/Editor/*.swift"
+)
+add_custom_command(
+    OUTPUT "${_editor_bin}"
+    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Applications/Editor"
+        "BUILD_ROOT=${EDEN_BUILD_DIR}"
+        "ARCH=${_eden_app_arch}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        stage-arch
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/Applications/Editor/Makefile"
+        "${CMAKE_SOURCE_DIR}/Applications/Editor/Package.swift"
+        "${CMAKE_SOURCE_DIR}/Applications/Editor/Resources/Info.plist"
+        "${CMAKE_SOURCE_DIR}/Applications/Editor/Tools/make_appicon.swift"
+        ${_editor_srcs}
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging Editor.app"
+)
+add_custom_target(eden-app-editor DEPENDS "${_editor_bin}")
+
 set(_ipconfigd_bin "${EDEN_SYSROOT}/usr/libexec/eden-ipconfigd")
 set(_ipconfigd_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.eden.ipconfigd.plist")
 add_custom_command(
@@ -1290,7 +1311,7 @@ add_custom_target(eden-world-extras DEPENDS
     ${_eden_swift_extras}
     eden-ipconfigd eden-mdnsresponder eden-fseventsd eden-sysmond eden-usernoted eden-speexdsp eden-coreaudiod eden-loginwindow
     eden-dock eden-systemuiserver ${_eden_reportcrash_extras}
-    eden-app-pulse eden-app-beacon eden-app-system-information eden-app-terminal eden-app-system-settings eden-app-atlas
+    eden-app-pulse eden-app-beacon eden-app-system-information eden-app-terminal eden-app-system-settings eden-app-atlas eden-app-editor
     cftest rngtest xpctest mathtest fdntest
     d14fbtest d14drawtest d16fbprobe evdevtest d16appkit
     ${_eden_b2_probes}

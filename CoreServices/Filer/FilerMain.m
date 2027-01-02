@@ -290,7 +290,7 @@ static uint64_t FLThemeSignature(void) {
     if (prev && prev.window)
         [c showWindowCascadedFromWindow:prev.window];
     else
-        [c.window makeKeyAndOrderFront:nil];
+        [c showWindow];
     [NSApp activateIgnoringOtherApps:YES];
     return YES;
 }
@@ -1222,15 +1222,39 @@ static uint64_t FLThemeSignature(void) {
     return fails == 0 ? 0 : 1;
 }
 
+- (void)applicationWillFinishLaunching:(NSNotification *)notification {
+    (void)notification;
+    if (self.selfTestMode) {
+        return;
+    }
+    FLApplyAppearance(FLIsDarkMode(), nil);
+    [self _buildMainMenu];
+}
+
+- (BOOL)applicationShouldOpenUntitledFile:(NSApplication *)sender {
+    (void)sender;
+    return !self.selfTestMode && self.initialPath == nil;
+}
+
+- (BOOL)applicationOpenUntitledFile:(NSApplication *)sender {
+    (void)sender;
+    if (self.selfTestMode) {
+        return NO;
+    }
+    FLBrowserController *ctrl = [self _createAndTrackControllerWithPath:nil];
+    if (self.initialViewMode != FLViewModeList) {
+        [ctrl setViewMode:self.initialViewMode];
+    }
+    [ctrl showWindow];
+    return YES;
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
     if (self.selfTestMode) {
         int rc = [self runSelfTest];
         exit(rc);
     }
-
-    FLApplyAppearance(FLIsDarkMode(), nil);
-    [self _buildMainMenu];
 
     [[NSDistributedNotificationCenter defaultCenter]
         addObserver:self
@@ -1248,11 +1272,13 @@ static uint64_t FLThemeSignature(void) {
                                  [weakSelf _onDistributedThemeChanged:nil];
                              });
 
-    FLBrowserController *ctrl = [self _createAndTrackControllerWithPath:self.initialPath];
-    if (self.initialViewMode != FLViewModeList) {
-        [ctrl setViewMode:self.initialViewMode];
+    if (self.initialPath != nil && self.controllers.count == 0) {
+        FLBrowserController *ctrl = [self _createAndTrackControllerWithPath:self.initialPath];
+        if (self.initialViewMode != FLViewModeList) {
+            [ctrl setViewMode:self.initialViewMode];
+        }
+        [ctrl showWindow];
     }
-    [ctrl showWindow];
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
