@@ -305,8 +305,10 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
     if ([handler respondsToSelector:@selector(fileManager:willProcessPath:)])
         [handler fileManager:self willProcessPath:path];
 
-    if ([self removeItemAtPath:path error:&error] == NO && handler != nil) {
-        [self _errorHandler:handler src:path dest:@"" operation:[error description]];
+    if ([self removeItemAtPath:path error:&error] == NO) {
+        if (handler != nil) {
+            [self _errorHandler:handler src:path dest:@"" operation:[error description]];
+        }
         return NO;
     }
     
@@ -320,8 +322,10 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
     if ([handler respondsToSelector:@selector(fileManager:willProcessPath:)])
         [handler fileManager:self willProcessPath:src];
 
-    if ([self moveItemAtPath:src toPath:dest error:&error] == NO && handler != nil) {
-        [self _errorHandler:handler src:src dest:dest operation:[error description]];
+    if ([self moveItemAtPath:src toPath:dest error:&error] == NO) {
+        if (handler != nil) {
+            [self _errorHandler:handler src:src dest:dest operation:[error description]];
+        }
         return NO;
     }
     
@@ -460,8 +464,13 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
 
 -(BOOL)copyPath:(NSString *)src toPath:(NSString *)dest handler:handler {
     NSError *error = nil;
-    if ([self copyItemAtPath:src toPath:dest error:&error] == NO && handler != nil) {
-        [self _errorHandler:handler src:src dest:dest operation:[error description]];
+    if ([handler respondsToSelector:@selector(fileManager:willProcessPath:)])
+        [handler fileManager:self willProcessPath:src];
+
+    if ([self copyItemAtPath:src toPath:dest error:&error] == NO) {
+        if (handler != nil) {
+            [self _errorHandler:handler src:src dest:dest operation:[error description]];
+        }
         return NO;
     }
     

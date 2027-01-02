@@ -353,6 +353,28 @@ int main(void) {
         check("attrs_broken_symlink_traverse_nil", brokenTraversed == nil);
         check("attrs_broken_symlink_notraverse_link",
               [[brokenUntraversed objectForKey:NSFileType] isEqualToString:NSFileTypeSymbolicLink]);
+
+        /* #324: legacy copyPath:/movePath:/removeFileAtPath: must return NO on
+         * failure even when handler is nil. */
+        NSString *legMissing = [root stringByAppendingPathComponent:@"legacy-missing.txt"];
+        NSString *legSrc = [root stringByAppendingPathComponent:@"legacy-src.txt"];
+        NSString *legDst = [root stringByAppendingPathComponent:@"legacy-dst.txt"];
+        write_string(@"src", legSrc);
+        write_string(@"dst", legDst);
+        check("legacy_remove_missing_returns_no", [fileManager removeFileAtPath:legMissing
+                                                                        handler:nil] == NO);
+        check("legacy_copy_missing_returns_no", [fileManager copyPath:legMissing
+                                                               toPath:legDst
+                                                              handler:nil] == NO);
+        check("legacy_copy_existing_dst_returns_no", [fileManager copyPath:legSrc
+                                                                    toPath:legDst
+                                                                   handler:nil] == NO);
+        check("legacy_move_missing_returns_no", [fileManager movePath:legMissing
+                                                               toPath:legDst
+                                                              handler:nil] == NO);
+        check("legacy_move_existing_dst_returns_no", [fileManager movePath:legSrc
+                                                                    toPath:legDst
+                                                                   handler:nil] == NO);
 #pragma clang diagnostic pop
 
         [fileManager removeItemAtPath:root error:NULL];
