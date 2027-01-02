@@ -13,8 +13,7 @@
 #include <string.h>
 #include <corecrypto/cckprng.h>
 #include "ccrandom.h"
-
-extern struct cckprng_ctx cc_kprng_ctx;
+#include "fortuna/fortuna.h"
 
 typedef struct {
 	uint64_t s[4];
@@ -88,8 +87,8 @@ k6_random_kmem_init(crypto_random_ctx_t ctx)
 {
 	k6_random_ctx_t *c = (k6_random_ctx_t *)ctx;
 
-	if (cc_kprng_ctx.prng != NULL) {
-		cckprng_generate(&cc_kprng_ctx, 0, sizeof(c->s), c->s);
+	if (random_fortuna_seeded()) {
+		random_fortuna_read((uint8_t *)c->s, sizeof(c->s));
 	} else {
 		/* Boot PRNG not registered yet: weak but non-zero fallback. */
 		static uint64_t fallback = 0x243f6a8885a308d3ULL;

@@ -13,13 +13,13 @@
 
 /* Legacy AES128_* context contract (11 round keys of 16 bytes for AES-128).
  * Declared locally so the old unknown-origin aes128.h can be deleted. */
-struct _pdcmode_aes128_ctx { uint8_t RoundKey[176]; };
-struct pdccbc_iv { uint8_t b[16]; };
-void AES128_set_key(struct _pdcmode_aes128_ctx *ctx, const void *key);
-void AES128_ECB_encrypt(const struct _pdcmode_aes128_ctx *ctx, unsigned long nb, const void *in, void *out);
-void AES128_ECB_decrypt(const struct _pdcmode_aes128_ctx *ctx, unsigned long nb, const void *in, void *out);
-void AES128_CBC_encrypt(const struct _pdcmode_aes128_ctx *ctx, struct pdccbc_iv *iv, unsigned long nb, const void *in, void *out);
-void AES128_CBC_decrypt(const struct _pdcmode_aes128_ctx *ctx, struct pdccbc_iv *iv, unsigned long nb, const void *in, void *out);
+struct eden_mode_aes128_ctx { uint8_t RoundKey[176]; };
+struct eden_cbc_iv { uint8_t b[16]; };
+void AES128_set_key(struct eden_mode_aes128_ctx *ctx, const void *key);
+void AES128_ECB_encrypt(const struct eden_mode_aes128_ctx *ctx, unsigned long nb, const void *in, void *out);
+void AES128_ECB_decrypt(const struct eden_mode_aes128_ctx *ctx, unsigned long nb, const void *in, void *out);
+void AES128_CBC_encrypt(const struct eden_mode_aes128_ctx *ctx, struct eden_cbc_iv *iv, unsigned long nb, const void *in, void *out);
+void AES128_CBC_decrypt(const struct eden_mode_aes128_ctx *ctx, struct eden_cbc_iv *iv, unsigned long nb, const void *in, void *out);
 
 static const uint8_t sbox[256] = {
 0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
@@ -197,41 +197,41 @@ static int e7_cbc_dec(const cccbc_ctx *c, cccbc_iv *iv, size_t nb, const void *i
     return 0;
 }
 
-const struct ccmode_ecb pdcaes_ecb_encrypt = { sizeof(struct e7_aes_ctx), 16, e7_ecb_init, e7_ecb_enc };
-const struct ccmode_ecb pdcaes_ecb_decrypt = { sizeof(struct e7_aes_ctx), 16, e7_ecb_init, e7_ecb_dec };
-const struct ccmode_cbc pdcaes_cbc_encrypt = { sizeof(struct e7_aes_ctx), 16, e7_cbc_init, e7_cbc_enc, NULL };
-const struct ccmode_cbc pdcaes_cbc_decrypt = { sizeof(struct e7_aes_ctx), 16, e7_cbc_init, e7_cbc_dec, NULL };
+const struct ccmode_ecb eden_aes_ecb_encrypt = { sizeof(struct e7_aes_ctx), 16, e7_ecb_init, e7_ecb_enc };
+const struct ccmode_ecb eden_aes_ecb_decrypt = { sizeof(struct e7_aes_ctx), 16, e7_ecb_init, e7_ecb_dec };
+const struct ccmode_cbc eden_aes_cbc_encrypt = { sizeof(struct e7_aes_ctx), 16, e7_cbc_init, e7_cbc_enc, NULL };
+const struct ccmode_cbc eden_aes_cbc_decrypt = { sizeof(struct e7_aes_ctx), 16, e7_cbc_init, e7_cbc_dec, NULL };
 
 /* ---- legacy AES128_* selectors (aes128.h contract) ---------------------- */
 /* The legacy context (aes128.h) holds only 176 bytes of round keys, so use a
  * temporary full context and copy just the key schedule. */
-static void e7_legacy_load(struct e7_aes_ctx *tmp, const struct _pdcmode_aes128_ctx *ctx)
+static void e7_legacy_load(struct e7_aes_ctx *tmp, const struct eden_mode_aes128_ctx *ctx)
 {
     memcpy(tmp->rk, ctx->RoundKey, 176);
     tmp->nr = 10;
 }
-void AES128_set_key(struct _pdcmode_aes128_ctx *ctx, const void *key)
+void AES128_set_key(struct eden_mode_aes128_ctx *ctx, const void *key)
 {
     struct e7_aes_ctx tmp;
     e7_set_key(&tmp, 16, key);
     memcpy(ctx->RoundKey, tmp.rk, 176);
 }
-void AES128_ECB_encrypt(const struct _pdcmode_aes128_ctx *ctx, unsigned long nb, const void *in, void *out)
+void AES128_ECB_encrypt(const struct eden_mode_aes128_ctx *ctx, unsigned long nb, const void *in, void *out)
 {
     struct e7_aes_ctx tmp; e7_legacy_load(&tmp, ctx);
     e7_ecb_enc((const ccecb_ctx *)&tmp, nb, in, out);
 }
-void AES128_ECB_decrypt(const struct _pdcmode_aes128_ctx *ctx, unsigned long nb, const void *in, void *out)
+void AES128_ECB_decrypt(const struct eden_mode_aes128_ctx *ctx, unsigned long nb, const void *in, void *out)
 {
     struct e7_aes_ctx tmp; e7_legacy_load(&tmp, ctx);
     e7_ecb_dec((const ccecb_ctx *)&tmp, nb, in, out);
 }
-void AES128_CBC_encrypt(const struct _pdcmode_aes128_ctx *ctx, struct pdccbc_iv *iv, unsigned long nb, const void *in, void *out)
+void AES128_CBC_encrypt(const struct eden_mode_aes128_ctx *ctx, struct eden_cbc_iv *iv, unsigned long nb, const void *in, void *out)
 {
     struct e7_aes_ctx tmp; e7_legacy_load(&tmp, ctx);
     e7_cbc_enc((const cccbc_ctx *)&tmp, (cccbc_iv *)iv, nb, in, out);
 }
-void AES128_CBC_decrypt(const struct _pdcmode_aes128_ctx *ctx, struct pdccbc_iv *iv, unsigned long nb, const void *in, void *out)
+void AES128_CBC_decrypt(const struct eden_mode_aes128_ctx *ctx, struct eden_cbc_iv *iv, unsigned long nb, const void *in, void *out)
 {
     struct e7_aes_ctx tmp; e7_legacy_load(&tmp, ctx);
     e7_cbc_dec((const cccbc_ctx *)&tmp, (cccbc_iv *)iv, nb, in, out);

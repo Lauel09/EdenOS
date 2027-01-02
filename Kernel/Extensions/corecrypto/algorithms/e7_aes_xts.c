@@ -246,7 +246,7 @@ e7_ccpad_xts_decrypt(const struct ccmode_xts *xts, ccxts_ctx *ctx, ccxts_tweak *
     return nbytes;
 }
 
-const struct ccmode_xts pdcaes_xts_encrypt = {
+const struct ccmode_xts eden_aes_xts_encrypt = {
     .size = sizeof(struct e7_aes_xts_ctx),
     .tweak_size = sizeof(struct e7_aes_xts_tweak),
     .block_size = 16,
@@ -258,7 +258,7 @@ const struct ccmode_xts pdcaes_xts_encrypt = {
     .custom1 = NULL,
 };
 
-const struct ccmode_xts pdcaes_xts_decrypt = {
+const struct ccmode_xts eden_aes_xts_decrypt = {
     .size = sizeof(struct e7_aes_xts_ctx),
     .tweak_size = sizeof(struct e7_aes_xts_tweak),
     .block_size = 16,

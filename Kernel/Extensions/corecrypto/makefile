@@ -16,11 +16,8 @@ SRCS = \
     algorithms/e7_digests.c \
     algorithms/e7_aes.c \
     algorithms/e7_aes_xts.c \
-    algorithms/yarrow/comp.c \
-    algorithms/yarrow/smf.c \
-    algorithms/yarrow/sha1mod.c \
-    algorithms/yarrow/prng.c \
-    algorithms/yarrow/yarrowUtils.c \
+    algorithms/fortuna/fortuna.c \
+    algorithms/fortuna/hash.c \
     algorithms/e7_dummy.c \
     algorithms/e7_selftest.c
 
@@ -40,19 +37,6 @@ all: copyheaders
 copyheaders:
 	mkdir -p ${.OBJDIR}/include/corecrypto
 	cp -f ${.CURDIR}/cc_abort.h ${.OBJDIR}/include/corecrypto
-
-# user/ is not a buildable subdirectory: it holds a single dummy.c whose only
-# content is "typedef int the_c_standard_does_not_like_empty_modules;" and a
-# comment explaining that Xcode refuses a target with no source files.  The
-# kext itself is assembled from SRCS above.  Listing user/ in SUBDIR made
-# bsd.subdir.mk recurse into it and fail with
-#   bmake[4]: don't know how to make all. Stop
-#     bmake[4]: stopped making "all" in .../Kernel/Extensions/corecrypto/user
-# The same mistake was made with IOKitUser's kext.subproj (see
-# Kernel/IOKitUser/Makefile); this is not a build directory.
-SUBDIR =
-#SUBDIR += user
-
 
 # arm64 (TARGET_ARCH=arm64): cross-compile for aarch64 against the arm64
 # SDK; board macro matches the A1 kernel config (makedefs/MakeInc.def:65).

@@ -1,53 +1,59 @@
-#include <sys/systm.h>
+// SPDX-License-Identifier: MPL-2.0
+/*
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2027
+ */
+
+/*
+ * Registers the extension's algorithms with xnu (libkern/crypto/register_crypto.h)
+ * and then its PRNG (osfmk/prng/prng_random.c).
+ */
+
 #include <mach/mach_types.h>
-#include "register_crypto.h"
-#include "prng_random.h"
+#include <libkern/libkern.h>
+#include <libkern/crypto/register_crypto.h>
 #include <corecrypto/cckprng.h>
-#include "../algorithms/yarrow/yarrow.h"
 
-extern struct crypto_functions pdcrypto_internal_functions;
+#include "prng_random.h"
 
-/* Ravyn-only test hook, implemented in the separate file algorithms/e7_selftest.c
- * so no ravyn behavior is added to this Apple-derived file beyond the call. */
-extern void e7_selftest(void);
+extern const struct crypto_functions eden_crypto_functions;
+extern void eden_selftest(void);
 
-static const struct cckprng_funcs cc_kprng_fns = {
+kern_return_t cc_kext_start(kmod_info_t *ki, void *data);
+kern_return_t cc_kext_stop(kmod_info_t *ki, void *data);
+
+static const struct cckprng_funcs eden_kprng_funcs = {
 	.init = cckprng_init,
 	.initgen = cckprng_initgen,
 	.reseed = cckprng_reseed,
 	.refresh = cckprng_refresh,
 	.generate = cckprng_generate,
-	.init_with_getentropy = cckprng_init_with_getentropy
+	.init_with_getentropy = cckprng_init_with_getentropy,
 };
 
-/* Non-static: the 12377 random group (algorithms/ccrandom.c) seeds its
- * per-CPU contexts from this boot PRNG. */
-struct cckprng_ctx cc_kprng_ctx = {
-	.prng = NULL,
-	.bytes_since_entropy = 0,
-	.bytes_generated = 0
-};
+static struct cckprng_ctx eden_kprng_ctx;
 
-kern_return_t cc_kext_start(kmod_info_t * ki, void *d)
+kern_return_t
+cc_kext_start(kmod_info_t *ki, void *data)
 {
-	int ret = register_crypto_functions(&pdcrypto_internal_functions);
-	if (ret == -1) {
-		kprintf("warning: corecrypto could not be registered. Did another crypto handler beat us to it?\n");
-	} else {
-		prng_error_status error = prngInitialize(&cc_kprng_ctx.prng);
-		if (error != PRNG_SUCCESS) {
-			panic("prngInitialize() failed with code %d", error);
-		}
-
-		register_and_init_prng(&cc_kprng_ctx, &cc_kprng_fns);
-		kprintf("corecrypto loaded\n");
-		e7_selftest();
+	(void)ki;
+	(void)data;
+	if (register_crypto_functions((crypto_functions_t)&eden_crypto_functions) != 0) {
+		kprintf("corecrypto: another crypto provider is already registered\n");
+		return KERN_SUCCESS;
 	}
-
-    return KERN_SUCCESS;
+	register_and_init_prng(&eden_kprng_ctx, &eden_kprng_funcs);
+	kprintf("corecrypto loaded\n");
+	eden_selftest();
+	return KERN_SUCCESS;
 }
 
-kern_return_t cc_kext_stop(kmod_info_t *ki, void *d)
+kern_return_t
+cc_kext_stop(kmod_info_t *ki, void *data)
 {
-    return KERN_FAILURE;
+	(void)ki;
+	(void)data;
+	/* The kernel keeps pointers into this extension. */
+	return KERN_FAILURE;
 }

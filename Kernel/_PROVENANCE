@@ -17,6 +17,12 @@
 - xnu/osfmk/i386/tsc_pit.c from sys/x86/isa/clock.c (8254 access) and
   sys/x86/x86/tsc.c (measurement). Changed: the counter is programmed here and
   the wait is bounded. Left out: DELAY, calibration against other timers.
+- Extensions/corecrypto/algorithms/fortuna/ from sys/dev/random/fortuna.c,
+  fortuna.h, hash.c, hash.h and uint128.h. Changed: AES-256 and SHA-256 are the
+  ones in the extension, reads use the concurrent mode only, the lock is a spin
+  lock with interrupts disabled, an unseeded read panics, and entropy comes
+  from xnu's getentropy callback. Left out: ChaCha20, the locked read mode,
+  harvest events, sysctls, probes, the userland test build.
 
 * Imported from GitHub: apple-oss-distributions/distribution-macOS.git
 * Branch: rel/macOS-12
