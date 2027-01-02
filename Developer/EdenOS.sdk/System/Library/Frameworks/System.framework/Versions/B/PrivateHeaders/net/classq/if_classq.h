@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011-2018 Apple Inc. All rights reserved.
+ * Copyright (c) 2011-2020 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -32,8 +32,14 @@
 #define IFCQ_SC_MAX             10              /* max number of queues */
 
 
-#include <net/pktsched/pktsched_tcq.h>
-#include <net/pktsched/pktsched_qfq.h>
+#define IF_CLASSQ_DEF                   0x0
+#define IF_CLASSQ_LOW_LATENCY           0x1
+#define IF_CLASSQ_L4S                   0x2
+#define IF_DEFAULT_GRP                  0x4
+
+#define IF_CLASSQ_ALL_GRPS              UINT8_MAX
+
+#include <net/classq/classq.h>
 #include <net/pktsched/pktsched_fq_codel.h>
 
 #ifdef __cplusplus
@@ -42,12 +48,11 @@ extern "C" {
 struct if_ifclassq_stats {
 	u_int32_t       ifqs_len;
 	u_int32_t       ifqs_maxlen;
+	uint64_t        ifqs_doorbells;
 	struct pktcntr  ifqs_xmitcnt;
 	struct pktcntr  ifqs_dropcnt;
 	u_int32_t       ifqs_scheduler;
 	union {
-		struct tcq_classstats   ifqs_tcq_stats;
-		struct qfq_classstats   ifqs_qfq_stats;
 		struct fq_codel_classstats      ifqs_fq_codel_stats;
 	};
 } __attribute__((aligned(8)));

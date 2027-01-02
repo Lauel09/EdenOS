@@ -78,52 +78,8 @@
 struct label;
 
 #ifdef __APPLE_API_UNSTABLE
-#ifdef KERNEL
-#include <sys/queue.h>
-
-/*
- * In-kernel credential structure.
- *
- * Note that this structure should not be used outside the kernel, nor should
- * it or copies of it be exported outside.
- */
-struct ucred {
-	LIST_ENTRY(ucred)       cr_link; /* never modify this without KAUTH_CRED_HASH_LOCK */
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
-	_Atomic u_long          cr_ref;  /* reference count */
-#elif defined(__cplusplus) && __cplusplus >= 201103L
-	_Atomic u_long          cr_ref;  /* reference count */
-#else
-	volatile u_long         cr_ref;  /* reference count */
-#endif
-
-	struct posix_cred {
-		/*
-		 * The credential hash depends on everything from this point on
-		 * (see kauth_cred_get_hashkey)
-		 */
-		uid_t   cr_uid;         /* effective user id */
-		uid_t   cr_ruid;        /* real user id */
-		uid_t   cr_svuid;       /* saved user id */
-		short   cr_ngroups;     /* number of groups in advisory list */
-		gid_t   cr_groups[NGROUPS];/* advisory group list */
-		gid_t   cr_rgid;        /* real group id */
-		gid_t   cr_svgid;       /* saved group id */
-		uid_t   cr_gmuid;       /* UID for group membership purposes */
-		int     cr_flags;       /* flags on credential */
-	} cr_posix;
-	struct label    *cr_label;      /* MAC label */
-	/*
-	 * NOTE: If anything else (besides the flags)
-	 * added after the label, you must change
-	 * kauth_cred_find().
-	 */
-	struct au_session cr_audit;             /* user auditing data */
-};
-#else /* KERNEL */
 struct ucred;
 struct posix_cred;
-#endif /* KERNEL */
 
 #ifndef _KAUTH_CRED_T
 #define _KAUTH_CRED_T
@@ -155,17 +111,6 @@ struct xucred {
 
 #define IS_VALID_CRED(_cr)      ((_cr) != NOCRED && (_cr) != FSCRED)
 
-#ifdef KERNEL
-#ifdef __APPLE_API_OBSOLETE
-__BEGIN_DECLS
-int             crcmp(kauth_cred_t cr1, kauth_cred_t cr2);
-int             suser(kauth_cred_t cred, u_short *acflag);
-int             set_security_token(struct proc * p);
-int             set_security_token_task_internal(struct proc *p, void *task);
-void            cru2x(kauth_cred_t cr, struct xucred *xcr);
-__END_DECLS
-#endif /* __APPLE_API_OBSOLETE */
-#endif /* KERNEL */
 #endif /* __APPLE_API_UNSTABLE */
 
 #endif /* !_SYS_UCRED_H_ */

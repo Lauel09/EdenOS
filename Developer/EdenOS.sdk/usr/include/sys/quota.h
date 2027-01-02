@@ -70,9 +70,6 @@
 #include <sys/appleapiopts.h>
 #include <sys/cdefs.h>
 #include <sys/types.h> /* u_int32_t */
-#ifdef KERNEL_PRIVATE
-#include <kern/locks.h>
-#endif
 
 #include <mach/boolean.h>
 
@@ -172,26 +169,6 @@ struct dqblk {
 	u_int32_t dqb_spare[4];         /* pad struct to power of 2 */
 };
 
-#ifdef KERNEL_PRIVATE
-#include <machine/types.h>      /* user_time_t */
-/* LP64 version of struct dqblk.  time_t is a long and must grow when
- * we're dealing with a 64-bit process.
- * WARNING - keep in sync with struct dqblk
- */
-
-struct user_dqblk {
-	u_int64_t dqb_bhardlimit;       /* absolute limit on disk bytes alloc */
-	u_int64_t dqb_bsoftlimit;       /* preferred limit on disk bytes */
-	u_int64_t dqb_curbytes;         /* current byte count */
-	u_int32_t dqb_ihardlimit;       /* maximum # allocated inodes + 1 */
-	u_int32_t dqb_isoftlimit;       /* preferred inode limit */
-	u_int32_t dqb_curinodes;        /* current # allocated inodes */
-	u_int32_t dqb_btime;            /* time limit for excessive disk use */
-	u_int32_t dqb_itime;            /* time limit for excessive files */
-	u_int32_t dqb_id;               /* identifier (0 for empty entries) */
-	u_int32_t dqb_spare[4];         /* pad struct to power of 2 */
-};
-#endif  /* KERNEL_PRIVATE */
 
 #define INITQMAGICS { \
 	0xff31ff35,     /* USRQUOTA */ \
@@ -244,132 +221,10 @@ dqhashshift(u_int32_t size)
 }
 
 
-#ifndef KERNEL
 __BEGIN_DECLS
 int quotactl(const char *, int, int, caddr_t);
 __END_DECLS
-#endif /* !KERNEL */
 
-#ifdef KERNEL_PRIVATE
-#include <sys/queue.h>
-
-
-
-/* Quota file info
- */
-struct quotafile {
-	lck_mtx_t     qf_lock;       /* quota file mutex */
-	struct vnode *qf_vp;         /* quota file vnode */
-	kauth_cred_t  qf_cred;       /* quota file access cred */
-	int           qf_shift;      /* primary hash shift */
-	int           qf_maxentries; /* size of hash table (power of 2) */
-	int           qf_entrycnt;   /* count of active entries */
-	u_int32_t     qf_btime;      /* block quota time limit */
-	u_int32_t     qf_itime;      /* inode quota time limit */
-
-	/* the following 2 fields are protected */
-	/* by the quota list lock  */
-	char          qf_qflags;     /* quota specific flags */
-	int           qf_refcnt;     /* count of dquot refs on this file */
-};
-
-/*
- * Flags describing the runtime state of quotas.
- * (in qf_qflags)
- */
-#define QTF_OPENING     0x01    /* Q_QUOTAON  in progress */
-#define QTF_CLOSING     0x02    /* Q_QUOTAOFF in progress */
-#define QTF_WANTED      0x04    /* waiting for change of state */
-
-
-/*
- * The following structure records disk usage for a user or group on a
- * filesystem. There is one allocated for each quota that exists on any
- * filesystem for the current user or group. A cache is kept of recently
- * used entries.
- */
-struct dquot {
-	LIST_ENTRY(dquot) dq_hash;      /* hash list */
-	TAILQ_ENTRY(dquot) dq_freelist; /* free list */
-	u_int16_t dq_flags;             /* flags, see below */
-	u_int16_t dq_cnt_unused;        /* Replaced by dq_cnt below */
-	u_int16_t dq_lflags;            /* protected by the quota list lock */
-	u_int16_t dq_type;              /* quota type of this dquot */
-	u_int32_t dq_id;                /* identifier this applies to */
-	u_int32_t dq_index;             /* index into quota file */
-	struct  quotafile *dq_qfile;    /* quota file that this is taken from */
-	struct  dqblk dq_dqb;           /* actual usage & quotas */
-	uint32_t  dq_cnt;               /* count of active references */
-};
-
-/*
- * dq_lflags values
- */
-#define DQ_LLOCK        0x01            /* this quota locked (no MODS) */
-#define DQ_LWANT        0x02            /* wakeup on unlock */
-
-/*
- * dq_flags values
- */
-#define DQ_MOD          0x01            /* this quota modified since read */
-#define DQ_FAKE         0x02            /* no limits here, just usage */
-#define DQ_BLKS         0x04            /* has been warned about blk limit */
-#define DQ_INODS        0x08            /* has been warned about inode limit */
-
-/*
- * Shorthand notation.
- */
-#define dq_bhardlimit   dq_dqb.dqb_bhardlimit
-#define dq_bsoftlimit   dq_dqb.dqb_bsoftlimit
-#define dq_curbytes     dq_dqb.dqb_curbytes
-#define dq_ihardlimit   dq_dqb.dqb_ihardlimit
-#define dq_isoftlimit   dq_dqb.dqb_isoftlimit
-#define dq_curinodes    dq_dqb.dqb_curinodes
-#define dq_btime        dq_dqb.dqb_btime
-#define dq_itime        dq_dqb.dqb_itime
-
-/*
- * If the system has never checked for a quota for this file, then it is
- * set to NODQUOT.  Once a write attempt is made the inode pointer is set
- * to reference a dquot structure.
- */
-#define NODQUOT         NULL
-
-/*
- * Flags to chkdq() and chkiq()
- */
-#define FORCE   0x01    /* force usage changes independent of limits */
-#define CHOWN   0x02    /* (advisory) change initiated by chown */
-
-
-/*
- * Functions that manage the in-core dquot and the
- * on-disk dqblk data structures.
- */
-__BEGIN_DECLS
-void    dqfileinit(struct quotafile *);
-int     dqfileopen(struct quotafile *, int);
-void    dqfileclose(struct quotafile *, int);
-void    dqflush(struct vnode *);
-int     dqget(u_int32_t, struct quotafile *, int, struct dquot **);
-void    dqhashinit(void);
-void    dqinit(void);
-int     dqisinitialized(void);
-void    dqref(struct dquot *);
-void    dqrele(struct dquot *);
-void    dqreclaim(struct dquot *);
-int     dqsync(struct dquot *);
-void    dqsync_orphans(struct quotafile *);
-void    dqlock(struct dquot *);
-void    dqunlock(struct dquot *);
-
-int     qf_get(struct quotafile *, int type);
-void    qf_put(struct quotafile *, int type);
-
-__private_extern__ void  munge_dqblk(struct dqblk *dqblkp, struct user_dqblk *user_dqblkp, boolean_t to64);
-__END_DECLS
-
-#endif /* KERNEL_PRIVATE */
 
 #endif /* __APPLE_API_UNSTABLE */
 

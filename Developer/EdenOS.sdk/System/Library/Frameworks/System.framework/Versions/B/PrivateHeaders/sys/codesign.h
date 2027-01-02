@@ -29,12 +29,13 @@
 #ifndef _SYS_CODESIGN_H_
 #define _SYS_CODESIGN_H_
 
-#include <System/kern/cs_blobs.h>
+#include <kern/cs_blobs.h>
 
 /* MAC flags used by F_ADDFILESIGS_* */
 #define MAC_VNODE_CHECK_DYLD_SIM 0x1   /* tells the MAC framework that dyld-sim is being loaded */
 
 #define CLEAR_LV_ENTITLEMENT "com.apple.private.security.clear-library-validation"
+#define OVERRIDE_PLUGIN_HOST_ENTITLEMENT "com.apple.private.security.override-plugin-host-detection"
 
 /* csops  operations */
 #define CS_OPS_STATUS           0       /* return status */
@@ -52,6 +53,9 @@
 #define CS_OPS_CLEARPLATFORM 13 /* clear platform binary status (DEVELOPMENT-only) */
 #define CS_OPS_TEAMID       14  /* get team id */
 #define CS_OPS_CLEAR_LV     15  /* clear the library validation flag */
+#define CS_OPS_DER_ENTITLEMENTS_BLOB 16  /* get der entitlements blob */
+#define CS_OPS_VALIDATION_CATEGORY 17   /* get process validation category */
+#define CS_OPS_CDHASH_WITH_INFO 18       /* get code directory hash with info */
 
 #define CS_MAX_TEAMID_LEN       64
 

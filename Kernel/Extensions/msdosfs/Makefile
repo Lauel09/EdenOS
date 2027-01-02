@@ -30,9 +30,9 @@ CFLAGS = -DPRIVATE -DDEBUG=0 -DKERNEL=1 \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/san \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS \
+	-I${XNU_EXPORT_HDRS}/osfmk \
+	-I${XNU_EXPORT_HDRS}/san \
+	-I${XNU_EXPORT_HDRS} \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS \
 	-I${.CURDIR:H}/IOStorageFamily \
 	-include${ROOT_SOURCE_DIR}/Kernel/xnu/bsd/i386/endian.h

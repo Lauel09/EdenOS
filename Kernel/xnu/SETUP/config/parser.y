@@ -126,7 +126,6 @@ Option:
 		op->op_name = ns($1);
 		op->op_next = (struct opt *) 0;
 		op->op_value = 0;
-		op->op_header = 0;
 		if (opt == (struct opt *) 0)
 			opt = op;
 		else
@@ -140,7 +139,6 @@ Option:
 		op->op_name = ns($1);
 		op->op_next = (struct opt *) 0;
 		op->op_value = ns($3);
-		op->op_header = 0;
 		if (opt == (struct opt *) 0)
 			opt = op;
 		else

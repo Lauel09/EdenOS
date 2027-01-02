@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2005, 2012, 2014 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2005, 2012, 2014, 2025 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -34,7 +34,6 @@
 #include <sys/cdefs.h>
 #include <sys/types.h>
 
-
 /* Kernel Events Protocol */
 #define SYSPROTO_EVENT          1       /* kernel events protocol */
 
@@ -50,12 +49,6 @@ struct sockaddr_sys {
 	u_int32_t       ss_reserved[7]; /* reserved to the protocol use */
 };
 
-struct  xsystmgen {
-	u_int32_t       xg_len; /* length of this structure */
-	u_int32_t       xg_count;       /* number of PCBs at this time */
-	u_int64_t       xg_gen; /* generation count at this time */
-	u_int64_t       xg_sogen;       /* current socket generation count */
-};
-
+#include <sys/sys_domain_private.h>
 
 #endif /* _SYSTEM_DOMAIN_H_ */

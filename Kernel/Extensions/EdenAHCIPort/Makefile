@@ -22,7 +22,7 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
 	-I${.CURDIR:H}/IOStorageFamily \
 	-I${.CURDIR:H}/IOPCIFamily \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk
+	-I${XNU_EXPORT_HDRS}/osfmk
 
 # Standalone kext builds (E2-build-kext.sh) have no EXPORT_HDRS objdir: the
 # generated mach headers live in the SDK Kernel.framework (searched first

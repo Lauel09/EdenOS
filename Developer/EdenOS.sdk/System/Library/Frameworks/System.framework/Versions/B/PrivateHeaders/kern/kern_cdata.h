@@ -36,7 +36,7 @@
  * Do not use these macros!
  *
  * Instead, you should use kcdata_iter_* functions defined in kcdata.h.  These
- * macoros have no idea where the kcdata buffer ends, so they are all unsafe.
+ * macros have no idea where the kcdata buffer ends, so they are all unsafe.
  */
 #define KCDATA_ITEM_HEADER_SIZE         (sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint64_t))
 #define KCDATA_ITEM_ITER(item)          kcdata_iter_unsafe((void*)(item))
@@ -54,5 +54,10 @@
 #define kcdata_get_container_type(buffer) kcdata_iter_container_type(KCDATA_ITEM_ITER(buffer))
 #define kcdata_get_data_with_desc(buf, desc, data) kcdata_iter_get_data_with_desc(KCDATA_ITEM_ITER(buf),desc,data,NULL)
 /* Do not use these macros! */
+
+__options_decl(kcd_compression_type_t, uint64_t, {
+	KCDCT_NONE = 0x00,
+	KCDCT_ZLIB = 0x01,
+});
 
 #endif /* _KERN_CDATA_H_ */

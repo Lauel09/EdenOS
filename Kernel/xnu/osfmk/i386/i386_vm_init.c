@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2003-2012 Apple Inc. All rights reserved.
+ * Copyright (c) 2003-2019 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -74,22 +74,28 @@
 #include <i386/pmap.h>
 #include <i386/misc_protos.h>
 #include <i386/cpuid.h>
+#include <i386/intel_stolen.h>
+#include <i386/x86_decode.h>
 #include <mach/thread_status.h>
 #include <pexpert/i386/efi.h>
+#include <pexpert/pexpert.h>
 #include <i386/i386_lowmem.h>
-#include <architecture/i386/pio.h>
 #include <i386/misc_protos.h>
 #include <x86_64/lowglobals.h>
 #include <i386/pal_routines.h>
+#include <vm/vm_page_internal.h>
 
 #include <mach-o/loader.h>
 #include <libkern/kernel_mach_header.h>
 
+#define P2ROUNDUP(x, align)             (-(-(x) & -(align)))
 
 vm_size_t       mem_size = 0;
 pmap_paddr_t    first_avail = 0;/* first after page tables */
 
-uint64_t        max_mem;        /* Size of physical memory (bytes), adjusted by maxmem */
+uint64_t        max_mem;        /* Size of physical memory minus carveouts (bytes), adjusted by maxmem */
+uint64_t        max_mem_actual; /* Actual size of physical memory (bytes) adjusted by
+                                 * the maxmem boot-arg */
 uint64_t        mem_actual;
 uint64_t        sane_size = 0;  /* Memory size for defaults calculations */
 
@@ -242,44 +248,6 @@ kprint_memmap(vm_offset_t maddr, unsigned int msize, unsigned int mcount)
 #define DPRINTF(x...)
 #endif /* DEBUG */
 
-static uint32_t
-pd_igd_config_read(uint32_t off)
-{
-	outl(0xcf8, 0x80000000u | (2u << 11) | (off & 0xfc));
-	return inl(0xcfc);
-}
-
-static boolean_t
-pd_igd_stolen_pages(ppnum_t *first, ppnum_t *last)
-{
-	uint32_t id = pd_igd_config_read(0x00);
-	uint64_t bdsm, size;
-	uint32_t gms;
-
-	if ((id & 0xffff) != 0x8086 || (pd_igd_config_read(0x08) >> 16) != 0x0300) {
-		return FALSE;
-	}
-	bdsm = pd_igd_config_read(0x5c) & 0xfff00000u;
-	if (bdsm == 0) {
-		bdsm = ((uint64_t)pd_igd_config_read(0xc4) << 32) |
-		    (pd_igd_config_read(0xc0) & 0xfff00000u);
-	}
-	if ((id >> 16) < 0x1000) {
-		gms = (pd_igd_config_read(0x50) >> 3) & 0x1f;
-		size = (uint64_t)gms << 25;
-	} else {
-		gms = (pd_igd_config_read(0x50) >> 8) & 0xff;
-		size = gms < 0xf0 ? (uint64_t)gms << 25 : (uint64_t)(gms - 0xf0 + 1) << 22;
-	}
-	if (bdsm == 0 || size == 0) {
-		return FALSE;
-	}
-	*first = (ppnum_t)(bdsm >> I386_PGSHIFT);
-	*last = (ppnum_t)((bdsm + size - 1) >> I386_PGSHIFT);
-	kprintf("IGD stolen memory 0x%llx-0x%llx\n", bdsm, bdsm + size - 1);
-	return TRUE;
-}
-
 /*
  * Basic VM initialization.
  */
@@ -306,6 +274,9 @@ i386_vm_init(uint64_t   maxmem,
 	vm_kernel_base_page = i386_btop(args->kaddr);
 	vm_offset_t base_address;
 	vm_offset_t static_base_address;
+	/* Pages [stolen_start, stolen_end) are not to be used. */
+	uint64_t stolen_base, stolen_size;
+	uint64_t stolen_start = 0, stolen_end = 0;
 
 	PE_parse_boot_argn("memmap", &memmap, sizeof(memmap));
 
@@ -395,7 +366,17 @@ i386_vm_init(uint64_t   maxmem,
 	segSizeConst = segCONST->vmsize;
 	econst = sconst + segSizeConst;
 
-	assert(((sconst | econst) & PAGE_MASK) == 0);
+	kc_format_t kc_format = KCFormatUnknown;
+
+	/* XXX: FIXME_IN_dyld: For new-style kernel caches, the ending address of __DATA_CONST may not be page-aligned */
+	if (PE_get_primary_kc_format(&kc_format) && kc_format == KCFormatFileset) {
+		/* Round up the end */
+		econst = P2ROUNDUP(econst, PAGE_SIZE);
+		edata = P2ROUNDUP(edata, PAGE_SIZE);
+	} else {
+		assert(((sconst | econst) & PAGE_MASK) == 0);
+		assert(((sdata | edata) & PAGE_MASK) == 0);
+	}
 
 	DPRINTF("segTEXTB    = %p\n", (void *) segTEXTB);
 	DPRINTF("segDATAB    = %p\n", (void *) segDATAB);
@@ -423,8 +404,38 @@ i386_vm_init(uint64_t   maxmem,
 	vm_prelink_einfo = segPRELINKINFOB + segSizePRELINKINFO;
 	vm_slinkedit = segLINKB;
 	vm_elinkedit = segLINKB + segSizeLINK;
+
+	/*
+	 * In the fileset world, we want to be able to (un)slide addresses from
+	 * the kernel or any of the kexts (e.g., for kernel logging metadata
+	 * passed between the kernel and logd in userspace). VM_KERNEL_UNSLIDE
+	 * (via VM_KERNEL_IS_SLID) should apply to the addresses in the range
+	 * from the first basement address to the last boot kc address.
+	 *
+	 *                     ^
+	 *                     :
+	 *                     |
+	 *  vm_kernel_slid_top - ---------------------------------------------
+	 *                     |
+	 *                     :
+	 *                     : Boot kc (kexts in the boot kc here)
+	 *                     : - - - - - - - - - - - - - - - - - - - - - - -
+	 *                     :
+	 *                     :
+	 *                     | Boot kc (kernel here)
+	 *                     - ---------------------------------------------
+	 *                     |
+	 *                     :
+	 *                     | Basement (kexts in pageable and aux kcs here)
+	 * vm_kernel_slid_base - ---------------------------------------------
+	 *                     0
+	 */
+
 	vm_kernel_slid_base = vm_kext_base + vm_kernel_slide;
-	vm_kernel_slid_top = vm_prelink_einfo;
+	vm_kernel_slid_top = (kc_format == KCFormatFileset) ?
+	    vm_slinkedit : vm_prelink_einfo;
+
+	vm_page_kernelcache_count = (unsigned int) (atop_64(vm_kernel_top - vm_kernel_base));
 
 	vm_set_page_size();
 
@@ -450,8 +461,12 @@ i386_vm_init(uint64_t   maxmem,
 #define FOURGIG 0x0000000100000000ULL
 #define ONEGIG  0x0000000040000000ULL
 
-	ppnum_t igd_first = 0, igd_last = 0;
-	boolean_t igd_stolen = pd_igd_stolen_pages(&igd_first, &igd_last);
+	if (intel_stolen_memory(&stolen_base, &stolen_size)) {
+		stolen_start = stolen_base >> I386_PGSHIFT;
+		stolen_end = (stolen_base + stolen_size + I386_PGBYTES - 1) >> I386_PGSHIFT;
+		kprintf("Intel graphics stolen memory: 0x%llx, %llu MiB\n",
+		    stolen_base, stolen_size >> 20);
+	}
 
 	for (i = 0; i < mcount; i++, mptr = (EfiMemoryRange *)(((vm_offset_t)mptr) + msize)) {
 		ppnum_t base, top;
@@ -576,135 +591,141 @@ i386_vm_init(uint64_t   maxmem,
 			continue;
 		} else {
 			/*
-			 * Usable memory region
+			 * Usable memory region, less the graphics stolen memory
+			 * the firmware may have left in it.
 			 */
-			if (igd_stolen && base <= igd_last && top >= igd_first) {
-				kprintf("IGD stolen memory overlaps usable pages 0x%x-0x%x, clipped\n", base, top);
-				if (base >= igd_first && top <= igd_last) {
+			struct x86_page_range pieces[2];
+			int npieces = x86_clip_page_range(base, top,
+			    stolen_start, stolen_end, pieces);
+
+			if (npieces != 1 || pieces[0].base != base ||
+			    pieces[0].top != top) {
+				/* Do not join across the removed pages. */
+				prev_pmptr = 0;
+			}
+			for (int piece = 0; piece < npieces; piece++) {
+				if (pmap_memory_region_count >= PMAP_MEMORY_REGIONS_SIZE) {
+					break;
+				}
+				base = pieces[piece].base;
+				top = pieces[piece].top;
+
+				if (top < I386_LOWMEM_RESERVED ||
+				    !pal_is_usable_memory(base, top)) {
 					prev_pmptr = 0;
 					continue;
 				}
-				if (base < igd_first) {
-					top = igd_first - 1;
-				} else {
-					base = igd_last + 1;
-				}
-			}
-			if (top < I386_LOWMEM_RESERVED ||
-			    !pal_is_usable_memory(base, top)) {
-				prev_pmptr = 0;
-				continue;
-			}
-			/*
-			 * A range may be marked with with the
-			 * EFI_MEMORY_KERN_RESERVED attribute
-			 * on some systems, to indicate that the range
-			 * must not be made available to devices.
-			 */
-
-			if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
-				if (++pmap_reserved_ranges > PMAP_MAX_RESERVED_RANGES) {
-					panic("Too many reserved ranges %u\n", pmap_reserved_ranges);
-				}
-			}
-
-			if (top < fap) {
 				/*
-				 * entire range below first_avail
-				 * salvage some low memory pages
-				 * we use some very low memory at startup
-				 * mark as already allocated here
+				 * A range may be marked with with the
+				 * EFI_MEMORY_KERN_RESERVED attribute
+				 * on some systems, to indicate that the range
+				 * must not be made available to devices.
 				 */
-				if (base >= I386_LOWMEM_RESERVED) {
-					pmptr->base = base;
-				} else {
-					pmptr->base = I386_LOWMEM_RESERVED;
+
+				if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
+					if (++pmap_reserved_ranges > PMAP_MAX_RESERVED_RANGES) {
+						panic("Too many reserved ranges %u", pmap_reserved_ranges);
+					}
 				}
 
-				pmptr->end = top;
+				if (top < fap) {
+					/*
+					 * entire range below first_avail
+					 * salvage some low memory pages
+					 * we use some very low memory at startup
+					 * mark as already allocated here
+					 */
+					if (base >= I386_LOWMEM_RESERVED) {
+						pmptr->base = base;
+					} else {
+						pmptr->base = I386_LOWMEM_RESERVED;
+					}
+
+					pmptr->end = top;
 
 
-				if ((mptr->Attribute & EFI_MEMORY_KERN_RESERVED) &&
-				    (top < vm_kernel_base_page)) {
-					pmptr->alloc_up = pmptr->base;
+					if ((mptr->Attribute & EFI_MEMORY_KERN_RESERVED) &&
+					    (top < vm_kernel_base_page)) {
+						pmptr->alloc_up = pmptr->base;
+						pmptr->alloc_down = pmptr->end;
+						RESET_FRAG(pmptr);
+						pmap_reserved_range_indices[pmap_last_reserved_range_index++] = pmap_memory_region_count;
+					} else {
+						/*
+						 * mark as already mapped
+						 */
+						pmptr->alloc_up = top + 1;
+						pmptr->alloc_down = top;
+						RESET_FRAG(pmptr);
+					}
+					pmptr->type = pmap_type;
+					pmptr->attribute = mptr->Attribute;
+				} else if ((base < fap) && (top > fap)) {
+					/*
+					 * spans first_avail
+					 * put mem below first avail in table but
+					 * mark already allocated
+					 */
+					pmptr->base = base;
+					pmptr->end = (fap - 1);
+					pmptr->alloc_up = pmptr->end + 1;
 					pmptr->alloc_down = pmptr->end;
 					RESET_FRAG(pmptr);
-					pmap_reserved_range_indices[pmap_last_reserved_range_index++] = pmap_memory_region_count;
+					pmptr->type = pmap_type;
+					pmptr->attribute = mptr->Attribute;
+					/*
+					 * we bump these here inline so the accounting
+					 * below works correctly
+					 */
+					pmptr++;
+					pmap_memory_region_count++;
+
+					pmptr->alloc_up = pmptr->base = fap;
+					pmptr->type = pmap_type;
+					pmptr->attribute = mptr->Attribute;
+					pmptr->alloc_down = pmptr->end = top;
+					RESET_FRAG(pmptr);
+
+					if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
+						pmap_reserved_range_indices[pmap_last_reserved_range_index++] = pmap_memory_region_count;
+					}
 				} else {
 					/*
-					 * mark as already mapped
+					 * entire range useable
 					 */
-					pmptr->alloc_up = top + 1;
-					pmptr->alloc_down = top;
+					pmptr->alloc_up = pmptr->base = base;
+					pmptr->type = pmap_type;
+					pmptr->attribute = mptr->Attribute;
+					pmptr->alloc_down = pmptr->end = top;
 					RESET_FRAG(pmptr);
+					if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
+						pmap_reserved_range_indices[pmap_last_reserved_range_index++] = pmap_memory_region_count;
+					}
 				}
-				pmptr->type = pmap_type;
-				pmptr->attribute = mptr->Attribute;
-			} else if ((base < fap) && (top > fap)) {
-				/*
-				 * spans first_avail
-				 * put mem below first avail in table but
-				 * mark already allocated
-				 */
-				pmptr->base = base;
-				pmptr->end = (fap - 1);
-				pmptr->alloc_up = pmptr->end + 1;
-				pmptr->alloc_down = pmptr->end;
-				RESET_FRAG(pmptr);
-				pmptr->type = pmap_type;
-				pmptr->attribute = mptr->Attribute;
-				/*
-				 * we bump these here inline so the accounting
-				 * below works correctly
-				 */
-				pmptr++;
-				pmap_memory_region_count++;
 
-				pmptr->alloc_up = pmptr->base = fap;
-				pmptr->type = pmap_type;
-				pmptr->attribute = mptr->Attribute;
-				pmptr->alloc_down = pmptr->end = top;
-				RESET_FRAG(pmptr);
-
-				if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
-					pmap_reserved_range_indices[pmap_last_reserved_range_index++] = pmap_memory_region_count;
+				if (i386_ptob(pmptr->end) > avail_end) {
+					avail_end = i386_ptob(pmptr->end);
 				}
-			} else {
+
+				avail_remaining += (pmptr->end - pmptr->base);
+				coalescing_permitted = (prev_pmptr && (pmptr->attribute == prev_pmptr->attribute) && ((pmptr->attribute & EFI_MEMORY_KERN_RESERVED) == 0));
 				/*
-				 * entire range useable
+				 * Consolidate contiguous memory regions, if possible
 				 */
-				pmptr->alloc_up = pmptr->base = base;
-				pmptr->type = pmap_type;
-				pmptr->attribute = mptr->Attribute;
-				pmptr->alloc_down = pmptr->end = top;
-				RESET_FRAG(pmptr);
-				if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
-					pmap_reserved_range_indices[pmap_last_reserved_range_index++] = pmap_memory_region_count;
+				if (prev_pmptr &&
+				    (pmptr->type == prev_pmptr->type) &&
+				    (coalescing_permitted) &&
+				    (pmptr->base == pmptr->alloc_up) &&
+				    (prev_pmptr->end == prev_pmptr->alloc_down) &&
+				    (pmptr->base == (prev_pmptr->end + 1))) {
+					prev_pmptr->end = pmptr->end;
+					prev_pmptr->alloc_down = pmptr->alloc_down;
+					RESET_FRAG(pmptr);
+				} else {
+					pmap_memory_region_count++;
+					prev_pmptr = pmptr;
+					pmptr++;
 				}
-			}
-
-			if (i386_ptob(pmptr->end) > avail_end) {
-				avail_end = i386_ptob(pmptr->end);
-			}
-
-			avail_remaining += (pmptr->end - pmptr->base);
-			coalescing_permitted = (prev_pmptr && (pmptr->attribute == prev_pmptr->attribute) && ((pmptr->attribute & EFI_MEMORY_KERN_RESERVED) == 0));
-			/*
-			 * Consolidate contiguous memory regions, if possible
-			 */
-			if (prev_pmptr &&
-			    (pmptr->type == prev_pmptr->type) &&
-			    (coalescing_permitted) &&
-			    (pmptr->base == pmptr->alloc_up) &&
-			    (prev_pmptr->end == prev_pmptr->alloc_down) &&
-			    (pmptr->base == (prev_pmptr->end + 1))) {
-				prev_pmptr->end = pmptr->end;
-				prev_pmptr->alloc_down = pmptr->alloc_down;
-				RESET_FRAG(pmptr);
-			} else {
-				pmap_memory_region_count++;
-				prev_pmptr = pmptr;
-				pmptr++;
 			}
 		}
 	}
@@ -730,7 +751,7 @@ i386_vm_init(uint64_t   maxmem,
 	sane_size = mem_actual;
 
 	/*
-	 * We cap at KERNEL_MAXMEM bytes (currently 32GB for K32, 96GB for K64).
+	 * We cap at KERNEL_MAXMEM bytes (see vm_param.h).
 	 * Unless overriden by the maxmem= boot-arg
 	 * -- which is a non-zero maxmem argument to this function.
 	 */
@@ -792,6 +813,7 @@ i386_vm_init(uint64_t   maxmem,
 		mem_size = (vm_size_t)sane_size;
 	}
 	max_mem = sane_size;
+	max_mem_actual = sane_size;
 
 	kprintf("Physical memory %llu MB\n", sane_size / MB);
 
@@ -833,8 +855,8 @@ i386_vm_init(uint64_t   maxmem,
 				vm_lopage_lowater = vm_lopage_free_limit / 16;
 			}
 
-			vm_lopage_refill = TRUE;
-			vm_lopage_needed = TRUE;
+			vm_lopage_refill = true;
+			vm_lopage_needed = true;
 		}
 	}
 
@@ -1087,4 +1109,13 @@ pmap_valid_page(
 		}
 	}
 	return FALSE;
+}
+
+/*
+ * Returns true if the address lies in the kernel __TEXT segment range.
+ */
+bool
+kernel_text_contains(vm_offset_t addr)
+{
+	return vm_kernel_stext <= addr && addr < vm_kernel_etext;
 }

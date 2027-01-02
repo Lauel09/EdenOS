@@ -113,14 +113,8 @@ typedef struct task_basic_info_32       *task_basic_info_32_t;
 struct task_basic_info_64 {
 	integer_t       suspend_count;  /* suspend count for task */
 #if defined(__arm__) || defined(__arm64__)
-#if defined(KERNEL)
-	/* Compatibility with old 32-bit mach_vm_size_t */
-	natural_t       virtual_size;   /* virtual memory size (bytes) */
-	natural_t       resident_size;  /* resident memory size (bytes) */
-#else
 	mach_vm_size_t  virtual_size;   /* virtual memory size (bytes) */
 	mach_vm_size_t  resident_size;  /* resident memory size (bytes) */
-#endif
 #else /* defined(__arm__) || defined(__arm64__) */
 	mach_vm_size_t  virtual_size;   /* virtual memory size (bytes) */
 	mach_vm_size_t  resident_size;  /* resident memory size (bytes) */
@@ -135,20 +129,7 @@ typedef struct task_basic_info_64       task_basic_info_64_data_t;
 typedef struct task_basic_info_64       *task_basic_info_64_t;
 
 #if defined(__arm__) || defined(__arm64__)
-	#if defined(KERNEL)
-/*
- * Backwards-compatibility for old mach_vm*_t types.
- * The kernel knows about old and new, and if you are compiled
- * to run on an earlier iOS version, you interact with the old
- * (narrow) version.  If you are compiled for a newer OS
- * version, however, you are mapped to the wide version.
- */
-
-	#define TASK_BASIC_INFO_64      5
-	#define TASK_BASIC_INFO_64_COUNT   \
-	        (sizeof(task_basic_info_64_data_t) / sizeof(natural_t))
-
-	#elif defined(__arm__) && defined(__IPHONE_OS_VERSION_MIN_REQUIRED) && (__IPHONE_OS_VERSION_MIN_REQUIRED < __IPHONE_5_0)
+	#if   defined(__arm__) && defined(__IPHONE_OS_VERSION_MIN_REQUIRED) && (__IPHONE_OS_VERSION_MIN_REQUIRED < __IPHONE_5_0)
 /*
  * Note: arm64 can't use the old flavor.  If you somehow manage to,
  * you can cope with the nonsense data yourself.
@@ -419,12 +400,26 @@ struct task_vm_info {
 
 	/* added for rev5 */
 	integer_t decompressions;
+
+	/* added for rev6 */
+	int64_t ledger_swapins;
+
+	/* added for rev7 */
+	int64_t ledger_tag_neural_nofootprint_total;
+	int64_t ledger_tag_neural_nofootprint_peak;
 };
 typedef struct task_vm_info     task_vm_info_data_t;
 typedef struct task_vm_info     *task_vm_info_t;
 #define TASK_VM_INFO_COUNT      ((mach_msg_type_number_t) \
 	        (sizeof (task_vm_info_data_t) / sizeof (natural_t)))
-#define TASK_VM_INFO_REV5_COUNT TASK_VM_INFO_COUNT
+/*
+ * The capacity of task_info_t in mach_types.defs also needs to be adjusted
+ */
+#define TASK_VM_INFO_REV7_COUNT TASK_VM_INFO_COUNT
+#define TASK_VM_INFO_REV6_COUNT /* doesn't include neural total and peak */ \
+	((mach_msg_type_number_t) (TASK_VM_INFO_REV7_COUNT - 4))
+#define TASK_VM_INFO_REV5_COUNT /* doesn't include ledger swapins */ \
+	((mach_msg_type_number_t) (TASK_VM_INFO_REV6_COUNT - 2))
 #define TASK_VM_INFO_REV4_COUNT /* doesn't include decompressions */ \
 	((mach_msg_type_number_t) (TASK_VM_INFO_REV5_COUNT - 1))
 #define TASK_VM_INFO_REV3_COUNT /* doesn't include limit bytes */ \
@@ -439,7 +434,7 @@ typedef struct task_vm_info     *task_vm_info_t;
 typedef struct vm_purgeable_info        task_purgable_info_t;
 
 
-#define TASK_TRACE_MEMORY_INFO  24
+#define TASK_TRACE_MEMORY_INFO  24  /* no longer supported */
 struct task_trace_memory_info {
 	uint64_t  user_memory_address;  /* address of start of trace memory buffer */
 	uint64_t  buffer_size;                  /* size of buffer in bytes */
@@ -476,7 +471,7 @@ struct task_power_info_v2 {
 	gpu_energy_data gpu_energy;
 #if defined(__arm__) || defined(__arm64__)
 	uint64_t                task_energy;
-#endif
+#endif /* defined(__arm__) || defined(__arm64__) */
 	uint64_t                task_ptime;
 	uint64_t                task_pset_switches;
 };
@@ -490,20 +485,6 @@ typedef struct task_power_info_v2       *task_power_info_v2_t;
 
 #define TASK_VM_INFO_PURGEABLE_ACCOUNT 27 /* Used for xnu purgeable vm unit tests */
 
-#ifdef PRIVATE
-struct pvm_account_info {
-	uint64_t pvm_volatile_count; /* Number of volatile bytes associated with a task */
-	uint64_t pvm_volatile_compressed_count; /* Number of volatile compressed bytes associated with a task */
-	uint64_t pvm_nonvolatile_count; /* Number of nonvolatile bytes associated with a task */
-	uint64_t pvm_nonvolatile_compressed_count; /* Number of nonvolatile compressed bytes associated with a task */
-};
-
-typedef struct pvm_account_info *pvm_account_info_t;
-typedef struct pvm_account_info pvm_account_info_data_t;
-
-#define PVM_ACCOUNT_INFO_COUNT ((mach_msg_type_number_t) \
-	        (sizeof (pvm_account_info_data_t) / sizeof (natural_t)))
-#endif /* PRIVATE */
 
 #define TASK_FLAGS_INFO  28                     /* return t_flags field */
 struct task_flags_info {
@@ -519,17 +500,26 @@ typedef struct task_flags_info * task_flags_info_t;
 
 #define TASK_DEBUG_INFO_INTERNAL    29 /* Used for kernel internal development tests. */
 
-#ifdef PRIVATE
-struct task_debug_info_internal {
-	integer_t suspend_count;
-	uint64_t ipc_space_size;
-};
-typedef struct task_debug_info_internal *task_debug_info_internal_t;
-typedef struct task_debug_info_internal task_debug_info_internal_data_t;
-#define TASK_DEBUG_INFO_INTERNAL_COUNT  ((mach_msg_type_number_t) \
-	        (sizeof (task_debug_info_internal_data_t) / sizeof(natural_t)))
 
-#endif /* PRIVATE */
+
+#define TASK_SECURITY_CONFIG_INFO  32 /* Runtime security mitigations configuration for the task */
+struct task_security_config_info {
+	uint32_t  config;                       /* Configuration bitmask */
+};
+
+typedef struct task_security_config_info * task_security_config_info_t;
+#define TASK_SECURITY_CONFIG_INFO_COUNT  ((mach_msg_type_number_t) \
+	        (sizeof(struct task_security_config_info) / sizeof(natural_t)))
+
+
+#define TASK_IPC_SPACE_POLICY_INFO  33 /* Runtime security mitigations configuration for the task */
+struct task_ipc_space_policy_info {
+	uint32_t  space_policy;                       /* Configuration bitmask */
+};
+
+typedef struct task_ipc_space_policy_info * task_ipc_space_policy_info_t;
+#define TASK_IPC_SPACE_POLICY_INFO_COUNT  ((mach_msg_type_number_t) \
+	        (sizeof(struct task_ipc_space_policy_info) / sizeof(natural_t)))
 
 /*
  * Type to control EXC_GUARD delivery options for a task
@@ -538,6 +528,7 @@ typedef struct task_debug_info_internal task_debug_info_internal_data_t;
 typedef uint32_t task_exc_guard_behavior_t;
 
 /* EXC_GUARD optional delivery settings on a per-task basis */
+#define TASK_EXC_GUARD_NONE                  0x00
 #define TASK_EXC_GUARD_VM_DELIVER            0x01 /* Deliver virtual memory EXC_GUARD exceptions */
 #define TASK_EXC_GUARD_VM_ONCE               0x02 /* Deliver them only once */
 #define TASK_EXC_GUARD_VM_CORPSE             0x04 /* Deliver them via a forked corpse */
@@ -552,13 +543,15 @@ typedef uint32_t task_exc_guard_behavior_t;
 
 #define TASK_EXC_GUARD_ALL                   0xff /* All optional deliver settings */
 
-#ifdef PRIVATE
+
 /*
- * Experimental mode of setting default guard behavior for non-Apple processes
- * The default for 3rd party guards is shifted up 8 bits - but otherwise the same values as above.
+ * Type to control corpse forking options for a task
+ * via task_get/set_corpse_forking_behavior interface(s).
  */
-#define TASK_EXC_GUARD_THIRD_PARTY_DEFAULT_SHIFT 0x8 /* 3rd party default shifted up in boot-arg */
-#endif
+typedef uint32_t task_corpse_forking_behavior_t;
+
+#define TASK_CORPSE_FORKING_DISABLED_MEM_DIAG  0x01 /* Disable corpse forking because the task is running under a diagnostic tool */
+
 
 /*
  * Obsolete interfaces.

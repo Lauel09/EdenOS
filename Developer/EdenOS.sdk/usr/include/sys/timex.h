@@ -185,19 +185,6 @@ struct timex {
 	long    stbcnt;                 /* stability limit exceeded (ro) */
 };
 
-#ifdef KERNEL
-#ifdef XNU_KERNEL_PRIVATE
-#include <sys/_types/_user32_timex.h>
-#include <sys/_types/_user64_timex.h>
-#include <sys/_types/_user32_ntptimeval.h>
-#include <sys/_types/_user64_ntptimeval.h>
-#include <kern/clock.h>
-
-int64_t ntp_get_freq(void);
-void    ntp_update_second(int64_t *adjustment, clock_sec_t secs);
-void    ntp_init(void);
-#endif
-#else /* !_KERNEL */
 #include <sys/cdefs.h>
 
 __BEGIN_DECLS
@@ -206,7 +193,6 @@ int     ntp_adjtime(struct timex *);
 int     ntp_gettime(struct ntptimeval *);
 #endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 __END_DECLS
-#endif /* KERNEL */
 
 
 #endif /* !_SYS_TIMEX_H_ */

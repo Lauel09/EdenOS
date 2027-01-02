@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016 Apple Inc. All rights reserved.
+ * Copyright (c) 2016-2021 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -51,6 +51,7 @@ struct fq_codel_flowstats {
 };
 
 #define FQ_IF_MAX_FLOWSTATS     20
+#define FQ_IF_STATS_MAX_GROUPS  16
 
 struct fq_codel_classstats {
 	u_int32_t       fcls_pri;
@@ -59,6 +60,7 @@ struct fq_codel_classstats {
 	u_int32_t       fcls_drr_max;
 	int64_t         fcls_budget;
 	u_int64_t       fcls_target_qdelay;
+	u_int64_t       fcls_l4s_target_qdelay;
 	u_int64_t       fcls_update_interval;
 	u_int32_t       fcls_flow_control;
 	u_int32_t       fcls_flow_feedback;
@@ -80,7 +82,28 @@ struct fq_codel_classstats {
 	u_int32_t       fcls_dup_rexmts;
 	u_int32_t       fcls_flowstats_cnt;
 	struct fq_codel_flowstats fcls_flowstats[FQ_IF_MAX_FLOWSTATS];
+	u_int32_t       fcls_pkts_compressible;
+	u_int32_t       fcls_pkts_compressed;
+	uint64_t        fcls_min_qdelay;
+	uint64_t        fcls_max_qdelay;
+	uint64_t        fcls_avg_qdelay;
+	uint32_t        fcls_overwhelming;
+	uint64_t        fcls_ce_marked;
+	uint64_t        fcls_ce_reported;
+	uint64_t        fcls_ce_mark_failures;
+	uint64_t        fcls_l4s_pkts;
+	uint64_t        fcls_ignore_tx_time;
+	uint64_t        fcls_paced_pkts;
+	uint64_t        fcls_fcl_pacing_needed;
+	uint64_t        fcls_high_delay_drop;
+	uint64_t        fcls_congestion_feedback;
 };
+
+extern uint32_t fq_codel_enable_l4s;
+extern unsigned int fq_codel_enable_pacing;
+#if DEBUG || DEVELOPMENT
+extern uint32_t fq_codel_quantum;
+#endif /* DEBUG || DEVELOPMENT */
 
 
 #ifdef __cplusplus

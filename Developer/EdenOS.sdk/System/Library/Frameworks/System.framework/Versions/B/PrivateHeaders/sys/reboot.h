@@ -67,6 +67,7 @@
 #include <sys/appleapiopts.h>
 #include <sys/cdefs.h>
 #include <stdint.h>
+#include <uuid/uuid.h>
 
 /*
  * Arguments to reboot system call.
@@ -88,8 +89,15 @@
 #define RB_QUICK        0x400   /* quick and ungraceful reboot with file system caches flushed*/
 #define RB_PANIC        0x800   /* panic the kernel */
 #define RB_PANIC_ZPRINT 0x1000   /* add zprint info to panic string */
+#define RB_PANIC_FORCERESET 0x2000   /* do force-reset panic */
 
 __BEGIN_DECLS
+__options_closed_decl(panic_with_data_flags, unsigned int, {
+	PANIC_WITH_DATA_FLAGS_NONE = 0,
+	PANIC_WITH_DATA_FLAGS_EXCLAVE_STACKSHOT,
+	PANIC_WITH_DATA_FLAGS_MAX,
+});
+
 /* userspace reboot control */
 int usrctl(uint32_t flags);
 /* The normal reboot syscall. */
@@ -97,6 +105,11 @@ int reboot(int howto);
 /* Used with RB_PANIC to panic the kernel from userspace with a message.
  * Requires an entitlement on Release. */
 int reboot_np(int howto, const char *message);
+
+/* Used to panic the kernel from user space and add additional data to
+ * the paniclog.
+ */
+int panic_with_data(uuid_t uuid, void *addr, uint32_t len, uint32_t flags, const char *msg);
 __END_DECLS
 
 #endif /* __APPLE_API_PRIVATE */

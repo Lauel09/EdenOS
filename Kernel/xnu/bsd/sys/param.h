@@ -98,7 +98,7 @@
 #define MAXUPRC         CHILD_MAX       /* max simultaneous processes */
 #define NCARGS          ARG_MAX         /* max bytes for an exec function */
 #define NGROUPS         NGROUPS_MAX     /* max number groups */
-#define NOFILE          4096            /* default max open files per process (P8-APP-1) */
+#define NOFILE          4096            /* default max open files per process */
 #define NOGROUP         65535           /* marker for empty group set member */
 #define MAXHOSTNAMELEN  256             /* max hostname size */
 #define MAXDOMNAMELEN   256             /* maximum domain name length */
@@ -207,12 +207,12 @@
 #define MAXSYMLINKS     32
 
 /* Bit map related macros. */
-#define setbit(a, i)     (((char *)(a))[(i)/NBBY] |= 1<<((i)%NBBY))
-#define clrbit(a, i)     (((char *)(a))[(i)/NBBY] &= ~(1<<((i)%NBBY)))
-#define isset(a, i)      (((char *)(a))[(i)/NBBY] & (1<<((i)%NBBY)))
-#define isclr(a, i)      ((((char *)(a))[(i)/NBBY] & (1<<((i)%NBBY))) == 0)
+#define setbit(a, i)     (((unsigned char *)(a))[(i)/NBBY] |= 1u<<((i)%NBBY))
+#define clrbit(a, i)     (((unsigned char *)(a))[(i)/NBBY] &= ~(1u<<((i)%NBBY)))
+#define isset(a, i)      (((unsigned char *)(a))[(i)/NBBY] & (1u<<((i)%NBBY)))
+#define isclr(a, i)      ((((unsigned char *)(a))[(i)/NBBY] & (1u<<((i)%NBBY))) == 0)
 
-/* Macros for counting and rounding. */
+/* Macros for counting, rounding. */
 #ifndef howmany
 #define howmany(x, y)   ((((x) % (y)) == 0) ? ((x) / (y)) : (((x) / (y)) + 1))
 #endif
@@ -227,24 +227,6 @@
 #ifndef MAX
 #define MAX(a, b) (((a)>(b))?(a):(b))
 #endif  /* MAX */
-
-/*
- * Constants for setting the parameters of the kernel memory allocator.
- *
- * 2 ** MINBUCKET is the smallest unit of memory that will be
- * allocated. It must be at least large enough to hold a pointer.
- *
- * Units of memory less or equal to MAXALLOCSAVE will permanently
- * allocate physical memory; requests for these size pieces of
- * memory are quite fast. Allocations greater than MAXALLOCSAVE must
- * always allocate and free physical memory; requests for these
- * size allocations should be done infrequently as they will be slow.
- *
- * Constraints: CLBYTES <= MAXALLOCSAVE <= 2 ** (MINBUCKET + 14), and
- * MAXALLOCSIZE must be a power of two.
- */
-#define MINBUCKET       4               /* 4 => min allocation of 16 bytes */
-#define MAXALLOCSAVE    (2 * CLBYTES)
 
 /*
  * Scale factor for scaled integers used to count %cpu time and load avgs.

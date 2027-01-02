@@ -143,7 +143,7 @@ CFLAGS = -ObjC -DCF_BUILDING_CF -DU_SHOW_CPLUSPLUS_API -DU_SHOW_DRAFT_API \
         -DINCLUDE_OBJC -DUSE_STRING_ROM -DTARGET_OS_IOSMAC=0 \
         -fexceptions -fconstant-cfstrings \
         -Wno-implicit-function-declaration -Wno-return-type \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
+	-DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \
 	-I${.OBJDIR} -I${ROOT_SOURCE_DIR}/Frameworks \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/liblaunch \
@@ -155,23 +155,13 @@ CFLAGS = -ObjC -DCF_BUILDING_CF -DU_SHOW_CPLUSPLUS_API -DU_SHOW_DRAFT_API \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/private \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libsystem_blocks \
 	-I${EDEN_SDKROOT}/usr/local/include/kernel ${CFLAGS.${.TARGET:T}} \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
+	-idirafter${XNU_EXPORT_HDRS}/osfmk \
         -I${.CURDIR:H}/Foundation/Headers \
 	-include${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/mach/error.h \
 	-include${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach/mach/mach.h \
 	-include${.CURDIR}/CoreFoundation_Prefix.h \
 	-include${.CURDIR}/CFRunLoop.h \
 	-include${.CURDIR}/CFStream.h
-
-# arm64 (lane A3c): TUs here compile with -I Kernel/xnu/bsd first, whose
-# sys/cdefs.h leaves __DARWIN_ONLY_64_BIT_INO_T undefined for macOS, so
-# stat/fstat/readdir references get the $INODE64 asm suffix. The arm64
-# libSystem exports only the plain symbols (no legacy inode variants,
-# lane A3), so define it like the other -I-bsd-first components. x86_64
-# libsystem_c exports the $INODE64 symbols and is unchanged.
-.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-CFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
-.endif
 
 # arm64 (lane A3c): compiler-rt's objdir is under MAKEOBJDIRPREFIX, not
 # ROOT_BINARY_DIR, and the archive is installed into the (arm64) SDK; use

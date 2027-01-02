@@ -69,14 +69,13 @@
 #include <sys/vnode.h>
 #include <sys/uio.h>
 #include <sys/sysproto.h>
+#include <sys/time.h>
 
 #include <sys/signalvar.h>              /* for psignal() */
 #include <kern/debug.h>
 
 #if DEVELOPMENT || DEBUG
-bool send_sigsys = true;
-#else
-#define send_sigsys true
+TUNABLE(bool, no_sigsys, "-no_sigsys", false);
 #endif
 
 /*
@@ -174,6 +173,25 @@ nullsys(void)
 }
 
 /*
+ * Names the call that is about to end a process with SIGSYS, at most five
+ * times a second. A negative number is a Mach trap.
+ */
+void
+log_bad_syscall(int number)
+{
+	static struct timeval last;
+	static int count;
+	char name[MAXCOMLEN + 1] = {};
+	proc_t p = current_proc();
+
+	if (!ppsratecheck(&last, &count, 5)) {
+		return;
+	}
+	proc_name(proc_pid(p), name, sizeof(name));
+	printf("SIGSYS: %s[%d]: no system call %d\n", name, proc_pid(p), number);
+}
+
+/*
  * nonexistent system call-- signal process (may want to handle it)
  * flag error if process won't see signal immediately
  * Q: should we do that all the time ??
@@ -182,27 +200,9 @@ nullsys(void)
 int
 nosys(__unused struct proc *p, __unused struct nosys_args *args, __unused int32_t *retval)
 {
+	log_bad_syscall(current_uthread()->syscall_code);
 	if (send_sigsys) {
 		psignal_uthread(current_thread(), SIGSYS);
 	}
 	return ENOSYS;
 }
-
-#if !CRYPTO
-#include <crypto/rc4/rc4.h>
-
-/* Stubs must be present in all configs for Unsupported KPI exports */
-
-void
-rc4_init(struct rc4_state *state __unused, const u_char *key __unused, int keylen __unused)
-{
-	panic("rc4_init: unsupported kernel configuration");
-}
-
-void
-rc4_crypt(struct rc4_state *state __unused,
-    const u_char *inbuf __unused, u_char *outbuf __unused, int buflen __unused)
-{
-	panic("rc4_crypt: unsupported kernel configuration");
-}
-#endif /* !CRYPTO */

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2018 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2025 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -79,11 +79,13 @@
 #include <sys/time.h>
 #include <mach/boolean.h>
 
+#include <Availability.h>
 
 
 struct session;
 struct pgrp;
 struct proc;
+struct proc_ident;
 
 /* Exported fields for kern sysctls */
 struct extern_proc {
@@ -213,34 +215,14 @@ struct extern_proc {
 #define P_DIRTY_LAUNCH_IN_PROGRESS              0x00000200      /* launch is in progress */
 #define P_DIRTY_DEFER_ALWAYS                    0x00000400      /* defer going to idle-exit after every dirty->clean transition.
 	                                                         * For legacy jetsam policy only. This is the default with the other policies.*/
+#define P_DIRTY_SHUTDOWN_ON_CLEAN               0x00000800      /* process should shutdown on going clean */
+#define P_DIRTY_IM_NEW_HERE                     0x00001000      /* process just enrolled in dirty tracking and has not yet marked itself dirty for the first time */
 
 #define P_DIRTY_IS_DIRTY                        (P_DIRTY | P_DIRTY_SHUTDOWN)
 #define P_DIRTY_IDLE_EXIT_ENABLED               (P_DIRTY_TRACK|P_DIRTY_ALLOW_IDLE_EXIT)
 
 
 
-
-/* Values for pid_shutdown_sockets */
-#define SHUTDOWN_SOCKET_LEVEL_DISCONNECT_SVC            0x00000001
-#define SHUTDOWN_SOCKET_LEVEL_DISCONNECT_ALL            0x00000002
-
-
-
-__BEGIN_DECLS
-
-int pid_suspend(int pid);
-int pid_resume(int pid);
-
-#if defined(__arm__) || defined(__arm64__)
-int pid_hibernate(int pid);
-#endif /* defined(__arm__) || defined(__arm64__)  */
-int pid_shutdown_sockets(int pid, int level);
-int pid_shutdown_networking(int pid, int level);
-__END_DECLS
-
-
-/* Entitlement to allow non-root processes to suspend/resume any task */
-#define PROCESS_RESUME_SUSPEND_ENTITLEMENT "com.apple.private.process.suspend-resume.any"
-
+#include <sys/proc_private.h>
 
 #endif  /* !_SYS_PROC_H_ */

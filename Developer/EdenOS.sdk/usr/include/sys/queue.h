@@ -59,14 +59,9 @@
 #ifndef _SYS_QUEUE_H_
 #define _SYS_QUEUE_H_
 
-#ifdef KERNEL_PRIVATE
-#include <kern/debug.h> /* panic function call */
-#include <sys/cdefs.h>  /* __improbable in kernelspace */
-#else
 #ifndef __improbable
 #define __improbable(x) (x)             /* noop in userspace */
 #endif /* __improbable */
-#endif /* KERNEL_PRIVATE */
 
 /*
  * This file defines five types of data structures: singly-linked lists,
@@ -123,30 +118,30 @@
  * For details on the use of these macros, see the queue(3) manual page.
  *
  *
- *				SLIST	LIST	STAILQ	TAILQ	CIRCLEQ
- * _HEAD			+	+	+	+	+
- * _HEAD_INITIALIZER		+	+	+	+	-
- * _ENTRY			+	+	+	+	+
- * _INIT			+	+	+	+	+
- * _EMPTY			+	+	+	+	+
- * _FIRST			+	+	+	+	+
- * _NEXT			+	+	+	+	+
- * _PREV			-	-	-	+	+
- * _LAST			-	-	+	+	+
- * _FOREACH			+	+	+	+	+
- * _FOREACH_SAFE		+	+	+	+	-
- * _FOREACH_REVERSE		-	-	-	+	-
- * _FOREACH_REVERSE_SAFE	-	-	-	+	-
- * _INSERT_HEAD			+	+	+	+	+
- * _INSERT_BEFORE		-	+	-	+	+
- * _INSERT_AFTER		+	+	+	+	+
- * _INSERT_TAIL			-	-	+	+	+
- * _CONCAT			-	-	+	+	-
- * _REMOVE_AFTER		+	-	+	-	-
- * _REMOVE_HEAD			+	-	+	-	-
- * _REMOVE_HEAD_UNTIL		-	-	+	-	-
- * _REMOVE			+	+	+	+	+
- * _SWAP			-	+	+	+	-
+ *                        SLIST   LIST   STAILQ   TAILQ   CIRCLEQ
+ * _HEAD                   +       +      +        +       +
+ * _HEAD_INITIALIZER       +       +      +        +       -
+ * _ENTRY                  +       +      +        +       +
+ * _INIT                   +       +      +        +       +
+ * _EMPTY                  +       +      +        +       +
+ * _FIRST                  +       +      +        +       +
+ * _NEXT                   +       +      +        +       +
+ * _PREV                   -       -      -        +       +
+ * _LAST                   -       -      +        +       +
+ * _FOREACH                +       +      +        +       +
+ * _FOREACH_SAFE           +       +      +        +       -
+ * _FOREACH_REVERSE        -       -      -        +       -
+ * _FOREACH_REVERSE_SAFE   -       -      -        +       -
+ * _INSERT_HEAD            +       +      +        +       +
+ * _INSERT_BEFORE          -       +      -        +       +
+ * _INSERT_AFTER           +       +      +        +       +
+ * _INSERT_TAIL            -       -      +        +       +
+ * _CONCAT                 -       -      +        +       -
+ * _REMOVE_AFTER           +       -      +        -       -
+ * _REMOVE_HEAD            +       -      +        -       -
+ * _REMOVE_HEAD_UNTIL      -       -      +        -       -
+ * _REMOVE                 +       +      +        +       +
+ * _SWAP                   -       +      +        +       -
  *
  */
 #ifdef QUEUE_MACRO_DEBUG
@@ -493,32 +488,9 @@ __MISMATCH_TAGS_POP
  * List functions.
  */
 
-#ifdef KERNEL_PRIVATE
-#define LIST_CHECK_HEAD(head, field) do {                               \
-	if (__improbable(                                               \
-	      LIST_FIRST((head)) != NULL &&                             \
-	      LIST_FIRST((head))->field.le_prev !=                      \
-	      &LIST_FIRST((head))))                                     \
-	             panic("Bad list head %p first->prev != head", (head));     \
-} while (0)
-
-#define LIST_CHECK_NEXT(elm, field) do {                                \
-	if (__improbable(                                               \
-	      LIST_NEXT((elm), field) != NULL &&                        \
-	      LIST_NEXT((elm), field)->field.le_prev !=                 \
-	      &((elm)->field.le_next)))                                 \
-	             panic("Bad link elm %p next->prev != elm", (elm)); \
-} while (0)
-
-#define LIST_CHECK_PREV(elm, field) do {                                \
-	if (__improbable(*(elm)->field.le_prev != (elm)))               \
-	        panic("Bad link elm %p prev->next != elm", (elm));      \
-} while (0)
-#else
 #define LIST_CHECK_HEAD(head, field)
 #define LIST_CHECK_NEXT(elm, field)
 #define LIST_CHECK_PREV(elm, field)
-#endif /* KERNEL_PRIVATE */
 
 #define LIST_EMPTY(head)        ((head)->lh_first == NULL)
 
@@ -622,32 +594,9 @@ __MISMATCH_TAGS_POP
 /*
  * Tail queue functions.
  */
-#ifdef KERNEL_PRIVATE
-#define TAILQ_CHECK_HEAD(head, field) do {                              \
-       if (__improbable(                                                \
-	      TAILQ_FIRST((head)) != NULL &&                            \
-	      TAILQ_FIRST((head))->field.tqe_prev !=                    \
-	      &TAILQ_FIRST((head))))                                    \
-	             panic("Bad tailq head %p first->prev != head", (head));    \
-} while (0)
-
-#define TAILQ_CHECK_NEXT(elm, field) do {                               \
-       if (__improbable(                                                \
-	      TAILQ_NEXT((elm), field) != NULL &&                       \
-	      TAILQ_NEXT((elm), field)->field.tqe_prev !=               \
-	      &((elm)->field.tqe_next)))                                \
-	             panic("Bad tailq elm %p next->prev != elm", (elm));        \
-} while(0)
-
-#define TAILQ_CHECK_PREV(elm, field) do {                               \
-       if (__improbable(*(elm)->field.tqe_prev != (elm)))               \
-	      panic("Bad tailq elm %p prev->next != elm", (elm));       \
-} while(0)
-#else
 #define TAILQ_CHECK_HEAD(head, field)
 #define TAILQ_CHECK_NEXT(elm, field)
 #define TAILQ_CHECK_PREV(elm, field)
-#endif /* KERNEL_PRIVATE */
 
 #define TAILQ_CONCAT(head1, head2, field) do {                          \
 	if (!TAILQ_EMPTY(head2)) {                                      \
@@ -684,16 +633,6 @@ __MISMATCH_TAGS_POP
 	    (var) && ((tvar) = TAILQ_PREV((var), headname, field), 1);  \
 	    (var) = (tvar))
 
-#if XNU_KERNEL_PRIVATE
-/*
- * Can be used when the initialized HEAD was just bzeroed
- * Works around deficiencies in clang analysis of initialization patterns.
- * See: <rdar://problem/47939050>
- */
-#define TAILQ_INIT_AFTER_BZERO(head) do {                               \
-	(head)->tqh_last = &TAILQ_FIRST((head));                        \
-} while (0)
-#endif /* XNU_KERNEL_PRIVATE */
 
 #define TAILQ_INIT(head) do {                                           \
 	TAILQ_FIRST((head)) = NULL;                                     \
@@ -832,30 +771,9 @@ __MISMATCH_TAGS_POP
 /*
  * Circular queue functions.
  */
-#ifdef KERNEL_PRIVATE
-#define CIRCLEQ_CHECK_HEAD(head, field) do {                            \
-       if (__improbable(                                                \
-	      CIRCLEQ_FIRST((head)) != ((void*)(head)) &&               \
-	      CIRCLEQ_FIRST((head))->field.cqe_prev != ((void*)(head))))\
-	             panic("Bad circleq head %p first->prev != head", (head));  \
-} while(0)
-#define CIRCLEQ_CHECK_NEXT(head, elm, field) do {                       \
-       if (__improbable(                                                \
-	      CIRCLEQ_NEXT((elm), field) != ((void*)(head)) &&          \
-	      CIRCLEQ_NEXT((elm), field)->field.cqe_prev != (elm)))     \
-	             panic("Bad circleq elm %p next->prev != elm", (elm));      \
-} while(0)
-#define CIRCLEQ_CHECK_PREV(head, elm, field) do {                       \
-       if (__improbable(                                                \
-	      CIRCLEQ_PREV((elm), field) != ((void*)(head)) &&          \
-	      CIRCLEQ_PREV((elm), field)->field.cqe_next != (elm)))     \
-	             panic("Bad circleq elm %p prev->next != elm", (elm));      \
-} while(0)
-#else
 #define CIRCLEQ_CHECK_HEAD(head, field)
 #define CIRCLEQ_CHECK_NEXT(head, elm, field)
 #define CIRCLEQ_CHECK_PREV(head, elm, field)
-#endif /* KERNEL_PRIVATE */
 
 #define CIRCLEQ_EMPTY(head) ((head)->cqh_first == (void *)(head))
 
@@ -950,30 +868,8 @@ struct quehead {
 };
 
 #ifdef __GNUC__
-#ifdef KERNEL_PRIVATE
-static __inline void
-chkquenext(void *a)
-{
-	struct quehead *element = (struct quehead *)a;
-	if (__improbable(element->qh_link != NULL &&
-	    element->qh_link->qh_rlink != element)) {
-		panic("Bad que elm %p next->prev != elm", a);
-	}
-}
-
-static __inline void
-chkqueprev(void *a)
-{
-	struct quehead *element = (struct quehead *)a;
-	if (__improbable(element->qh_rlink != NULL &&
-	    element->qh_rlink->qh_link != element)) {
-		panic("Bad que elm %p prev->next != elm", a);
-	}
-}
-#else /* !KERNEL_PRIVATE */
 #define chkquenext(a)
 #define chkqueprev(a)
-#endif /* KERNEL_PRIVATE */
 
 static __inline void
 insque(void *a, void *b)

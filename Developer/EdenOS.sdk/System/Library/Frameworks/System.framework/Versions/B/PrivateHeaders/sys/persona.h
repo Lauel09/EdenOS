@@ -47,22 +47,27 @@ enum {
 #define PERSONA_ID_NONE ((uid_t)-1)
 
 struct kpersona_info {
+	/* v1 fields */
 	uint32_t persona_info_version;
 
-	uid_t    persona_id; /* overlaps with UID */
+	uid_t    persona_id;
 	int      persona_type;
-	gid_t    persona_gid;
-	uint32_t persona_ngroups;
-	gid_t    persona_groups[NGROUPS];
-	uid_t    persona_gmuid;
+	gid_t    persona_gid; /* unused */
+	uint32_t persona_ngroups; /* unused */
+	gid_t    persona_groups[NGROUPS]; /* unused */
+	uid_t    persona_gmuid; /* unused */
 	char     persona_name[MAXLOGNAME + 1];
 
-	/* TODO: MAC policies?! */
-};
+	/* v2 fields */
+	uid_t    persona_uid;
+} __attribute__((packed));
 
 #define PERSONA_INFO_V1       1
-#define PERSONA_INFO_V1_SIZE  (sizeof(struct kpersona_info))
+#define PERSONA_INFO_V2       2
 
+// Userspace and the kernel must see the same struct layout. Assert that in
+// either case sizeof() is equal to the same pre-determined value.
+_Static_assert(sizeof(struct kpersona_info) == 348, "sizeof(kpersona_info) == 348");
 
 #define PERSONA_OP_ALLOC    1
 #define PERSONA_OP_PALLOC   2
@@ -216,7 +221,7 @@ int kpersona_pidinfo(pid_t pid, struct kpersona_info *info);
  *
  * Return:
  *         < 0: ERROR
- *        >= 0: The number of IDs found to match the input parameters
+ *        >= 0: Output value of idlen - may be larger than input size
  */
 int kpersona_find(const char *name, uid_t uid, uid_t *id, size_t *idlen);
 
@@ -234,7 +239,7 @@ int kpersona_find(const char *name, uid_t uid, uid_t *id, size_t *idlen);
  *                      (in number of IDs) - may be larger than input size
  * Return:
  *         < 0: ERROR
- *        >= 0: The number of IDs found to match the input parameters
+ *        >= 0: Output value of idlen - may be larger than input size
  */
 int kpersona_find_by_type(int persona_type, uid_t *id, size_t *idlen);
 

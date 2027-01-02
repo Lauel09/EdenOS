@@ -135,7 +135,7 @@ It reports, statically:
 | `shell-portability` | low | non-POSIX `sh` constructs |
 
 Findings in vendored upstream trees, interactive developer targets, test
-suites, install-time overlay scripts and the retired `ISO/build.sh` are skipped
+suites and install-time overlay scripts are skipped
 by design; see `SKIP_PATTERNS` and `ALLOWLIST` in the script. A deliberate,
 portable exception is marked inline:
 

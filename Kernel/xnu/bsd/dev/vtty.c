@@ -59,7 +59,7 @@ vtty_init(__unused int the_cnt)
 {
 	vtty_major = cdevsw_add(-1, &vtty_cdevsw);
 	if (vtty_major < 0) {
-		ravyn_klog(KLOG_ERROR, "vtty: cdevsw_add() failed");
+		printf("vtty: cdevsw_add() failed");
 		return vtty_major;
 	}
 
@@ -70,11 +70,11 @@ vtty_init(__unused int the_cnt)
 		    makedev(vtty_major, VT_MINOR_BASE + i),
 		    DEVFS_CHAR, UID_ROOT, GID_TTY, 0620, "%s", name);
 		if (vtty_nodes[i] == NULL) {
-			ravyn_klog(KLOG_ERROR, "vtty: devfs_make_node(/dev/%s) failed", name);
+			printf("vtty: devfs_make_node(/dev/%s) failed", name);
 		}
 	}
 
-	ravyn_klog(KLOG_INFO, "vtty: /dev/vtty0 through /dev/vtty%d registered (major %d)",
+	printf("vtty: /dev/vtty0 through /dev/vtty%d registered (major %d)",
 	    MAX_VT - 1, vtty_major);
 	return 0;
 }
@@ -116,18 +116,24 @@ vtty_ioctl(__unused dev_t dev, u_long cmd, caddr_t data,
 		 * device ioctl succeeds.  Apply the same guards Apple does:
 		 * the caller must have a session and be its leader, and the
 		 * session must not already have a controlling terminal. */
-		struct session *sessp = proc_session(p);
+		struct session *sessp = SESSION_NULL;
+		struct pgrp *pg = proc_pgrp(p, &sessp);
+		bool have_tty;
+
 		if (sessp == SESSION_NULL) {
+			if (pg != PGRP_NULL) {
+				pgrp_rele(pg);
+			}
 			return EPERM;
 		}
 		if (!SESS_LEADER(p, sessp)) {
-			session_rele(sessp);
+			pgrp_rele(pg);
 			return EPERM;
 		}
 		session_lock(sessp);
-		bool have_tty = (sessp->s_ttyvp != NULL);
+		have_tty = (sessp->s_ttyvp != NULL);
 		session_unlock(sessp);
-		session_rele(sessp);
+		pgrp_rele(pg);
 		return have_tty ? EPERM : 0;
 	}
 	case VT_GETACTIVE: {

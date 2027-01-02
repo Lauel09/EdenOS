@@ -34,11 +34,11 @@ CFLAGS = -DXPC_DEBUG -DMACH -D__APPLE__ -D__DARWIN_C_LEVEL=__DARWIN_C_FULL \
 	-I${.CURDIR}/../../openbsm \
 	-I${.CURDIR:H}/libsystem_info/membership.subproj \
 	-I${ROOT_SOURCE_DIR}/BSD/syslog/aslcommon \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
 	-I${EDEN_SDKROOT}/usr/local/include \
 	-I${EDEN_SDKROOT}/usr/local/include/kernel \
 	-I${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders \
-	-I${EDEN_SDKROOT}${SLF}/Kernel.framework/Versions/A/PrivateHeaders \
+	-idirafter${EDEN_SDKROOT}${SLF}/Kernel.framework/Versions/A/PrivateHeaders \
 	-I${.CURDIR:H}/private -I${.OBJDIR} \
 	-include${EDEN_SDKROOT}/usr/include/stdatomic.h
 

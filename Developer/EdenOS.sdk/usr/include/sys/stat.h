@@ -72,18 +72,10 @@
 
 #include <sys/_types.h>
 #include <sys/cdefs.h>
-#ifdef KERNEL
-#include <machine/types.h>
-#else /* !KERNEL */
 #include <Availability.h>
-#endif /* KERNEL */
 
 /* [XSI] The timespec structure may be defined as described in <time.h> */
 #include <sys/_types/_timespec.h>
-#ifdef KERNEL
-#include <sys/_types/_user64_timespec.h>
-#include <sys/_types/_user32_timespec.h>
-#endif /* KERNEL */
 
 /*
  * [XSI] The blkcnt_t, blksize_t, dev_t, ino_t, mode_t, nlink_t, uid_t,
@@ -233,159 +225,6 @@ struct stat64 __DARWIN_STRUCT_STAT64;
 #endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
 
-#ifdef KERNEL
-#ifdef BSD_KERNEL_PRIVATE
-/* LP64 version of struct stat.  time_t (see timespec) is a long and must
- * grow when we're dealing with a 64-bit process.
- * WARNING - keep in sync with struct stat
- */
-
-struct user64_stat {
-	dev_t           st_dev;         /* [XSI] ID of device containing file */
-	ino_t           st_ino;         /* [XSI] File serial number */
-	mode_t          st_mode;        /* [XSI] Mode of file (see below) */
-	nlink_t         st_nlink;       /* [XSI] Number of hard links */
-	uid_t           st_uid;         /* [XSI] User ID of the file */
-	gid_t           st_gid;         /* [XSI] Group ID of the file */
-	dev_t           st_rdev;        /* [XSI] Device ID */
-#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
-	struct  user64_timespec st_atimespec; /* time of last access */
-	struct  user64_timespec st_mtimespec; /* time of last data modification */
-	struct  user64_timespec st_ctimespec; /* time of last status change */
-#else
-	user64_time_t   st_atime;       /* [XSI] Time of last access */
-	user64_long_t   st_atimensec;   /* nsec of last access */
-	user64_time_t   st_mtime;       /* [XSI] Last data modification */
-	user64_long_t   st_mtimensec;   /* last data modification nsec */
-	user64_time_t   st_ctime;       /* [XSI] Time of last status change */
-	user64_long_t   st_ctimensec;   /* nsec of last status change */
-#endif
-	off_t           st_size;        /* [XSI] File size, in bytes */
-	blkcnt_t        st_blocks;      /* [XSI] Blocks allocated for file */
-	blksize_t       st_blksize;     /* [XSI] Optimal blocksize for I/O */
-	__uint32_t      st_flags;       /* user defined flags for file */
-	__uint32_t      st_gen;         /* file generation number */
-	__int32_t       st_lspare;      /* RESERVED: DO NOT USE! */
-	__int64_t       st_qspare[2];   /* RESERVED: DO NOT USE! */
-};
-
-/* ILP32 version of struct stat.
- * WARNING - keep in sync with struct stat
- */
-
-struct user32_stat {
-	dev_t           st_dev;         /* [XSI] ID of device containing file */
-	ino_t           st_ino;         /* [XSI] File serial number */
-	mode_t          st_mode;        /* [XSI] Mode of file (see below) */
-	nlink_t         st_nlink;       /* [XSI] Number of hard links */
-	uid_t           st_uid;         /* [XSI] User ID of the file */
-	gid_t           st_gid;         /* [XSI] Group ID of the file */
-	dev_t           st_rdev;        /* [XSI] Device ID */
-#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
-	struct  user32_timespec st_atimespec; /* time of last access */
-	struct  user32_timespec st_mtimespec; /* time of last data modification */
-	struct  user32_timespec st_ctimespec; /* time of last status change */
-#else
-	user32_time_t   st_atime;       /* [XSI] Time of last access */
-	user32_long_t   st_atimensec;   /* nsec of last access */
-	user32_time_t   st_mtime;       /* [XSI] Last data modification */
-	user32_long_t   st_mtimensec;   /* last data modification nsec */
-	user32_time_t   st_ctime;       /* [XSI] Time of last status change */
-	user32_long_t   st_ctimensec;   /* nsec of last status change */
-#endif
-	off_t           st_size;        /* [XSI] File size, in bytes */
-	blkcnt_t        st_blocks;      /* [XSI] Blocks allocated for file */
-	blksize_t       st_blksize;     /* [XSI] Optimal blocksize for I/O */
-	__uint32_t      st_flags;       /* user defined flags for file */
-	__uint32_t      st_gen;         /* file generation number */
-	__int32_t       st_lspare;      /* RESERVED: DO NOT USE! */
-	__int64_t       st_qspare[2];   /* RESERVED: DO NOT USE! */
-};
-
-extern void munge_user64_stat(struct stat *sbp, struct user64_stat *usbp);
-extern void munge_user32_stat(struct stat *sbp, struct user32_stat *usbp);
-
-
-struct user64_stat64 {
-	dev_t           st_dev;                                 /* [XSI] ID of device containing file */
-	mode_t          st_mode;                                /* [XSI] Mode of file (see below) */
-	nlink_t         st_nlink;                               /* [XSI] Number of hard links */
-	ino64_t         st_ino;                                 /* [XSI] File serial number */
-	uid_t           st_uid;                                 /* [XSI] User ID of the file */
-	gid_t           st_gid;                                 /* [XSI] Group ID of the file */
-	dev_t           st_rdev;                                /* [XSI] Device ID */
-#ifndef _POSIX_C_SOURCE
-	struct user64_timespec st_atimespec;            /* time of last access */
-	struct user64_timespec st_mtimespec;            /* time of last data modification */
-	struct user64_timespec st_ctimespec;            /* time of last status change */
-	struct user64_timespec st_birthtimespec;        /* time of file creation(birth) */
-#else
-	user64_time_t   st_atime;                               /* [XSI] Time of last access */
-	user64_long_t   st_atimensec;                   /* nsec of last access */
-	user64_time_t   st_mtime;                               /* [XSI] Last data modification time */
-	user64_long_t   st_mtimensec;                   /* last data modification nsec */
-	user64_time_t   st_ctime;                               /* [XSI] Time of last status change */
-	user64_long_t   st_ctimensec;                   /* nsec of last status change */
-	user64_time_t   st_birthtime;                   /*  File creation time(birth)  */
-	user64_long_t   st_birthtimensec;               /* nsec of File creation time */
-#endif
-	off_t           st_size;                                /* [XSI] file size, in bytes */
-	blkcnt_t        st_blocks;                              /* [XSI] blocks allocated for file */
-	blksize_t       st_blksize;                             /* [XSI] optimal blocksize for I/O */
-	__uint32_t      st_flags;                               /* user defined flags for file */
-	__uint32_t      st_gen;                                 /* file generation number */
-	__uint32_t      st_lspare;                              /* RESERVED: DO NOT USE! */
-	__int64_t       st_qspare[2];                   /* RESERVED: DO NOT USE! */
-};
-
-struct user32_stat64 {
-	dev_t           st_dev;                                 /* [XSI] ID of device containing file */
-	mode_t          st_mode;                                /* [XSI] Mode of file (see below) */
-	nlink_t         st_nlink;                               /* [XSI] Number of hard links */
-	ino64_t         st_ino;                                 /* [XSI] File serial number */
-	uid_t           st_uid;                                 /* [XSI] User ID of the file */
-	gid_t           st_gid;                                 /* [XSI] Group ID of the file */
-	dev_t           st_rdev;                                /* [XSI] Device ID */
-#ifndef _POSIX_C_SOURCE
-	struct user32_timespec st_atimespec;            /* time of last access */
-	struct user32_timespec st_mtimespec;            /* time of last data modification */
-	struct user32_timespec st_ctimespec;            /* time of last status change */
-	struct user32_timespec st_birthtimespec;        /* time of file creation(birth) */
-#else
-	user32_time_t   st_atime;                               /* [XSI] Time of last access */
-	user32_long_t   st_atimensec;                   /* nsec of last access */
-	user32_time_t   st_mtime;                               /* [XSI] Last data modification time */
-	user32_long_t   st_mtimensec;                   /* last data modification nsec */
-	user32_time_t   st_ctime;                               /* [XSI] Time of last status change */
-	user32_long_t   st_ctimensec;                   /* nsec of last status change */
-	user32_time_t   st_birthtime;                   /*  File creation time(birth)  */
-	user32_long_t   st_birthtimensec;               /* nsec of File creation time */
-#endif
-	off_t           st_size;                                /* [XSI] file size, in bytes */
-	blkcnt_t        st_blocks;                              /* [XSI] blocks allocated for file */
-	blksize_t       st_blksize;                             /* [XSI] optimal blocksize for I/O */
-	__uint32_t      st_flags;                               /* user defined flags for file */
-	__uint32_t      st_gen;                                 /* file generation number */
-	__uint32_t      st_lspare;                              /* RESERVED: DO NOT USE! */
-	__int64_t       st_qspare[2];                   /* RESERVED: DO NOT USE! */
-#if defined(__x86_64__)
-/*
- * This packing is required to ensure symmetry between userspace and kernelspace
- * when the kernel is 64-bit and the user application is 32-bit. All currently
- * supported ARM slices (arm64/armv7k/arm64_32) contain the same struct
- * alignment ABI so this packing isn't needed for ARM.
- */
-} __attribute__((packed, aligned(4)));
-#else
-};
-#endif
-
-extern void munge_user64_stat64(struct stat64 *sbp, struct user64_stat64 *usbp);
-extern void munge_user32_stat64(struct stat64 *sbp, struct user32_stat64 *usbp);
-
-#endif /* BSD_KERNEL_PRIVATE */
-
-#endif /* KERNEL */
 
 
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
@@ -519,27 +358,10 @@ extern void munge_user32_stat64(struct stat64 *sbp, struct user32_stat64 *usbp);
  */
 #define SF_DATALESS     0x40000000     /* file is dataless object */
 
-#ifdef PRIVATE
-/*
- * Protected flags.
- *
- * These flags are read-write, but can only be changed using the safe
- * mechanism (FSIOC_CAS_BSDFLAGS).  The standard chflags(2) mechanism
- * will simply preserve these bits as they are in the inode.
- */
-#define UF_SF_PROTECTED (UF_COMPRESSED)
+
 #endif
 
-#ifdef KERNEL
-/*
- * Shorthand abbreviations of above.
- */
-#define OPAQUE          (UF_OPAQUE)
-#define APPEND          (UF_APPEND | SF_APPEND)
-#define IMMUTABLE       (UF_IMMUTABLE | SF_IMMUTABLE)
-#endif
-#endif
-
+#if __DARWIN_C_LEVEL >= __DARWIN_C_FULL
 /*
  * Extended flags ("EF") returned by ATTR_CMNEXT_EXT_FLAGS from getattrlist/getattrlistbulk
  */
@@ -548,10 +370,11 @@ extern void munge_user32_stat64(struct stat64 *sbp, struct user32_stat64 *usbp);
 #define EF_IS_SYNC_ROOT         0x00000004      /* file is a sync root for iCloud */
 #define EF_IS_PURGEABLE         0x00000008      /* file is purgeable */
 #define EF_IS_SPARSE            0x00000010      /* file has at least one sparse region */
+#define EF_IS_SYNTHETIC         0x00000020      /* a synthetic directory/symlink */
+#define EF_SHARES_ALL_BLOCKS    0x00000040      /* file shares all of its blocks with another file */
+#endif
 
 
-
-#ifndef KERNEL
 
 __BEGIN_DECLS
 /* [XSI] */
@@ -569,6 +392,8 @@ mode_t  umask(mode_t);
 int     fchmodat(int, const char *, mode_t, int) __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0);
 int     fstatat(int, const char *, struct stat *, int) __DARWIN_INODE64(fstatat) __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0);
 int     mkdirat(int, const char *, mode_t) __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0);
+int     mkfifoat(int, const char *, mode_t) __API_AVAILABLE(macos(13.0), ios(16.0), tvos(16.0), watchos(9.0));
+int     mknodat(int, const char *, mode_t, dev_t) __API_AVAILABLE(macos(13.0), ios(16.0), tvos(16.0), watchos(9.0));
 
 #define UTIME_NOW       -1
 #define UTIME_OMIT      -2
@@ -577,11 +402,13 @@ int     futimens(int __fd, const struct timespec __times[2]) __API_AVAILABLE(mac
 int     utimensat(int __fd, const char *__path, const struct timespec __times[2],
     int __flag) __API_AVAILABLE(macosx(10.13), ios(11.0), tvos(11.0), watchos(4.0));
 #endif
+__END_DECLS
 
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 
 #include <sys/_types/_filesec_t.h>
 
+__BEGIN_DECLS
 int     chflags(const char *, __uint32_t);
 int     chmodx_np(const char *, filesec_t);
 int     fchflags(int, __uint32_t);
@@ -604,8 +431,8 @@ int     fstat64(int, struct stat64 *) __OSX_AVAILABLE_BUT_DEPRECATED(__MAC_10_5,
 int     lstat64(const char *, struct stat64 *) __OSX_AVAILABLE_BUT_DEPRECATED(__MAC_10_5, __MAC_10_6, __IPHONE_NA, __IPHONE_NA);
 int     stat64(const char *, struct stat64 *) __OSX_AVAILABLE_BUT_DEPRECATED(__MAC_10_5, __MAC_10_6, __IPHONE_NA, __IPHONE_NA);
 #endif /* !__DARWIN_ONLY_64_BIT_INO_T */
+__END_DECLS
+
 #endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
-__END_DECLS
-#endif /* !KERNEL */
 #endif /* !_SYS_STAT_H_ */

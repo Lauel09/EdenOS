@@ -62,8 +62,8 @@ CFLAGS = -fvisibility=hidden -DTARGET_OS_BRIDGE=0 -DHAVE_CONFIG_H -DHAVE_MACH \
 	-I${.CURDIR}/../../libsystem_blocks -I${.OBJDIR}/.. -I${.CURDIR}/src \
 	-I${.OBJDIR} -I${.CURDIR}/../../libsystem_pthread \
 	-I${.CURDIR}/../../libsystem_platform/include \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
+	-DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/libproc \
 	-I${ROOT_SOURCE_DIR}/Frameworks/Foundation/Headers \

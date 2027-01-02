@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2020 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2020, 2024 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -74,12 +74,21 @@
 
 #include <sys/appleapiopts.h>
 #include <sys/cdefs.h>
+#include <sys/constrained_ctypes.h>
 #include <sys/types.h> /* u_quad_t */
+#include <TargetConditionals.h>
+#include <uuid/uuid.h>
 
 typedef u_quad_t so_gen_t;
 
 
+/*
+ * Note: We stopped accumulating stats per traffic class as it's not really useful
+ */
 #define SO_TC_STATS_MAX 4
+
+#define SO_STATS_DATA        0
+#define SO_STATS_SBNOSPACE   1
 
 struct data_stats {
 	u_int64_t       rxpackets;
@@ -87,15 +96,6 @@ struct data_stats {
 	u_int64_t       txpackets;
 	u_int64_t       txbytes;
 };
-
-#define MSG_PRI_0 0     /* TCP message priority, lowest */
-#define MSG_PRI_1 1
-#define MSG_PRI_2 2
-#define MSG_PRI_3 3     /* TCP message priority, highest */
-#define MSG_PRI_MAX MSG_PRI_3
-#define MSG_PRI_MIN MSG_PRI_0
-#define MSG_PRI_COUNT 4
-#define MSG_PRI_DEFAULT MSG_PRI_1
 
 
 #if defined(__LP64__)
@@ -123,7 +123,7 @@ struct xsockbuf {
 /*
  * Externalized form of struct socket used by the sysctl(3) interface.
  */
-struct  xsocket {
+struct xsocket {
 	u_int32_t               xso_len;        /* length of this structure */
 	_XSOCKET_PTR(struct socket *) xso_so;   /* makes a convenient handle */
 	short                   so_type;
@@ -145,7 +145,7 @@ struct  xsocket {
 	uid_t                   so_uid;         /* XXX */
 };
 
-#if !CONFIG_EMBEDDED
+#if XNU_TARGET_OS_OSX || KERNEL || !(TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR)
 struct  xsocket64 {
 	u_int32_t               xso_len;        /* length of this structure */
 	u_int64_t               xso_so;         /* makes a convenient handle */
@@ -167,7 +167,7 @@ struct  xsocket64 {
 	struct xsockbuf         so_snd;
 	uid_t                   so_uid;         /* XXX */
 };
-#endif /* !CONFIG_EMBEDDED */
+#endif /* XNU_TARGET_OS_OSX || KERNEL || !(TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR) */
 
 #define XSO_SOCKET      0x001
 #define XSO_RCVBUF      0x002
@@ -178,6 +178,9 @@ struct  xsocket64 {
 #define XSO_KCREG       0x040
 #define XSO_KCB         0x080
 #define XSO_EVT         0x100
+#define XSO_UNPCB       0x200
+#define XSO_ROUTEPCB    0x400
+#define XSO_KEYPCB      0x800
 
 struct  xsocket_n {
 	u_int32_t               xso_len;        /* length of this structure */
@@ -200,7 +203,21 @@ struct  xsocket_n {
 	uid_t                   so_uid;         /* XXX */
 	pid_t                   so_last_pid;
 	pid_t                   so_e_pid;
+	so_gen_t                so_gencnt;
+	u_int32_t               so_flags;
+	u_int32_t               so_flags1;
+	int32_t                 so_usecount;
+	int32_t                 so_retaincnt;
+	u_int32_t               xso_filter_flags;
 };
+
+/*
+ * Values for xso_filter_flags
+ */
+#define XSOFF_SO_FILT   0x01    /* socket filter attached */
+#define XSOFF_FLOW_DB   0x02    /* flow database attached */
+#define XSOFF_CFIL      0x04    /* content filter attached */
+#define XSOFF_FLOW_DIV  0x08    /* flow divert attached */
 
 struct xsockbuf_n {
 	u_int32_t               xsb_len;        /* length of this structure */
@@ -242,5 +259,38 @@ struct soextbkidlestat {
 };
 
 #pragma pack()
+
+
+// Tracker actions
+enum so_tracker_action {
+	SO_TRACKER_ACTION_INVALID = 0,
+	SO_TRACKER_ACTION_ADD = 1,
+	SO_TRACKER_ACTION_DUMP_BY_APP = 2,
+	SO_TRACKER_ACTION_DUMP_ALL = 3,
+	SO_TRACKER_ACTION_DUMP_MAX,
+};
+
+// Tracker TLV attributes
+enum so_tracker_attribute {
+	SO_TRACKER_ATTRIBUTE_INVALID = 0,
+	SO_TRACKER_ATTRIBUTE_ADDRESS_FAMILY = 1,
+	SO_TRACKER_ATTRIBUTE_ADDRESS  = 2,
+	SO_TRACKER_ATTRIBUTE_APP_UUID = 3,
+	SO_TRACKER_ATTRIBUTE_DOMAIN = 4,
+	SO_TRACKER_ATTRIBUTE_DOMAIN_OWNER = 5,
+	SO_TRACKER_ATTRIBUTE_FLAGS = 6,
+	SO_TRACKER_ATTRIBUTE_DUMP_ENTRY = 7,
+	SO_TRACKER_ATTRIBUTE_MEMORY_USED = 8,
+	SO_TRACKER_ATTRIBUTE_MAX,
+};
+
+// Tracker flags
+#define SO_TRACKER_ATTRIBUTE_FLAGS_APP_APPROVED     0x00000001
+#define SO_TRACKER_ATTRIBUTE_FLAGS_TRACKER          0x00000002
+#define SO_TRACKER_ATTRIBUTE_FLAGS_DOMAIN_SHORT     0x00000004
+#define SO_TRACKER_ATTRIBUTE_FLAGS_EXTENDED_TIMEOUT 0x00000008
+
+#define SO_TRACKER_TRANSPARENCY_VERSION         3
+extern int tracker_action(int action, char *buffer, size_t buffer_size);
 
 #endif /* !_SYS_SOCKETVAR_H_ */

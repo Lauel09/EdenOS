@@ -213,15 +213,9 @@ ssize_t aio_return( struct aiocb * aiocbp );
  * asynchronous I/O request via aio_read(), aio_write(), or lio_listio(). This
  * array may contain NULL pointers, which are ignored.
  */
-#ifndef LIBC_ALIAS_AIO_SUSPEND
 int             aio_suspend( const struct aiocb *const aiocblist[],
     int nent,
     const struct timespec * timeoutp ) __DARWIN_ALIAS_C(aio_suspend);
-#else /* LIBC_ALIAS_AIO_SUSPEND */
-int             aio_suspend( const struct aiocb *const aiocblist[],
-    int nent,
-    const struct timespec * timeoutp ) LIBC_ALIAS_C(aio_suspend);
-#endif /* !LIBC_ALIAS_AIO_SUSPEND */
 
 /*
  * Write aiocbp->aio_nbytes to the file associated with aiocbp->aio_fildes from

@@ -46,7 +46,6 @@ typedef int sem_t;
 #define SEM_VALUE_MAX 32767
 #define SEM_FAILED ((sem_t *)-1)
 
-#ifndef KERNEL
 #include <sys/cdefs.h>
 
 __BEGIN_DECLS
@@ -61,9 +60,5 @@ int sem_unlink(const char *);
 int sem_wait(sem_t *) __DARWIN_ALIAS_C(sem_wait);
 __END_DECLS
 
-#else   /* KERNEL */
-void psem_lock_init(void);
-void psem_cache_init(void);
-#endif  /* KERNEL */
 
 #endif  /* _SYS_SEMAPHORE_H_ */

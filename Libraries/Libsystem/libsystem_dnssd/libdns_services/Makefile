@@ -25,7 +25,7 @@ CFLAGS = -include ${.CURDIR}/dnssd_compat.h \
 	-I${EDEN_SDKROOT}/usr/local/include/kernel \
 	-I${EDEN_SDKROOT}/usr/local/include \
 	-I${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders \
-	-I${EDEN_SDKROOT}${SLF}/Kernel.framework/Versions/A/Headers
+	-idirafter${EDEN_SDKROOT}${SLF}/Kernel.framework/Versions/A/Headers
 
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -umbrella System \
 	-Wl,-syslibroot,${EDEN_SDKROOT}/usr/lib \

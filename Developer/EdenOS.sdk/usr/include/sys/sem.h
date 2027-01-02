@@ -192,7 +192,6 @@ typedef union semun semun_t;
 
 
 
-#ifndef KERNEL
 
 __BEGIN_DECLS
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
@@ -203,6 +202,5 @@ int     semget(key_t, int, int);
 int     semop(int, struct sembuf *, size_t);
 __END_DECLS
 
-#endif /* !KERNEL */
 
 #endif /* !_SEM_H_ */

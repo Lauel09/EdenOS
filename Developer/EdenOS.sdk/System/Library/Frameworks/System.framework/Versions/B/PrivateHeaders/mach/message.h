@@ -71,7 +71,10 @@
 #ifndef _MACH_MESSAGE_H_
 #define _MACH_MESSAGE_H_
 
+#include <stddef.h>
 #include <stdint.h>
+#include <machine/limits.h>
+#include <machine/types.h> /* user_addr_t */
 #include <mach/port.h>
 #include <mach/boolean.h>
 #include <mach/kern_return.h>
@@ -80,6 +83,10 @@
 #include <sys/cdefs.h>
 #include <sys/appleapiopts.h>
 #include <Availability.h>
+#include <TargetConditionals.h>
+#if __has_feature(ptrauth_calls)
+#include <ptrauth.h>
+#endif
 
 /*
  *  The timeout mechanism uses mach_msg_timeout_t values,
@@ -228,6 +235,91 @@ typedef unsigned int mach_msg_priority_t;
 
 #define MACH_MSG_PRIORITY_UNSPECIFIED (mach_msg_priority_t) 0
 
+typedef uint8_t mach_msg_qos_t; // same as thread_qos_t
+#define MACH_MSG_QOS_UNSPECIFIED        0
+#define MACH_MSG_QOS_MAINTENANCE        1
+#define MACH_MSG_QOS_BACKGROUND         2
+#define MACH_MSG_QOS_UTILITY            3
+#define MACH_MSG_QOS_DEFAULT            4
+#define MACH_MSG_QOS_USER_INITIATED     5
+#define MACH_MSG_QOS_USER_INTERACTIVE   6
+#define MACH_MSG_QOS_LAST               6
+
+extern int mach_msg_priority_is_pthread_priority(mach_msg_priority_t pri);
+extern mach_msg_priority_t mach_msg_priority_encode(
+	mach_msg_qos_t override_qos,
+	mach_msg_qos_t qos,
+	int relpri);
+extern mach_msg_qos_t mach_msg_priority_overide_qos(mach_msg_priority_t pri);
+extern mach_msg_qos_t mach_msg_priority_qos(mach_msg_priority_t pri);
+extern int mach_msg_priority_relpri(mach_msg_priority_t pri);
+
+#if KERNEL || !TARGET_OS_SIMULATOR
+static inline int
+mach_msg_priority_is_pthread_priority_inline(mach_msg_priority_t pri)
+{
+	return (pri & 0xff) == 0xff;
+}
+
+#define MACH_MSG_PRIORITY_RELPRI_SHIFT    8
+#define MACH_MSG_PRIORITY_RELPRI_MASK     (0xff << MACH_MSG_PRIORITY_RELPRI_SHIFT)
+#define MACH_MSG_PRIORITY_QOS_SHIFT       16
+#define MACH_MSG_PRIORITY_QOS_MASK        (0xf << MACH_MSG_PRIORITY_QOS_SHIFT)
+#define MACH_MSG_PRIORITY_OVERRIDE_SHIFT  20
+#define MACH_MSG_PRIORITY_OVERRIDE_MASK   (0xf << MACH_MSG_PRIORITY_OVERRIDE_SHIFT)
+
+static inline mach_msg_priority_t
+mach_msg_priority_encode_inline(mach_msg_qos_t override_qos, mach_msg_qos_t qos, int relpri)
+{
+	mach_msg_priority_t pri = 0;
+	if (qos > 0 && qos <= MACH_MSG_QOS_LAST) {
+		pri |= (uint32_t)(qos << MACH_MSG_PRIORITY_QOS_SHIFT);
+		pri |= (uint32_t)((uint8_t)(relpri - 1) << MACH_MSG_PRIORITY_RELPRI_SHIFT);
+	}
+	if (override_qos > 0 && override_qos <= MACH_MSG_QOS_LAST) {
+		pri |= (uint32_t)(override_qos << MACH_MSG_PRIORITY_OVERRIDE_SHIFT);
+	}
+	return pri;
+}
+
+static inline mach_msg_qos_t
+mach_msg_priority_overide_qos_inline(mach_msg_priority_t pri)
+{
+	pri &= MACH_MSG_PRIORITY_OVERRIDE_MASK;
+	pri >>= MACH_MSG_PRIORITY_OVERRIDE_SHIFT;
+	return (mach_msg_qos_t)(pri <= MACH_MSG_QOS_LAST ? pri : 0);
+}
+
+static inline mach_msg_qos_t
+mach_msg_priority_qos_inline(mach_msg_priority_t pri)
+{
+	pri &= MACH_MSG_PRIORITY_QOS_MASK;
+	pri >>= MACH_MSG_PRIORITY_QOS_SHIFT;
+	return (mach_msg_qos_t)(pri <= MACH_MSG_QOS_LAST ? pri : 0);
+}
+
+static inline int
+mach_msg_priority_relpri_inline(mach_msg_priority_t pri)
+{
+	if (mach_msg_priority_qos_inline(pri)) {
+		return (int8_t)(pri >> MACH_MSG_PRIORITY_RELPRI_SHIFT) + 1;
+	}
+	return 0;
+}
+
+#define mach_msg_priority_is_pthread_priority(...) \
+	mach_msg_priority_is_pthread_priority_inline(__VA_ARGS__)
+#define mach_msg_priority_encode(...) \
+	mach_msg_priority_encode_inline(__VA_ARGS__)
+#define mach_msg_priority_overide_qos(...) \
+	mach_msg_priority_overide_qos_inline(__VA_ARGS__)
+#define mach_msg_priority_qos(...) \
+	mach_msg_priority_qos_inline(__VA_ARGS__)
+#define mach_msg_priority_relpri(...) \
+	mach_msg_priority_relpri_inline(__VA_ARGS__)
+#endif
+
+
 typedef unsigned int mach_msg_type_name_t;
 
 #define MACH_MSG_TYPE_MOVE_RECEIVE      16      /* Must hold receive right */
@@ -277,25 +369,31 @@ typedef unsigned int mach_msg_descriptor_type_t;
 #define MACH_MSG_OOL_VOLATILE_DESCRIPTOR        3
 #define MACH_MSG_GUARDED_PORT_DESCRIPTOR        4
 
+#define MACH_MSG_DESCRIPTOR_MAX MACH_MSG_GUARDED_PORT_DESCRIPTOR
+
+#define __ipc_desc_sign(d)
+
 #pragma pack(push, 4)
 
-typedef struct{
+typedef struct {
 	natural_t                     pad1;
 	mach_msg_size_t               pad2;
 	unsigned int                  pad3 : 24;
 	mach_msg_descriptor_type_t    type : 8;
 } mach_msg_type_descriptor_t;
+xnu_static_assert_struct_size(mach_msg_type_descriptor_t, 12);
 
-typedef struct{
+typedef struct {
 	mach_port_t                   name;
-// Pad to 8 bytes everywhere except the K64 kernel where mach_port_t is 8 bytes
 	mach_msg_size_t               pad1;
 	unsigned int                  pad2 : 16;
 	mach_msg_type_name_t          disposition : 8;
 	mach_msg_descriptor_type_t    type : 8;
 } mach_msg_port_descriptor_t;
+xnu_static_assert_struct_size_kernel_user(mach_msg_port_descriptor_t, 16, 12);
 
-typedef struct{
+
+typedef struct {
 	uint32_t                      address;
 	mach_msg_size_t               size;
 	boolean_t                     deallocate: 8;
@@ -303,8 +401,9 @@ typedef struct{
 	unsigned int                  pad1: 8;
 	mach_msg_descriptor_type_t    type: 8;
 } mach_msg_ool_descriptor32_t;
+xnu_static_assert_struct_size(mach_msg_ool_descriptor32_t, 12);
 
-typedef struct{
+typedef struct {
 	uint64_t                      address;
 	boolean_t                     deallocate: 8;
 	mach_msg_copy_options_t       copy: 8;
@@ -312,9 +411,10 @@ typedef struct{
 	mach_msg_descriptor_type_t    type: 8;
 	mach_msg_size_t               size;
 } mach_msg_ool_descriptor64_t;
+xnu_static_assert_struct_size(mach_msg_ool_descriptor64_t, 16);
 
-typedef struct{
-	void*                         address;
+typedef struct {
+	void                         *address;
 #if !defined(__LP64__)
 	mach_msg_size_t               size;
 #endif
@@ -326,8 +426,9 @@ typedef struct{
 	mach_msg_size_t               size;
 #endif
 } mach_msg_ool_descriptor_t;
+xnu_static_assert_struct_size_kernel_user64_user32(mach_msg_ool_descriptor_t, 16, 16, 12);
 
-typedef struct{
+typedef struct {
 	uint32_t                      address;
 	mach_msg_size_t               count;
 	boolean_t                     deallocate: 8;
@@ -335,8 +436,9 @@ typedef struct{
 	mach_msg_type_name_t          disposition : 8;
 	mach_msg_descriptor_type_t    type : 8;
 } mach_msg_ool_ports_descriptor32_t;
+xnu_static_assert_struct_size(mach_msg_ool_descriptor32_t, 12);
 
-typedef struct{
+typedef struct {
 	uint64_t                      address;
 	boolean_t                     deallocate: 8;
 	mach_msg_copy_options_t       copy: 8;
@@ -344,9 +446,10 @@ typedef struct{
 	mach_msg_descriptor_type_t    type : 8;
 	mach_msg_size_t               count;
 } mach_msg_ool_ports_descriptor64_t;
+xnu_static_assert_struct_size(mach_msg_ool_ports_descriptor64_t, 16);
 
-typedef struct{
-	void*                         address;
+typedef struct {
+	void                         *address;
 #if !defined(__LP64__)
 	mach_msg_size_t               count;
 #endif
@@ -358,24 +461,27 @@ typedef struct{
 	mach_msg_size_t               count;
 #endif
 } mach_msg_ool_ports_descriptor_t;
+xnu_static_assert_struct_size_kernel_user64_user32(mach_msg_ool_ports_descriptor_t, 16, 16, 12);
 
-typedef struct{
+typedef struct {
 	uint32_t                      context;
 	mach_port_name_t              name;
 	mach_msg_guard_flags_t        flags : 16;
 	mach_msg_type_name_t          disposition : 8;
 	mach_msg_descriptor_type_t    type : 8;
 } mach_msg_guarded_port_descriptor32_t;
+xnu_static_assert_struct_size(mach_msg_guarded_port_descriptor32_t, 12);
 
-typedef struct{
+typedef struct {
 	uint64_t                      context;
 	mach_msg_guard_flags_t        flags : 16;
 	mach_msg_type_name_t          disposition : 8;
 	mach_msg_descriptor_type_t    type : 8;
 	mach_port_name_t              name;
 } mach_msg_guarded_port_descriptor64_t;
+xnu_static_assert_struct_size(mach_msg_guarded_port_descriptor64_t, 16);
 
-typedef struct{
+typedef struct {
 	mach_port_context_t           context;
 #if !defined(__LP64__)
 	mach_port_name_t              name;
@@ -387,43 +493,77 @@ typedef struct{
 	mach_port_name_t              name;
 #endif /* defined(__LP64__) */
 } mach_msg_guarded_port_descriptor_t;
+xnu_static_assert_struct_size_kernel_user64_user32(mach_msg_guarded_port_descriptor_t, 16, 16, 12);
 
 /*
  * LP64support - This union definition is not really
  * appropriate in LP64 mode because not all descriptors
  * are of the same size in that environment.
  */
-typedef union{
+typedef union {
 	mach_msg_port_descriptor_t            port;
 	mach_msg_ool_descriptor_t             out_of_line;
 	mach_msg_ool_ports_descriptor_t       ool_ports;
 	mach_msg_type_descriptor_t            type;
 	mach_msg_guarded_port_descriptor_t    guarded_port;
 } mach_msg_descriptor_t;
+xnu_static_assert_struct_size_kernel_user64_user32(mach_msg_descriptor_t, 16, 16, 12);
 
-typedef struct{
+typedef struct {
 	mach_msg_size_t msgh_descriptor_count;
 } mach_msg_body_t;
+xnu_static_assert_struct_size(mach_msg_body_t, 4);
 
-#define MACH_MSG_BODY_NULL (mach_msg_body_t *) 0
-#define MACH_MSG_DESCRIPTOR_NULL (mach_msg_descriptor_t *) 0
+#define MACH_MSG_BODY_NULL            ((mach_msg_body_t *) 0)
+#define MACH_MSG_DESCRIPTOR_NULL      ((mach_msg_descriptor_t *) 0)
 
-typedef struct{
-	mach_msg_bits_t       msgh_bits;
-	mach_msg_size_t       msgh_size;
-	mach_port_t           msgh_remote_port;
-	mach_port_t           msgh_local_port;
-	mach_port_name_t      msgh_voucher_port;
-	mach_msg_id_t         msgh_id;
+typedef struct {
+	mach_msg_bits_t               msgh_bits;
+	mach_msg_size_t               msgh_size;
+	mach_port_t                   msgh_remote_port;
+	mach_port_t                   msgh_local_port;
+	mach_port_name_t              msgh_voucher_port;
+	mach_msg_id_t                 msgh_id;
 } mach_msg_header_t;
+xnu_static_assert_struct_size_kernel_user(mach_msg_header_t, 32, 24);
 
-#define msgh_reserved           msgh_voucher_port
-#define MACH_MSG_NULL   (mach_msg_header_t *) 0
 
-typedef struct{
-	mach_msg_header_t       header;
-	mach_msg_body_t         body;
+/* mach msg2 data vectors are positional */
+__enum_decl(mach_msgv_index_t, uint32_t, {
+	MACH_MSGV_IDX_MSG = 0,
+	MACH_MSGV_IDX_AUX = 1,
+});
+
+#define MACH_MSGV_MAX_COUNT (MACH_MSGV_IDX_AUX + 1)
+/* at least DISPATCH_MSGV_AUX_MAX_SIZE in libdispatch */
+#define LIBSYSCALL_MSGV_AUX_MAX_SIZE 128
+
+typedef struct {
+	/* a mach_msg_header_t* or mach_msg_aux_header_t* */
+	mach_vm_address_t               msgv_data;
+	/* if msgv_rcv_addr is non-zero, use it as rcv address instead */
+	mach_vm_address_t               msgv_rcv_addr;
+	mach_msg_size_t                 msgv_send_size;
+	mach_msg_size_t                 msgv_rcv_size;
+} mach_msg_vector_t;
+xnu_static_assert_struct_size(mach_msg_vector_t, 24);
+
+typedef struct {
+	mach_msg_size_t                 msgdh_size;
+	uint32_t                        msgdh_reserved; /* For future */
+} mach_msg_aux_header_t;
+xnu_static_assert_struct_size(mach_msg_aux_header_t, 8);
+
+
+#define msgh_reserved                 msgh_voucher_port
+#define MACH_MSG_NULL                 ((mach_msg_header_t *) 0)
+
+typedef struct {
+	mach_msg_header_t             header;
+	mach_msg_body_t               body;
 } mach_msg_base_t;
+xnu_static_assert_struct_size_kernel_user(mach_msg_base_t, 36, 28);
+
 
 typedef unsigned int mach_msg_trailer_type_t;
 
@@ -432,10 +572,11 @@ typedef unsigned int mach_msg_trailer_type_t;
 typedef unsigned int mach_msg_trailer_size_t;
 typedef char *mach_msg_trailer_info_t;
 
-typedef struct{
+typedef struct {
 	mach_msg_trailer_type_t       msgh_trailer_type;
 	mach_msg_trailer_size_t       msgh_trailer_size;
 } mach_msg_trailer_t;
+xnu_static_assert_struct_size(mach_msg_trailer_t, 8);
 
 /*
  *  The msgh_seqno field carries a sequence number
@@ -446,22 +587,24 @@ typedef struct{
  *  multiple threads receive and/or process received
  *  messages.
  */
-typedef struct{
+typedef struct {
 	mach_msg_trailer_type_t       msgh_trailer_type;
 	mach_msg_trailer_size_t       msgh_trailer_size;
 	mach_port_seqno_t             msgh_seqno;
 } mach_msg_seqno_trailer_t;
+xnu_static_assert_struct_size(mach_msg_seqno_trailer_t, 12);
 
-typedef struct{
+typedef struct {
 	unsigned int                  val[2];
 } security_token_t;
 
-typedef struct{
+typedef struct {
 	mach_msg_trailer_type_t       msgh_trailer_type;
 	mach_msg_trailer_size_t       msgh_trailer_size;
 	mach_port_seqno_t             msgh_seqno;
 	security_token_t              msgh_sender;
 } mach_msg_security_trailer_t;
+xnu_static_assert_struct_size(mach_msg_security_trailer_t, 20);
 
 /*
  * The audit token is an opaque token which identifies
@@ -472,19 +615,36 @@ typedef struct{
  * of the subject identity within the token may change
  * over time.
  */
-typedef struct{
+typedef struct {
 	unsigned int                  val[8];
 } audit_token_t;
 
-typedef struct{
+/*
+ * Safe initializer for audit_token_t.
+ * Variables holding unset audit tokens should generally
+ * be initialized to INVALID_AUDIT_TOKEN_VALUE, to allow
+ * unset audit tokens be distinguished from the kernel's
+ * audit token, KERNEL_AUDIT_TOKEN_VALUE.  It is `safe'
+ * in that it limits potential damage if such an unset
+ * audit token, or one of its fields, were ever to be
+ * interpreted as valid by mistake.  Notably, the pid is
+ * outside of range of valid pids, and none of the
+ * fields correspond to privileged users or groups.
+ */
+#define INVALID_AUDIT_TOKEN_VALUE     {{ \
+	UINT_MAX, UINT_MAX, UINT_MAX, UINT_MAX, \
+	UINT_MAX, UINT_MAX, UINT_MAX, UINT_MAX }}
+
+typedef struct {
 	mach_msg_trailer_type_t       msgh_trailer_type;
 	mach_msg_trailer_size_t       msgh_trailer_size;
 	mach_port_seqno_t             msgh_seqno;
 	security_token_t              msgh_sender;
 	audit_token_t                 msgh_audit;
 } mach_msg_audit_trailer_t;
+xnu_static_assert_struct_size(mach_msg_audit_trailer_t, 52);
 
-typedef struct{
+typedef struct {
 	mach_msg_trailer_type_t       msgh_trailer_type;
 	mach_msg_trailer_size_t       msgh_trailer_size;
 	mach_port_seqno_t             msgh_seqno;
@@ -492,28 +652,33 @@ typedef struct{
 	audit_token_t                 msgh_audit;
 	mach_port_context_t           msgh_context;
 } mach_msg_context_trailer_t;
+xnu_static_assert_struct_size_kernel_user64_user32(mach_msg_context_trailer_t, 60, 60, 56);
 
 
 
-typedef struct{
+typedef struct {
 	mach_port_name_t sender;
 } msg_labels_t;
+
+typedef int mach_msg_filter_id;
+#define MACH_MSG_FILTER_POLICY_ALLOW (mach_msg_filter_id)0
 
 /*
  *  Trailer type to pass MAC policy label info as a mach message trailer.
  *
  */
 
-typedef struct{
+typedef struct {
 	mach_msg_trailer_type_t       msgh_trailer_type;
 	mach_msg_trailer_size_t       msgh_trailer_size;
 	mach_port_seqno_t             msgh_seqno;
 	security_token_t              msgh_sender;
 	audit_token_t                 msgh_audit;
 	mach_port_context_t           msgh_context;
-	int                           msgh_ad;
+	mach_msg_filter_id            msgh_ad;
 	msg_labels_t                  msgh_labels;
 } mach_msg_mac_trailer_t;
+xnu_static_assert_struct_size_kernel_user64_user32(mach_msg_mac_trailer_t, 68, 68, 64);
 
 
 #define MACH_MSG_TRAILER_MINIMUM_SIZE  sizeof(mach_msg_trailer_t)
@@ -553,11 +718,13 @@ extern const audit_token_t KERNEL_AUDIT_TOKEN;
 
 typedef integer_t mach_msg_options_t;
 
-typedef struct{
+#define MACH_MSG_HEADER_EMPTY (mach_msg_header_t){ }
+
+typedef struct {
 	mach_msg_header_t     header;
 } mach_msg_empty_send_t;
 
-typedef struct{
+typedef struct {
 	mach_msg_header_t     header;
 	mach_msg_trailer_t    trailer;
 } mach_msg_empty_rcv_t;
@@ -639,6 +806,10 @@ typedef natural_t mach_msg_type_number_t;
 	(((x) >= MACH_MSG_TYPE_MOVE_SEND) &&            \
 	 ((x) <= MACH_MSG_TYPE_MAKE_SEND_ONCE))
 
+#define MACH_MSG_TYPE_PORT_ANY_SEND_ONCE(x)             \
+	(((x) == MACH_MSG_TYPE_MOVE_SEND_ONCE) ||       \
+	 ((x) == MACH_MSG_TYPE_MAKE_SEND_ONCE))
+
 #define MACH_MSG_TYPE_PORT_ANY_RIGHT(x)                 \
 	(((x) >= MACH_MSG_TYPE_MOVE_RECEIVE) &&         \
 	 ((x) <= MACH_MSG_TYPE_MOVE_SEND_ONCE))
@@ -658,11 +829,12 @@ typedef integer_t mach_msg_option_t;
 #define MACH_SEND_INTERRUPT     0x00000040      /* don't restart interrupted sends */
 #define MACH_SEND_NOTIFY        0x00000080      /* arm send-possible notify */
 #define MACH_SEND_ALWAYS        0x00010000      /* ignore qlimits - kernel only */
+#define MACH_SEND_FILTER_NONFATAL        0x00010000      /* rejection by message filter should return failure - user only */
 #define MACH_SEND_TRAILER       0x00020000      /* sender-provided trailer */
 #define MACH_SEND_NOIMPORTANCE  0x00040000      /* msg won't carry importance */
 #define MACH_SEND_NODENAP       MACH_SEND_NOIMPORTANCE
 #define MACH_SEND_IMPORTANCE    0x00080000      /* msg carries importance - kernel only */
-#define MACH_SEND_SYNC_OVERRIDE 0x00100000      /* msg should do sync ipc override */
+#define MACH_SEND_SYNC_OVERRIDE 0x00100000      /* msg should do sync IPC override (on legacy kernels) */
 #define MACH_SEND_PROPAGATE_QOS 0x00200000      /* IPC should propagate the caller's QoS */
 #define MACH_SEND_SYNC_USE_THRPRI       MACH_SEND_PROPAGATE_QOS /* obsolete name */
 #define MACH_SEND_KERNEL        0x00400000      /* full send from kernel space - kernel only */
@@ -681,6 +853,58 @@ typedef integer_t mach_msg_option_t;
 	                                         * the context in which a thread replies to a message.
 	                                         * This flag must be passed on both the SEND and RCV */
 
+
+__options_decl(mach_msg_option64_t, uint64_t, {
+	MACH64_MSG_OPTION_NONE                 = 0x0ull,
+	/* share lower 32 bits with mach_msg_option_t */
+	MACH64_SEND_MSG                        = MACH_SEND_MSG,
+	MACH64_RCV_MSG                         = MACH_RCV_MSG,
+
+	MACH64_RCV_LARGE                       = MACH_RCV_LARGE,
+	MACH64_RCV_LARGE_IDENTITY              = MACH_RCV_LARGE_IDENTITY,
+
+	MACH64_SEND_TIMEOUT                    = MACH_SEND_TIMEOUT,
+	MACH64_SEND_OVERRIDE                   = MACH_SEND_OVERRIDE,
+	MACH64_SEND_INTERRUPT                  = MACH_SEND_INTERRUPT,
+	MACH64_SEND_NOTIFY                     = MACH_SEND_NOTIFY,
+	MACH64_SEND_FILTER_NONFATAL            = MACH_SEND_FILTER_NONFATAL,
+	MACH64_SEND_TRAILER                    = MACH_SEND_TRAILER,
+	MACH64_SEND_NOIMPORTANCE               = MACH_SEND_NOIMPORTANCE,
+	MACH64_SEND_NODENAP                    = MACH_SEND_NODENAP,
+	MACH64_SEND_SYNC_OVERRIDE              = MACH_SEND_SYNC_OVERRIDE,
+	MACH64_SEND_PROPAGATE_QOS              = MACH_SEND_PROPAGATE_QOS,
+
+	MACH64_SEND_SYNC_BOOTSTRAP_CHECKIN     = MACH_SEND_SYNC_BOOTSTRAP_CHECKIN,
+
+	MACH64_RCV_TIMEOUT                     = MACH_RCV_TIMEOUT,
+
+	MACH64_RCV_INTERRUPT                   = MACH_RCV_INTERRUPT,
+	MACH64_RCV_VOUCHER                     = MACH_RCV_VOUCHER,
+
+	MACH64_RCV_GUARDED_DESC                = MACH_RCV_GUARDED_DESC,
+	MACH64_RCV_SYNC_WAIT                   = MACH_RCV_SYNC_WAIT,
+	MACH64_RCV_SYNC_PEEK                   = MACH_RCV_SYNC_PEEK,
+
+	MACH64_MSG_STRICT_REPLY                = MACH_MSG_STRICT_REPLY,
+	/* following options are 64 only */
+
+	/* Send and receive message as vectors */
+	MACH64_MSG_VECTOR                      = 0x0000000100000000ull,
+	/* The message is a kobject call */
+	MACH64_SEND_KOBJECT_CALL               = 0x0000000200000000ull,
+	/* The message is sent to a message queue */
+	MACH64_SEND_MQ_CALL                    = 0x0000000400000000ull,
+	/* This message destination is unknown. Used by old simulators only. */
+	MACH64_SEND_ANY                        = 0x0000000800000000ull,
+	/* This message is a DriverKit call */
+	MACH64_SEND_DK_CALL                    = 0x0000001000000000ull,
+
+});
+
+#define MACH64_POLICY_SHIFT                __builtin_ctzll(MACH64_POLICY_MASK)
+
+/* old spelling */
+#define MACH64_SEND_USER_CALL              MACH64_SEND_MQ_CALL
 
 /*
  * NOTE: a 0x00------ RCV mask implies to ask for
@@ -795,10 +1019,18 @@ typedef kern_return_t mach_msg_return_t;
 /* The trailer to be sent does not match kernel format. */
 #define MACH_SEND_INVALID_CONTEXT       0x10000012
 /* The sending thread context did not match the context on the dest port */
+#define MACH_SEND_INVALID_OPTIONS       0x10000013
+/* Send options are invalid. */
 #define MACH_SEND_INVALID_RT_OOL_SIZE   0x10000015
 /* compatibility: no longer a returned error */
 #define MACH_SEND_NO_GRANT_DEST         0x10000016
-/* The destination port doesn't accept ports in body */
+/* compatibility: no longer a returned error */
+#define MACH_SEND_MSG_FILTERED          0x10000017
+/* Message send was rejected by message filter */
+#define MACH_SEND_AUX_TOO_SMALL         0x10000018
+/* Message auxiliary data is too small */
+#define MACH_SEND_AUX_TOO_LARGE         0x10000019
+/* Message auxiliary data is too large */
 
 #define MACH_RCV_IN_PROGRESS            0x10004001
 /* Thread is waiting for receive.  (Internal use only.) */
@@ -834,7 +1066,8 @@ typedef kern_return_t mach_msg_return_t;
 /* Waiting for receive with timeout. (Internal use only.) */
 #define MACH_RCV_INVALID_REPLY          0x10004012
 /* invalid reply port used in a STRICT_REPLY message */
-
+#define MACH_RCV_INVALID_ARGUMENTS      0x10004013
+/* invalid receive arguments, receive has not started */
 
 
 __BEGIN_DECLS
@@ -886,11 +1119,64 @@ extern mach_msg_return_t        mach_msg(
 	mach_msg_timeout_t timeout,
 	mach_port_name_t notify);
 
+#if defined(__LP64__) || defined(__arm64__)
+__API_AVAILABLE(macos(13.0), ios(16.0), tvos(16.0), watchos(9.0))
+__IOS_PROHIBITED __WATCHOS_PROHIBITED __TVOS_PROHIBITED
+extern mach_msg_return_t mach_msg2_internal(
+	void *data,
+	mach_msg_option64_t option64,
+	uint64_t msgh_bits_and_send_size,
+	uint64_t msgh_remote_and_local_port,
+	uint64_t msgh_voucher_and_id,
+	uint64_t desc_count_and_rcv_name,
+	uint64_t rcv_size_and_priority,
+	uint64_t timeout);
+
+__API_AVAILABLE(macos(13.0), ios(16.0), tvos(16.0), watchos(9.0))
+__IOS_PROHIBITED __WATCHOS_PROHIBITED __TVOS_PROHIBITED
+static inline mach_msg_return_t
+mach_msg2(
+	void *data,
+	mach_msg_option64_t option64,
+	mach_msg_header_t header,
+	mach_msg_size_t send_size,
+	mach_msg_size_t rcv_size,
+	mach_port_t rcv_name,
+	uint64_t timeout,
+	uint32_t priority)
+{
+	mach_msg_base_t *base;
+	mach_msg_size_t descriptors;
+
+	if (option64 & MACH64_MSG_VECTOR) {
+		base = (mach_msg_base_t *)((mach_msg_vector_t *)data)->msgv_data;
+	} else {
+		base = (mach_msg_base_t *)data;
+	}
+
+	if ((option64 & MACH64_SEND_MSG) &&
+	    (base->header.msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
+		descriptors = base->body.msgh_descriptor_count;
+	} else {
+		descriptors = 0;
+	}
+
+#define MACH_MSG2_SHIFT_ARGS(lo, hi) ((uint64_t)hi << 32 | (uint32_t)lo)
+	return mach_msg2_internal(data, option64,
+	           MACH_MSG2_SHIFT_ARGS(header.msgh_bits, send_size),
+	           MACH_MSG2_SHIFT_ARGS(header.msgh_remote_port, header.msgh_local_port),
+	           MACH_MSG2_SHIFT_ARGS(header.msgh_voucher_port, header.msgh_id),
+	           MACH_MSG2_SHIFT_ARGS(descriptors, rcv_name),
+	           MACH_MSG2_SHIFT_ARGS(rcv_size, priority), timeout);
+#undef MACH_MSG2_SHIFT_ARGS
+}
+#endif
+
 /*
- *	Routine:	mach_voucher_deallocate
- *	Purpose:
- *		Deallocate a mach voucher created or received in a message.  Drops
- *		one (send right) reference to the voucher.
+ *  Routine:    mach_voucher_deallocate
+ *  Purpose:
+ *      Deallocate a mach voucher created or received in a message.  Drops
+ *      one (send right) reference to the voucher.
  */
 __WATCHOS_PROHIBITED __TVOS_PROHIBITED
 extern kern_return_t            mach_voucher_deallocate(

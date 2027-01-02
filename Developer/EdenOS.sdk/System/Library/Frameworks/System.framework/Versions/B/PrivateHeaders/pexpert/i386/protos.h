@@ -82,10 +82,11 @@ int serial_init(void);
 void serial_putc(char);
 int serial_getc(void);
 
+void serial_putc_options(char, bool);
+
 /* ------------------------------------------------------------------------
  * from osfmk/kern/misc_protos.h
  */
-void cnputc(char);
-int cngetc(void);
+void console_write_unbuffered(char);
 
 #endif /* _PEXPERT_I386_PROTOS_H */

@@ -92,6 +92,7 @@ target_sources(dispatch PRIVATE
 )
 
 target_compile_definitions(dispatch PRIVATE
+    XNU_PLATFORM_MacOSX
     HAVE_CONFIG_H HAVE_MACH USE_MACH_SEM USE_OBJC
     OS_FIREHOSE_SPI)
 

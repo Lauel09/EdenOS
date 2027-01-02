@@ -109,16 +109,6 @@ struct winsize {
 #define TIOCSETA        _IOW('t', 20, struct termios) /* set termios struct */
 #define TIOCSETAW       _IOW('t', 21, struct termios) /* drain output, set */
 #define TIOCSETAF       _IOW('t', 22, struct termios) /* drn out, fls in, set */
-#ifdef KERNEL
-#define TIOCGETA_32     _IOR('t', 19, struct termios32) /* get termios struct */
-#define TIOCSETA_32     _IOW('t', 20, struct termios32) /* set termios struct */
-#define TIOCSETAW_32    _IOW('t', 21, struct termios32) /* drain output, set */
-#define TIOCSETAF_32    _IOW('t', 22, struct termios32) /* drn out, fls in, set */
-#define TIOCGETA_64     _IOR('t', 19, struct user_termios)
-#define TIOCSETA_64     _IOW('t', 20, struct user_termios)
-#define TIOCSETAW_64    _IOW('t', 21, struct user_termios)
-#define TIOCSETAF_64    _IOW('t', 22, struct user_termios)
-#endif  /* KERNEL */
 #define TIOCGETD        _IOR('t', 26, int)      /* get line discipline */
 #define TIOCSETD        _IOW('t', 27, int)      /* set line discipline */
 #define TIOCIXON         _IO('t', 129)          /* internal input VSTART */
@@ -149,7 +139,7 @@ struct winsize {
 #define TIOCMBIS        _IOW('t', 108, int)     /* bis modem bits */
 #define TIOCMBIC        _IOW('t', 107, int)     /* bic modem bits */
 #define TIOCMGET        _IOR('t', 106, int)     /* get all modem bits */
-#define TIOCREMOTE      _IOW('t', 105, int)     /* remote input editing */
+                                                /* 105 unused */
 #define TIOCGWINSZ      _IOR('t', 104, struct winsize)  /* get window size */
 #define TIOCSWINSZ      _IOW('t', 103, struct winsize)  /* set window size */
 #define TIOCUCNTL       _IOW('t', 102, int)     /* pty: set/clr usr cntl mode */
@@ -167,12 +157,6 @@ struct winsize {
 	                                                 * of last input event */
 #define TIOCDCDTIMESTAMP _IOR('t', 88, struct timeval)  /* enable/get timestamp
 	                                                 * of last DCd rise */
-#ifdef KERNEL
-#define TIOCTIMESTAMP_32        _IOR('t', 89, struct user32_timeval)
-#define TIOCDCDTIMESTAMP_32     _IOR('t', 88, struct user32_timeval)
-#define TIOCTIMESTAMP_64        _IOR('t', 89, struct user64_timeval)
-#define TIOCDCDTIMESTAMP_64     _IOR('t', 88, struct user64_timeval)
-#endif
 #define TIOCSDRAINWAIT  _IOW('t', 87, int)      /* set ttywait timeout */
 #define TIOCGDRAINWAIT  _IOR('t', 86, int)      /* get ttywait timeout */
 #define TIOCDSIMICROCODE _IO('t', 85)           /* download microcode to
@@ -180,9 +164,6 @@ struct winsize {
 #define TIOCPTYGRANT    _IO('t', 84)            /* grantpt(3) */
 #define TIOCPTYGNAME    _IOC(IOC_OUT, 't', 83, 128)     /* ptsname(3) */
 #define TIOCPTYUNLK     _IO('t', 82)            /* unlockpt(3) */
-#ifdef KERNEL
-#define TIOCREVOKE       _IO('t', 81)
-#endif
 
 #define TTYDISC         0               /* termios tty line discipline */
 #define TABLDISC        3               /* tablet discipline */

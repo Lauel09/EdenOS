@@ -66,8 +66,8 @@ extern void eden_syslog_legacy(int, const char*, ...) __asm__("_syslog");
 #include "log_internal.h"
 #include "../eden_unimpl.h"
 #include <os/log_private.h>
-#include <os/log_encode_types.h>
-#include <os/log_encode.h>
+#include "log_encode_types.h"
+#include "log_encode.h"
 #include "init.h"
 
 

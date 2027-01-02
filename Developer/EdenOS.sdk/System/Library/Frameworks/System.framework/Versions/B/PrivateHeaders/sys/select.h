@@ -115,32 +115,20 @@ int      pselect(int, fd_set * __restrict, fd_set * __restrict,
     fd_set * __restrict, const struct timespec * __restrict,
     const sigset_t * __restrict)
 #if defined(_DARWIN_C_SOURCE) || defined(_DARWIN_UNLIMITED_SELECT)
-#ifndef LIBC_ALIAS_PSELECT
 __DARWIN_EXTSN_C(pselect)
-#else /* LIBC_ALIAS_PSELECT */
-LIBC_EXTSN_C(pselect)
-#endif /* !LIBC_ALIAS_PSELECT */
 #else /* !_DARWIN_C_SOURCE && !_DARWIN_UNLIMITED_SELECT */
 #  if defined(__LP64__) && !__DARWIN_NON_CANCELABLE
-#ifndef LIBC_ALIAS_PSELECT
 __DARWIN_1050(pselect)
-#else /* LIBC_ALIAS_PSELECT */
-LIBC_1050(pselect)
-#endif /* !LIBC_ALIAS_PSELECT */
 #  else /* !__LP64__ || __DARWIN_NON_CANCELABLE */
-#ifndef LIBC_ALIAS_PSELECT
 __DARWIN_ALIAS_C(pselect)
-#else /* LIBC_ALIAS_PSELECT */
-LIBC_ALIAS_C(pselect)
-#endif /* !LIBC_ALIAS_PSELECT */
 #  endif /* __LP64__ && !__DARWIN_NON_CANCELABLE */
 #endif /* _DARWIN_C_SOURCE || _DARWIN_UNLIMITED_SELECT */
 ;
 #endif /* __MWERKS__ */
 
-#include <sys/_select.h>        /* select() prototype */
-
 __END_DECLS
+
+#include <sys/_select.h>        /* select() prototype */
 
 
 #endif /* !_SYS_SELECT_H_ */

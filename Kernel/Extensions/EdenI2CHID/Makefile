@@ -27,7 +27,7 @@ CFLAGS = -Wno-implicit-int-conversion \
 	-I${.CURDIR}/../../xnu/osfmk \
 	-I${.CURDIR}/../../xnu/bsd \
 	-I${.CURDIR}/../../xnu/libkern \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk
+	-I${XNU_EXPORT_HDRS}/osfmk
 
 .if !empty(EXTRA_LDFLAGS)
 LDFLAGS += ${EXTRA_LDFLAGS}

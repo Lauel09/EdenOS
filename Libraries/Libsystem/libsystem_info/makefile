@@ -134,7 +134,7 @@ HDRS = -I${.CURDIR} \
 	-I${ROOT_SOURCE_DIR}/BSD/sbin/launchd \
 	-I${EDEN_SDKROOT}/usr/include/arpa \
 	-I${EDEN_SDKROOT}/usr/local/include/kernel \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
 	-I${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders
 
 # -DDS_AVAILABLE -- zoe 2/11/26 Put this back once we have DirectoryService

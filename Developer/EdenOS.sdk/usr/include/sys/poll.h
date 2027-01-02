@@ -101,7 +101,6 @@ struct pollfd {
 
 typedef unsigned int nfds_t;
 
-#if !defined(KERNEL)
 
 #include <sys/cdefs.h>
 
@@ -115,6 +114,5 @@ extern int poll(struct pollfd *, nfds_t, int) __DARWIN_ALIAS_C(poll);
 
 __END_DECLS
 
-#endif /* !KERNEL */
 
 #endif /* !_SYS_POLL_H_ */

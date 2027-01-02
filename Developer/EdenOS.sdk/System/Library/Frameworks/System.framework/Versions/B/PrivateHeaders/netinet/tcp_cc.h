@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2018 Apple Inc. All rights reserved.
+ * Copyright (c) 2010-2021 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -108,7 +108,8 @@ struct tcp_cc_debug_state {
 #define TCP_CC_ALGO_NEWRENO_INDEX       1
 #define TCP_CC_ALGO_BACKGROUND_INDEX    2 /* CC for background transport */
 #define TCP_CC_ALGO_CUBIC_INDEX         3 /* default CC algorithm */
-#define TCP_CC_ALGO_COUNT               4 /* Count of CC algorithms */
+#define TCP_CC_ALGO_PRAGUE_INDEX        4 /* L4S CC algorithm */
+#define TCP_CC_ALGO_COUNT               5 /* Count of CC algorithms */
 
 /*
  * Values of ccd_event
@@ -137,6 +138,7 @@ struct tcp_cc_debug_state {
 	X(TCP_CC_TLP_IN_FASTRECOVERY)           \
 	X(TCP_CC_DSACK_BAD_REXMT)               \
 	X(TCP_CC_FIRST_REXMT)                   \
+	X(TCP_CC_FLOW_CONGESTION_NOTIFIED)      \
 	X(MAX_TCP_CC_EVENTS)
 
 enum tcp_cc_event {

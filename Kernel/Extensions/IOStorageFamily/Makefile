@@ -30,7 +30,7 @@ CFLAGS = -Wno-implicit-int-conversion \
 	-I${.CURDIR}/../../xnu/osfmk \
 	-I${.CURDIR}/../../xnu/bsd \
 	-I${.CURDIR}/../../xnu/libkern \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk
+	-I${XNU_EXPORT_HDRS}/osfmk
 
 # arm64 (TARGET_ARCH=arm64): cross-compile for aarch64 against the arm64
 # SDK; board macro matches the A1 kernel config (makedefs/MakeInc.def:65).

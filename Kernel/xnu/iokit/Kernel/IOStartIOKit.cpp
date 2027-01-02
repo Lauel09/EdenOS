@@ -28,6 +28,7 @@
 
 #include <libkern/c++/OSUnserialize.h>
 #include <libkern/c++/OSKext.h>
+#include <libkern/section_keywords.h>
 #include <libkern/version.h>
 #include <IOKit/IORegistryEntry.h>
 #include <IOKit/IODeviceTreeSupport.h>
@@ -35,6 +36,7 @@
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOPlatformExpert.h>
+#include <IOKit/IOKernelReporters.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOKitKeys.h>
 #include <IOKit/IOKitDebug.h>
@@ -45,12 +47,6 @@
 #include <IOKit/IOInterruptAccountingPrivate.h>
 #include <IOKit/assert.h>
 #include <sys/conf.h>
-#if defined(__arm64__)
-#include <pexpert/arm64/eden_early_trace.h>	/* lane A1d StartIOKit markers (no-op off arm64/BCM2837) */
-#else
-#define RAVYN_EARLY_TRACE(s) ((void)0)
-#define RAVYN_LATE_PUTC(c) ((void)0)
-#endif
 #include "EdenDTPlatformExpert.h"	/* lane A1d: personality registration hook (no-op off arm64) */
 
 #include "IOKitKernelInternal.h"
@@ -59,7 +55,9 @@ const OSSymbol * gIOProgressBackbufferKey;
 OSSet *          gIORemoveOnReadProperties;
 
 extern "C" {
-void StartIOKit( void * p1, void * p2, void * p3, void * p4 );
+void InitIOKit(void *dtTop);
+void ConfigureIOKit(void);
+void StartIOKitMatching(void);
 void IORegistrySetOSBuildVersion(char * build_version);
 void IORecordProgressBackbuffer(void * buffer, size_t size, uint32_t theme);
 
@@ -67,13 +65,15 @@ extern void OSlibkernInit(void);
 
 void iokit_post_constructor_init(void);
 
+SECURITY_READ_ONLY_LATE(static IOPlatformExpertDevice*) gRootNub;
+
 #include <kern/clock.h>
 #include <sys/time.h>
 
 /*
- * ravynOS: under emulation the ACPI platform expert can publish IORTC after
- * the 30 s wait below, and the calendar then stayed at 1970.  If the RTC was
- * not there in time, set the calendar again once it is published.
+ * ravynOS: under emulation the RTC driver can publish IORTC after the 30 s
+ * wait below, and the calendar then stayed at 1970. If the RTC was not there
+ * in time, set the calendar again once it is published.
  */
 static bool
 IOKitLateRTCHandler(void * target __unused, void * refCon __unused,
@@ -88,7 +88,7 @@ void
 IOKitInitializeTime( void )
 {
 	mach_timespec_t         t;
-	IOService *             rtc = NULL;
+	IOService *             rtc __unused = NULL;
 
 	t.tv_sec = 30;
 	t.tv_nsec = 0;
@@ -121,6 +121,7 @@ iokit_post_constructor_init(void)
 	OSObject *                  obj;
 
 	IOCPUInitialize();
+	IOPlatformActionsInitialize();
 	root = IORegistryEntry::initialize();
 	assert( root );
 	IOService::initialize();
@@ -130,6 +131,7 @@ iokit_post_constructor_init(void)
 	IOUserClient::initialize();
 	IOMemoryDescriptor::initialize();
 	IORootParent::initialize();
+	IOReporter::initialize();
 
 	// Initializes IOPMinformeeList class-wide shared lock
 	IOPMinformeeList::getSharedRecursiveLock();
@@ -153,36 +155,10 @@ iokit_post_constructor_init(void)
 void (*record_startup_extensions_function)(void) = NULL;
 
 void
-StartIOKit( void * p1, void * p2, void * p3, void * p4 )
+InitIOKit(void *dtTop)
 {
-	IOPlatformExpertDevice *    rootNub;
-	int                         debugFlags;
-
-	RAVYN_LATE_PUTC(0x53);	/* 'S': StartIOKit entered */
-	if (PE_parse_boot_argn( "io", &debugFlags, sizeof(debugFlags))) {
-		gIOKitDebug = debugFlags;
-	}
-#if DEVELOPMENT || DEBUG
-	else {
-		gIOKitDebug |= kIOWaitQuietPanics;
-	}
-#endif /* DEVELOPMENT || DEBUG */
-
-	if (PE_parse_boot_argn( "iotrace", &debugFlags, sizeof(debugFlags))) {
-		gIOKitTrace = debugFlags;
-	}
-
 	// Compat for boot-args
 	gIOKitTrace |= (gIOKitDebug & kIOTraceCompatBootArgs);
-
-	if (PE_parse_boot_argn( "pmtimeout", &debugFlags, sizeof(debugFlags))) {
-		gCanSleepTimeout = debugFlags;
-	}
-
-	if (PE_parse_boot_argn( "dk", &debugFlags, sizeof(debugFlags))) {
-		gIODKDebug = debugFlags;
-	}
-
 
 	//
 	// Have to start IOKit environment before we attempt to start
@@ -192,55 +168,65 @@ StartIOKit( void * p1, void * p2, void * p3, void * p4 )
 	// initialise as basic OS services.
 	//
 	IOLibInit();
-	RAVYN_LATE_PUTC(0x54);	/* 'T': after IOLibInit */
 	OSlibkernInit();
-	RAVYN_LATE_PUTC(0x55);	/* 'U': after OSlibkernInit */
 	IOMachPortInitialize();
-	RAVYN_LATE_PUTC(0x56);	/* 'V': after IOMachPortInitialize */
-	devsw_init();
-	RAVYN_LATE_PUTC(0x57);	/* 'W': after devsw_init */
 
 	gIOProgressBackbufferKey  = OSSymbol::withCStringNoCopy(kIOProgressBackbufferKey);
 	gIORemoveOnReadProperties = OSSet::withObjects((const OSObject **) &gIOProgressBackbufferKey, 1);
-	RAVYN_LATE_PUTC(0x58);	/* 'X': after progress-backbuffer symbol/set */
 
 	interruptAccountingInit();
-	RAVYN_LATE_PUTC(0x59);	/* 'Y': after interruptAccountingInit */
 
-	rootNub = new IOPlatformExpertDevice;
-	RAVYN_LATE_PUTC(0x5a);	/* 'Z': after new IOPlatformExpertDevice */
-	if (rootNub && rootNub->initWithArgs( p1, p2, p3, p4)) {
-		RAVYN_LATE_PUTC(0x33);	/* '3': initWithArgs ok, before attach */
-		rootNub->attach( NULL );
-		RAVYN_LATE_PUTC(0x34);	/* '4': after attach */
+	gRootNub = new IOPlatformExpertDevice;
+	if (__improbable(gRootNub == NULL)) {
+		panic("Failed to allocate IOKit root nub");
+	}
+	bool ok = gRootNub->init(dtTop);
+	if (__improbable(!ok)) {
+		panic("Failed to initialize IOKit root nub");
+	}
+	gRootNub->attach(NULL);
 
-		/* If the bootstrap segment set up a function to record startup
-		 * extensions, call it now.
-		 */
-		if (record_startup_extensions_function) {
-		  record_startup_extensions_function();
-		}
-		RAVYN_LATE_PUTC(0x35);	/* '5': after startup-extensions hook */
+	/* If the bootstrap segment set up a function to record startup
+	 * extensions, call it now.
+	 */
+	if (record_startup_extensions_function) {
+		record_startup_extensions_function();
+	}
 
-		/* ravyn hook (Kernel/AGENTS.md: logic in the separate ravyn
-		 * file): register the DT platform expert personality before
-		 * the root nub is matched, or only IOPanicPlatform matches.
-		 * Catalogue is initialized by OSlibkernInit above. */
-		RAVYN_REGISTER_DT_PLATFORM_PERSONALITY();
-		RAVYN_LATE_PUTC(0x50);	/* 'P': personality registration returned */
+	/* ravyn hook (Kernel/AGENTS.md: logic in the separate ravyn file):
+	 * register the DT platform expert personality before the root nub is
+	 * matched, or only IOPanicPlatform matches. Catalogue is initialized
+	 * by OSlibkernInit above. */
+	RAVYN_REGISTER_DT_PLATFORM_PERSONALITY();
+}
 
-		rootNub->registerService();
-		RAVYN_LATE_PUTC(0x36);	/* '6': after registerService */
+void
+ConfigureIOKit(void)
+{
+	assert(gRootNub != NULL);
+	gRootNub->configureDefaults();
+}
+
+void
+StartIOKitMatching(void)
+{
+	SOCD_TRACE_XNU(START_IOKIT, SOCD_TRACE_MODE_NONE);
+	assert(gRootNub != NULL);
+	bool ok = gRootNub->startIOServiceMatching();
+	if (__improbable(!ok)) {
+		panic("Failed to start IOService matching");
+	}
 
 #if !NO_KEXTD
-		/* Add a busy count to keep the registry busy until kextd has
-		 * completely finished launching. This is decremented when kextd
+	if (OSKext::iokitDaemonAvailable()) {
+		/* Add a busy count to keep the registry busy until the IOKit daemon has
+		 * completely finished launching. This is decremented when the IOKit daemon
 		 * messages the kernel after the in-kernel linker has been
 		 * removed and personalities have been sent.
 		 */
 		IOService::getServiceRoot()->adjustBusy(1);
-#endif
 	}
+#endif
 }
 
 void
@@ -263,8 +249,12 @@ void
 IORecordProgressBackbuffer(void * buffer, size_t size, uint32_t theme)
 {
 	IORegistryEntry * chosen;
+
+	if (((unsigned int) size) != size) {
+		return;
+	}
 	if ((chosen = IORegistryEntry::fromPath(kIODeviceTreePlane ":/chosen"))) {
-		chosen->setProperty(kIOProgressBackbufferKey, buffer, size);
+		chosen->setProperty(kIOProgressBackbufferKey, buffer, (unsigned int) size);
 		chosen->setProperty(kIOProgressColorThemeKey, theme, 32);
 
 		chosen->release();

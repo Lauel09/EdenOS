@@ -31,7 +31,9 @@
 
 #include <sys/time.h>
 #include <mach_debug/zone_info.h>
-#include <sys/proc.h>
+#include <sys/param.h>
+#include <sys/reason.h>
+#include <stdbool.h>
 
 #define MEMORYSTATUS_ENTITLEMENT "com.apple.private.memorystatus"
 
@@ -40,50 +42,46 @@
 #define JETSAM_PRIORITY_IDLE_HEAD                -2
 /* The value -1 is an alias to JETSAM_PRIORITY_DEFAULT */
 #define JETSAM_PRIORITY_IDLE                      0
-#define JETSAM_PRIORITY_IDLE_DEFERRED             1 /* Keeping this around till all xnu_quick_tests can be moved away from it.*/
+#define JETSAM_PRIORITY_ENTITLED_MAX              9 /* Entitled processes may use bands 1-9 for experimentation */
+#define JETSAM_PRIORITY_IDLE_DEFERRED             10 /* Keeping this around till all xnu_quick_tests can be moved away from it.*/
 #define JETSAM_PRIORITY_AGING_BAND1               JETSAM_PRIORITY_IDLE_DEFERRED
-#define JETSAM_PRIORITY_BACKGROUND_OPPORTUNISTIC  2
+#define JETSAM_PRIORITY_AGING_BAND1_STUCK         15 /* Sysprocs stuck in JETSAM_PRIORITY_IDLE_DEFERRED will be moved to this band */
+#define JETSAM_PRIORITY_BACKGROUND_OPPORTUNISTIC  20
 #define JETSAM_PRIORITY_AGING_BAND2               JETSAM_PRIORITY_BACKGROUND_OPPORTUNISTIC
-#define JETSAM_PRIORITY_BACKGROUND                3
-#define JETSAM_PRIORITY_ELEVATED_INACTIVE         JETSAM_PRIORITY_BACKGROUND
-#define JETSAM_PRIORITY_MAIL                      4
-#define JETSAM_PRIORITY_PHONE                     5
-#define JETSAM_PRIORITY_UI_SUPPORT                8
-#define JETSAM_PRIORITY_FOREGROUND_SUPPORT        9
-#define JETSAM_PRIORITY_FOREGROUND               10
-#define JETSAM_PRIORITY_AUDIO_AND_ACCESSORY      12
-#define JETSAM_PRIORITY_CONDUCTOR                13
-#define JETSAM_PRIORITY_DRIVER_APPLE             15
-#define JETSAM_PRIORITY_HOME                     16
-#define JETSAM_PRIORITY_EXECUTIVE                17
-#define JETSAM_PRIORITY_IMPORTANT                18
-#define JETSAM_PRIORITY_CRITICAL                 19
+#define JETSAM_PRIORITY_BACKGROUND                30
+/*
+ * NB: This band is no longer used by mail, but IS used by many active
+ * processes doing background work.
+ */
+#define JETSAM_PRIORITY_MAIL                      40
+#define JETSAM_PRIORITY_ELEVATED_INACTIVE         JETSAM_PRIORITY_MAIL
+#define JETSAM_PRIORITY_PHONE                     50
+#define JETSAM_PRIORITY_FREEZER                   75
+#define JETSAM_PRIORITY_UI_SUPPORT                80
+#define JETSAM_PRIORITY_FOREGROUND_SUPPORT        90
+#define JETSAM_PRIORITY_FOREGROUND               100
+#define JETSAM_PRIORITY_AUDIO_AND_ACCESSORY      120
+#define JETSAM_PRIORITY_CONDUCTOR                130
+#define JETSAM_PRIORITY_DRIVER_APPLE             150
+#define JETSAM_PRIORITY_HOME                     160
+#define JETSAM_PRIORITY_EXECUTIVE                170
+#define JETSAM_PRIORITY_IMPORTANT                180
+#define JETSAM_PRIORITY_CRITICAL                 190
 
-#define JETSAM_PRIORITY_MAX                      21
-
-/* TODO - tune. This should probably be lower priority */
-#define JETSAM_PRIORITY_DEFAULT                  18
-#define JETSAM_PRIORITY_TELEPHONY                19
-
-/* Compatibility */
-#define DEFAULT_JETSAM_PRIORITY                  18
+#define JETSAM_PRIORITY_MAX                      210
 
 /*
- * The deferral time used by default for apps and daemons in all aging
- * policies except kJetsamAgingPolicySysProcsReclaimedFirst is
- * DEFERRED_IDLE_EXIT_TIME_SECS.
- *
- * For kJetsamAgingPolicySysProcsReclaimedFirst,
- *
- * Daemons: The actual idle deferred time for the daemon is based on
- * the relaunch behavior of the daemon. The relaunch behavior determines
- * the scaling factor applied to DEFERRED_IDLE_EXIT_TIME_SECS. See
- * kJetsamSysProcsIdleDelayTime* ratios defined in kern_memorystatus.c
- *
- * Apps: The apps are aged for DEFERRED_IDLE_EXIT_TIME_SECS factored
- * by kJetsamAppsIdleDelayTimeRatio.
+ * Used to show that a process is so high priority it is not processed by jetsam at all.
+ * This is set on launchd and kernel_task.
  */
-#define DEFERRED_IDLE_EXIT_TIME_SECS             10
+#define JETSAM_PRIORITY_INTERNAL                 999
+
+/* TODO - tune. This should probably be lower priority */
+#define JETSAM_PRIORITY_DEFAULT                  180
+#define JETSAM_PRIORITY_TELEPHONY                190
+
+/* Compatibility */
+#define DEFAULT_JETSAM_PRIORITY                  180
 
 #define KEV_MEMORYSTATUS_SUBCLASS                 3
 
@@ -102,13 +100,26 @@ enum {
 	kMemorystatusLevelCritical = 3
 };
 
+typedef uint32_t memorystatus_proc_state_t;
+
 typedef struct memorystatus_priority_entry {
 	pid_t pid;
 	int32_t priority;
 	uint64_t user_data;
 	int32_t limit;  /* MB */
-	uint32_t state;
+	memorystatus_proc_state_t state;
 } memorystatus_priority_entry_t;
+
+typedef struct memorystatus_priority_entry_v2 {
+	pid_t    pid;
+	int32_t  priority;
+	uint64_t user_data;
+	int32_t  limit; /* MB */
+	memorystatus_proc_state_t state;
+	uint64_t priority_start_mtime;
+
+	uint8_t  _reserved[96];
+} memorystatus_priority_entry_v2_t;
 
 /*
  * This should be the structure to specify different properties
@@ -130,10 +141,21 @@ typedef struct memorystatus_properties_entry_v1 {
 	int use_probability;
 	uint64_t user_data;
 	int32_t limit;  /* MB */
-	uint32_t state;
+	memorystatus_proc_state_t state;
 	char proc_name[MAXCOMLEN + 1];
 	char __pad1[3];
 } memorystatus_properties_entry_v1_t;
+
+/*
+ * Represents a freeze or demotion candidate.
+ */
+typedef struct memorystatus_properties_freeze_entry_v1 {
+	int version;
+	pid_t pid;
+	uint32_t priority;
+	char proc_name[(2 * MAXCOMLEN) + 1];
+	char __pad1[3];
+} memorystatus_properties_freeze_entry_v1;
 
 typedef struct memorystatus_kernel_stats {
 	uint32_t free_pages;
@@ -155,6 +177,21 @@ typedef struct memorystatus_kernel_stats {
 	char     largest_zone_name[MACH_ZONE_NAME_MAX_LEN];
 } memorystatus_kernel_stats_t;
 
+typedef enum memorystatus_freeze_skip_reason {
+	kMemorystatusFreezeSkipReasonNone = 0,
+	kMemorystatusFreezeSkipReasonExcessSharedMemory = 1,
+	kMemorystatusFreezeSkipReasonLowPrivateSharedRatio = 2,
+	kMemorystatusFreezeSkipReasonNoCompressorSpace = 3,
+	kMemorystatusFreezeSkipReasonNoSwapSpace = 4,
+	kMemorystatusFreezeSkipReasonBelowMinPages = 5,
+	kMemorystatusFreezeSkipReasonLowProbOfUse = 6,
+	kMemorystatusFreezeSkipReasonOther = 7,
+	kMemorystatusFreezeSkipReasonOutOfBudget = 8,
+	kMemorystatusFreezeSkipReasonOutOfSlots = 9,
+	kMemorystatusFreezeSkipReasonDisabled = 10,
+	kMemorystatusFreezeSkipReasonElevated = 11,
+	_kMemorystatusFreezeSkipReasonMax
+} memorystatus_freeze_skip_reason_t;
 /*
 ** This is a variable-length struct.
 ** Allocate a buffer of the size returned by the sysctl, cast to a memorystatus_snapshot_t *
@@ -164,8 +201,9 @@ typedef struct jetsam_snapshot_entry {
 	pid_t    pid;
 	char     name[(2 * MAXCOMLEN) + 1];
 	int32_t  priority;
-	uint32_t state;
+	memorystatus_proc_state_t state;
 	uint32_t fds;
+	memorystatus_freeze_skip_reason_t jse_freeze_skip_reason; /* why wasn't this process frozen? */
 	uint8_t  uuid[16];
 	uint64_t user_data;
 	uint64_t killed;
@@ -188,6 +226,11 @@ typedef struct jetsam_snapshot_entry {
 	uint64_t jse_coalition_jetsam_id;       /* we only expose coalition id for COALITION_TYPE_JETSAM */
 	struct timeval64 cpu_time;
 	uint64_t jse_thaw_count;
+	uint64_t jse_frozen_to_swap_pages;
+	uint64_t csflags;
+	uint32_t cs_trust_level;
+	uint64_t jse_neural_nofootprint_total_pages;
+	uint64_t jse_prio_start;                /* absolute time process moved to current priority */
 } memorystatus_jetsam_snapshot_entry_t;
 
 typedef struct jetsam_snapshot {
@@ -202,33 +245,18 @@ typedef struct jetsam_snapshot {
 /* TODO - deprecate; see <rdar://problem/12969599> */
 #define kMaxSnapshotEntries 192
 
-/*
- * default jetsam snapshot support
- */
-extern memorystatus_jetsam_snapshot_t *memorystatus_jetsam_snapshot;
-extern memorystatus_jetsam_snapshot_t *memorystatus_jetsam_snapshot_copy;
-extern unsigned int memorystatus_jetsam_snapshot_count;
-extern unsigned int memorystatus_jetsam_snapshot_copy_count;
-extern unsigned int memorystatus_jetsam_snapshot_max;
-extern unsigned int memorystatus_jetsam_snapshot_size;
-extern uint64_t memorystatus_jetsam_snapshot_last_timestamp;
-extern uint64_t memorystatus_jetsam_snapshot_timeout;
-#define memorystatus_jetsam_snapshot_list memorystatus_jetsam_snapshot->entries
-#define JETSAM_SNAPSHOT_TIMEOUT_SECS 30
-
-/* General memorystatus stuff */
-
-extern uint64_t memorystatus_sysprocs_idle_delay_time;
-extern uint64_t memorystatus_apps_idle_delay_time;
-
 /* State */
-#define kMemorystatusSuspended        0x01
-#define kMemorystatusFrozen           0x02
-#define kMemorystatusWasThawed        0x04
-#define kMemorystatusTracked          0x08
-#define kMemorystatusSupportsIdleExit 0x10
-#define kMemorystatusDirty            0x20
-#define kMemorystatusAssertion        0x40
+#define kMemorystatusSuspended        0x001
+#define kMemorystatusFrozen           0x002
+#define kMemorystatusWasThawed        0x004
+#define kMemorystatusTracked          0x008
+#define kMemorystatusSupportsIdleExit 0x010
+#define kMemorystatusDirty            0x020
+#define kMemorystatusAssertion        0x040
+#define kMemorystatusActive           0x080
+#define kMemorystatusRelaunchLow      0x100
+#define kMemorystatusRelaunchMed      0x200
+#define kMemorystatusRelaunchHigh     0x400
 
 /*
  * Jetsam exit reason definitions - related to memorystatus
@@ -238,44 +266,51 @@ extern uint64_t memorystatus_apps_idle_delay_time;
  *	kMemorystatusKilled... Cause enum
  *	memorystatus_kill_cause_name[]
  */
-#define JETSAM_REASON_INVALID                                                           0
-#define JETSAM_REASON_GENERIC                                                           1
-#define JETSAM_REASON_MEMORY_HIGHWATER                                          2
-#define JETSAM_REASON_VNODE                                                                     3
-#define JETSAM_REASON_MEMORY_VMPAGESHORTAGE                                     4
-#define JETSAM_REASON_MEMORY_PROCTHRASHING                                      5
-#define JETSAM_REASON_MEMORY_FCTHRASHING                                        6
-#define JETSAM_REASON_MEMORY_PERPROCESSLIMIT                            7
-#define JETSAM_REASON_MEMORY_DISK_SPACE_SHORTAGE                        8
-#define JETSAM_REASON_MEMORY_IDLE_EXIT                                          9
-#define JETSAM_REASON_ZONE_MAP_EXHAUSTION                                       10
-#define JETSAM_REASON_MEMORY_VMCOMPRESSOR_THRASHING                     11
-#define JETSAM_REASON_MEMORY_VMCOMPRESSOR_SPACE_SHORTAGE        12
-#define JETSAM_REASON_LOWSWAP                                   13
-#define JETSAM_REASON_MEMORYSTATUS_MAX  JETSAM_REASON_LOWSWAP
+#define JETSAM_REASON_INVALID                            0
+#define JETSAM_REASON_GENERIC                            1
+#define JETSAM_REASON_MEMORY_HIGHWATER                   2
+#define JETSAM_REASON_VNODE                              3
+#define JETSAM_REASON_MEMORY_VMPAGESHORTAGE              4
+#define JETSAM_REASON_MEMORY_PROCTHRASHING               5
+#define JETSAM_REASON_MEMORY_FCTHRASHING                 6
+#define JETSAM_REASON_MEMORY_PERPROCESSLIMIT             7
+#define JETSAM_REASON_MEMORY_DISK_SPACE_SHORTAGE         8
+#define JETSAM_REASON_MEMORY_IDLE_EXIT                   9
+#define JETSAM_REASON_ZONE_MAP_EXHAUSTION                10
+#define JETSAM_REASON_MEMORY_VMCOMPRESSOR_THRASHING      11
+#define JETSAM_REASON_MEMORY_VMCOMPRESSOR_SPACE_SHORTAGE 12
+#define JETSAM_REASON_LOWSWAP                            13
+#define JETSAM_REASON_MEMORY_SUSTAINED_PRESSURE          14
+#define JETSAM_REASON_MEMORY_VMPAGEOUT_STARVATION        15
+#define JETSAM_REASON_MEMORY_CONCLAVELIMIT               16
+#define JETSAM_REASON_MEMORY_LONGIDLE_EXIT               17
+#define JETSAM_REASON_MEMORYSTATUS_MAX  JETSAM_REASON_MEMORY_LONGIDLE_EXIT
 
-/*
- * Jetsam exit reason definitions - not related to memorystatus
- */
-#define JETSAM_REASON_CPULIMIT                  100
+/* non-memorystatus jetsam reasons */
+#define JETSAM_REASON_CPULIMIT                           100
+typedef uint64_t jetsam_reason_t;
 
-/* Cause */
-enum {
-	kMemorystatusInvalid                                                    = JETSAM_REASON_INVALID,
-	kMemorystatusKilled                                                             = JETSAM_REASON_GENERIC,
-	kMemorystatusKilledHiwat                                                = JETSAM_REASON_MEMORY_HIGHWATER,
-	kMemorystatusKilledVnodes                                               = JETSAM_REASON_VNODE,
-	kMemorystatusKilledVMPageShortage                               = JETSAM_REASON_MEMORY_VMPAGESHORTAGE,
-	kMemorystatusKilledProcThrashing                                = JETSAM_REASON_MEMORY_PROCTHRASHING,
-	kMemorystatusKilledFCThrashing                                  = JETSAM_REASON_MEMORY_FCTHRASHING,
-	kMemorystatusKilledPerProcessLimit                              = JETSAM_REASON_MEMORY_PERPROCESSLIMIT,
-	kMemorystatusKilledDiskSpaceShortage                    = JETSAM_REASON_MEMORY_DISK_SPACE_SHORTAGE,
-	kMemorystatusKilledIdleExit                                             = JETSAM_REASON_MEMORY_IDLE_EXIT,
-	kMemorystatusKilledZoneMapExhaustion                    = JETSAM_REASON_ZONE_MAP_EXHAUSTION,
-	kMemorystatusKilledVMCompressorThrashing                = JETSAM_REASON_MEMORY_VMCOMPRESSOR_THRASHING,
-	kMemorystatusKilledVMCompressorSpaceShortage    = JETSAM_REASON_MEMORY_VMCOMPRESSOR_SPACE_SHORTAGE,
-	kMemorystatusKilledLowSwap                      = JETSAM_REASON_LOWSWAP,
-};
+/* memorystatus kill cause */
+typedef enum {
+	kMemorystatusInvalid = JETSAM_REASON_INVALID,
+	kMemorystatusKilled = JETSAM_REASON_GENERIC,
+	kMemorystatusKilledHiwat = JETSAM_REASON_MEMORY_HIGHWATER,
+	kMemorystatusKilledVnodes = JETSAM_REASON_VNODE,
+	kMemorystatusKilledVMPageShortage = JETSAM_REASON_MEMORY_VMPAGESHORTAGE,
+	kMemorystatusKilledProcThrashing = JETSAM_REASON_MEMORY_PROCTHRASHING,
+	kMemorystatusKilledFCThrashing = JETSAM_REASON_MEMORY_FCTHRASHING,
+	kMemorystatusKilledPerProcessLimit = JETSAM_REASON_MEMORY_PERPROCESSLIMIT,
+	kMemorystatusKilledDiskSpaceShortage = JETSAM_REASON_MEMORY_DISK_SPACE_SHORTAGE,
+	kMemorystatusKilledIdleExit = JETSAM_REASON_MEMORY_IDLE_EXIT,
+	kMemorystatusKilledLongIdleExit = JETSAM_REASON_MEMORY_LONGIDLE_EXIT,
+	kMemorystatusKilledZoneMapExhaustion = JETSAM_REASON_ZONE_MAP_EXHAUSTION,
+	kMemorystatusKilledVMCompressorThrashing = JETSAM_REASON_MEMORY_VMCOMPRESSOR_THRASHING,
+	kMemorystatusKilledVMCompressorSpaceShortage = JETSAM_REASON_MEMORY_VMCOMPRESSOR_SPACE_SHORTAGE,
+	kMemorystatusKilledLowSwap = JETSAM_REASON_LOWSWAP,
+	kMemorystatusKilledSustainedPressure = JETSAM_REASON_MEMORY_SUSTAINED_PRESSURE,
+	kMemorystatusKilledVMPageoutStarvation = JETSAM_REASON_MEMORY_VMPAGEOUT_STARVATION,
+	kMemorystatusKilledConclaveLimit = JETSAM_REASON_MEMORY_CONCLAVELIMIT,
+} memorystatus_kill_cause_t;
 
 /*
  * For backwards compatibility
@@ -289,8 +324,10 @@ enum {
 /* Memorystatus control */
 #define MEMORYSTATUS_BUFFERSIZE_MAX 65536
 
+__BEGIN_DECLS
 int memorystatus_get_level(user_addr_t level);
 int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *buffer, size_t buffersize);
+__END_DECLS
 
 /* Commands */
 #define MEMORYSTATUS_CMD_GET_PRIORITY_LIST            1
@@ -314,15 +351,34 @@ int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *bu
 	                                                    *  if they would prefer being jetsam'ed in the idle band to being frozen in an elevated band. */
 #define MEMORYSTATUS_CMD_GET_PROCESS_IS_FREEZABLE     19   /* Return the freezable state of a process. */
 
-#if CONFIG_FREEZE
-#if DEVELOPMENT || DEBUG
 #define MEMORYSTATUS_CMD_FREEZER_CONTROL              20
-#endif /* DEVELOPMENT || DEBUG */
-#endif /* CONFIG_FREEZE */
 
 #define MEMORYSTATUS_CMD_GET_AGGRESSIVE_JETSAM_LENIENT_MODE      21   /* Query if the lenient mode for aggressive jetsam is enabled. */
 
 #define MEMORYSTATUS_CMD_INCREASE_JETSAM_TASK_LIMIT   22   /* Used by DYLD to increase the jetsam active and inactive limits, when using roots */
+
+#define MEMORYSTATUS_CMD_SET_TESTING_PID 23 /* Used by unit tests in the development kernel only. */
+
+#define MEMORYSTATUS_CMD_GET_PROCESS_IS_FROZEN 24 /* Check if the process is frozen. */
+
+#define MEMORYSTATUS_CMD_MARK_PROCESS_COALITION_SWAPPABLE 25 /* Set the coalition led by this process as swappable. This is a one-way transition. Swappable coalitions can never be made non-swappable. */
+#define MEMORYSTATUS_CMD_GET_PROCESS_COALITION_IS_SWAPPABLE 26 /* Get the swappable status for this process' coalition. */
+
+#define MEMORYSTATUS_CMD_CONVERT_MEMLIMIT_MB 28 /* Given a memlimit value (which may be 0 or -1), convert it to an actual limit in megabytes. */
+
+#define MEMORYSTATUS_CMD_SET_DIAG_LIMIT               30 /* Set the diagnostics memory limit */
+#define MEMORYSTATUS_CMD_GET_DIAG_LIMIT               31 /* Get the diagnostics memory limit */
+
+#define MEMORYSTATUS_CMD_GET_JETSAM_ZPRINT_NAMES      32   /* Get jetsam snapshot zprint names array */
+#define MEMORYSTATUS_CMD_GET_JETSAM_ZPRINT_INFO       33   /* Get jetsam snapshot zprint zone info */
+#define MEMORYSTATUS_CMD_GET_JETSAM_ZPRINT_MEMINFO    34   /* Get jetsam snapshot zprint wired memory info */
+#define MEMORYSTATUS_CMD_REARM_MEMLIMIT               36 /* Re-arm memory limit (EXC_RESOURCE) */
+
+#define MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2         35 /* Get priority list with v2 struct */
+
+#define MEMORYSTATUS_CMD_GET_KILL_COUNTS              37 /* Get kill counts */
+
+#define MEMORYSTATUS_CMD_GET_CONCLAVE_LIMIT           38 /* Get the conclave memory limit */
 
 /* Commands that act on a group of processes */
 #define MEMORYSTATUS_CMD_GRP_SET_PROPERTIES           100
@@ -333,27 +389,34 @@ int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *bu
 #define MEMORYSTATUS_CMD_TEST_JETSAM            1000
 #define MEMORYSTATUS_CMD_TEST_JETSAM_SORT       1001
 
-/* Panic on jetsam options */
-typedef struct memorystatus_jetsam_panic_options {
-	uint32_t data;
-	uint32_t mask;
-} memorystatus_jetsam_panic_options_t;
-
-#define MEMORYSTATUS_CMD_SET_JETSAM_PANIC_BITS        1002
-
 /* Select priority band sort order */
-#define JETSAM_SORT_NOSORT      0
-#define JETSAM_SORT_DEFAULT     1
+__enum_decl(memorystatus_jetsam_sort_order_t, int, {
+	JETSAM_SORT_NONE             = 0x0, /* No sort */
+	JETSAM_SORT_LRU              = 0x1, /* Sort by LRU by coalition leader */
+	JETSAM_SORT_FOOTPRINT        = 0x2, /* Sort by footprint by coalition leader */
+	JETSAM_SORT_FOOTPRINT_NOCOAL = 0x3, /* Sort by footprint ignoring coalitions */
+});
 
 
 /* memorystatus_control() flags */
 
 #define MEMORYSTATUS_FLAGS_SNAPSHOT_ON_DEMAND           0x1     /* A populated snapshot buffer is returned on demand */
 #define MEMORYSTATUS_FLAGS_SNAPSHOT_AT_BOOT             0x2     /* Returns a snapshot with memstats collected at boot */
-#define MEMORYSTATUS_FLAGS_SNAPSHOT_COPY                0x4     /* Returns the previously populated snapshot created by the system */
+#define MEMORYSTATUS_FLAGS_SNAPSHOT_COPY                0x4     /* No longer supported. Used to return the previously populated snapshot created by the system */
 #define MEMORYSTATUS_FLAGS_GRP_SET_PRIORITY             0x8     /* Set jetsam priorities for a group of pids */
 #define MEMORYSTATUS_FLAGS_GRP_SET_PROBABILITY          0x10    /* Set probability of use for a group of processes */
 
+#define MEMORYSTATUS_FLAGS_SET_TESTING_PID     0x20 /* Only used by xnu unit tests. */
+#define MEMORYSTATUS_FLAGS_UNSET_TESTING_PID   0x40 /* Only used by xnu unit tests. */
+#define MEMORYSTATUS_FLAGS_SET_IMP_TESTING_PID 0x80 /* Only used by xnu tests. */
+
+#define MEMORYSTATUS_FLAGS_SNAPSHOT_FREEZER             0x80    /* A snapshot buffer containing app kills since last consumption */
+
+#define MEMORYSTATUS_FLAGS_GRP_SET_FREEZE_PRIORITY      0x100   /* Set a new ordered list of freeze candidates */
+#define MEMORYSTATUS_FLAGS_GRP_SET_DEMOTE_PRIORITY      0x200   /* Set a new ordered list of demote candidates */
+
+#define MEMORYSTATUS_FLAGS_REARM_ACTIVE   0x400 /* Re-arm active limit */
+#define MEMORYSTATUS_FLAGS_REARM_INACTIVE 0x800 /* Re-arm inactive limit */
 /*
  * For use with memorystatus_control:
  * MEMORYSTATUS_CMD_GET_JETSAM_SNAPSHOT
@@ -419,6 +482,22 @@ typedef struct memorystatus_memlimit_properties2 {
 } memorystatus_memlimit_properties2_t;
 
 #define MEMORYSTATUS_MEMLIMIT_ATTR_FATAL        0x1     /* if set, exceeding the memlimit is fatal */
+/*
+ * For use with diagnostics memorystatus_control:
+ * MEMORYSTATUS_CMD_SET_DIAG_LIMIT
+ */
+typedef struct memorystatus_diag_memlimit_properties {
+	uint64_t memlimit;                       /* max limit for memory usage before an exception is thrown expressed in bytes, but rounded internally to Mbytes */
+	bool     threshold_enabled;              /* Current status of the diagnostics threshold, only for get operations, not consider in set threshold */
+} memorystatus_diag_memlimit_properties_t;
 
+
+/*
+ * For use with MEMORYSTATUS_CMD_GET_KILL_COUNTS
+ */
+
+__options_closed_decl(memstat_get_kill_counts_options_t, int, {
+	MEMORYSTATUS_GET_KILL_COUNTS_CLEAR = 0x1 /* Flag to clear kill counts list */
+});
 
 #endif /* SYS_MEMORYSTATUS_H */

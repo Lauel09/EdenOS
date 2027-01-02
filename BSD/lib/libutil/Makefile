@@ -26,11 +26,11 @@ MAN = getmntopts.3 \
 
 CFLAGS = -ObjC --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -I${.CURDIR} -I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/spawn \
-        -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
+        -idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
         -include${EDEN_SDKROOT}/usr/include/os/object.h ${CFLAGS.${.TARGET}}
 CXXFLAGS = -ObjC++ --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -I${.CURDIR} -I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/spawn \
-        -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern
+        -idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libkern
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fuse-ld=${LD}
 LDFLAGS += -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib -Wl,-search_paths_first

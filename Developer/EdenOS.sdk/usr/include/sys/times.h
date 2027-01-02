@@ -86,9 +86,7 @@ struct tms {
 	clock_t tms_cstime;     /* [XSI] Terminated children System CPU time */
 };
 
-#ifndef KERNEL
 __BEGIN_DECLS
 clock_t times(struct tms *);
 __END_DECLS
-#endif
 #endif /* !_SYS_TIMES_H_ */

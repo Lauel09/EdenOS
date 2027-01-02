@@ -6,7 +6,8 @@ NO_OBJ=
 INCS=	spawn.h \
 	spawn_private.h \
 	libproc.h \
-	libproc_internal.h
+	libproc_internal.h \
+	libproc_private.h
 INCSDIR=${INCLUDEDIR}/apple
 SUBDIR=uuid sys
 

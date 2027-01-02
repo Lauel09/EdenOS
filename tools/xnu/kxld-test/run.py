@@ -116,6 +116,18 @@ def link_list(extensions):
     return ''.join(line + '\n' for line in lines)
 
 
+def sanitizer(tmp):
+    """The sanitizer flag, or nothing where Rosetta cannot start such programs."""
+    (tmp / 'probe.c').write_text('int main(void) { return 0; }\n')
+    subprocess.run(['clang', '-arch', 'x86_64', '-fsanitize=address',
+                    str(tmp / 'probe.c'), '-o', str(tmp / 'probe')], check=True)
+    if subprocess.run([str(tmp / 'probe')], stderr=subprocess.DEVNULL).returncode == 0:
+        return ['-fsanitize=address']
+    print('kxld-test: this host cannot run x86_64 address sanitizer programs; '
+          'linking without it', file=sys.stderr)
+    return []
+
+
 def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
@@ -132,7 +144,7 @@ def main():
         binary = tmp / 'link-test'
         subprocess.run(
             ['clang', '-arch', 'x86_64', '-g', '-O1', '-w',
-             '-fsanitize=address', '-DKERNEL=1',
+             *sanitizer(tmp), '-DKERNEL=1',
              '-D__ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES=1', '-I', str(include),
              '-I', str(kxld), str(HERE / 'link-test.c'),
              *map(str, sorted(kxld.glob('kxld*.c'))), '-o', str(binary)],

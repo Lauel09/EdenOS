@@ -102,20 +102,6 @@ typedef integer_t       host_flavor_t;
 #define HOST_CAN_HAS_DEBUGGER   11
 #define HOST_PREFERRED_USER_ARCH 12     /* Get the preferred user-space architecture */
 
-#ifdef MACH_KERNEL_PRIVATE
-struct host_basic_info_old {
-	integer_t       max_cpus;       /* max number of cpus possible */
-	uint32_t        avail_cpus;     /* number of cpus now available */
-	natural_t       memory_size;    /* size of memory in bytes */
-	cpu_type_t      cpu_type;       /* cpu type */
-	cpu_subtype_t   cpu_subtype;    /* cpu subtype */
-};
-
-typedef struct host_basic_info_old      host_basic_info_data_old_t;
-typedef struct host_basic_info_old      *host_basic_info_old_t;
-#define HOST_BASIC_INFO_OLD_COUNT ((mach_msg_type_number_t) \
-	        (sizeof(host_basic_info_data_old_t)/sizeof(integer_t)))
-#endif /* MACH_KERNEL_PRIVATE */
 
 struct host_can_has_debugger_info {
 	boolean_t       can_has_debugger;
@@ -197,9 +183,7 @@ typedef struct host_priority_info       *host_priority_info_t;
 #define HOST_EXTMOD_INFO64      5       /* External modification stats */
 #define HOST_EXPIRED_TASK_INFO  6       /* Statistics for expired tasks */
 
-#ifdef XNU_KERNEL_PRIVATE
-void host_statistics_init(void);
-#endif
+
 
 struct host_load_info {
 	integer_t       avenrun[3];     /* scaled by LOAD_SCALE */
@@ -223,11 +207,14 @@ typedef struct vm_purgeable_info        *host_purgable_info_t;
 
 /* size of the latest version of the structure */
 #define HOST_VM_INFO64_LATEST_COUNT HOST_VM_INFO64_COUNT
-#define HOST_VM_INFO64_REV1_COUNT HOST_VM_INFO64_LATEST_COUNT
+#define HOST_VM_INFO64_REV3_COUNT HOST_VM_INFO64_COUNT
+#define HOST_VM_INFO64_REV2_COUNT ((mach_msg_type_number_t) \
+	 (offsetof(vm_statistics64_data_t, total_tag_storage_pages) / sizeof(integer_t)))
+#define HOST_VM_INFO64_REV1_COUNT ((mach_msg_type_number_t) \
+	 (offsetof(vm_statistics64_data_t, swapped_count) / sizeof(integer_t)))
 /* previous versions: adjust the size according to what was added each time */
-#define HOST_VM_INFO64_REV0_COUNT /* added compression and swapper info (14 ints) */ \
-	((mach_msg_type_number_t) \
-	 (HOST_VM_INFO64_REV1_COUNT - 14))
+#define HOST_VM_INFO64_REV0_COUNT ((mach_msg_type_number_t) \
+	 (offsetof(vm_statistics64_data_t, decompressions) / sizeof(integer_t)))
 
 /* in <mach/vm_statistics.h> */
 /* vm_extmod_statistics */
@@ -271,54 +258,7 @@ typedef struct host_preferred_user_arch *host_preferred_user_arch_t;
 #define HOST_PREFERRED_USER_ARCH_COUNT ((mach_msg_type_number_t) \
 	        (sizeof(host_preferred_user_arch_data_t)/sizeof(integer_t)))
 
-#ifdef PRIVATE
-/*
- * CPU Statistics information
- */
-struct _processor_statistics_np  {
-	int32_t                 ps_cpuid;
 
-	uint32_t                ps_csw_count;
-	uint32_t                ps_preempt_count;
-	uint32_t                ps_preempted_rt_count;
-	uint32_t                ps_preempted_by_rt_count;
-
-	uint32_t                ps_rt_sched_count;
-
-	uint32_t                ps_interrupt_count;
-	uint32_t                ps_ipi_count;
-	uint32_t                ps_timer_pop_count;
-
-	uint64_t                ps_runq_count_sum __attribute((aligned(8)));
-
-	uint32_t                ps_idle_transitions;
-	uint32_t                ps_quantum_timer_expirations;
-};
-
-struct host_debug_info_internal {
-	uint64_t config_bank:1,   /* built configurations */
-	    config_atm:1,
-	    config_csr:1,
-	    config_coalitions:1,
-	    config_unused:60;
-};
-
-typedef struct host_debug_info_internal *host_debug_info_internal_t;
-typedef struct host_debug_info_internal  host_debug_info_internal_data_t;
-#define HOST_DEBUG_INFO_INTERNAL_COUNT  ((mach_msg_type_number_t)\
-	(sizeof (host_debug_info_internal_data_t) / sizeof(integer_t)))
-
-#endif /* PRIVATE */
-
-#ifdef KERNEL_PRIVATE
-
-extern kern_return_t    set_sched_stats_active(
-	boolean_t active);
-
-extern kern_return_t    get_sched_statistics(
-	struct _processor_statistics_np *out,
-	uint32_t *count);
-#endif  /* KERNEL_PRIVATE */
 
 
 #endif  /* _MACH_HOST_INFO_H_ */

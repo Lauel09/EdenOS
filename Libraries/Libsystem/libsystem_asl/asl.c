@@ -807,7 +807,7 @@ asl_vlog(asl_object_t client, asl_object_t msg, int level, const char *format, v
 	uint32_t eval = _asl_evaluate_send(client, msg, level);
 	void *addr = __builtin_return_address(0);
 
-	if ((eval & EVAL_SEND_TRACE) && os_log_shim_enabled(addr))
+	if ((eval & EVAL_SEND_TRACE) && os_log_shim_enabled(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT))
 	{
 		va_list ap_copy;
 		if (level < ASL_LEVEL_EMERG) level = ASL_LEVEL_EMERG;
@@ -874,7 +874,7 @@ asl_log(asl_object_t client, asl_object_t msg, int level, const char *format, ..
 	uint32_t eval = _asl_evaluate_send(client, msg, level);
 	void *addr = __builtin_return_address(0);
 
-	if ((eval & EVAL_SEND_TRACE) && os_log_shim_enabled(addr))
+	if ((eval & EVAL_SEND_TRACE) && os_log_shim_enabled(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT))
 	{
 		va_list ap;
 		if (level < ASL_LEVEL_EMERG) level = ASL_LEVEL_EMERG;
@@ -919,7 +919,7 @@ asl_log_message(int level, const char *format, ...)
 	uint32_t eval = _asl_evaluate_send(NULL, NULL, level);
 	void *addr = __builtin_return_address(0);
 
-	if ((eval & EVAL_SEND_TRACE) && os_log_shim_enabled(addr))
+	if ((eval & EVAL_SEND_TRACE) && os_log_shim_enabled(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT))
 	{
 		va_list ap;
 		if (level < ASL_LEVEL_EMERG) level = ASL_LEVEL_EMERG;
@@ -1600,7 +1600,7 @@ asl_client_internal_send(asl_object_t obj, asl_object_t msg, void *addr)
 
 	const char *message = asl_msg_get_val_for_key((asl_msg_t *)msg, ASL_KEY_MSG);
 
-	if ((eval & EVAL_SEND_TRACE) && message && message[0] && os_log_shim_enabled(addr))
+	if ((eval & EVAL_SEND_TRACE) && message && message[0] && os_log_shim_enabled(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT))
 	{
 		int level = ASL_LEVEL_DEBUG;
 		const char *lval = asl_msg_get_val_for_key((asl_msg_t *)msg, ASL_KEY_LEVEL);

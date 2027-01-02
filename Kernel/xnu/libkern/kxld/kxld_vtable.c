@@ -30,10 +30,6 @@
 #include <sys/types.h>
 
 #if KERNEL
-    #ifdef MACH_ASSERT
-	#undef MACH_ASSERT
-    #endif
-    #define MACH_ASSERT 1
     #include <kern/assert.h>
 #else
     #include <assert.h>

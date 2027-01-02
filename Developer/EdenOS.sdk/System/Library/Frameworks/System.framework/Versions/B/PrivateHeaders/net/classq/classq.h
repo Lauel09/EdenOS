@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2007-2018 Apple Inc. All rights reserved.
+ * Copyright (c) 2007-2021 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -77,6 +77,9 @@ extern "C" {
 typedef enum classq_pkt_type {
 	QP_INVALID = 0,
 	QP_MBUF,        /* mbuf packet */
+#if SKYWALK
+	QP_PACKET,      /* skywalk packet */
+#endif /* SKYWALK */
 } classq_pkt_type_t;
 
 /*
@@ -85,6 +88,9 @@ typedef enum classq_pkt_type {
 typedef struct classq_pkt {
 	union {
 		struct mbuf             *cp_mbuf;       /* mbuf packet */
+#if SKYWALK
+		struct __kern_packet    *cp_kpkt;       /* skywalk packet */
+#endif /* SKYWALK */
 	};
 	classq_pkt_type_t       cp_ptype;
 } classq_pkt_t;
@@ -92,11 +98,22 @@ typedef struct classq_pkt {
 #define CLASSQ_PKT_INITIALIZER(_p)      \
 	(classq_pkt_t){ .cp_mbuf = NULL, .cp_ptype = QP_INVALID }
 
+#define CLASSQ_PKT_INIT(_p)    do {    \
+	(_p)->cp_ptype = QP_INVALID;   \
+	(_p)->cp_mbuf = NULL;          \
+} while (0)
+
 #define CLASSQ_PKT_INIT_MBUF(_p, _m)    do {    \
 	(_p)->cp_ptype = QP_MBUF;               \
 	(_p)->cp_mbuf = (_m);                   \
 } while (0)
 
+#if SKYWALK
+#define CLASSQ_PKT_INIT_PACKET(_p, _k)  do {    \
+	(_p)->cp_ptype = QP_PACKET;             \
+	(_p)->cp_kpkt = (_k);                   \
+} while (0)
+#endif /* SKYWALK */
 
 /*
  * Packet Queue types

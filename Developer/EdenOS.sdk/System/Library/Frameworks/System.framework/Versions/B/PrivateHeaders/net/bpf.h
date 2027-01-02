@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2018 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2025 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -76,20 +76,15 @@
 
 #ifndef _NET_BPF_H_
 #define _NET_BPF_H_
+
+#include <stdint.h>
+
+#include <net/if.h>
 #include <sys/param.h>
 #include <sys/appleapiopts.h>
 #include <sys/types.h>
 #include <sys/time.h>
 #include <sys/cdefs.h>
-#include <stdint.h>
-
-#include <net/if_var.h>
-#include <uuid/uuid.h>
-
-struct bpf_setup_args {
-	uuid_t  bsa_uuid;
-	char    bsa_ifname[IFNAMSIZ];
-};
 
 
 /* BSD style release date */
@@ -117,7 +112,6 @@ struct bpf_program {
 	struct bpf_insn *bf_insns;
 };
 
-
 /*
  * Struct returned by BIOCGSTATS.
  */
@@ -141,6 +135,7 @@ struct bpf_version {
 	u_short bv_major;
 	u_short bv_minor;
 };
+
 #if defined(__LP64__)
 #include <sys/_types/_timeval32.h>
 
@@ -173,20 +168,9 @@ struct bpf_version {
 #define BIOCSSEESENT    _IOW('B',119, u_int)
 #define BIOCSDLT        _IOW('B',120, u_int)
 #define BIOCGDLTLIST    _IOWR('B',121, struct bpf_dltlist)
-#define BIOCGETTC       _IOR('B', 122, int)
-#define BIOCSETTC       _IOW('B', 123, int)
-#define BIOCSEXTHDR     _IOW('B', 124, u_int)
-#define BIOCGIFATTACHCOUNT      _IOWR('B', 125, struct ifreq)
 #define BIOCSETFNR      _IOW('B', 126, struct bpf_program)
-#define BIOCGWANTPKTAP  _IOR('B', 127, u_int)
-#define BIOCSWANTPKTAP  _IOWR('B', 127, u_int)
-#define BIOCSHEADDROP   _IOW('B', 128, int)
-#define BIOCGHEADDROP   _IOR('B', 128, int)
-#define BIOCSTRUNCATE   _IOW('B', 129, u_int)
-#define BIOCGETUUID     _IOR('B', 130, uuid_t)
-#define BIOCSETUP       _IOW('B', 131, struct bpf_setup_args)
-#define BIOCSPKTHDRV2   _IOW('B', 132, int)
-#define BIOCGPKTHDRV2   _IOW('B', 133, int)
+/* See bpf_private.h for additional ioctls */
+
 /*
  * Structure prepended to each packet.
  */
@@ -197,43 +181,6 @@ struct bpf_hdr {
 	u_short         bh_hdrlen;      /* length of bpf header (this struct
 	                                 *  plus alignment padding) */
 };
-/*
- * This structure must be a multiple of 4 bytes.
- * It includes padding and spare fields that we can use later if desired.
- */
-struct bpf_hdr_ext {
-	struct BPF_TIMEVAL bh_tstamp;   /* time stamp */
-	bpf_u_int32     bh_caplen;      /* length of captured portion */
-	bpf_u_int32     bh_datalen;     /* original length of packet */
-	u_short         bh_hdrlen;      /* length of bpf header */
-	u_short         bh_flags;
-#define BPF_HDR_EXT_FLAGS_DIR_IN        0x0000
-#define BPF_HDR_EXT_FLAGS_DIR_OUT       0x0001
-	pid_t           bh_pid;         /* process PID */
-	char            bh_comm[MAXCOMLEN + 1]; /* process command */
-	u_char          _bh_pad2[1];
-	u_char          bh_pktflags;
-#define BPF_PKTFLAGS_TCP_REXMT  0x0001
-#define BPF_PKTFLAGS_START_SEQ  0x0002
-#define BPF_PKTFLAGS_LAST_PKT   0x0004
-	u_char          bh_proto;       /* kernel reserved; 0 in userland */
-	bpf_u_int32     bh_svc;         /* service class */
-	bpf_u_int32     bh_flowid;      /* kernel reserved; 0 in userland */
-	bpf_u_int32     bh_unsent_bytes; /* unsent bytes at interface */
-	bpf_u_int32     bh_unsent_snd; /* unsent bytes at socket buffer */
-};
-
-#define BPF_CONTROL_NAME        "com.apple.net.bpf"
-
-struct bpf_mtag {
-	char            bt_comm[MAXCOMLEN];
-	pid_t           bt_pid;
-	bpf_u_int32     bt_svc;
-	unsigned char   bt_direction;
-#define BPF_MTAG_DIR_IN         0
-#define BPF_MTAG_DIR_OUT        1
-};
-
 
 /*
  * Data-link level type codes.
@@ -573,15 +520,6 @@ struct bpf_mtag {
 #define DLT_USER13              160
 #define DLT_USER14              161
 #define DLT_USER15              162
-
-/*
- * For Apple private usage
- */
-#define DLT_USER0_APPLE_INTERNAL        DLT_USER0       /* rdar://12019509 */
-#define DLT_USER1_APPLE_INTERNAL        DLT_USER1       /* rdar://12019509 */
-#define DLT_PKTAP                       DLT_USER2       /* rdar://11779467 */
-#define DLT_USER3_APPLE_INTERNAL        DLT_USER3       /* rdar://19614531 */
-#define DLT_USER4_APPLE_INTERNAL        DLT_USER4       /* rdar://19614531 */
 
 /*
  * For future use with 802.11 captures - defined by AbsoluteValue
@@ -1230,6 +1168,11 @@ struct bpf_mtag {
 #define         BPF_TXA         0x80
 
 /*
+ * Number of scratch memory words (for BPF_LD|BPF_MEM and BPF_ST).
+ */
+#define BPF_MEMWORDS 16
+
+/*
  * The instruction data structure.
  */
 struct bpf_insn {
@@ -1263,9 +1206,7 @@ struct bpf_dltlist {
 
 
 
-/*
- * Number of scratch memory words (for BPF_LD|BPF_MEM and BPF_ST).
- */
-#define BPF_MEMWORDS 16
+
+#include <net/bpf_private.h>
 
 #endif /* _NET_BPF_H_ */

@@ -28,6 +28,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* libobjc: the pool calls that @autoreleasepool compiles to. */
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *pool);
+
 static int g_checks = 0;
 static int g_fails = 0;
 
@@ -591,6 +595,24 @@ int main(void) {
     snprintf(detail, sizeof(detail), "abpr=%zu aoff=%zu aw=%zu max=(%zu,%zu,%zu)", align_bpr,
              align_off, align_w, max_w, max_h, max_bpr);
     record_check("property_align_and_max", prop_ok, detail);
+
+    /* 12. Autorelease: the pool releases the surface once, without recursing */
+    {
+        IOSurfaceRef s = create_bgra_surface(16, 16, -1, -1, 0);
+        long before = 0, pooled = 0, after = 0;
+        if (s) {
+            void *pool = objc_autoreleasePoolPush();
+            CFRetain(s);
+            before = (long)CFGetRetainCount(s);
+            CFAutorelease(s);
+            pooled = (long)CFGetRetainCount(s);
+            objc_autoreleasePoolPop(pool);
+            after = (long)CFGetRetainCount(s);
+            CFRelease(s);
+        }
+        snprintf(detail, sizeof(detail), "retain=(%ld,%ld,%ld)", before, pooled, after);
+        record_check("autorelease_pool", s && before == 2 && pooled == 2 && after == 1, detail);
+    }
 
     if (s_nv12v)
         CFRelease(s_nv12v);

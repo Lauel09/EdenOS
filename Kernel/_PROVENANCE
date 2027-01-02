@@ -1,10 +1,31 @@
-* Imported from GitHub: PureDarwin/PureDarwin.git
-- CMake build scripts
-- libkmod (SPDX:APSL-2.0)
+* Imported from GitHub: apple-oss-distributions/xnu
+* Tag: xnu-12377.121.6
+* Commit: ac9718fb1af618d5ce8678d0dc6e8a58f252216f
+- xnu (SPDX:APSL-2.0), with the EdenOS changes on top. Left out: tests, doc.
+- libkmod and libkxld build sources in xnu/libkern.
+
+* Imported from GitHub: freebsd/freebsd-src (https://github.com/freebsd/freebsd-src)
+* Commit: a2ed92a9b1aa97bf2b4f5c926096952f79041ae0
+* BSD-2-Clause and BSD-3-Clause. Notices are kept.
+- xnu/osfmk/i386/intel_stolen.c, intel_stolen_decode.h from
+  sys/x86/pci/pci_early_quirks.c and .h. Changed: configuration space is read
+  through ports before PCI is set up, the size functions take register values,
+  and the range is returned to i386_vm_init(), which removes it from usable
+  memory. Left out: the rest of the quirk framework.
+- xnu/osfmk/i386/intel_gfx_ids.h: the device ID lists of
+  sys/x86/pci/pci_early_quirks.h.
+- xnu/osfmk/i386/tsc_pit.c from sys/x86/isa/clock.c (8254 access) and
+  sys/x86/x86/tsc.c (measurement). Changed: the counter is programmed here and
+  the wait is bounded. Left out: DELAY, calibration against other timers.
+- Extensions/corecrypto/algorithms/fortuna/ from sys/dev/random/fortuna.c,
+  fortuna.h, hash.c, hash.h and uint128.h. Changed: AES-256 and SHA-256 are the
+  ones in the extension, reads use the concurrent mode only, the lock is a spin
+  lock with interrupts disabled, an unseeded read panics, and entropy comes
+  from xnu's getentropy callback. Left out: ChaCha20, the locked read mode,
+  harvest events, sysctls, probes, the userland test build.
 
 * Imported from GitHub: apple-oss-distributions/distribution-macOS.git
 * Branch: rel/macOS-12
-- xnu (SPDX:APSL-2.0)
 - Extensions/AppleAPIC (SPDX:APSL-2.0)
 - Extensions/AppleI386GenericPlatform (SPDX:APSL-1.1)
 - Extensions/AppleIntelPIIXATA (SPDX:APSL-1.1)
@@ -20,15 +41,6 @@
 * Extensions/ApplePS2Controller/ApplePS2Keyboard.{cpp,h}, ApplePS2ScanCodes.h
   and ApplePS2ToADBMap.h from apple-oss-distributions/ApplePS2Keyboard,
   commit dae070ae4ef644e8952eec53aada7274fe4a901d (SPDX:APSL-1.1).
-
-* Imported from GitHub: PureDarwin/PureDarwin.git
-* Commit: 03eebbd9
-- xnu/osfmk/i386/pd_boot_mark.c from src/Kernel/xnu/osfmk/i386/pd_boot_mark.c
-  (no licence header in the file). Changed: maps a framebuffer above 4 GB in
-  64-bit C code; adds pd_boot_mark_stop and pd_boot_mark_trap.
-- Parts of src/Kernel/xnu ported to xnu (SPDX:APSL-2.0): boot marks, panic
-  console, x2APIC, CPU start, TSC synchronization, Intel stolen memory,
-  CPU topology from APIC id shifts (without the hybrid and Zhaoxin handling).
 
 * Imported from GitHub: openbsd/src (https://github.com/openbsd/src)
 * Commit: 856edbca5f7bed896a9209757efa0ad078091b80

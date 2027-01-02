@@ -25,13 +25,13 @@ CFLAGS = -DPRIVATE=1 -D__PRIVATE_SPI__ -DIOASSERT=1 -DXNU_KERNEL_PRIVATE \
 	-Wno-error=c++11-narrowing \
 	-I${.CURDIR} -I${.CURDIR}/IOKit/network -I${.CURDIR}/../../xnu/osfmk \
 	-I${.CURDIR}/../../xnu/pexpert \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/pexpert \
+	-I${XNU_EXPORT_HDRS}/osfmk \
+	-I${XNU_EXPORT_HDRS}/pexpert \
 	-I${.CURDIR}/../../xnu/bsd \
 	-I${.CURDIR}/../../xnu/iokit \
 	-I${.CURDIR}/../../xnu/libkern \
 	-I${.CURDIR}/../../xnu \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/libkern \
+	-I${XNU_EXPORT_HDRS}/libkern \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS ${CFLAGS.${.TARGET:T}}
 
 CXXSTD = gnu++11
@@ -45,12 +45,6 @@ CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19
 
-# 12377 kernel headers: OSMetaClassBase::_ptmf2ptf lost its arm64 PAC
-# discriminator argument. XNU12377_HDRS is prepended so OSMemberFunctionCast
-# binds the two-argument form the 12377 kernel exports.
-.if defined(XNU12377_HDRS)
-CFLAGS := -I${XNU12377_HDRS} ${CFLAGS}
-.endif
 .endif
 
 .include <rvn.kext.mk>

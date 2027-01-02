@@ -35,12 +35,12 @@
  * DT serial node by arm_vm_init (ravyn_pl011_alias_pa). */
 #define RAVYN_PL011_FALLBACK_PA	0x09000000ULL
 /*
- * Kernel VA of the post-switch trace page. It lies in the 32MB low-globals
+ * Kernel VA of the post-switch trace page. It lies in the 2MB low-globals
  * range (LOW_GLOBAL_BASE_ADDRESS), which the kernelcache is never linked
  * into. The VA must not depend on the UART PA: LOW_GLOBAL_BASE_ADDRESS plus
  * 0x09000000 is where the kernelcache reaches once it grows.
  */
-#define RAVYN_PL011_ALIAS_VA	0xfffffff001000000ULL
+#define RAVYN_PL011_ALIAS_VA	0xfffffff000100000ULL
 extern unsigned char ravyn_pl011_trace_ok;
 extern uint64_t ravyn_early_uart_pa;
 extern uint64_t ravyn_pl011_alias_pa;
@@ -81,6 +81,24 @@ ravyn_early_puts(const char *s)
 
 #define RAVYN_EARLY_TRACE(s) ravyn_early_puts(s)
 
+static inline void
+ravyn_early_hex64(uint64_t v)
+{
+	char buf[19];
+	int i;
+
+	buf[0] = '0';
+	buf[1] = 'x';
+	for (i = 0; i < 16; i++) {
+		unsigned int d = (unsigned int)((v >> (60 - 4 * i)) & 0xf);
+		buf[2 + i] = (char)(d < 10 ? '0' + d : 'a' + d - 10);
+	}
+	buf[18] = '\0';
+	ravyn_early_puts(buf);
+}
+
+#define RAVYN_EARLY_HEX64(v) ravyn_early_hex64(v)
+
 /* Post-TTBR-switch trace: arm_vm_init installs a PL011 device page in
  * the new kernel tables at RAVYN_PL011_ALIAS_VA
  * (DT serial-node PA, fallback RAVYN_PL011_FALLBACK_PA), so this works
@@ -109,6 +127,7 @@ ravyn_early_puts(const char *s)
 	} while (0)
 #else
 #define RAVYN_EARLY_TRACE(s) ((void)0)
+#define RAVYN_EARLY_HEX64(v) ((void)0)
 #define RAVYN_LATE_PUTC(c) ((void)0)
 #endif /* __arm64__ && BCM2837 */
 

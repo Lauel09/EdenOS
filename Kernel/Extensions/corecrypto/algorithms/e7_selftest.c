@@ -79,9 +79,9 @@ static void e7_selftest_xts(int verbose)
         0xb3,0x46,0x52,0x31,0x20,0xaf,0x29,0x9d,
         0xac,0x5b,0x99,0x60,0xae,0xd5,0x21,0xfb };
 
-    extern const struct crypto_functions pdcrypto_internal_functions;
-    const struct ccmode_xts *enc = pdcrypto_internal_functions.ccaes_xts_encrypt;
-    const struct ccmode_xts *dec = pdcrypto_internal_functions.ccaes_xts_decrypt;
+    extern const struct crypto_functions eden_crypto_functions;
+    const struct ccmode_xts *enc = eden_crypto_functions.ccaes_xts_encrypt;
+    const struct ccmode_xts *dec = eden_crypto_functions.ccaes_xts_decrypt;
     symmetric_xts xts;
     uint8_t ct[32], back[32];
 
@@ -158,7 +158,7 @@ static void e7_selftest_xts(int verbose)
     kprintf("corecrypto: AES-XTS-128/256 KAT PASS\n");
 }
 
-void e7_selftest(void)
+void eden_selftest(void)
 {
     int verbose = PE_parse_boot_argn("-e7selftest", NULL, 0);
 

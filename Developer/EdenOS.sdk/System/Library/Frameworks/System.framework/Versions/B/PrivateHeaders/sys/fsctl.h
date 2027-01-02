@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2014 Apple Computer, Inc. All rights reserved.
+ * Copyright (c) 2000-2020 Apple Computer, Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -116,6 +116,8 @@ typedef struct namespace_handler_data {
 #define NAMESPACE_HANDLER_SNAPSHOT_EVENT      0x0100
 #define NAMESPACE_HANDLER_TRACK_EVENT         0x2000
 
+#define NAMESPACE_HANDLER_LOOKUP_OP           0x4000
+
 #define NAMESPACE_HANDLER_EVENT_TYPE_MASK (NAMESPACE_HANDLER_NSPACE_EVENT | NAMESPACE_HANDLER_SNAPSHOT_EVENT | NAMESPACE_HANDLER_TRACK_EVENT)
 
 
@@ -166,6 +168,33 @@ struct fsioc_cas_bsdflags {
 	uint32_t actual_flags;          /* [OUT] the actual flags in inode */
 };
 
+#define FSIOC_GRAFT_VERSION          2
+
+/* Grafting flags */
+#define FSCTL_GRAFT_PRESERVE_MOUNT              0x0000000000000001ULL  /* Preserve underlying mount until shutdown */
+#define FSCTL_GRAFT_ALTERNATE_SHARED_REGION     0x0000000000000002ULL  /* Binaries within should use alternate shared region */
+#define FSCTL_GRAFT_SYSTEM_CONTENT              0x0000000000000004ULL  /* Cryptex contains system content */
+#define FSCTL_GRAFT_PANIC_ON_AUTHFAIL           0x0000000000000008ULL  /* On failure to authenticate, panic */
+#define FSCTL_GRAFT_STRICT_AUTH                 0x0000000000000010ULL  /* Strict authentication mode */
+#define FSCTL_GRAFT_PRESERVE_GRAFT              0x0000000000000020ULL  /* Preserve graft itself until unmount */
+
+/* Ungrafting flags */
+#define FSCTL_UNGRAFT_UNGRAFTALL                0x0000000000000001ULL  /* Ungraft all currently grafted filesystems */
+#define FSCTL_UNGRAFT_NOFORCE                   0x0000000000000002ULL  /* Disallow ungraft if a non-dir vnode inside the graft is in use */
+
+
+/* exclave fs filesystem tags */
+typedef enum {
+	EFT_EXCLAVE,
+	EFT_SYSTEM,
+	EFT_EXCLAVE_MAIN,
+	EFT_FS_NUM_TAGS,
+} exclave_fs_tag_t;
+
+typedef struct fsioc_exclave_fs_register {
+	uint32_t fs_tag;
+} fsioc_exclave_fs_register_t;
+
 #define FSCTL_SYNC_FULLSYNC     (1<<0)  /* Flush the data fully to disk, if supported by the filesystem */
 #define FSCTL_SYNC_WAIT         (1<<1)  /* Wait for the sync to complete */
 
@@ -214,6 +243,60 @@ struct fsioc_cas_bsdflags {
 /* Check if a file is only open once (pass zero for the extra arg) */
 #define FSIOC_FD_ONLY_OPEN_ONCE _IOWR('A', 21, uint32_t)
 
+
+/* Register an exclave fs base directory */
+#define FSIOC_EXCLAVE_FS_REGISTER _IOW('A', 25, fsioc_exclave_fs_register_t)
+
+/* Unregister an exclave fs base directory (pass zero for the extra arg)  */
+#define FSIOC_EXCLAVE_FS_UNREGISTER _IOW('A', 26, uint32_t)
+
+typedef struct {
+	uint32_t fs_tag;       // exclave fs tag associated with base directory
+	fsid_t fsid;           // fsid of volume which contains base directory
+	uint64_t base_dir;     // inode number of base directory
+	uint64_t graft_file;   // inode number of graft file (0 if not a graft)
+} exclave_fs_base_dir_t;
+
+typedef struct {
+	uint32_t count;       // input: number of records that can be written to output buffer
+	                      // output: if output buffer is null, number of registered base dirs
+	                      //         if non-null, number of entries written to base_dirs buffer
+	exclave_fs_base_dir_t *base_dirs; // output buffer (base directory entries)
+} exclave_fs_get_base_dirs_t;
+
+#define EXCLAVE_FS_GET_BASE_DIRS_MAX_COUNT (10 * 1024)
+
+#define FSIOC_EXCLAVE_FS_GET_BASE_DIRS _IOWR('A', 27, exclave_fs_get_base_dirs_t)
+
+typedef struct {
+	uint64_t        gi_graft_file;            // inode number of graft file
+	uint64_t        gi_graft_dir;             // inode number of graft directory
+	uint64_t        gi_inum_base;             // base of inode range allocated to graft
+	uint64_t        gi_inum_len:56;           // length of inode range allocated to graft
+	uint64_t        gi_graft_lut_reduction:8; // reduction in lut size when switching to metadata based (in percents)
+	uint64_t        gi_graft_flags;           // FSCTL_GRAFT_* flags from bsd/sys/fsctl.h
+} fsioc_graft_info_t;
+
+typedef struct {
+	uint16_t        ggi_count;       // input: number of records that can be written to output buffer
+	                                 // output: if output buffer is null, number of grafts in volume
+	                                 // if non-null, number of records written to buffer
+	uint16_t        ggi_graft_index; // output: if inode is in a graft and buffer is not null,
+	                                 //         the index of the graft which contains this inode, 0 otherwise
+	uint8_t         ggi_is_in_graft; // output: 1 if inode in a graft, 0 otherwise
+	uint8_t         ggi_padding[3];  // padding, should be zero
+	void            *ggi_buffer;
+#if __SIZEOF_POINTER__ == 4
+	uint32_t        padding;
+#endif
+} fsioc_get_graft_info_t;
+
+#define FSIOC_GET_GRAFT_INFO_MAX_COUNT 255
+
+/* This used to be defined in APFS, we keep the group as 'J' for backward compatability */
+#define FSIOC_GET_GRAFT_INFO _IOWR('J', 102, fsioc_get_graft_info_t)
+
+
 //
 // Spotlight and fseventsd use these fsctl()'s to find out
 // the mount time of a volume and the last time it was
@@ -236,13 +319,23 @@ struct fsioc_cas_bsdflags {
 #define FSIOC_THAW_EXTENTS                              _IO('h', 21)
 #define FSCTL_THAW_EXTENTS                              IOCBASECMD(FSIOC_THAW_EXTENTS)
 
-/* this FSCTL selector is duplicated in XNU with the intent of making the VFS/generic one the only one eventually */
+/* Selectors on 'h' from 22 -> 49 are defined in HFS repo */
+
+#define FSIOC_EVAL_ROOTAUTH                              _IO('h', 50)
+#define FSCTL_EVAL_ROOTAUTH                              IOCBASECMD(FSIOC_EVAL_ROOTAUTH)
+
+/* This op should only be invoked from within the kernel */
+#define FSIOC_KERNEL_ROOTAUTH                            _IOW('h', 51, uint32_t)
+
 #define FIRMLINK_STRUCT_LEN 1032
 typedef struct generic_firmlink {
 	uint8_t array[FIRMLINK_STRUCT_LEN];
 } generic_firmlink_t;
 
 #define FSIOC_FIRMLINK_CTL _IOWR ('J', 60, generic_firmlink_t)
+
+/* For testing /dev/fsevents FSE_ACCESS_GRANTED. */
+#define FSIOC_TEST_FSE_ACCESS_GRANTED                    _IO('h', 52)
 
 
 #include <sys/cdefs.h>
@@ -253,5 +346,4 @@ int     fsctl(const char *, unsigned long, void*, unsigned int);
 int     ffsctl(int, unsigned long, void*, unsigned int);
 
 __END_DECLS
-
 #endif /* !_SYS_FSCTL_H_ */

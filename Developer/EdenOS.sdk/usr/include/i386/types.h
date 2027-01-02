@@ -63,8 +63,11 @@
  *	@(#)types.h	8.3 (Berkeley) 1/5/94
  */
 
-#ifndef _MACHTYPES_H_
+#ifndef _I386_MACHTYPES_H_
+#define _I386_MACHTYPES_H_
 #define _MACHTYPES_H_
+
+#if defined (__i386__) || defined (__x86_64__)
 
 #ifndef __ASSEMBLER__
 #include <i386/_types.h>
@@ -101,44 +104,11 @@ typedef int64_t                 user_long_t;
 typedef u_int64_t               user_ulong_t;
 typedef int64_t                 user_time_t;
 typedef int64_t                 user_off_t;
+
+
 #define USER_ADDR_NULL  ((user_addr_t) 0)
 #define CAST_USER_ADDR_T(a_ptr)   ((user_addr_t)((uintptr_t)(a_ptr)))
 
-#ifdef KERNEL
-
-/*
- * These types are used when you know the word size of the target
- * user process. They can be used to create struct layouts independent
- * of the types and alignment requirements of the current running
- * kernel.
- */
-
-/*
- * The default ABI for the 32-bit Intel userspace aligns fundamental
- * integral data types to their natural boundaries, with a maximum alignment
- * of 4, even for 8-byte quantites. The default ABI for 64-bit Intel
- * userspace aligns fundamental integral data types for their natural
- * boundaries, including those in composite data types. PowerPC applications
- * running under translation must conform to the 32-bit Intel ABI.
- */
-
-typedef __uint64_t              user64_addr_t __attribute__((aligned(8)));
-typedef __uint64_t              user64_size_t __attribute__((aligned(8)));
-typedef __int64_t               user64_ssize_t __attribute__((aligned(8)));
-typedef __int64_t               user64_long_t __attribute__((aligned(8)));
-typedef __uint64_t              user64_ulong_t __attribute__((aligned(8)));
-typedef __int64_t               user64_time_t __attribute__((aligned(8)));
-typedef __int64_t               user64_off_t __attribute__((aligned(8)));
-
-typedef __uint32_t              user32_addr_t;
-typedef __uint32_t              user32_size_t;
-typedef __int32_t               user32_ssize_t;
-typedef __int32_t               user32_long_t;
-typedef __uint32_t              user32_ulong_t;
-typedef __int32_t               user32_time_t;
-typedef __int64_t               user32_off_t __attribute__((aligned(4)));
-
-#endif /* KERNEL */
 
 #endif /* !_ANSI_SOURCE && (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
@@ -146,4 +116,5 @@ typedef __int64_t               user32_off_t __attribute__((aligned(4)));
 typedef u_int64_t               syscall_arg_t;
 
 #endif /* __ASSEMBLER__ */
-#endif  /* _MACHTYPES_H_ */
+#endif /* defined (__i386__) || defined (__x86_64__) */
+#endif  /* _I386_MACHTYPES_H_ */

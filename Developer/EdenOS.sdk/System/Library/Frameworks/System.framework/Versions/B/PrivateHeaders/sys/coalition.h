@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013 Apple Inc. All rights reserved.
+ * Copyright (c) 2013-2025 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -52,5 +52,7 @@ int coalition_ledger_set_logical_writes_limit(uint64_t cid, int64_t limit);
 
 
 __END_DECLS
+
+#include <sys/coalition_private.h>
 
 #endif /* _SYS_COALITION_H_ */

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2019 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2021 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -69,14 +69,17 @@
 #include <sys/appleapiopts.h>
 #include <sys/cdefs.h>
 
+__ASSUME_PTR_ABI_SINGLE_BEGIN
+
 /* XXX: this will go away */
 #define PR_SLOWHZ       2               /* 2 slow timeouts per second */
 
 /*
  * The arguments to the ctlinput routine are
- *      (*protosw[].pr_ctlinput)(cmd, sa, arg);
- * where cmd is one of the commands below, sa is a pointer to a sockaddr,
- * and arg is a `void *' argument used within a protocol family.
+ *      (*protosw[].pr_ctlinput)(cmd, sa, arg, ifnet);
+ * where `cmd' is one of the commands below, `sa' is a pointer to a sockaddr,
+ * `arg' is a `void *' argument used within a protocol family (typically
+ * that's a `struct ipctlparam *') and `ifp' is a pointer to the network interface.
  */
 #define PRC_IFDOWN              0       /* interface transition */
 #define PRC_ROUTEDEAD           1       /* select new route if possible ??? */
@@ -106,5 +109,8 @@
 #define PRC_IS_REDIRECT(cmd)    \
 	((cmd) >= PRC_REDIRECT_NET && (cmd) <= PRC_REDIRECT_TOSHOST)
 
+
+
+__ASSUME_PTR_ABI_SINGLE_END
 
 #endif  /* !_SYS_PROTOSW_H_ */

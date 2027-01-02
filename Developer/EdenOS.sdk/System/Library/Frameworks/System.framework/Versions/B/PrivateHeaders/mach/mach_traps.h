@@ -68,6 +68,7 @@
 
 #include <stdint.h>
 
+#include <mach/error.h>
 #include <mach/std_types.h>
 #include <mach/mach_types.h>
 #include <mach/kern_return.h>
@@ -100,6 +101,18 @@ extern mach_msg_return_t mach_msg_trap(
 	mach_msg_timeout_t timeout,
 	mach_port_name_t notify);
 
+#if defined(__LP64__) || defined(__arm64__)
+extern mach_msg_return_t mach_msg2_trap(
+	void *data,
+	mach_msg_option64_t options,
+	uint64_t msgh_bits_and_send_size,
+	uint64_t msgh_remote_and_local_port,
+	uint64_t msgh_voucher_and_id,
+	uint64_t desc_count_and_rcv_name,
+	uint64_t rcv_size_and_priority,
+	uint64_t timeout);
+#endif
+
 extern mach_msg_return_t mach_msg_overwrite_trap(
 	mach_msg_header_t *msg,
 	mach_msg_option_t option,
@@ -107,7 +120,7 @@ extern mach_msg_return_t mach_msg_overwrite_trap(
 	mach_msg_size_t rcv_size,
 	mach_port_name_t rcv_name,
 	mach_msg_timeout_t timeout,
-	mach_msg_priority_t override,
+	mach_msg_priority_t priority,
 	mach_msg_header_t *rcv_msg,
 	mach_msg_size_t rcv_limit);
 
@@ -159,6 +172,11 @@ extern kern_return_t _kernelrpc_mach_vm_deallocate_trap(
 	mach_vm_size_t size
 	);
 
+extern kern_return_t task_dyld_process_info_notify_get(
+	mach_port_name_array_t names_addr,
+	natural_t *names_count_addr
+	);
+
 extern kern_return_t _kernelrpc_mach_vm_protect_trap(
 	mach_port_name_t target,
 	mach_vm_address_t address,
@@ -186,12 +204,6 @@ extern kern_return_t _kernelrpc_mach_port_allocate_trap(
 	mach_port_name_t target,
 	mach_port_right_t right,
 	mach_port_name_t *name
-	);
-
-
-extern kern_return_t _kernelrpc_mach_port_destroy_trap(
-	mach_port_name_t target,
-	mach_port_name_t name
 	);
 
 extern kern_return_t _kernelrpc_mach_port_deallocate_trap(
@@ -353,6 +365,14 @@ extern kern_return_t debug_control_port_for_pid(
 	mach_port_name_t target_tport,
 	int pid,
 	mach_port_name_t *t);
+
+extern mach_error_t mach_vm_reclaim_update_kernel_accounting_trap(
+	mach_port_name_t target_tport,
+	uint64_t *bytes_reclaimed,
+	uint64_t *next_deadline);
+
+extern kern_return_t thread_set_x86_64_compat(
+	uint32_t enable);
 
 
 __END_DECLS

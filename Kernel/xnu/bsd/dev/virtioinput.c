@@ -29,16 +29,14 @@
 #include <kern/thread_call.h>
 #include <mach/vm_param.h>
 #include <vm/vm_kern.h>
+#include <vm/vm_kern_xnu.h>
 #include <vm/pmap.h>
 #include <pexpert/device_tree.h>
 /* ml_io_map (arm/machine_routines.h:456, i386/machine_routines.h:148;
- * guarded out of the bsd export set) and pmap_extract (LP64
- * <vm/pmap.h> hides it; decl arm/pmap.h:410). Declared here. */
+ * guarded out of the bsd export set) and kvtophys (arm/pmap/pmap.h:545).
+ * Declared here like bsd/dev/mem.c and dtrace.c do. */
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
-extern vm_offset_t pmap_extract(pmap_t pmap, vm_map_offset_t va);
-#if defined(__x86_64__)
-extern ppnum_t pmap_find_phys(pmap_t map, addr64_t va);
-#endif
+extern addr64_t kvtophys(vm_offset_t va);
 
 #define VIRTIO_IN_VENDOR	0x1af4
 #define VIRTIO_ID_INPUT		18	/* virtio device type */
@@ -154,13 +152,11 @@ virtio_input_timer_start(void)
 		return;
 	virtio_in_tcall = thread_call_allocate(virtio_input_timer, NULL);
 	if (virtio_in_tcall == NULL) {
-		ravyn_klog(KLOG_ERROR,
-		    "virtioinput: poll timer allocation failed");
+		printf("virtioinput: poll timer allocation failed");
 		return;
 	}
 	virtio_timer_started = 1;
-	ravyn_klog(KLOG_INFO,
-	    "virtioinput: poll timer 20ms for %d device(s)", virtio_claimed);
+	printf("virtioinput: poll timer 20ms for %d device(s)", virtio_claimed);
 	clock_interval_to_deadline(20, NSEC_PER_MSEC, &deadline);
 	thread_call_enter_delayed(virtio_in_tcall, deadline);
 }
@@ -316,8 +312,7 @@ virtio_setup_device(struct virtio_device *vd, vm_offset_t ecam)
 	vd->common = find_cap(cfg, VIRTIO_PCI_CAP_COMMON, NULL);
 	vd->notify = find_cap(cfg, VIRTIO_PCI_CAP_NOTIFY, &notify_mult);
 	if (vd->common == 0 || vd->notify == 0) {
-		ravyn_klog(KLOG_ERROR,
-		    "virtioinput: %u:%u.%u no common/notify caps\n",
+		printf("virtioinput: %u:%u.%u no common/notify caps\n",
 		    vd->bus, vd->dev, vd->fn);
 		return -1;
 	}
@@ -350,7 +345,7 @@ virtio_setup_device(struct virtio_device *vd, vm_offset_t ecam)
 	    VIRTIO_STATUS_FEATURES_OK;
 	if ((*(volatile uint8_t *)(vd->common + VC_DEVICE_STATUS) &
 	    VIRTIO_STATUS_FEATURES_OK) == 0) {
-		ravyn_klog(KLOG_ERROR, "virtioinput: FEATURES_OK rejected\n");
+		printf("virtioinput: FEATURES_OK rejected\n");
 		return -1;
 	}
 
@@ -358,8 +353,7 @@ virtio_setup_device(struct virtio_device *vd, vm_offset_t ecam)
 	wr16(vd->common, VC_QUEUE_SELECT, 0);
 	qsize = rd16(vd->common, VC_QUEUE_SIZE);
 	if (qsize == 0 || qsize > VQ_MAX) {
-		ravyn_klog(KLOG_ERROR,
-		    "virtioinput: unsupported queue size %u\n", qsize);
+		printf("virtioinput: unsupported queue size %u\n", qsize);
 		return -1;
 	}
 	vd->qnum = qsize;
@@ -367,18 +361,13 @@ virtio_setup_device(struct virtio_device *vd, vm_offset_t ecam)
 	vd->ring_page = alloc_dma_page();
 	vd->ev_page = alloc_dma_page();
 	if (vd->ring_page == 0 || vd->ev_page == 0) {
-		ravyn_klog(KLOG_ERROR, "virtioinput: DMA page alloc failed\n");
+		printf("virtioinput: DMA page alloc failed\n");
 		return -1;
 	}
-#if defined(__x86_64__)
-	vd->ring_phys = (vm_offset_t)pmap_find_phys(kernel_pmap, vd->ring_page) * PAGE_SIZE;
-	vd->ev_phys = (vm_offset_t)pmap_find_phys(kernel_pmap, vd->ev_page) * PAGE_SIZE;
-#else
-	vd->ring_phys = pmap_extract(kernel_pmap, vd->ring_page);
-	vd->ev_phys = pmap_extract(kernel_pmap, vd->ev_page);
-#endif
+	vd->ring_phys = kvtophys(vd->ring_page);
+	vd->ev_phys = kvtophys(vd->ev_page);
 	if (vd->ring_phys == 0 || vd->ev_phys == 0) {
-		ravyn_klog(KLOG_ERROR, "virtioinput: pmap_extract failed\n");
+		printf("virtioinput: kvtophys failed\n");
 		return -1;
 	}
 
@@ -434,7 +423,7 @@ virtio_setup_device(struct virtio_device *vd, vm_offset_t ecam)
 				break;
 		}
 		name[n] = '\0';
-		ravyn_klog(KLOG_INFO, "virtioinput: device \"%s\"\n", name);
+		printf("virtioinput: device \"%s\"\n", name);
 	}
 
 	/* Notify the event queue, then DRIVER_OK. */
@@ -442,8 +431,7 @@ virtio_setup_device(struct virtio_device *vd, vm_offset_t ecam)
 	*(volatile uint8_t *)(vd->common + VC_DEVICE_STATUS) =
 	    VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER |
 	    VIRTIO_STATUS_FEATURES_OK | VIRTIO_STATUS_DRIVER_OK;
-	ravyn_klog(KLOG_INFO,
-	    "virtioinput: %u:%u.%u ready (queue %u, notify x%u)\n",
+	printf("virtioinput: %u:%u.%u ready (queue %u, notify x%u)\n",
 	    vd->bus, vd->dev, vd->fn, qsize, notify_mult);
 
 	/* VIRTIO_INPUT_CFG_ABS_INFO (virtio 1.0 s5.8.4): the device reports
@@ -457,8 +445,7 @@ virtio_setup_device(struct virtio_device *vd, vm_offset_t ecam)
 			    (int32_t)xmax);
 			evdev_set_absinfo(1, EVDEV_ABS_Y, (int32_t)ymin,
 			    (int32_t)ymax);
-			ravyn_klog(KLOG_INFO,
-			    "virtioinput: abs X %u..%u Y %u..%u\n",
+			printf("virtioinput: abs X %u..%u Y %u..%u\n",
 			    xmin, xmax, ymin, ymax);
 		}
 	}
@@ -475,24 +462,22 @@ virtio_probe(void)
 	uint32_t bus, dev, fn;
 	int claimed = 0;
 
-	if (DTFindEntry("compatible", "pci-host-ecam-generic", &entry) ==
+	if (SecureDTFindEntry("compatible", "pci-host-ecam-generic", &entry) ==
 	    kSuccess &&
-	    DTGetProperty(entry, "reg", (void **)&reg_prop, &prop_size) ==
+	    SecureDTGetProperty(entry, "reg", (void **)&reg_prop, &prop_size) ==
 	    kSuccess && prop_size >= 2 * sizeof(uintptr_t)) {
 		vm_size_t ecam_size = (vm_size_t)reg_prop[1];
 
 		ecam = ml_io_map((vm_offset_t)reg_prop[0],
 		    ecam_size ? ecam_size : 0x10000000);
 		if (ecam)
-			ravyn_klog(KLOG_INFO,
-			    "virtioinput: DT ECAM 0x%lx+0x%lx\n",
+			printf("virtioinput: DT ECAM 0x%lx+0x%lx\n",
 			    (unsigned long)reg_prop[0],
 			    (unsigned long)ecam_size);
 	}
 	if (ecam == 0) {
 		/* No DT pci node (x86_64 ACPI boot): stay inert. */
-		ravyn_klog(KLOG_INFO,
-		    "virtioinput: no DT pci ECAM node, producer inert\n");
+		printf("virtioinput: no DT pci ECAM node, producer inert\n");
 		return;
 	}
 
@@ -508,8 +493,7 @@ virtio_probe(void)
 					continue;
 				device = rd16(cfg, PCI_CFG_DEVICE);
 				subdev = rd16(cfg, PCI_CFG_SUBSYS_DEVICE);
-				ravyn_klog(KLOG_INFO,
-				    "virtioinput: pci %u:%u.%u 1af4:%04x subdev %04x class %06x\n",
+				printf("virtioinput: pci %u:%u.%u 1af4:%04x subdev %04x class %06x\n",
 				    bus, dev, fn, device, subdev,
 				    rd32(cfg, PCI_CFG_CLASS) >> 8);
 				if (claimed >= MAX_VIRTIO_INPUT)
@@ -532,7 +516,7 @@ virtio_probe(void)
 		}
 	}
 	virtio_claimed = claimed;
-	ravyn_klog(KLOG_INFO, "virtioinput: claimed %d input device(s)\n",
+	printf("virtioinput: claimed %d input device(s)\n",
 	    claimed);
 }
 

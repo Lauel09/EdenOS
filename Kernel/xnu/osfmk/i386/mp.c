@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2018 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2021 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -48,8 +48,10 @@
 #include <kern/pms.h>
 #include <kern/misc_protos.h>
 #include <kern/timer_call.h>
-#include <kern/kalloc.h>
+#include <kern/zalloc.h>
 #include <kern/queue.h>
+#include <kern/monotonic.h>
+#include <kern/kern_stackshot.h>
 #include <prng/random.h>
 
 #include <vm/vm_map.h>
@@ -60,17 +62,18 @@
 #include <i386/cpu_threads.h>
 #include <i386/mp_desc.h>
 #include <i386/misc_protos.h>
-#include <i386/trap.h>
+#include <i386/trap_internal.h>
 #include <i386/postcode.h>
 #include <i386/machine_routines.h>
 #include <i386/mp.h>
 #include <i386/mp_events.h>
+#include <i386/tsc.h>
+#include <i386/tsc_sync.h>
 #include <i386/lapic.h>
 #include <i386/cpuid.h>
 #include <i386/fpu.h>
 #include <i386/machine_cpu.h>
 #include <i386/pmCPU.h>
-#include <i386/tsc.h>
 #if CONFIG_MCA
 #include <i386/machine_check.h>
 #endif
@@ -80,9 +83,11 @@
 
 #include <console/serial_protos.h>
 
-#if MONOTONIC
-#include <kern/monotonic.h>
-#endif /* MONOTONIC */
+#include <machine/machine_cpc.h>
+
+#if KPERF
+#include <kperf/kptimer.h>
+#endif /* KPERF */
 
 #if     MP_DEBUG
 #define PAUSE           delay(1000000)
@@ -118,13 +123,6 @@ static int              NMIInterruptHandler(x86_saved_state_t *regs);
 
 boolean_t               smp_initialized = FALSE;
 uint32_t                TSC_sync_margin = 0xFFF;
-
-static boolean_t        tsc_adjust_ok;
-static uint64_t         tsc_adjust_boot;
-#define TSC_ADJUST_MAX          0x7fffffffULL
-static int64_t          tsc_skew_test;
-extern boolean_t        pd_monotonic_clamp;
-extern int              wrmsr_carefully(uint32_t msr, uint64_t val);
 volatile boolean_t      force_immediate_debugger_NMI = FALSE;
 volatile boolean_t      pmap_tlb_flush_timeout = FALSE;
 #if DEBUG || DEVELOPMENT
@@ -132,14 +130,14 @@ boolean_t               mp_interrupt_watchdog_enabled = TRUE;
 uint32_t                mp_interrupt_watchdog_events = 0;
 #endif
 
-decl_simple_lock_data(, debugger_callback_lock);
+SIMPLE_LOCK_DECLARE(debugger_callback_lock, 0);
 struct debugger_callback *debugger_callback = NULL;
 
-decl_lck_mtx_data(static, mp_cpu_boot_lock);
-lck_mtx_ext_t   mp_cpu_boot_lock_ext;
+static LCK_GRP_DECLARE(smp_lck_grp, "i386_smp");
+static LCK_MTX_DECLARE(mp_cpu_boot_lock, &smp_lck_grp);
 
 /* Variables needed for MP rendezvous. */
-decl_simple_lock_data(, mp_rv_lock);
+SIMPLE_LOCK_DECLARE(mp_rv_lock, 0);
 static void     (*mp_rv_setup_func)(void *arg);
 static void     (*mp_rv_action_func)(void *arg);
 static void     (*mp_rv_teardown_func)(void *arg);
@@ -171,14 +169,13 @@ static void        (*mp_bc_action_func)(void *arg);
 static void        *mp_bc_func_arg;
 static int      mp_bc_ncpus;
 static volatile long   mp_bc_count;
-decl_lck_mtx_data(static, mp_bc_lock);
-lck_mtx_ext_t   mp_bc_lock_ext;
+static LCK_MTX_DECLARE(mp_bc_lock, &smp_lck_grp);
 static  volatile int    debugger_cpu = -1;
 volatile long    NMIPI_acks = 0;
 volatile long    NMI_count = 0;
-static NMI_reason_t     NMI_panic_reason = NONE;
 static int              vector_timed_out;
 
+NMI_reason_t    NMI_panic_reason = NONE;
 extern void     NMI_cpus(void);
 
 static void     mp_cpus_call_init(void);
@@ -191,11 +188,9 @@ char            mp_slave_stack[PAGE_SIZE] __attribute__((aligned(PAGE_SIZE))); /
 boolean_t i386_smp_init(int nmi_vector, i386_intr_func_t nmi_handler,
     int ipi_vector, i386_intr_func_t ipi_handler);
 void i386_start_cpu(int lapic_id, int cpu_num);
+void i386_stop_cpu(int lapic_id);
 void i386_send_NMI(int cpu);
 void NMIPI_enable(boolean_t);
-
-static lck_grp_t        smp_lck_grp;
-static lck_grp_attr_t   smp_lck_grp_attr;
 
 #define NUM_CPU_WARM_CALLS      20
 struct timer_call       cpu_warm_call_arr[NUM_CPU_WARM_CALLS];
@@ -209,7 +204,7 @@ typedef struct cpu_warm_data {
 } *cpu_warm_data_t;
 
 static void             cpu_prewarm_init(void);
-static void             cpu_warm_timer_call_func(call_entry_param_t p0, call_entry_param_t p1);
+static void             cpu_warm_timer_call_func(timer_call_param_t p0, timer_call_param_t p1);
 static void             _cpu_warm_setup(void *arg);
 static timer_call_t     grab_warm_timer_call(void);
 static void             free_warm_timer_call(timer_call_t call);
@@ -217,12 +212,6 @@ static void             free_warm_timer_call(timer_call_t call);
 void
 smp_init(void)
 {
-	simple_lock_init(&mp_rv_lock, 0);
-	simple_lock_init(&debugger_callback_lock, 0);
-	lck_grp_attr_setdefault(&smp_lck_grp_attr);
-	lck_grp_init(&smp_lck_grp, "i386_smp", &smp_lck_grp_attr);
-	lck_mtx_init_ext(&mp_cpu_boot_lock, &mp_cpu_boot_lock_ext, &smp_lck_grp, LCK_ATTR_NULL);
-	lck_mtx_init_ext(&mp_bc_lock, &mp_bc_lock_ext, &smp_lck_grp, LCK_ATTR_NULL);
 	console_init();
 
 	if (!i386_smp_init(LAPIC_NMI_INTERRUPT, NMIInterruptHandler,
@@ -232,10 +221,10 @@ smp_init(void)
 
 	cpu_thread_init();
 
-	DBGLOG_CPU_INIT(master_cpu);
+	DBGLOG_CPU_INIT(boot_cpu_id);
 
 	mp_cpus_call_init();
-	mp_cpus_call_cpu_init(master_cpu);
+	mp_cpus_call_cpu_init(boot_cpu_id);
 
 #if DEBUG || DEVELOPMENT
 	if (PE_parse_boot_argn("interrupt_watchdog",
@@ -249,18 +238,6 @@ smp_init(void)
 	if (PE_parse_boot_argn("TSC_sync_margin",
 	    &TSC_sync_margin, sizeof(TSC_sync_margin))) {
 		kprintf("TSC sync Margin 0x%x\n", TSC_sync_margin);
-	} else if (cpuid_vmm_present()) {
-		kprintf("TSC sync margin disabled\n");
-		TSC_sync_margin = 0;
-	}
-	(void)PE_parse_boot_argn("tsc_skew_test", &tsc_skew_test, sizeof(tsc_skew_test));
-	if (TSC_sync_margin && (cpuid_leaf7_features() & CPUID_LEAF7_FEATURE_TSCOFF) &&
-	    strncmp(cpuid_info()->cpuid_vendor, CPUID_VID_INTEL, sizeof(CPUID_VID_INTEL)) == 0) {
-		tsc_adjust_boot = rdmsr64(MSR_IA32_TSC_ADJUST);
-		tsc_adjust_ok = tsc_adjust_boot <= TSC_ADJUST_MAX;
-		if (!tsc_adjust_ok) {
-			kprintf("TSC_ADJUST 0x%llx on the boot cpu left alone\n", tsc_adjust_boot);
-		}
 	}
 	smp_initialized = TRUE;
 
@@ -273,53 +250,61 @@ typedef struct {
 	int                     target_cpu;
 	int                     target_lapic;
 	int                     starter_cpu;
+	struct tsc_sync_result  tsc;
 } processor_start_info_t;
 static processor_start_info_t   start_info        __attribute__((aligned(64)));
 
 /*
- * Cache-alignment is to avoid cross-cpu false-sharing interference.
+ * Who owns a processor being started: it claims itself before it takes any
+ * lock; the starter abandons it if it did not in time. Exactly one wins.
  */
-#define TSC_CMD_SAMPLE          1
-#define TSC_CMD_FIX             2
-#define TSC_CMD_DONE            3
-#define TSC_CMD_OP              3
-#define TSC_SYNC_SAMPLES        8
-static volatile uint32_t        tsc_cmd           __attribute__((aligned(64)));
-static volatile uint32_t        tsc_ack           __attribute__((aligned(64)));
-static volatile uint64_t        tsc_sample        __attribute__((aligned(64)));
-static volatile int64_t         tsc_fix_delta     __attribute__((aligned(64)));
-static volatile boolean_t       tsc_fix_ok        __attribute__((aligned(64)));
-static uint32_t                 tsc_seq;
-static int64_t                  tsc_sync_skew;
-static int64_t                  tsc_sync_err;
-static int64_t                  tsc_sync_fixed;
-static int64_t                  tsc_sync_left;
-static volatile long            tsc_sync_abort    __attribute__((aligned(64)));
-static volatile const char      *tsc_sync_fail;
+enum ap_start_state {
+	AP_IDLE,
+	AP_STARTING,
+	AP_CLAIMED,
+	AP_ABANDONED,
+};
+static uint32_t                 ap_start_state;
 
-static inline uint64_t
-tsc_sync_deadline(void)
+/*
+ * Wait for a CPU to mark itself as running, until a deadline in TSC ticks
+ * from now. The caller polls TLB flush requests for the CPUs it holds up.
+ */
+static boolean_t
+mp_wait_for_cpu_up(int slot_num, uint64_t limit)
 {
-	return rdtsc64() + (tscFreq ? tscFreq : 3000000000ULL);
+	uint64_t        start = rdtsc64();
+
+	while (!cpu_datap(slot_num)->cpu_running) {
+		if (rdtsc64() - start > limit) {
+			return FALSE;
+		}
+		handle_pending_TLB_flushes();
+		cpu_pause();
+	}
+	return TRUE;
 }
 
 /*
- * Poll a CPU to see when it has marked itself as running.
+ * Called by a processor on its way up, before it takes any lock. One that the
+ * starter has given up on must not go on.
  */
-static void
-mp_wait_for_cpu_up(int slot_num, unsigned int iters, unsigned int usecdelay)
+void
+mp_claim_start(void)
 {
-	uint64_t now = mach_absolute_time();
-	uint64_t deadline, interval;
+	uint32_t        expected = AP_STARTING;
 
-	nanoseconds_to_absolutetime((uint64_t)iters * usecdelay * NSEC_PER_USEC, &interval);
-	deadline = now + interval;
-	while (!cpu_datap(slot_num)->cpu_running) {
-		now = mach_absolute_time();
-		if (now >= deadline) {
-			break;
+	if (__atomic_load_n(&start_info.target_cpu, __ATOMIC_ACQUIRE) !=
+	    cpu_number()) {
+		return;
+	}
+	if (!__atomic_compare_exchange_n(&ap_start_state, &expected, AP_CLAIMED,
+	    false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) &&
+	    expected == AP_ABANDONED) {
+		/* The starter's INIT ends this. */
+		for (;;) {
+			__asm__ volatile ("cli; hlt");
 		}
-		cpu_pause();
 	}
 }
 
@@ -351,13 +336,8 @@ intel_startCPU_fast(int slot_num)
 	 */
 	mp_disable_preemption();
 
-	/*
-	 * We use short pauses (1us) for low latency.  30,000 iterations is
-	 * longer than a full restart would require so it should be more
-	 * than long enough.
-	 */
-
-	mp_wait_for_cpu_up(slot_num, 30000, 1);
+	/* 30 ms is longer than a full restart would take. */
+	(void) mp_wait_for_cpu_up(slot_num, tscFreq / 1000 * 30);
 	mp_enable_preemption();
 
 	KERNEL_DEBUG_CONSTANT(
@@ -375,143 +355,20 @@ intel_startCPU_fast(int slot_num)
 	}
 }
 
-static boolean_t
-tsc_apply_fix(int64_t delta)
-{
-	if (tsc_adjust_ok) {
-		uint64_t adj = rdmsr64(MSR_IA32_TSC_ADJUST) - (uint64_t)delta;
-
-		if (adj > TSC_ADJUST_MAX) {
-			return FALSE;
-		}
-		wrmsr64(MSR_IA32_TSC_ADJUST, adj);
-		return TRUE;
-	}
-	return wrmsr_carefully(MSR_P5_TSC, rdtsc64() - (uint64_t)delta) == 0;
-}
-
 static void
 started_cpu(void)
 {
-
-	uint32_t seen = 0;
-	uint64_t deadline;
-
-	if (!TSC_sync_margin || start_info.target_cpu != cpu_number()) {
-		return;
-	}
-	if (tsc_adjust_ok) {
-		wrmsr64(MSR_IA32_TSC_ADJUST, tsc_adjust_boot);
-	}
-	if (tsc_skew_test != 0) {
-		(void)wrmsr_carefully(MSR_P5_TSC, rdtsc64() + (uint64_t)(tsc_skew_test * cpu_number()));
-	}
-	deadline = tsc_sync_deadline();
-	for (;;) {
-		uint32_t cmd = tsc_cmd;
-
-		if (cmd == seen) {
-			if (tsc_sync_abort || rdtsc64() > deadline) {
-				return;
-			}
-			cpu_pause();
-			continue;
-		}
-		seen = cmd;
-		switch (cmd & TSC_CMD_OP) {
-		case TSC_CMD_SAMPLE:
-			tsc_sample = rdtsc64();
-			break;
-		case TSC_CMD_FIX:
-			tsc_fix_ok = tsc_apply_fix(tsc_fix_delta);
-			break;
-		default:
-			return;
-		}
-		tsc_ack = cmd;
-		deadline = tsc_sync_deadline();
-	}
-}
-
-static boolean_t
-tsc_sync_send(uint32_t op)
-{
-	uint32_t cmd = (++tsc_seq << 2) | op;
-	uint64_t deadline = tsc_sync_deadline();
-
-	tsc_cmd = cmd;
-	while (tsc_ack != cmd) {
-		if (rdtsc64() > deadline) {
-			return FALSE;
-		}
-		cpu_pause();
-	}
-	return TRUE;
-}
-
-static boolean_t
-tsc_sync_measure(int64_t *skew, int64_t *err)
-{
-	*err = INT64_MAX;
-	for (int i = 0; i < TSC_SYNC_SAMPLES; i++) {
-		uint64_t t1 = rdtsc64();
-
-		if (!tsc_sync_send(TSC_CMD_SAMPLE)) {
-			return FALSE;
-		}
-		int64_t half = (int64_t)(rdtsc64() - t1) / 2;
-
-		if (half < *err) {
-			*err = half;
-			*skew = (int64_t)(tsc_sample - t1) - half;
-		}
-	}
-	return TRUE;
-}
-
-static void
-tsc_sync_with(void)
-{
-	int64_t skew, err;
-
-	if (!tsc_sync_measure(&skew, &err)) {
-		tsc_sync_fail = "never answered a TSC sample";
-		goto out;
-	}
-	tsc_sync_skew = skew;
-	tsc_sync_err = err;
-	if (ABS(skew) > (int64_t)TSC_sync_margin + err) {
-		tsc_fix_delta = skew;
-		tsc_fix_ok = FALSE;
-		if (!tsc_sync_send(TSC_CMD_FIX)) {
-			tsc_sync_fail = "never applied the TSC correction";
-			goto out;
-		}
-		if (tsc_fix_ok) {
-			tsc_sync_fixed = skew;
-		}
-		if (cpuid_vmm_present()) {
-			pd_monotonic_clamp = TRUE;
-		}
-		if (!tsc_sync_measure(&skew, &err)) {
-			tsc_sync_fail = "never answered a TSC sample";
-			goto out;
-		}
-	}
-	if (ABS(skew) > (int64_t)TSC_sync_margin + err) {
-		pd_monotonic_clamp = TRUE;
-		tsc_sync_left = skew;
-	}
-out:
-	tsc_sync_abort = 1;
-	tsc_cmd = (++tsc_seq << 2) | TSC_CMD_DONE;
+	/* Here on the started cpu with cpu_running set TRUE */
+	tsc_sync_target();
 }
 
 static void
 start_cpu(void *arg)
 {
-	int                     i = 1000;
 	processor_start_info_t  *psip = (processor_start_info_t *) arg;
+	uint32_t                expected = AP_STARTING;
+	uint64_t                limit;
+	boolean_t               running;
 
 	/* Ignore this if the current processor is not the starter */
 	if (cpu_number() != psip->starter_cpu) {
@@ -526,20 +383,30 @@ start_cpu(void *arg)
 		psip->target_cpu,
 		psip->target_lapic, 0, 0, 0);
 
-	i386_start_cpu(psip->target_lapic, psip->target_cpu);
-
+	/*
+	 * The other CPUs wait for this rendezvous with a timeout of at least
+	 * four lock timeouts, so the limit must stay well within that.
+	 */
+	limit = LockTimeOutTSC != 0 ? LockTimeOutTSC : tscFreq / 4;
 #ifdef  POSTCODE_DELAY
 	/* Wait much longer if postcodes are displayed for a delay period. */
-	i *= 10000;
+	limit *= 10000;
 #endif
+
+	i386_start_cpu(psip->target_lapic, psip->target_cpu);
+
 	DBG("start_cpu(%p) about to wait for cpu %d\n",
 	    arg, psip->target_cpu);
 
-	mp_wait_for_cpu_up(psip->target_cpu, i * 100, 100);
-
-	if (!cpu_datap(psip->target_cpu)->cpu_running) {
-		LAPIC_WRITE_ICR(psip->target_lapic, LAPIC_ICR_DM_INIT);
-		cpu_datap(psip->target_cpu)->cpu_running = FALSE;
+	running = mp_wait_for_cpu_up(psip->target_cpu, limit);
+	if (!running && !__atomic_compare_exchange_n(&ap_start_state, &expected,
+	    AP_ABANDONED, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+		/* It claimed itself: it is alive but slow. */
+		running = mp_wait_for_cpu_up(psip->target_cpu, limit);
+	}
+	if (!running) {
+		/* Back to waiting for a STARTUP that will not come. */
+		i386_stop_cpu(psip->target_lapic);
 	}
 
 	KERNEL_DEBUG_CONSTANT(
@@ -547,9 +414,31 @@ start_cpu(void *arg)
 		psip->target_cpu,
 		cpu_datap(psip->target_cpu)->cpu_running, 0, 0, 0);
 
-	if (TSC_sync_margin &&
-	    cpu_datap(psip->target_cpu)->cpu_running) {
-		tsc_sync_with();
+	if (TSC_sync_margin && running) {
+		tsc_sync_starter(TSC_sync_margin, &psip->tsc);
+#if DEBUG || DEVELOPMENT
+		/* Stash the offset for inspection later. */
+		cpu_datap(psip->target_cpu)->tsc_sync_delta =
+		    psip->tsc.first_offset;
+#endif
+	}
+}
+
+static void
+report_tsc_sync(int slot_num, const struct tsc_sync_result *r)
+{
+	if (!r->completed) {
+		printf("TSC sync: cpu %d did not answer; "
+		    "kernel time kept monotonic in software\n", slot_num);
+		return;
+	}
+	kprintf("TSC sync: cpu %d offset %lld, now %lld +/- %llu%s\n",
+	    slot_num, r->first_offset, r->final_offset, r->error,
+	    r->corrected ? " (corrected)" : "");
+	if (r->disagrees) {
+		printf("TSC sync: cpu %d still differs by %lld ticks; "
+		    "kernel time kept monotonic in software\n",
+		    slot_num, r->final_offset);
 	}
 }
 
@@ -559,6 +448,7 @@ intel_startCPU(
 {
 	int             lapic = cpu_to_lapic[slot_num];
 	boolean_t       istate;
+	struct tsc_sync_result tsc;
 
 	assert(lapic != -1);
 
@@ -584,19 +474,13 @@ intel_startCPU(
 	}
 
 	start_info.starter_cpu  = cpu_number();
-	start_info.target_cpu   = slot_num;
 	start_info.target_lapic = lapic;
-	tsc_cmd = 0;
-	tsc_ack = 0;
-	tsc_seq = 0;
-	tsc_fix_delta = 0;
-	tsc_fix_ok = FALSE;
-	tsc_sync_skew = 0;
-	tsc_sync_err = 0;
-	tsc_sync_fixed = 0;
-	tsc_sync_left = 0;
-	tsc_sync_abort = 0;
-	tsc_sync_fail = NULL;
+	bzero(&start_info.tsc, sizeof(start_info.tsc));
+	__atomic_store_n(&ap_start_state, AP_STARTING, __ATOMIC_RELEASE);
+	__atomic_store_n(&start_info.target_cpu, slot_num, __ATOMIC_RELEASE);
+	if (TSC_sync_margin) {
+		tsc_sync_prepare(slot_num);
+	}
 
 	/*
 	 * Perform the processor startup sequence with all running
@@ -605,28 +489,22 @@ intel_startCPU(
 	 */
 	mp_rendezvous_no_intrs(start_cpu, (void *) &start_info);
 
-	start_info.target_cpu = 0;
+	tsc_sync_finish();
+	__atomic_store_n(&start_info.target_cpu, -1, __ATOMIC_RELEASE);
+	tsc = start_info.tsc;
 
 	ml_set_interrupts_enabled(istate);
 	lck_mtx_unlock(&mp_cpu_boot_lock);
 
 	if (!cpu_datap(slot_num)->cpu_running) {
-		printf("cpu %d (lapic %d) did not come up, continuing without it\n", slot_num, lapic);
+		printf("Failed to start CPU %02d (lapic id %08x); "
+		    "continuing without it\n", slot_num, lapic);
 		return KERN_FAILURE;
 	}
-	if (tsc_sync_fail != NULL) {
-		printf("cpu %d (lapic %d): TSC sync gave up, the cpu %s\n",
-		    slot_num, lapic, (const char *)tsc_sync_fail);
-	}
-	kprintf("TSC sync for cpu %d: skew %lld, +/- %lld\n", slot_num, tsc_sync_skew, tsc_sync_err);
-	if (tsc_sync_fixed != 0) {
-		printf("cpu %d: TSC was %lld ticks off the starting cpu, corrected\n", slot_num, tsc_sync_fixed);
-	}
-	if (tsc_sync_left != 0) {
-		printf("cpu %d: TSC still %lld ticks off the starting cpu, kernel time is kept monotonic in software\n",
-		    slot_num, tsc_sync_left);
-	}
 	kprintf("Started cpu %d (lapic id %08x)\n", slot_num, lapic);
+	if (TSC_sync_margin) {
+		report_tsc_sync(slot_num, &tsc);
+	}
 	return KERN_SUCCESS;
 }
 
@@ -650,7 +528,7 @@ cpu_signal_handler(x86_saved_state_t *regs)
 	int             my_cpu;
 	volatile int    *my_word;
 
-	SCHED_STATS_IPI(current_processor());
+	SCHED_STATS_INC(ipi_count);
 
 	my_cpu = cpu_number();
 	my_word = &cpu_data_ptr[my_cpu]->cpu_signals;
@@ -697,6 +575,10 @@ cpu_signal_handler(x86_saved_state_t *regs)
 		if (regs == NULL) {
 			/* Called to poll only for cross-calls and TLB flush */
 			break;
+		} else if (i_bit(MP_MAINTENANCE, my_word)) {
+			DBGLOG(cpu_handle, my_cpu, MP_MAINTENANCE);
+			i_bit_clear(MP_MAINTENANCE, my_word);
+			maintenance_ack_ipi(my_cpu);
 		} else if (i_bit(MP_AST, my_word)) {
 			DBGLOG(cpu_handle, my_cpu, MP_AST);
 			i_bit_clear(MP_AST, my_word);
@@ -704,6 +586,20 @@ cpu_signal_handler(x86_saved_state_t *regs)
 		}
 	} while (*my_word);
 
+	return 0;
+}
+
+long
+NMI_pte_corruption_callback(__unused void *arg0, __unused void *arg1, uint16_t lcpu)
+{
+	static char     pstr[256];      /* global since this callback is serialized */
+	void            *stackptr;
+	__asm__ volatile ("movq %%rbp, %0" : "=m" (stackptr));
+
+	snprintf(&pstr[0], sizeof(pstr),
+	    "Panic(CPU %d): PTE corruption detected on PTEP 0x%llx VAL 0x%llx\n",
+	    lcpu, (unsigned long long)(uintptr_t)PTE_corrupted_ptr, *(uint64_t *)PTE_corrupted_ptr);
+	panic_i386_backtrace(stackptr, 128, &pstr[0], TRUE, current_cpu_datap()->cpu_int_state);
 	return 0;
 }
 
@@ -734,25 +630,30 @@ NMIInterruptHandler(x86_saved_state_t *regs)
 	}
 
 	if (NMI_panic_reason == SPINLOCK_TIMEOUT) {
+		lck_spinlock_to_info_t lsti;
+
+		lsti = os_atomic_load(&lck_spinlock_timeout_in_progress, acquire);
 		snprintf(&pstr[0], sizeof(pstr),
-		    "Panic(CPU %d, time %llu): NMIPI for spinlock acquisition timeout, spinlock: %p, spinlock owner: %p, current_thread: %p, spinlock_owner_cpu: 0x%x\n",
-		    cpu_number(), now, spinlock_timed_out, (void *) spinlock_timed_out->interlock.lock_data, current_thread(), spinlock_owner_cpu);
-		panic_i386_backtrace(stackptr, 64, &pstr[0], TRUE, regs);
+		    "Panic(CPU %d, time %llu): NMIPI for spinlock acquisition timeout, spinlock: %p, "
+		    "spinlock owner: %p, current_thread: %p, spinlock_owner_cpu: 0x%x\n",
+		    cpu_number(), now, lsti->lock, (void *)lsti->owner_thread_cur,
+		    current_thread(), lsti->owner_cpu);
+		panic_i386_backtrace(stackptr, 128, &pstr[0], TRUE, regs);
 	} else if (NMI_panic_reason == TLB_FLUSH_TIMEOUT) {
 		snprintf(&pstr[0], sizeof(pstr),
 		    "Panic(CPU %d, time %llu): NMIPI for unresponsive processor: TLB flush timeout, TLB state:0x%x\n",
 		    cpu_number(), now, current_cpu_datap()->cpu_tlb_invalid);
-		panic_i386_backtrace(stackptr, 48, &pstr[0], TRUE, regs);
+		panic_i386_backtrace(stackptr, 128, &pstr[0], TRUE, regs);
 	} else if (NMI_panic_reason == CROSSCALL_TIMEOUT) {
 		snprintf(&pstr[0], sizeof(pstr),
 		    "Panic(CPU %d, time %llu): NMIPI for unresponsive processor: cross-call timeout\n",
 		    cpu_number(), now);
-		panic_i386_backtrace(stackptr, 64, &pstr[0], TRUE, regs);
+		panic_i386_backtrace(stackptr, 128, &pstr[0], TRUE, regs);
 	} else if (NMI_panic_reason == INTERRUPT_WATCHDOG) {
 		snprintf(&pstr[0], sizeof(pstr),
 		    "Panic(CPU %d, time %llu): NMIPI for unresponsive processor: interrupt watchdog for vector 0x%x\n",
 		    cpu_number(), now, vector_timed_out);
-		panic_i386_backtrace(stackptr, 64, &pstr[0], TRUE, regs);
+		panic_i386_backtrace(stackptr, 128, &pstr[0], TRUE, regs);
 	}
 
 #if MACH_KDP
@@ -774,9 +675,11 @@ NMIInterruptHandler(x86_saved_state_t *regs)
 		 */
 		if (__sync_bool_compare_and_swap(&mp_kdp_is_NMI, FALSE, TRUE)) {
 			kprintf_break_lock();
-			kprintf("Debugger entry requested by NMI\n");
-			kdp_i386_trap(T_DEBUG, saved_state64(regs), 0, 0);
-			printf("Debugger entry requested by NMI\n");
+
+			DebuggerWithContext(EXC_BREAKPOINT, saved_state64(regs),
+			    "requested by NMI", DEBUGGER_OPTION_NONE,
+			    (unsigned long)(char *)__builtin_return_address(0));
+
 			mp_kdp_is_NMI = FALSE;
 		} else {
 			mp_kdp_wait(FALSE, FALSE);
@@ -791,7 +694,6 @@ NMIInterruptHandler(x86_saved_state_t *regs)
 NMExit:
 	return 1;
 }
-
 
 /*
  * cpu_interrupt is really just to be used by the scheduler to
@@ -809,7 +711,7 @@ cpu_interrupt(int cpu)
 		did_IPI = TRUE;
 	}
 
-	KERNEL_DEBUG_CONSTANT(MACHDBG_CODE(DBG_MACH_SCHED, MACH_REMOTE_AST), cpu, did_IPI, 0, 0, 0);
+	KDBG_RELEASE(MACHDBG_CODE(DBG_MACH_SCHED, MACH_REMOTE_AST), cpu, did_IPI);
 }
 
 /*
@@ -960,23 +862,27 @@ mp_safe_spin_lock(usimple_lock_t lock)
 	if (ml_get_interrupts_enabled()) {
 		simple_lock(lock, LCK_GRP_NULL);
 		return TRUE;
-	} else {
-		uint64_t tsc_spin_start = rdtsc64();
-		while (!simple_lock_try(lock, LCK_GRP_NULL)) {
-			cpu_signal_handler(NULL);
-			if (mp_spin_timeout(tsc_spin_start)) {
-				uint32_t lock_cpu;
-				uintptr_t lowner = (uintptr_t)
-				    lock->interlock.lock_data;
-				spinlock_timed_out = lock;
-				lock_cpu = spinlock_timeout_NMI(lowner);
-				NMIPI_panic(cpu_to_cpumask(lock_cpu), SPINLOCK_TIMEOUT);
-				panic("mp_safe_spin_lock() timed out, lock: %p, owner thread: 0x%lx, current_thread: %p, owner on CPU 0x%x, time: %llu",
-				    lock, lowner, current_thread(), lock_cpu, mach_absolute_time());
-			}
-		}
-		return FALSE;
 	}
+
+	lck_spinlock_to_info_t lsti;
+	uint64_t tsc_spin_start = rdtsc64();
+
+	while (!simple_lock_try(lock, LCK_GRP_NULL)) {
+		cpu_signal_handler(NULL);
+		if (mp_spin_timeout(tsc_spin_start)) {
+			uintptr_t lowner = (uintptr_t)lock->interlock.lock_data;
+
+			lsti = lck_spinlock_timeout_hit(lock, lowner);
+			NMIPI_panic(cpu_to_cpumask(lsti->owner_cpu), SPINLOCK_TIMEOUT);
+			panic("mp_safe_spin_lock() timed out, lock: %p, "
+			    "owner thread: 0x%lx, current_thread: %p, "
+			    "owner on CPU 0x%x, time: %llu",
+			    lock, lowner, current_thread(),
+			    lsti->owner_cpu, mach_absolute_time());
+		}
+	}
+
+	return FALSE;
 }
 
 /*
@@ -1322,7 +1228,7 @@ mp_cpus_call_cpu_init(int cpu)
 	simple_lock_init(&cqp->lock, 0);
 	queue_init(&cqp->queue);
 	for (i = 0; i < MP_CPUS_CALL_BUFS_PER_CPU; i++) {
-		callp = (mp_call_t *) kalloc(sizeof(mp_call_t));
+		callp = zalloc_permanent_type(mp_call_t);
 		mp_call_free(callp);
 	}
 
@@ -1364,6 +1270,9 @@ mp_cpus_call_action(void)
 	mp_call_head_unlock(cqp, intrs_enabled);
 }
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type"
+
 /*
  * mp_cpus_call() runs a given function on cpus specified in a given cpu mask.
  * Possible modes are:
@@ -1392,6 +1301,8 @@ mp_cpus_call(
 		NULL,
 		NULL);
 }
+
+#pragma clang diagnostic pop
 
 static void
 mp_cpus_call_wait(boolean_t     intrs_enabled,
@@ -1469,7 +1380,7 @@ mp_cpus_call1(
 	 */
 	mp_disable_preemption();
 	intrs_enabled = ml_get_interrupts_enabled();
-	topo_lock = (cpus != cpu_to_cpumask(master_cpu));
+	topo_lock = (cpus != cpu_to_cpumask(boot_cpu_id));
 	if (topo_lock) {
 		ml_set_interrupts_enabled(FALSE);
 		(void) mp_safe_spin_lock(&x86_topo_lock);
@@ -1649,8 +1560,7 @@ mp_cpus_kick(cpumask_t cpus)
 	mp_safe_spin_lock(&x86_topo_lock);
 
 	for (cpu = 0; cpu < (cpu_t) real_ncpus; cpu++) {
-		if ((cpu == (cpu_t) cpu_number())
-		    || ((cpu_to_cpumask(cpu) & cpus) == 0)
+		if (((cpu_to_cpumask(cpu) & cpus) == 0)
 		    || !cpu_is_running(cpu)) {
 			continue;
 		}
@@ -1699,13 +1609,20 @@ i386_deactivate_cpu(void)
 	/*
 	 * Move all of this cpu's timers to the master/boot cpu,
 	 * and poke it in case there's a sooner deadline for it to schedule.
+	 * We don't need to wait for it to ack the IPI.
 	 */
-	timer_queue_shutdown(&cdp->rtclock_timer.queue);
-	mp_cpus_call(cpu_to_cpumask(master_cpu), ASYNC, timer_queue_expire_local, NULL);
+	timer_queue_shutdown(boot_cpu_id,
+	    &cdp->rtclock_timer.queue,
+	    &cpu_datap(boot_cpu_id)->rtclock_timer.queue);
 
-#if MONOTONIC
-	mt_cpu_down(cdp);
-#endif /* MONOTONIC */
+	mp_cpus_call(cpu_to_cpumask(boot_cpu_id), NOSYNC, timer_queue_expire_local, NULL);
+
+#if CONFIG_CPU_COUNTERS
+	cpc_cpu_transition(CPC_CPU_OFFLINE, cdp);
+#endif /* CONFIG_CPU_COUNTERS */
+#if KPERF
+	kptimer_stop_curcpu();
+#endif /* KPERF */
 
 	/*
 	 * Open an interrupt window
@@ -1738,10 +1655,10 @@ volatile boolean_t      mp_kdp_trap = FALSE;
 volatile boolean_t      mp_kdp_is_NMI = FALSE;
 volatile unsigned long  mp_kdp_ncpus;
 boolean_t               mp_kdp_state;
-
+bool                    mp_kdp_is_stackshot = false;
 
 void
-mp_kdp_enter(boolean_t proceed_on_failure)
+mp_kdp_enter(boolean_t proceed_on_failure, bool is_stackshot)
 {
 	unsigned int    cpu;
 	unsigned int    ncpus = 0;
@@ -1757,6 +1674,7 @@ mp_kdp_enter(boolean_t proceed_on_failure)
 	 */
 	mp_kdp_state = ml_set_interrupts_enabled(FALSE);
 	my_cpu = cpu_number();
+	mp_kdp_is_stackshot = is_stackshot;
 
 	if (my_cpu == (unsigned) debugger_cpu) {
 		kprintf("\n\nRECURSIVE DEBUGGER ENTRY DETECTED\n\n");
@@ -1888,7 +1806,7 @@ mp_kdp_enter(boolean_t proceed_on_failure)
 				}
 			}
 		}
-	} else {
+	} else if (NMI_panic_reason != PTE_CORRUPTION) {  /* In the pte corruption case, the detecting CPU has already NMIed other CPUs */
 		for (cpu = 0; cpu < real_ncpus; cpu++) {
 			if (cpu == my_cpu || !cpu_is_running(cpu)) {
 				continue;
@@ -1938,8 +1856,10 @@ cpu_signal_pending(int cpu, mp_event_t event)
 
 long
 kdp_x86_xcpu_invoke(const uint16_t lcpu, kdp_x86_xcpu_func_t func,
-    void *arg0, void *arg1)
+    void *arg0, void *arg1, uint64_t timeout)
 {
+	uint64_t now;
+
 	if (lcpu > (real_ncpus - 1)) {
 		return -1;
 	}
@@ -1954,7 +1874,9 @@ kdp_x86_xcpu_invoke(const uint16_t lcpu, kdp_x86_xcpu_func_t func,
 	kdp_xcpu_call_func.arg1 = arg1;
 	kdp_xcpu_call_func.cpu  = lcpu;
 	DBG("Invoking function %p on CPU %d\n", func, (int32_t)lcpu);
-	while (kdp_xcpu_call_func.cpu != KDP_XCPU_NONE) {
+	now = mach_absolute_time();
+	while (kdp_xcpu_call_func.cpu != KDP_XCPU_NONE &&
+	    (timeout == 0 || (mach_absolute_time() - now) < timeout)) {
 		cpu_pause();
 	}
 	return kdp_xcpu_call_func.ret;
@@ -1983,7 +1905,18 @@ mp_kdp_wait(boolean_t flush, boolean_t isNMI)
 	mca_check_save();
 #endif
 
+	/* If this is a stackshot, setup the CPU state before signalling we've entered the debugger. */
+	if (mp_kdp_is_stackshot) {
+		stackshot_cpu_preflight();
+	}
+
 	atomic_incl((volatile long *)&mp_kdp_ncpus, 1);
+
+	/* If this is a stackshot, join in on the fun. */
+	if (mp_kdp_is_stackshot) {
+		stackshot_aux_cpu_entry();
+	}
+
 	while (mp_kdp_trap || (isNMI == TRUE)) {
 		/*
 		 * A TLB shootdown request may be pending--this would result
@@ -2012,6 +1945,7 @@ mp_kdp_exit(void)
 
 	debugger_exit_time = mach_absolute_time();
 
+	mp_kdp_is_stackshot = false;
 	mp_kdp_trap = FALSE;
 	mfence();
 
@@ -2060,21 +1994,32 @@ void
 cause_ast_check(
 	processor_t     processor)
 {
+	assert(processor != PROCESSOR_NULL);
+
 	int     cpu = processor->cpu_id;
 
 	if (cpu != cpu_number()) {
 		i386_signal_cpu(cpu, MP_AST, ASYNC);
-		KERNEL_DEBUG_CONSTANT(MACHDBG_CODE(DBG_MACH_SCHED, MACH_REMOTE_AST), cpu, 1, 0, 0, 0);
+		KDBG_RELEASE(MACHDBG_CODE(DBG_MACH_SCHED, MACH_REMOTE_AST), cpu, 1);
 	}
 }
 
 void
-slave_machine_init(void *param)
+cause_maintenance_ipi(int cpu)
+{
+	if (cpu != cpu_number()) {
+		i386_signal_cpu(cpu, MP_MAINTENANCE, ASYNC);
+	}
+}
+
+
+void
+machine_cpu_reinit(void *param)
 {
 	/*
 	 * Here in process context, but with interrupts disabled.
 	 */
-	DBG("slave_machine_init() CPU%d\n", get_cpu_number());
+	DBG("machine_cpu_reinit() CPU%d\n", get_cpu_number());
 
 	if (param == FULL_SLAVE_INIT) {
 		/*
@@ -2090,6 +2035,18 @@ int
 cpu_number(void)
 {
 	return get_cpu_number();
+}
+
+vm_offset_t
+current_percpu_base(void)
+{
+	return get_current_percpu_base();
+}
+
+vm_offset_t
+other_percpu_base(int cpu)
+{
+	return cpu_datap(cpu)->cpu_pcpu_base;
 }
 
 static void
@@ -2138,8 +2095,8 @@ free_warm_timer_call(timer_call_t call)
  */
 static void
 cpu_warm_timer_call_func(
-	call_entry_param_t p0,
-	__unused call_entry_param_t p1)
+	timer_call_param_t p0,
+	__unused timer_call_param_t p1)
 {
 	free_warm_timer_call((timer_call_t)p0);
 	return;
@@ -2172,7 +2129,7 @@ ml_interrupt_prewarm(
 	cpu_t ct;
 
 	if (ml_get_interrupts_enabled() == FALSE) {
-		panic("%s: Interrupts disabled?\n", __FUNCTION__);
+		panic("%s: Interrupts disabled?", __FUNCTION__);
 	}
 
 	/*
@@ -2198,7 +2155,7 @@ ml_interrupt_prewarm(
 	/*
 	 * For now, non-local interrupts happen on the master processor.
 	 */
-	ct = mp_cpus_call(cpu_to_cpumask(master_cpu), SYNC, _cpu_warm_setup, &cwd);
+	ct = mp_cpus_call(cpu_to_cpumask(boot_cpu_id), SYNC, _cpu_warm_setup, &cwd);
 	if (ct == 0) {
 		free_warm_timer_call(call);
 		return KERN_FAILURE;

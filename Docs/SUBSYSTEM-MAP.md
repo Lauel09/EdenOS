@@ -20,7 +20,7 @@ Use this map to jump directly to files and single-component builds. **Never scan
 | **Auth / Net / Security** | `Frameworks/{Security,Network,CFNetwork,Kerberos,GSS,LDAP,SystemConfiguration}/`, `Services/securityd/`, `SysApps/{configd,ipconfigd,mDNSResponder}/` | Shared OpenSSL 3.5 LTS + `libcurl` |
 | **Audio / Media / GPU** | `Services/coreaudiod/`, `Frameworks/{CoreAudio,AudioToolbox,CoreMedia,AVFoundation,VideoToolbox,Metal,OpenGL}/`, `Libraries/VulkanMetal/` | Mesa Vulkan 1.3 + Indium/Iridium + shared FFmpeg |
 | **Core Daemons** | `CoreServices/{cfprefsd,diskarbitrationd,distnoted,fseventsd,logd,lsd,pboard,ReportCrash,usernoted}/` | LaunchAgents/Daemons in `SystemLibrary/Launch{Daemons,Agents}/` |
-| **Apps & Staging** | `Applications/`, `ISO/`, `tools/mkimage.sh`, `tools/qemu/eden-desktop.sh` | Desktop image staging & QEMU launch |
+| **Apps & Staging** | `Applications/`, `tools/mkimage.sh`, `tools/qemu/eden-desktop.sh` | Desktop image staging & QEMU launch |
 | **Tests & Gates** | `tools/tests/` (`tools/tests/INDEX.md`) | Host-first parity probes + dual-arch gates |
 
 ## Standard One-Liner Commands

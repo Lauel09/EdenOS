@@ -483,7 +483,7 @@ struct dyld_cache_patchable_location
 
 
 
-#define MACOSX_DYLD_SHARED_CACHE_DIR       "/private/var/db/dyld/"
+#define MACOSX_DYLD_SHARED_CACHE_DIR       "/System/Library/dyld/"
 #define IPHONE_DYLD_SHARED_CACHE_DIR       "/System/Library/Caches/com.apple.dyld/"
 #if !TARGET_OS_SIMULATOR
   #define DYLD_SHARED_CACHE_BASE_NAME        "dyld_shared_cache_"

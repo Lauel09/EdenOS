@@ -48,7 +48,7 @@ Rules for all EdenOS contributors and AI agents. `Kernel/`, `CoreServices/SkyLig
 ## Code Zones & Clean-Room Hygiene
 | Zone | Trees | Rule |
 |---|---|---|
-| Eden-original | `tools/`, `ISO/`, `Kernel/ravynkern/`, `CoreServices/`, `Applications/`, new glue in `Frameworks/` | 4-line header from `CONTRIBUTING.md` (license, name, email, year). Atlas/Pulse/Beacon are `GPL-3.0-only` + `LICENSES/EdenOS-app-exception.txt`, the rest `MPL-2.0`; never move app code into MPL. On conflict with Apple-faithful code, fix the Eden code |
+| Eden-original | `tools/`, `Kernel/ravynkern/`, `CoreServices/`, `Applications/`, new glue in `Frameworks/` | 4-line header from `CONTRIBUTING.md` (license, name, email, year). Atlas/Pulse/Beacon are `GPL-3.0-only` + `LICENSES/EdenOS-app-exception.txt`, the rest `MPL-2.0`; never move app code into MPL. On conflict with Apple-faithful code, fix the Eden code |
 | Apple imports (`APSL-2.0`) | `Kernel/xnu`, `Kernel/Extensions`, `Libraries/Libsystem`, `dyld`, `libdispatch`, `Developer/{cctools,mig,ld64}` | Never reformat or bend; smallest guarded fix only; keep license headers |
 | Vendored 3P / FreeBSD | `Developer/Default.xctoolchain/llvm`, `contrib/`, `Libraries/{ICU,zlib,libxml2,...}`, `BSD/` | Minimal changes; keep upstream headers; add `_PROVENANCE` and a `LICENSES.md` row |
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # E2 helper: rebuild one kext in this worktree and stage it into both the SDK
-# and the guest sysroot.  kbuild-safe.sh rebuilds the kernel but not Extensions.
+# and the guest sysroot.  The kbuild scripts rebuild the kernel but not Extensions.
 # Usage: E2-build-kext.sh EdenAHCIPort|msdosfs
 set -eu
 KEXT=${1:?usage: E2-build-kext.sh KEXT}

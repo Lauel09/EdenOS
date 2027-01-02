@@ -20,7 +20,7 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -w -momit-leaf-frame-pointer \
 	-DOS_VARIANT_NOTRESOLVED -DOS_VARIANT_RESOLVED \
 	-Wno-int-conversion -Wno-implicit-int \
 	-Wno-implicit-function-declaration \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
+	-DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	-I${.CURDIR:H}/libsystem_kernel/mig_hdr/include \
 	-I${.CURDIR:H}/private -I${.CURDIR}/internal \
 	-I${.CURDIR}/resolver -I${EDEN_SDKROOT}${SLF}/${SYSPRIVHDR} \

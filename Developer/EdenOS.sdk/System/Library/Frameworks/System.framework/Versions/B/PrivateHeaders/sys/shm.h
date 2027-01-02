@@ -109,7 +109,11 @@ typedef unsigned short  shmatt_t;
  *		headers at this time, to avoid the resulting namespace
  *		pollution, which is why we discourages its use.
  */
+#if __arm64__
+#define SHMLBA      (16*1024)   /* [XSI] Segment low boundary address multiple*/
+#else /* __arm64__ */
 #define SHMLBA      4096        /* [XSI] Segment low boundary address multiple*/
+#endif /* __arm64__ */
 
 /* "official" access mode definitions; somewhat braindead since you have
  *  to specify (SHM_* >> 3) for group and (SHM_* >> 6) for world permissions */
@@ -177,11 +181,7 @@ __BEGIN_DECLS
 int     shmsys(int, ...);
 #endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 void    *shmat(int, const void *, int);
-#ifndef LIBC_ALIAS_SHMCTL
 int     shmctl(int, int, struct shmid_ds *) __DARWIN_ALIAS(shmctl);
-#else /* LIBC_ALIAS_SHMCTL */
-int     shmctl(int, int, struct shmid_ds *) LIBC_ALIAS(shmctl);
-#endif /* !LIBC_ALIAS_SHMCTL */
 int     shmdt(const void *);
 int     shmget(key_t, size_t, int);
 __END_DECLS

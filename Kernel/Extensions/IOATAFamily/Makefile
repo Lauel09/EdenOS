@@ -36,7 +36,7 @@ CFLAGS = -Wno-sign-conversion \
 	-I${.CURDIR:H}/IOATAFamily \
 	-I${.CURDIR:H}/IOGraphics/IONDRVSupport \
 	-I${ROOT_SOURCE_DIR}/Frameworks \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
+	-I${XNU_EXPORT_HDRS}/osfmk \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/libkmod/include
 
 ${.OBJDIR}/IOATARegI386.h: ${.CURDIR}/IOKit/ata/IOATARegI386.h

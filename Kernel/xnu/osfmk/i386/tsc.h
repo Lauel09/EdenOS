@@ -43,7 +43,7 @@
 #define BASE_NHM_CLOCK_SOURCE   133333333ULL
 #define BASE_ART_CLOCK_SOURCE           24000000ULL     /* 24MHz */
 #define BASE_ART_CLOCK_SOURCE_SP        25000000ULL     /* 25MHz */
-#define BASE_ART_CLOCK_SOURCE_MTL       38400000ULL     /* 38.4MHz */
+#define BASE_ART_CLOCK_SOURCE_ATOM      19200000ULL     /* 19.2MHz */
 #define IA32_PERF_STS                   0x198
 #define SLOW_TSC_THRESHOLD      1000067800      /* if slower, nonzero shift required in nanotime() algorithm */
 
@@ -79,7 +79,22 @@ typedef struct tscInfo tscInfo_t;
 extern void tsc_get_info(tscInfo_t *info);
 
 extern void tsc_init(void);
-extern void tsc_sync_init_deferred(void);
+
+#ifdef MACH_KERNEL_PRIVATE
+#include <mach/boolean.h>
+/* TRUE until the local APIC timer frequency is known. */
+extern boolean_t tsc_apic_frequency_unknown;
+extern void tsc_set_apic_frequency(uint64_t frequency);
+
+/* tsc_pit.c */
+extern uint64_t tsc_pit_frequency(void);
+#endif
+
+#if DEVELOPMENT || DEBUG
+extern void cpu_data_tsc_sync_deltas_string(char *buf, uint32_t buflen,
+    uint32_t start_cpu, uint32_t end_cpu);
+#endif
+
 #endif /* ASSEMBLER */
 #endif /* _I386_TSC_H_ */
 #endif /* KERNEL_PRIVATE */

@@ -65,6 +65,7 @@
 #define _SYS_VMMETER_H_
 
 #include <sys/appleapiopts.h>
+#include <stdint.h>
 
 #ifdef __APPLE_API_OBSOLETE
 /*
@@ -134,9 +135,6 @@ struct vmtotal {
 	int32_t t_armshr;       /* active shared real memory */
 	int32_t t_free;         /* free memory pages */
 };
-#ifdef KERNEL
-extern struct   vmtotal total;
-#endif
 
 #endif /*__APPLE_API_OBSOLETE */
 

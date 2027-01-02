@@ -68,6 +68,11 @@
 
 #include "kxld_object.h"
 
+/* NXArchInfo and friends are deprecated */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+
 extern boolean_t isSplitKext;
 extern boolean_t isOldInterface;
 
@@ -728,6 +733,14 @@ init_from_final_linked_image(KXLDObject *object, u_int *filetype_out,
 			break;
 		case LC_DYSYMTAB:
 			object->dysymtab_hdr = (struct dysymtab_command *) cmd_hdr;
+#if KERNEL
+			/* The running kernel is not relocated, and its relocation
+			 * entries cannot be found by their file offsets in memory.
+			 */
+			if (kxld_object_is_kernel(object)) {
+				break;
+			}
+#endif /* KERNEL */
 			rval = kxld_reloc_create_macho(&object->extrelocs, &object->relocator,
 			    (struct relocation_info *) ((void *) (my_file + object->dysymtab_hdr->extreloff)),
 			    object->dysymtab_hdr->nextrel);
@@ -2723,3 +2736,5 @@ target_supports_slideable_kexts(const KXLDObject *object)
 	return object->cputype != CPU_TYPE_I386 && object->include_kaslr_relocs;
 }
 #endif  /* KXLD_PIC_KEXTS */
+
+#pragma clang diagnostic pop

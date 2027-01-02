@@ -63,14 +63,14 @@
 
 #ifndef _NETINET_IN_H_
 #define _NETINET_IN_H_
+
 #include <sys/appleapiopts.h>
-#include <sys/_types.h>
 #include <stdint.h>             /* uint(8|16|32)_t */
 
 #include <Availability.h>
 
-#include <sys/_types/_in_addr_t.h>
 
+#include <sys/_types/_in_addr_t.h>
 #include <sys/_types/_in_port_t.h>
 
 /*
@@ -210,7 +210,6 @@
 #define IPPROTO_SCTP            132             /* SCTP */
 /* 253-254: Experimentation and testing; 255: Reserved (RFC3692) */
 /* BSD Private, local use, namespace incursion */
-#define IPPROTO_QUIC            253             /* QUIC protocol (Over UDP) */
 #define IPPROTO_DIVERT          254             /* divert pseudo-protocol */
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 #define IPPROTO_RAW             255             /* raw IP packet */
@@ -361,13 +360,6 @@ struct in_addr {
 	                 (((u_int32_t)(i) & 0xfff00000) == 0xac100000) || \
 	                 (((u_int32_t)(i) & 0xffff0000) == 0xc0a80000))
 
-#define IN_SHARED_ADDRESS_SPACE(i) ((((u_int32_t)(i)) & (u_int32_t)0xffc00000) \
-	                            == (u_int32_t)0x64400000)
-
-#define IN_DS_LITE(i) ((((u_int32_t)(i)) & (u_int32_t)0xfffffff8) == (u_int32_t)0xc0000000)
-
-#define IN_6TO4_RELAY_ANYCAST(i) ((((u_int32_t)(i)) & (u_int32_t)IN_CLASSC_NET) == (u_int32_t)0xc0586300)
-
 #define IN_LOCAL_GROUP(i)       (((u_int32_t)(i) & 0xffffff00) == 0xe0000000)
 
 #define IN_ANY_LOCAL(i)         (IN_LINKLOCAL(i) || IN_LOCAL_GROUP(i))
@@ -390,33 +382,6 @@ struct sockaddr_in {
 #define IN_ARE_ADDR_EQUAL(a, b) \
     (bcmp(&(a)->s_addr, &(b)->s_addr, \
 	sizeof (struct in_addr)) == 0)
-
-/*
- * sockaddr_in with scope ID field; this is used internally to keep
- * track of scoped route entries in the routing table.  The fact that
- * such a value is embedded in the structure is an artifact of the
- * current implementation which could change in future.
- */
-struct sockaddr_inifscope {
-	__uint8_t       sin_len;
-	sa_family_t     sin_family;
-	in_port_t       sin_port;
-	struct  in_addr sin_addr;
-	/*
-	 * To avoid possible conflict with an overlaid sockaddr_inarp
-	 * having sin_other set to SIN_PROXY, we use the first 4-bytes
-	 * of sin_zero since sin_srcaddr is one of the unused fields
-	 * in sockaddr_inarp.
-	 */
-	union {
-		char    sin_zero[8];
-		struct {
-			__uint32_t      ifscope;
-		} _in_index;
-	} un;
-#define sin_scope_id    un._in_index.ifscope
-};
-
 
 #define INET_ADDRSTRLEN                 16
 
@@ -468,6 +433,7 @@ struct ip_opts {
 #define IP_PKTINFO              26   /* get pktinfo on recv socket, set src on sent dgram  */
 #define IP_RECVPKTINFO          IP_PKTINFO      /* receive pktinfo w/dgram */
 #define IP_RECVTOS              27   /* bool; receive IP TOS w/dgram */
+#define IP_DONTFRAG             28   /* don't fragment packet */
 
 #define IP_FW_ADD               40   /* add a firewall rule to chain */
 #define IP_FW_DEL               41   /* delete a firewall rule from chain */
@@ -510,10 +476,7 @@ struct ip_opts {
 #define MCAST_BLOCK_SOURCE              84   /* block a source */
 #define MCAST_UNBLOCK_SOURCE            85   /* unblock a source */
 
-#define IP_FORCE_OUT_IFP        69   /* not implemented; use IP_BOUND_IF instead */
-#define IP_NO_IFT_CELLULAR      6969 /* for internal use only */
-#define IP_NO_IFT_PDP           IP_NO_IFT_CELLULAR /* deprecated */
-#define IP_OUT_IF               9696 /* for internal use only */
+/* See in_private.h for additional options */
 
 /*
  * Defaults and limits for options
@@ -665,7 +628,6 @@ struct in_pktinfo {
  */
 #define IPPROTO_MAXID   (IPPROTO_AH + 1)        /* don't list to IPPROTO_MAX */
 
-
 /*
  * Names for IP sysctl objects
  */
@@ -696,53 +658,6 @@ struct in_pktinfo {
 #include <netinet6/in6.h>
 #undef __KAME_NETINET_IN_H_INCLUDED_
 
-/*
- * Minimal sized structure to hold an IPv4 or IPv6 socket address
- * as sockaddr_storage can waste memory
- */
-union sockaddr_in_4_6 {
-	struct sockaddr         sa;
-	struct sockaddr_in      sin;
-	struct sockaddr_in6     sin6;
-};
-#define CLAT46_HDR_EXPANSION_OVERHD     (sizeof(struct ip6_hdr) - sizeof(struct ip))
-
-/*
- * Recommended DiffServ Code Point values
- */
-
-#define _DSCP_DF        0       /* RFC 2474 */
-
-#define _DSCP_CS0       0       /* RFC 2474 */
-#define _DSCP_CS1       8       /* RFC 2474 */
-#define _DSCP_CS2       16      /* RFC 2474 */
-#define _DSCP_CS3       24      /* RFC 2474 */
-#define _DSCP_CS4       32      /* RFC 2474 */
-#define _DSCP_CS5       40      /* RFC 2474 */
-#define _DSCP_CS6       48      /* RFC 2474 */
-#define _DSCP_CS7       56      /* RFC 2474 */
-
-#define _DSCP_EF        46      /* RFC 2474 */
-#define _DSCP_VA        44      /* RFC 5865 */
-
-#define _DSCP_AF11      10      /* RFC 2597 */
-#define _DSCP_AF12      12      /* RFC 2597 */
-#define _DSCP_AF13      14      /* RFC 2597 */
-#define _DSCP_AF21      18      /* RFC 2597 */
-#define _DSCP_AF22      20      /* RFC 2597 */
-#define _DSCP_AF23      22      /* RFC 2597 */
-#define _DSCP_AF31      26      /* RFC 2597 */
-#define _DSCP_AF32      28      /* RFC 2597 */
-#define _DSCP_AF33      30      /* RFC 2597 */
-#define _DSCP_AF41      34      /* RFC 2597 */
-#define _DSCP_AF42      36      /* RFC 2597 */
-#define _DSCP_AF43      38      /* RFC 2597 */
-
-#define _DSCP_52        52      /* Wi-Fi WMM Certification: Sigma */
-
-#define _MAX_DSCP       63      /* coded on 6 bits */
-
-
 
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 __BEGIN_DECLS
@@ -751,4 +666,7 @@ struct sockaddr;
 int        bindresvport_sa(int, struct sockaddr *);
 __END_DECLS
 #endif
+
+#include <netinet/in_private.h>
+
 #endif /* _NETINET_IN_H_ */

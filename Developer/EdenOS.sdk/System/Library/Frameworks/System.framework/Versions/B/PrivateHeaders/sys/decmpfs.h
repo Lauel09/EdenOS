@@ -32,7 +32,9 @@
 #include <sys/kdebug.h>
 #include <sys/kernel_types.h>
 #include <sys/vnode.h>
+#include <sys/cdefs.h>
 
+__BEGIN_DECLS
 /*
  * Please switch on @DECMPFS_ENABLE_KDEBUG_TRACES to enable tracepoints.
  * Tracepoints are compiled out by default to eliminate any overhead due to
@@ -170,6 +172,8 @@ typedef struct {
 	void *buf;
 	user_ssize_t size;
 } decmpfs_vector;
+
+__END_DECLS
 
 
 #endif /* _SYS_DECMPFS_H_ */

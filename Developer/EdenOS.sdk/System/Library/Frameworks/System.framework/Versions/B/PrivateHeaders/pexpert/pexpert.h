@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2009 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2019 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -29,6 +29,7 @@
 #define _PEXPERT_PEXPERT_H_
 
 #include <sys/cdefs.h>
+
 
 
 __BEGIN_DECLS
@@ -68,6 +69,8 @@ int PE_stub_poll_input(unsigned int options, char *c);
 boolean_t PE_panic_debugging_enabled(void);
 
 void PE_mark_hwaccess(uint64_t thread);
+void PE_mark_hwaccess_data(uint8_t type, uint8_t size, uint64_t paddr);
+
 #endif /* defined(__arm__) || defined(__arm64__) */
 
 /* Return the offset of the specified address into the panic region */
@@ -82,15 +85,19 @@ void PE_init_panicheader(
 void PE_update_panicheader_nestedpanic(
 	void);
 
+/* Invokes AppleARMIO::handlePlatformError() if present */
+bool PE_handle_platform_error(
+	vm_offset_t far);
 
-void PE_init_kprintf(
-	boolean_t vm_initialized);
 
 extern int32_t gPESerialBaud;
 
 extern uint8_t gPlatformECID[8];
 
 extern uint32_t gPlatformMemoryID;
+#if defined(XNU_TARGET_OS_XR)
+extern uint32_t gPlatformChipRole;
+#endif /* not XNU_TARGET_OS_XR */
 
 unsigned int PE_init_taproot(vm_offset_t *taddr);
 
@@ -101,7 +108,27 @@ void PE_init_printf(
 
 extern void (*PE_putc)(char c);
 
+/*
+ * Perform pre-lockdown IOKit initialization.
+ * This is guaranteed to execute prior to machine_lockdown().
+ * The precise operations performed by this function depend upon
+ * the security model employed by the platform, but in general this
+ * function should be expected to at least perform basic C++ runtime
+ * and I/O registry initialization.
+ */
 void PE_init_iokit(
+	void);
+
+/*
+ * Perform post-lockdown IOKit initialization.
+ * This is guaranteed to execute after machine_lockdown().
+ * The precise operations performed by this function depend upon
+ * the security model employed by the platform.  For example, if
+ * the platform treats machine_lockdown() as a strict security
+ * checkpoint, general-purpose IOKit matching may not begin until
+ * this function is called.
+ */
+void PE_lockdown_iokit(
 	void);
 
 struct clock_frequency_info_t {
@@ -150,6 +177,9 @@ void PE_register_timebase_callback(timebase_callback_func callback);
 void PE_call_timebase_callback(void);
 
 
+extern bool disable_serial_output;
+extern bool disable_kprintf_output;
+
 #ifndef _FN_KPRINTF
 #define _FN_KPRINTF
 void kprintf(const char *fmt, ...) __printflike(1, 2);
@@ -167,18 +197,11 @@ enum {
 	kPEReadTOD,
 	kPEWriteTOD
 };
-extern int (*PE_read_write_time_of_day)(
-	unsigned int options,
-	long * secs);
 
 enum {
 	kPEWaitForInput     = 0x00000001,
 	kPERawInput         = 0x00000002
 };
-extern int (*PE_write_IIC)(
-	unsigned char addr,
-	unsigned char reg,
-	unsigned char data);
 
 /* Private Stuff - eventually put in pexpertprivate.h */
 enum {
@@ -248,6 +271,7 @@ typedef struct PE_state {
 	PE_Video        video;
 	void            *deviceTreeHead;
 	void            *bootArgs;
+	vm_size_t       deviceTreeSize;
 } PE_state_t;
 
 extern PE_state_t PE_state;
@@ -260,6 +284,12 @@ extern boolean_t PE_parse_boot_argn(
 	void            *arg_ptr,
 	int                     max_arg);
 
+extern boolean_t PE_boot_arg_uint64_eq(const char *arg_string, uint64_t value);
+
+extern boolean_t PE_parse_boot_arg_str(
+	const char *arg_string,
+	char *      arg_ptr,
+	int         size);
 
 extern boolean_t PE_get_default(
 	const char      *property_name,
@@ -282,12 +312,16 @@ enum {
 extern boolean_t PE_get_hotkey(
 	unsigned char   key);
 
+
 extern kern_return_t PE_cpu_start(
 	cpu_id_t target,
 	vm_offset_t start_paddr,
 	vm_offset_t arg_paddr);
 
 extern void PE_cpu_halt(
+	cpu_id_t target);
+
+extern bool PE_cpu_down(
 	cpu_id_t target);
 
 extern void PE_cpu_signal(
@@ -317,19 +351,112 @@ extern void PE_panic_hook(const char *str);
 
 extern void PE_init_cpu(void);
 
+extern void PE_handle_ext_interrupt(void);
+
+extern void PE_cpu_power_enable(int cpu_id);
+
+extern void PE_cpu_power_disable(int cpu_id);
+
+/* This has no locking to prevent races, so it is only used in the panic path */
+extern bool PE_cpu_power_check_kdp(int cpu_id);
+
+extern void PE_singlestep_hook(void);
+
 #if defined(__arm__) || defined(__arm64__)
 typedef void (*perfmon_interrupt_handler_func)(cpu_id_t source);
 extern kern_return_t PE_cpu_perfmon_interrupt_install_handler(perfmon_interrupt_handler_func handler);
 extern void PE_cpu_perfmon_interrupt_enable(cpu_id_t target, boolean_t enable);
 
+/* panic_trace boot-arg modes */
+__options_decl(panic_trace_t, uint32_t, {
+	panic_trace_disabled                 = 0x00000000,
+	panic_trace_unused                   = 0x00000001,
+	panic_trace_enabled                  = 0x00000002,
+	panic_trace_alt_enabled              = 0x00000010,
+	panic_trace_partial_policy           = 0x00000020,
+	panic_trace_apt_present              = 0x00000100,
+});
+extern panic_trace_t panic_trace;
+
 #if DEVELOPMENT || DEBUG
-extern void PE_arm_debug_enable_trace(void);
+extern void PE_arm_debug_enable_trace(bool should_kprintf);
 extern void (*PE_arm_debug_panic_hook)(const char *str);
 #else
 extern void(*const PE_arm_debug_panic_hook)(const char *str);
 #endif
 #endif
 
+
+typedef enum kc_kind {
+	KCKindNone      = -1,
+	KCKindUnknown   = 0,
+	KCKindPrimary   = 1,
+	KCKindPageable  = 2,
+	KCKindAuxiliary = 3,
+	KCNumKinds      = 4,
+} kc_kind_t;
+
+typedef enum kc_format {
+	KCFormatUnknown = 0,
+	KCFormatStatic  = 1,
+	KCFormatDynamic = 2,
+	KCFormatFileset = 3,
+	KCFormatKCGEN   = 4,
+} kc_format_t;
+
+/* returns a pointer to the mach-o header for a give KC type, returns NULL if nothing's been set */
+extern void *PE_get_kc_header(kc_kind_t type);
+/* returns a pointer to the lowest VA of of the KC of the given type */
+extern void *PE_get_kc_baseaddress(kc_kind_t type);
+/* returns an array of length KCNumKinds of the lowest VAs of each KC type - members could be NULL */
+extern const void * const*PE_get_kc_base_pointers(void);
+/* returns the slide for the kext collection */
+extern uintptr_t PE_get_kc_slide(kc_kind_t type);
+/* quickly accesss the format of the primary kc */
+extern bool PE_get_primary_kc_format(kc_format_t *type);
+/* gets format of KC of the given type */
+extern bool PE_get_kc_format(kc_kind_t type, kc_format_t *format);
+/* set vnode ptr for kc fileset */
+extern void PE_set_kc_vp(kc_kind_t type, void *vp);
+/* quickly set vnode ptr for kc fileset */
+void * PE_get_kc_vp(kc_kind_t type);
+/* drop reference to kc fileset vnodes */
+void PE_reset_all_kc_vp(void);
+
+
+/*!
+ * @function PE_init_socd_client
+ *
+ * @brief
+ * Initialize the SOCD client mechanism, used for Xnu to contribute data to the SOCD buffers
+ * managed by the SMC in it's SRAM.
+ */
+extern vm_size_t PE_init_socd_client(void);
+
+
+/*!
+ * @function PE_read_socd_client_buffer
+ *
+ * @brief
+ * read data from the SOCD client buffer in SMC SRAM.
+ */
+extern void PE_read_socd_client_buffer(vm_offset_t offset, void *out_buff, vm_size_t size);
+
+/*!
+ * @function PE_write_socd_client_buffer
+ *
+ * @brief
+ * Write data to the SOCD client buffer in SMC SRAM
+ */
+extern void PE_write_socd_client_buffer(vm_offset_t offset, const void *in_buff, vm_size_t size);
+
+/*!
+ * @function PE_device_is_simulated
+ *
+ * @brief
+ * Returns true if the device is a simulator, else false
+ */
+extern boolean_t PE_device_is_simulated(void);
 
 __END_DECLS
 

@@ -59,17 +59,18 @@ LD_OBJS = ${LD_SRCS:S/.cpp$/.o/:S/.c$/.o/}
 .if "${.MAKE.OS}" == "Linux"
 .for source in \
 	${ROOT_SOURCE_DIR}/Kernel/xnu/libkern/crypto/corecrypto_sha1.c \
-	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccsha1/src/ccdigest_final_64be.c \
-	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/cc/src/cc_clear.c \
+	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccdigest_final_64be.c \
+	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/cc_clear.c \
+	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/cc_dit.c \
 	${ROOT_SOURCE_DIR}/Kernel/xnu/libkern/crypto/corecrypto_sha2.c \
-	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccdigest/src/ccdigest_init.c \
-	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccdigest/src/ccdigest_update.c \
+	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccdigest_init.c \
+	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccdigest_update.c \
 	${ROOT_SOURCE_DIR}/Kernel/xnu/bsd/nfs/gss/ccrypto.c \
-	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccsha2/src/ccsha256_di.c \
-	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccsha2/src/ccsha256_ltc_di.c \
-	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccsha2/src/ccsha256_initial_state.c \
-	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccsha2/src/ccsha256_ltc_compress.c \
-	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccsha2/src/ccsha256_K.c \
+	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccsha256_di.c \
+	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccsha256_ltc_di.c \
+	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccsha256_initial_state.c \
+	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccsha256_ltc_compress.c \
+	${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/corecrypto/ccsha256_K.c \
 	${.CURDIR}/other/ccstubs.c
 LD_OBJS += ${.OBJDIR}/${source:T}.o
 ${.OBJDIR}/${source:T}.o: ${source}

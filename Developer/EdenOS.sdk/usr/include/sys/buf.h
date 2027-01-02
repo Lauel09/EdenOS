@@ -324,6 +324,32 @@ void    buf_reset(buf_t bp, int32_t flags);
 errno_t buf_map(buf_t bp, caddr_t *io_addr);
 
 /*!
+ *  @function buf_map_range
+ *  @abstract Get virtual mappings for buffer data.
+ *  @discussion Similar to buf_map but the focus is on a range
+ *  of the UPL. The b_uploffset and b_count control what part of the UPL will be mapped.
+ *  This function is paired with buf_unmap_range which must be called from the same
+ *  thread.
+ *  @param bp Buffer whose mapping to find or create.
+ *  @param io_addr Destination for mapping address.
+ *  @return 0 for success, ENOMEM if unable to map the buffer.
+ */
+errno_t buf_map_range(buf_t bp, caddr_t *io_addr);
+
+/*!
+ *  @function buf_map_range_with_prot
+ *  @abstract Get virtual mappings for buffer data.
+ *  @discussion Similar to buf_map_range but also takes protection so that part of the UPL
+ *  will be mapped with the requested protection.
+ *  This function is paired with buf_unmap_range which must be called from the same
+ *  thread.
+ *  @param bp Buffer whose mapping to find or create.
+ *  @param io_addr Destination for mapping address.
+ *  @return 0 for success, ENOMEM if unable to map the buffer.
+ */
+errno_t buf_map_range_with_prot(buf_t bp, caddr_t *io_addr, vm_prot_t prot);
+
+/*!
  *  @function buf_unmap
  *  @abstract Release mappings for buffer data.
  *  @discussion For buffers created through buf_getblk() (i.e. traditional buffer cache usage),
@@ -337,6 +363,18 @@ errno_t buf_map(buf_t bp, caddr_t *io_addr);
  *  @return 0 for success, EINVAL if unable to unmap buffer.
  */
 errno_t buf_unmap(buf_t bp);
+
+/*!
+ *  @function buf_unmap_range
+ *  @abstract Release mappings for buffer data.
+ *  @discussion Similar to buf_unmap but the focus is on a range
+ *  of the UPL. The b_uploffset and b_count control what part of the UPL will be unmapped.
+ *  This function must be called from the same thread that called the corresponding
+ *  buf_map_range/buf_map_range_with_prot.
+ *  @param bp Buffer whose mapping to find or create.
+ *  @return 0 for success, EINVAL if unable to unmap buffer.
+ */
+errno_t buf_unmap_range(buf_t bp);
 
 /*!
  *  @function buf_setdrvdata
@@ -393,6 +431,16 @@ daddr64_t buf_blkno(buf_t bp);
 daddr64_t buf_lblkno(buf_t bp);
 
 /*!
+ *  @function buf_lblksize
+ *  @abstract Get the block size used to calculate the logical block number associated with a buffer.
+ *  @discussion Logical block number is set on traditionally-used buffers by an argument passed to buf_getblk(),
+ *  for example by buf_bread(). Block size is the block size used to calculate the file offset.
+ *  @param bp Buffer whose logical block size to get.
+ *  @return Block size.
+ */
+uint32_t buf_lblksize(buf_t bp);
+
+/*!
  *  @function buf_setblkno
  *  @abstract Set physical block number associated with a buffer.
  *  @discussion Physical block number is generally set by the cluster layer or by buf_getblk().
@@ -410,6 +458,16 @@ void    buf_setblkno(buf_t bp, daddr64_t blkno);
  *  @param lblkno Block number to set.
  */
 void    buf_setlblkno(buf_t bp, daddr64_t lblkno);
+
+/*!
+ *  @function buf_setlblksize
+ *  @abstract Set block size used to set the logical block number associated with a buffer.
+ *  @discussion Logical block number is set on traditionally-used buffers by an argument passed to buf_getblk(),
+ *  for example by buf_bread().
+ *  @param bp Buffer whose logical block size to set.
+ *  @param lblksize Block size to set.
+ */
+void    buf_setlblksize(buf_t bp, uint32_t lblksize);
 
 /*!
  *  @function buf_count
@@ -1020,6 +1078,33 @@ void buf_markstatic(buf_t bp);
  */
 int     buf_static(buf_t bp);
 
+__options_decl(vnode_verify_kind_t, uint32_t, {
+	VK_HASH_NONE = 0x00,
+	VK_HASH_SHA3_256 = 0x01,
+	VK_HASH_SHA3_384 = 0x02,
+	VK_HASH_SHA3_512 = 0x03,
+});
+
+#define NUM_VERIFY_KIND 4
+
+/*!
+ *  @function buf_verify_enable
+ *  @abstract Set up buf to retrieve hashes alongwith data.
+ *  @param bp buf pointer.
+ *  @param verify_kind specific algorithm to be used for the hash calculation.
+ *  @return 0 if successful, error otherwise.
+ */
+errno_t buf_verify_enable(buf_t bp, vnode_verify_kind_t verify_kind);
+
+/*!
+ *  @function buf_verifyptr
+ *  @abstract Gets pointer to the buffer to store the hash calculated for the data.
+ *  @param bp buf pointer.
+ *  @param len pointer to uint32_t variable to store the length.
+ *  @return Pointer to a buffer (of length passed in second argument), NULL if there is no hash needed.
+ */
+uint8_t * buf_verifyptr(buf_t bp, uint32_t *len);
+
 /*!
  *  @function bufattr_markiosched
  *  @abstract Mark a buffer as belonging to an io scheduled mount point
@@ -1036,180 +1121,22 @@ void bufattr_markioscheduled(bufattr_t bap);
  */
 int bufattr_ioscheduled(bufattr_t bap);
 
-#ifdef KERNEL_PRIVATE
-void    buf_setfilter(buf_t, void (*)(buf_t, void *), void *, void(**)(buf_t, void *), void **);
-
-/* bufattr allocation/duplication/deallocation functions */
-bufattr_t bufattr_alloc(void);
-bufattr_t bufattr_dup(bufattr_t bap);
-void bufattr_free(bufattr_t bap);
-
 /*!
- *  @function bufattr_cpx
- *  @abstract Returns a pointer to a cpx_t structure.
- *  @param bap Buffer Attribute whose cpx_t structure you wish to get.
- *  @return Returns a cpx_t structure, or NULL if not valid
- */
-struct cpx *bufattr_cpx(bufattr_t bap);
-
-/*!
- *  @function bufattr_setcpx
- *  @abstract Set the cp_ctx on a buffer attribute.
- *  @param bap Buffer Attribute that you wish to change
- */
-void bufattr_setcpx(bufattr_t bap, struct cpx *cpx);
-
-/*!
- *  @function bufattr_cpoff
- *  @abstract Gets the file offset on the buffer.
- *  @param bap Buffer Attribute whose file offset value is used
- */
-uint64_t bufattr_cpoff(bufattr_t bap);
-
-/*!
- *  @function bufattr_setcpoff
- *  @abstract Set the file offset for a content protected I/O on
- *  a buffer attribute.
- *  @param bap Buffer Attribute whose cp file offset has to be set
- */
-void bufattr_setcpoff(bufattr_t bap, uint64_t);
-
-/*!
- *  @function bufattr_rawencrypted
- *  @abstract Check if a buffer contains raw encrypted data.
- *  @param bap Buffer attribute to test.
- *  @return Nonzero if buffer has raw encrypted data, 0 otherwise.
- */
-int bufattr_rawencrypted(bufattr_t bap);
-
-/*!
- *  @function bufattr_markgreedymode
- *  @abstract Mark a buffer to use the greedy mode for writing.
+ *  @function bufattr_markexpeditedmeta
+ *  @abstract Mark a metadata I/O buffer as expedited (i.e. requires a high I/O tier).
  *  @param bap Buffer attributes to mark.
- *  @discussion Greedy Mode: request improved write performance from the underlying device at the expense of storage efficiency
+ *  @discussion Marks the buffer so that spec_strategy() will know that it should be expedited
  */
-void bufattr_markgreedymode(bufattr_t bap);
+void bufattr_markexpeditedmeta(bufattr_t bap);
 
 /*!
- *  @function bufattr_greedymode
- *  @abstract Check if a buffer is written using the Greedy Mode
+ *  @function bufattr_expeditedmeta
+ *  @abstract Check if a buffer is marked as expedited metadata I/O.
  *  @param bap Buffer attributes to test.
- *  @discussion Greedy Mode: request improved write performance from the underlying device at the expense of storage efficiency
- *  @return Nonzero if buffer uses greedy mode, 0 otherwise.
+ *  @return Nonzero if the buffer is marked expedited metadata I/O, 0 otherwise.
  */
-int     bufattr_greedymode(bufattr_t bap);
+int bufattr_expeditedmeta(bufattr_t bap);
 
-/*!
- *  @function bufattr_markisochronous
- *  @abstract Mark a buffer to use the isochronous throughput mode for writing.
- *  @param bap Buffer attributes to mark.
- *  @discussion isochronous mode: request improved write performance from the underlying device at the expense of storage efficiency
- */
-void bufattr_markisochronous(bufattr_t bap);
-
-/*!
- *  @function bufattr_isochronous
- *  @abstract Check if a buffer is written using the isochronous
- *  @param bap Buffer attributes to test.
- *  @discussion isochronous mode: request improved write performance from the underlying device at the expense of storage efficiency
- *  @return Nonzero if buffer uses isochronous mode, 0 otherwise.
- */
-int     bufattr_isochronous(bufattr_t bap);
-
-
-/*!
- *  @function bufattr_throttled
- *  @abstract Check if a buffer is throttled.
- *  @param bap Buffer attribute to test.
- *  @return Nonzero if the buffer is throttled, 0 otherwise.
- */
-int bufattr_throttled(bufattr_t bap);
-
-/*!
- *  @function bufattr_passive
- *  @abstract Check if a buffer is marked passive.
- *  @param bap Buffer attribute to test.
- *  @return Nonzero if the buffer is marked passive, 0 otherwise.
- */
-int bufattr_passive(bufattr_t bap);
-
-/*!
- *  @function bufattr_nocache
- *  @abstract Check if a buffer has nocache attribute.
- *  @param bap Buffer attribute to test.
- *  @return Nonzero if the buffer is not cached, 0 otherwise.
- */
-int bufattr_nocache(bufattr_t bap);
-
-/*!
- *  @function bufattr_meta
- *  @abstract Check if a buffer has the bufattr meta attribute.
- *  @param bap Buffer attribute to test.
- *  @return Nonzero if the buffer has meta attribute, 0 otherwise.
- */
-
-int bufattr_meta(bufattr_t bap);
-
-/*!
- *  @function bufattr_markmeta
- *  @abstract Set the bufattr meta attribute.
- *  @param bap Buffer attribute to manipulate.
- */
-void bufattr_markmeta(bufattr_t bap);
-
-
-/*!
- *  @function bufattr_delayidlesleep
- *  @abstract Check if a buffer is marked to delay idle sleep on disk IO.
- *  @param bap Buffer attribute to test.
- *  @return Nonzero if the buffer is marked to delay idle sleep on disk IO, 0 otherwise.
- */
-int bufattr_delayidlesleep(bufattr_t bap);
-
-/*!
- *  @function buf_kernel_addrperm_addr
- *  @abstract Obfuscate the buf pointers.
- *  @param addr Buf_t pointer.
- *  @return Obfuscated pointer if addr is non zero, 0 otherwise.
- */
-vm_offset_t buf_kernel_addrperm_addr(void * addr);
-
-/*!
- *  @function bufattr_markquickcomplete
- *  @abstract Mark a buffer to hint quick completion to the driver.
- *  @discussion This flag hints the storage driver that some thread is waiting for this I/O to complete.
- *  It should therefore attempt to complete it as soon as possible at the cost of device efficiency.
- *  @param bap Buffer attributes to mark.
- */
-void bufattr_markquickcomplete(bufattr_t bap);
-
-/*!
- *  @function bufattr_quickcomplete
- *  @abstract Check if a buffer is marked for quick completion
- *  @discussion This flag hints the storage driver that some thread is waiting for this I/O to complete.
- *  It should therefore attempt to complete it as soon as possible at the cost of device efficiency.
- *  @param bap Buffer attribute to test.
- *  @return Nonzero if the buffer is marked for quick completion, 0 otherwise.
- */
-int bufattr_quickcomplete(bufattr_t bap);
-
-int     count_lock_queue(void);
-
-/*
- * Flags for buf_acquire
- */
-#define BAC_NOWAIT              0x01    /* Don't wait if buffer is busy */
-#define BAC_REMOVE              0x02    /* Remove from free list once buffer is acquired */
-#define BAC_SKIP_NONLOCKED      0x04    /* Don't return LOCKED buffers */
-#define BAC_SKIP_LOCKED         0x08    /* Only return LOCKED buffers */
-
-errno_t buf_acquire(buf_t, int, int, int);
-
-buf_t   buf_create_shadow_priv(buf_t bp, boolean_t force_copy, uintptr_t external_storage, void (*iodone)(buf_t, void *), void *arg);
-
-void    buf_drop(buf_t);
-
-#endif /* KERNEL_PRIVATE */
 
 __END_DECLS
 

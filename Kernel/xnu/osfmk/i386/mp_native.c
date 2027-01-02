@@ -40,6 +40,7 @@ void i386_cpu_IPI(int cpu);
 boolean_t i386_smp_init(int nmi_vector, i386_intr_func_t nmi_handler,
     int ipi_vector, i386_intr_func_t ipi_handler);
 void i386_start_cpu(int lapic_id, int cpu_num);
+void i386_stop_cpu(int lapic_id);
 void i386_send_NMI(int cpu);
 void handle_pending_TLB_flushes(void);
 void NMIPI_enable(boolean_t);
@@ -59,7 +60,7 @@ i386_smp_init(int nmi_vector, i386_intr_func_t nmi_handler, int ipi_vector, i386
 	}
 
 	lapic_init();
-	lapic_configure();
+	lapic_configure(false);
 	lapic_set_intr_func(nmi_vector, nmi_handler);
 	lapic_set_intr_func(ipi_vector, ipi_handler);
 
@@ -71,13 +72,29 @@ i386_smp_init(int nmi_vector, i386_intr_func_t nmi_handler, int ipi_vector, i386
 void
 i386_start_cpu(int lapic_id, __unused int cpu_num )
 {
+	/*
+	 * INIT, 10 ms, STARTUP, 200 us, STARTUP (Intel SDM volume 3A, "MP
+	 * initialization protocol"; FreeBSD ipi_startup()). A processor that
+	 * the first STARTUP already woke ignores the second.
+	 */
 	LAPIC_WRITE_ICR(lapic_id, LAPIC_ICR_DM_INIT);
-	delay(10000);
+	delay(10 * 1000);
 	LAPIC_WRITE_ICR(lapic_id,
 	    LAPIC_ICR_DM_STARTUP | (REAL_MODE_BOOTSTRAP_OFFSET >> 12));
 	delay(200);
 	LAPIC_WRITE_ICR(lapic_id,
 	    LAPIC_ICR_DM_STARTUP | (REAL_MODE_BOOTSTRAP_OFFSET >> 12));
+}
+
+void
+i386_stop_cpu(int lapic_id)
+{
+	/*
+	 * INIT returns a processor to waiting for a STARTUP (Intel SDM volume
+	 * 3A, "MP initialization protocol"), so one that did not come up in
+	 * time cannot run later.
+	 */
+	LAPIC_WRITE_ICR(lapic_id, LAPIC_ICR_DM_INIT);
 }
 
 static boolean_t NMIPIs_enabled = FALSE;
@@ -96,12 +113,7 @@ i386_send_NMI(int cpu)
 	if (NMIPIs_enabled == FALSE) {
 		i386_cpu_IPI(cpu);
 	} else {
-		/* Program the interrupt command register */
-		/* The vector is ignored in this case--the target CPU will enter on the
-		 * NMI vector.
-		 */
-		LAPIC_WRITE_ICR(cpu_to_lapic[cpu],
-		    LAPIC_VECTOR(INTERPROCESSOR) | LAPIC_ICR_DM_NMI);
+		lapic_send_nmi(cpu);
 	}
 	(void) ml_set_interrupts_enabled(state);
 }

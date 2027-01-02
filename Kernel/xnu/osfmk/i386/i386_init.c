@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2003-2019 Apple Inc. All rights reserved.
+ * Copyright (c) 2003-2021 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -72,12 +72,14 @@
 #include <kern/pms.h>
 #include <kern/cpu_data.h>
 #include <kern/processor.h>
+#include <kern/monotonic.h>
 #include <sys/kdebug.h>
 #include <console/serial_protos.h>
 #include <vm/vm_page.h>
 #include <vm/pmap.h>
 #include <vm/vm_kern.h>
 #include <machine/pal_routines.h>
+#include <machine/machine_cpc.h>
 #include <i386/fpu.h>
 #include <i386/pmap.h>
 #include <i386/misc_protos.h>
@@ -98,23 +100,37 @@
 #include <i386/Diagnostics.h>
 #include <i386/pmCPU.h>
 #include <i386/tsc.h>
-#include <i386/locks.h> /* LcksOpts */
+#include <i386/acpi.h>
+#if DEBUG
+#include <machine/pal_routines.h>
+#endif
+extern void xcpm_bootstrap(void);
+#if DEVELOPMENT || DEBUG
+#include <i386/trap_internal.h>
+#endif
 
-#if MONOTONIC
-#include <kern/monotonic.h>
-#endif /* MONOTONIC */
+#if KPERF
+#include <kperf/kptimer.h>
+#endif /* KPERF */
 
 #include <san/kasan.h>
 
-#if DEBUG
-#define DBG(x ...)       kprintf(x)
+#if DEBUG || DEVELOPMENT
+#define DBG(x, ...)          kprintf(x, ##__VA_ARGS__)
+#define dyldLogFunc(x, ...) kprintf(x, ##__VA_ARGS__)
 #else
 #define DBG(x ...)
 #endif
 
+#include <libkern/kernel_mach_header.h>
+#include <mach/dyld_kernel_fixups.h>
+
+
 int                     debug_task;
 
 int                     early_boot = 1;
+
+bool                    serial_console_enabled = false;
 
 static boot_args        *kernelBootArgs;
 
@@ -145,8 +161,23 @@ int                     kernPhysPML4EntryCount;
 ppnum_t                 released_PT_ppn = 0;
 uint32_t                released_PT_cnt = 0;
 
+#if DEVELOPMENT || DEBUG
+int panic_on_cacheline_mismatch = -1;
+char panic_on_trap_procname[64];
+uint32_t panic_on_trap_mask;
+#endif
+lbr_modes_t last_branch_enabled_modes;
+int insn_copyin_count;
+#if DEVELOPMENT || DEBUG
+#define DEFAULT_INSN_COPYIN_COUNT x86_INSTRUCTION_STATE_MAX_INSN_BYTES
+#else
+#define DEFAULT_INSN_COPYIN_COUNT 192
+#endif
+
 char *physfree;
 void idt64_remap(void);
+
+TUNABLE(bool, restore_boot, "-restore", false);
 
 /*
  * Note: ALLOCPAGES() can only be used safely within Idle_PTs_init()
@@ -405,18 +436,7 @@ Idle_PTs_init(void)
 	 */
 	physmap_base = new_physmap_base;
 	physmap_max = new_physmap_max;
-	{
-		extern pd_entry_t BootFBPD[];
-		uint64_t fb = kernelBootArgs->Video.v_baseAddr & ~3ULL;
-
-		if (pd_boot_mark_fb_va() != 0 && fb >= (4ULL << 30) && ((fb >> 30) & 0x1ff) >= 4) {
-			IdlePDPT[(fb >> 30) & 0x1ff] = (pdpt_entry_t)ID_MAP_VTOP(BootFBPD)
-			    | INTEL_PTE_VALID | INTEL_PTE_WRITE;
-		}
-	}
 	set_cr3_raw((uintptr_t)ID_MAP_VTOP(IdlePML4));
-	pd_boot_mark_physmap_cr3 = get_cr3_raw();
-	pd_boot_mark_physmap = 1;
 }
 
 /*
@@ -522,11 +542,11 @@ Idle_PTs_release(vm_offset_t start, vm_offset_t end)
 #endif
 }
 
-extern char vstart_trap_stubs[];
+extern void vstart_trap_handler;
 
 #define BOOT_TRAP_VECTOR(t)                             \
 	[t] = {                                         \
-	        (uintptr_t) &vstart_trap_stubs[(t) * 16], \
+	        (uintptr_t) &vstart_trap_handler,       \
 	        KERNEL64_CS,                            \
 	        0,                                      \
 	        ACC_P|ACC_PL_K|ACC_INTR_GATE,           \
@@ -554,15 +574,103 @@ __attribute__((aligned(PAGE_SIZE))) = {
 };
 
 static void
-vstart_idt_init(void)
+vstart_idt_init(boolean_t master)
 {
 	x86_64_desc_register_t  vstart_idt = {
 		sizeof(master_boot_idt64),
 		master_boot_idt64
 	};
 
-	fix_desc64(master_boot_idt64, 32);
+	if (master) {
+		fix_desc64(master_boot_idt64, 32);
+	}
 	lidt((void *)&vstart_idt);
+}
+
+extern void *collection_base_pointers[KCNumKinds];
+
+kern_return_t
+i386_slide_individual_kext(kernel_mach_header_t *mh, uintptr_t slide)
+{
+	int ret = kernel_collection_slide(mh, (const void **) (void *)collection_base_pointers);
+	if (ret != 0) {
+		printf("Sliding pageable kc was stopped\n");
+		return KERN_FAILURE;
+	}
+
+	kernel_collection_adjust_fileset_entry_addrs(mh, slide);
+	return KERN_SUCCESS;
+}
+
+kern_return_t
+i386_slide_kext_collection_mh_addrs(kernel_mach_header_t *mh, uintptr_t slide, bool adjust_mach_headers)
+{
+	int ret = kernel_collection_slide(mh, (const void **) (void *)collection_base_pointers);
+	if (ret != KERN_SUCCESS) {
+		printf("Kernel Collection slide was stopped with value %d\n", ret);
+		return KERN_FAILURE;
+	}
+
+	kernel_collection_adjust_mh_addrs(mh, slide, adjust_mach_headers,
+	    NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+
+	return KERN_SUCCESS;
+}
+
+static void
+i386_slide_and_rebase_image(uintptr_t kstart_addr)
+{
+	extern uintptr_t kc_highest_nonlinkedit_vmaddr;
+	kernel_mach_header_t *k_mh, *kc_mh = NULL;
+	kernel_segment_command_t *seg;
+	uintptr_t slide;
+
+	k_mh = &_mh_execute_header;
+	/*
+	 * If we're not booting, an MH_FILESET, we don't need to slide
+	 * anything because EFI has done that for us. When booting an
+	 * MH_FILESET, EFI will slide the kernel proper, but not the kexts.
+	 * Below, we infer the slide by comparing the slid address of the
+	 * kernel's mach-o header and the unslid vmaddr of the first segment
+	 * of the mach-o (which is assumed to always point to the mach-o
+	 * header).
+	 */
+	if (!kernel_mach_header_is_in_fileset(k_mh)) {
+		DBG("[MH] kcgen-style KC\n");
+		return;
+	}
+
+	/*
+	 * The kernel is part of a MH_FILESET kernel collection: determine slide
+	 * based on first segment's mach-o vmaddr.
+	 */
+	seg = (kernel_segment_command_t *)((uintptr_t)k_mh + sizeof(*k_mh));
+	assert(seg->cmd == LC_SEGMENT_KERNEL);
+	slide = (uintptr_t)k_mh - seg->vmaddr;
+	DBG("[MH] Sliding new-style KC: %llu\n", (unsigned long long)slide);
+
+	/*
+	 * The kernel collection mach-o header should be the start address
+	 * passed to us by EFI.
+	 */
+	kc_mh  = (kernel_mach_header_t *)(kstart_addr);
+	assert(kc_mh->filetype == MH_FILESET);
+
+	PE_set_kc_header(KCKindPrimary, kc_mh, slide);
+
+	/*
+	 * rebase/slide all the kexts in the collection
+	 * (EFI should have already rebased the kernel)
+	 */
+	kernel_collection_slide(kc_mh, (const void **) (void *)collection_base_pointers);
+
+
+	/*
+	 * Now adjust the vmaddr fields of all mach-o headers
+	 * and symbols in this MH_FILESET
+	 */
+	kernel_collection_adjust_mh_addrs(kc_mh, slide, false,
+	    NULL, NULL, NULL, NULL, NULL, NULL, &kc_highest_nonlinkedit_vmaddr);
 }
 
 /*
@@ -594,11 +702,12 @@ vstart(vm_offset_t boot_args_start)
 
 	postcode(VSTART_ENTRY);
 
+	/*
+	 * Set-up temporary trap handlers during page-table set-up.
+	 */
+
 	if (is_boot_cpu) {
-		/*
-		 * Set-up temporary trap handlers during page-table set-up.
-		 */
-		vstart_idt_init();
+		vstart_idt_init(TRUE);
 		postcode(VSTART_IDT_INIT);
 
 		/*
@@ -611,8 +720,6 @@ vstart(vm_offset_t boot_args_start)
 		 * Get startup parameters.
 		 */
 		kernelBootArgs = (boot_args *)boot_args_start;
-		pd_boot_mark_init(kernelBootArgs);
-		pd_boot_mark(VSTART_ENTRY);
 		lphysfree = kernelBootArgs->kaddr + kernelBootArgs->ksize;
 		physfree = (void *)(uintptr_t)((lphysfree + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1));
 
@@ -631,6 +738,18 @@ vstart(vm_offset_t boot_args_start)
 		    &kernelBootArgs->ksize,
 		    &kernelBootArgs->kaddr);
 		DBG("SMBIOS mem sz 0x%llx\n", kernelBootArgs->PhysicalMemorySize);
+		DBG("KC_hdrs_vaddr %p\n", (void *)kernelBootArgs->KC_hdrs_vaddr);
+
+		if (kernelBootArgs->Version >= 2 && kernelBootArgs->Revision >= 1 &&
+		    kernelBootArgs->KC_hdrs_vaddr != 0) {
+			/*
+			 * slide the header addresses in all mach-o segments and sections, and
+			 * perform any new-style chained-fixup sliding for kexts, as necessary.
+			 * Note that efiboot has already loaded the kernel and all LC_SEGMENT_64s
+			 * that correspond to the kexts present in the primary KC, into slid addresses.
+			 */
+			i386_slide_and_rebase_image((uintptr_t)ml_static_ptovirt(kernelBootArgs->KC_hdrs_vaddr));
+		}
 
 		/*
 		 * Setup boot args given the physical start address.
@@ -659,9 +778,9 @@ vstart(vm_offset_t boot_args_start)
 		kasan_notify_stolen((uintptr_t)ml_static_ptovirt((vm_offset_t)physfree));
 #endif
 
-#if MONOTONIC
-		mt_early_init();
-#endif /* MONOTONIC */
+#if CONFIG_CPU_COUNTERS
+		cpc_early_init();
+#endif /* CONFIG_CPU_COUNTERS */
 
 		first_avail = (vm_offset_t)ID_MAP_VTOP(physfree);
 
@@ -677,17 +796,27 @@ vstart(vm_offset_t boot_args_start)
 		                                 * via i386_init_slave()
 		                                 */
 	} else {
+		/* Slave CPUs should use the basic IDT until i386_init_slave() */
+		vstart_idt_init(FALSE);
+
 		/* Switch to kernel's page tables (from the Boot PTs) */
 		set_cr3_raw((uintptr_t)ID_MAP_VTOP(IdlePML4));
+
 		/* Find our logical cpu number */
 		cpu = lapic_to_cpu[lapic_safe_apicid()];
-#if DEBUG 
+#if DEBUG
 		gsbase = rdmsr64(MSR_IA32_GS_BASE);
 #endif
 		cpu_desc_load(cpu_datap(cpu));
-#if DEBUG 
-		DBG("CPU: %d, GSBASE initial value: 0x%llx\n", cpu, gsbase);
+#if DEBUG
+		DBG("CPU: %d, GSBASE initial value: 0x%llx\n", cpu, (unsigned long long)gsbase);
 #endif
+
+		/*
+		 * Before we can discover our local APIC ID, we need to potentially
+		 * initialize X2APIC, if it's enabled and firmware started us with
+		 * the APIC in legacy mode.
+		 */
 		lapic_init_slave();
 	}
 
@@ -719,57 +848,77 @@ i386_init(void)
 	postcode(I386_INIT_ENTRY);
 
 	pal_i386_init();
-	/* Before anything can consult the CPU topology: the lock guarding it was
-	 * otherwise not initialised until cpu_thread_init(), and using it before
-	 * then panics from inside the panic path, hiding the real fault. */
-	x86_topo_lock_init();
-	pd_band(19);
 	tsc_init();
-	pd_band(20);
-	rtclock_early_init();   /* mach_absolute_time() now functionsl */
-	pd_band(21);
+	rtclock_early_init();   /* mach_absolute_time() now functional */
 
 	kernel_debug_string_early("i386_init");
-	/* pstate_trace() reads MSRs that are not present on AMD; leave it off
-	 * until it is proven safe there. */
+	pstate_trace();
 
 #if CONFIG_MCA
 	/* Initialize machine-check handling */
 	mca_cpu_init();
 #endif
 
-	pd_band(22);
-	master_cpu = 0;
+	boot_cpu_id = 0;
 
-	lck_mod_init();
-	pd_band(23);
-
-	printf_init();                  /* Init this in case we need debugger */
+	kernel_debug_string_early("kernel_startup_bootstrap");
+	kernel_startup_bootstrap();
 
 	/*
 	 * Initialize the timer callout world
 	 */
 	timer_call_init();
-	pd_band(24);
 
 	cpu_init();
 
 	postcode(CPU_INIT_D);
-	pd_band(25);
-
-	panic_init();                   /* Init this in case we need debugger */
 
 	/* setup debugging output if one has been chosen */
-	kernel_debug_string_early("PE_init_kprintf");
-	PE_init_kprintf(FALSE);
-	pd_band(26);
-
-	kernel_debug_string_early("kernel_early_bootstrap");
-	kernel_early_bootstrap();
-	pd_band(27);
+	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
+	kprintf("kprintf initialized\n");
 
 	if (!PE_parse_boot_argn("diag", &dgWork.dgFlags, sizeof(dgWork.dgFlags))) {
 		dgWork.dgFlags = 0;
+	}
+
+	if (PE_parse_boot_argn("insn_capcnt", &insn_copyin_count, sizeof(insn_copyin_count))) {
+		/*
+		 * Enforce max and min values (allowing 0 to disable copying completely)
+		 * for the instruction copyin count
+		 */
+		if (insn_copyin_count > x86_INSTRUCTION_STATE_MAX_INSN_BYTES ||
+		    (insn_copyin_count != 0 && insn_copyin_count < 64)) {
+			insn_copyin_count = DEFAULT_INSN_COPYIN_COUNT;
+		}
+	} else {
+		insn_copyin_count = DEFAULT_INSN_COPYIN_COUNT;
+	}
+
+#if DEVELOPMENT || DEBUG
+	if (!PE_parse_boot_argn("panic_clmismatch", &panic_on_cacheline_mismatch,
+	    sizeof(panic_on_cacheline_mismatch))) {
+		panic_on_cacheline_mismatch = 0;
+	}
+
+	if (!PE_parse_boot_argn("panic_on_trap_procname", &panic_on_trap_procname[0],
+	    sizeof(panic_on_trap_procname))) {
+		panic_on_trap_procname[0] = 0;
+	}
+
+	if (!PE_parse_boot_argn("panic_on_trap_mask", &panic_on_trap_mask,
+	    sizeof(panic_on_trap_mask))) {
+		if (panic_on_trap_procname[0] != 0) {
+			panic_on_trap_mask = DEFAULT_PANIC_ON_TRAP_MASK;
+		} else {
+			panic_on_trap_mask = 0;
+		}
+	}
+#endif
+	/* But allow that to be overridden via boot-arg: */
+	if (!PE_parse_boot_argn("lbr_support", &last_branch_enabled_modes,
+	    sizeof(last_branch_enabled_modes))) {
+		/* Disable LBR support by default due to its high context switch overhead */
+		last_branch_enabled_modes = LBR_ENABLED_NONE;
 	}
 
 	serialmode = 0;
@@ -777,6 +926,8 @@ i386_init(void)
 		/* We want a serial keyboard and/or console */
 		kprintf("Serial mode specified: %08X\n", serialmode);
 		int force_sync = serialmode & SERIALMODE_SYNCDRAIN;
+		disable_iolog_serial_output = (serialmode & SERIALMODE_NO_IOLOG) != 0;
+		enable_dklog_serial_output = restore_boot || (serialmode & SERIALMODE_DKLOG) != 0;
 		if (force_sync || PE_parse_boot_argn("drain_uart_sync", &force_sync, sizeof(force_sync))) {
 			if (force_sync) {
 				serialmode |= SERIALMODE_SYNCDRAIN;
@@ -788,6 +939,7 @@ i386_init(void)
 		}
 	}
 	if (serialmode & SERIALMODE_OUTPUT) {
+		serial_console_enabled = true;
 		(void)switch_to_serial_console();
 		disableConsoleOutput = FALSE; /* Allow printfs to happen */
 	}
@@ -804,6 +956,8 @@ i386_init(void)
 	} else {
 		maxmemtouse = ((uint64_t)maxmem) * MB;
 	}
+
+	max_cpus_from_firmware = acpi_count_enabled_logical_processors();
 
 	if (PE_parse_boot_argn("cpus", &cpus, sizeof(cpus))) {
 		if ((0 < cpus) && (cpus < max_ncpus)) {
@@ -840,35 +994,30 @@ i386_init(void)
 	 * VM initialization, after this we're using page tables...
 	 * Thn maximum number of cpus must be set beforehand.
 	 */
-	pd_band(28);
 	kernel_debug_string_early("i386_vm_init");
 	i386_vm_init(maxmemtouse, IA32e, kernelBootArgs);
-	pd_band(29);
 
 	/* create the console for verbose or pretty mode */
 	/* Note: doing this prior to tsc_init() allows for graceful panic! */
 	PE_init_platform(TRUE, kernelBootArgs);
-	pd_band(30);
 	PE_create_console();
-	pd_band(31);
 
-	kernel_debug_string_early("power_management_init");
-	power_management_init();
-	pd_band(40);
-
-#if MONOTONIC
-	mt_cpu_up(cpu_datap(0));
-#endif /* MONOTONIC */
-
-	pd_band(41);
-	processor_bootstrap();
-	pd_band(42);
+	/* set %gs early so that power management can use locks */
 	thread_t thread = thread_bootstrap();
 	machine_set_current_thread(thread);
 
+	kernel_debug_string_early("power_management_init");
+	power_management_init();
+	xcpm_bootstrap();
+
+#if CONFIG_CPU_COUNTERS
+	cpc_cpu_transition(CPC_CPU_EARLY_INIT, cpu_datap(0));
+	cpc_cpu_transition(CPC_CPU_ONLINE, cpu_datap(0));
+#endif /* CONFIG_CPU_COUNTERS */
+
+	processor_bootstrap();
+
 	pstate_trace();
-	pd_band(43);
-	pd_boot_mark_nohold = 1;
 	kernel_debug_string_early("machine_startup");
 	machine_startup();
 	pstate_trace();
@@ -882,6 +1031,8 @@ do_init_slave(boolean_t fast_restart)
 	postcode(I386_INIT_SLAVE);
 
 	if (!fast_restart) {
+		mp_claim_start();
+
 		/* Ensure that caching and write-through are enabled */
 		set_cr0(get_cr0() & ~(CR0_NW | CR0_CD));
 
@@ -898,7 +1049,15 @@ do_init_slave(boolean_t fast_restart)
 #endif
 
 		LAPIC_INIT();
-		lapic_configure();
+		/*
+		 * Note that the true argument here does not necessarily mean we're
+		 * here from a resume (this code path is also executed on boot).
+		 * The implementation of lapic_configure checks to see if the
+		 * state variable has been initialized, as it would be before
+		 * sleep.  If it has not been, it's construed as an indicator of
+		 * first boot.
+		 */
+		lapic_configure(true);
 		LAPIC_DUMP();
 		LAPIC_CPU_MAP_DUMP();
 
@@ -909,6 +1068,12 @@ do_init_slave(boolean_t fast_restart)
 #endif
 		/* update CPU microcode and apply CPU workarounds */
 		ucode_update_wake_and_apply_cpu_was();
+
+		/* Enable LBRs on non-boot CPUs */
+		i386_lbr_init(cpuid_info(), false);
+#if CONFIG_CPU_COUNTERS
+		cpc_cpu_transition(CPC_CPU_EARLY_INIT, current_cpu_datap());
+#endif /* CONFIG_CPU_COUNTERS */
 	} else {
 		init_param = FAST_SLAVE_INIT;
 	}
@@ -929,13 +1094,27 @@ do_init_slave(boolean_t fast_restart)
 	cpu_init();     /* Sets cpu_running which starter cpu waits for */
 
 
-#if MONOTONIC
-	mt_cpu_up(current_cpu_datap());
-#endif /* MONOTONIC */
+#if CONFIG_CPU_COUNTERS
+	cpc_cpu_transition(CPC_CPU_ONLINE, current_cpu_datap());
+#endif /* CONFIG_CPU_COUNTERS */
 
-	slave_main(init_param);
+#if KPERF
+	/*
+	 * We can only directly invoke kptimer_curcpu_up() when there is already an
+	 * active thread (that is, that this CPU has already been started at some point),
+	 * otherwise the ktrace calls within the kptimer operations will try to deref
+	 * the current thread and will instead cause a system reset.
+	 * If this is the first time the CPU is being started, we don't need to call
+	 * kptimer_curcpu_up().
+	 */
+	if (current_processor()->active_thread != THREAD_NULL) {
+		kptimer_curcpu_up();
+	}
+#endif /* KPERF */
 
-	panic("do_init_slave() returned from slave_main()");
+	secondary_cpu_main(init_param);
+
+	panic("do_init_slave() returned from secondary_cpu_main()");
 }
 
 /*
@@ -962,7 +1141,6 @@ i386_init_slave_fast(void)
 	do_init_slave(TRUE);
 }
 
-#include <libkern/kernel_mach_header.h>
 
 /* TODO: Evaluate global PTEs for the double-mapped translations */
 

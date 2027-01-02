@@ -41,9 +41,9 @@ CFLAGS = -DKERNEL -DPRIVATE \
         -I${.CURDIR}/GTrace/Kernel -I${.CURDIR}/GMetric -I${.CURDIR} \
         -I${.CURDIR}/IONDRVSupport \
         -I${ROOT_SOURCE_DIR}/Developer/Default.xctoolchain/lzvndecode \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/libkern \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/san \
+	-I${XNU_EXPORT_HDRS}/osfmk \
+	-I${XNU_EXPORT_HDRS}/libkern \
+	-I${XNU_EXPORT_HDRS}/san \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS
 CFLAGS += -include${.CURDIR}/shims.h
 
@@ -68,12 +68,6 @@ CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:
 	-include IOKit/IOInterrupts.h -include${.CURDIR}/shims.h
 LDFLAGS += --target=aarch64-apple-darwin19
 
-# 12377 kernel headers: OSMetaClassBase::_ptmf2ptf lost its arm64 PAC
-# discriminator argument. XNU12377_HDRS is prepended so OSMemberFunctionCast
-# binds the two-argument form the 12377 kernel exports.
-.if defined(XNU12377_HDRS)
-CFLAGS := -I${XNU12377_HDRS} ${CFLAGS}
-.endif
 .endif
 
 .include <rvn.kext.mk>

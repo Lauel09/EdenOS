@@ -34,12 +34,49 @@
 #include <sys/proc.h>
 #include <sys/param.h>
 #include <sys/kern_memorystatus.h>
+#include <mach/resource_monitors.h>     // command/proc_name_t
+#include <uuid/uuid.h>
 
 typedef struct memorystatus_freeze_entry {
 	int32_t pid;
 	uint32_t flags;
 	uint32_t pages;
 } memorystatus_freeze_entry_t;
+
+#define FREEZE_PROCESSES_MAX_DEFAULT 20
+#define FREEZE_PROCESSES_MAX_SWAP_ENABLED_DEFAULT 36
+
+
+/* Lists all the processes that are currently in the freezer. */
+#define FREEZER_CONTROL_GET_PROCS        (2)
+
+#define FREEZER_CONTROL_GET_PROCS_MAX_COUNT (FREEZE_PROCESSES_MAX_DEFAULT * 2)
+
+typedef struct _global_frozen_procs {
+	uint64_t gfp_num_frozen;
+
+	struct {
+		pid_t fp_pid;
+		proc_name_t fp_name;
+	} gfp_procs[FREEZER_CONTROL_GET_PROCS_MAX_COUNT];
+} global_frozen_procs_t;
+
+/* Set the dasd trial identifiers */
+#define FREEZER_CONTROL_SET_DASD_TRIAL_IDENTIFIERS (3)
+
+typedef struct _memorystatus_freezer_trial_identifiers_v1 {
+	int version; /* Must be set to 1 */
+	uuid_string_t treatment_id;
+	uuid_string_t experiment_id;
+	int deployment_id;
+} memorystatus_freezer_trial_identifiers_v1;
+
+/*
+ * Destructively reset the freezer state in order to perform a policy change.
+ * Note that this could result in multiple suspended apps getting killed,
+ * so it should only be used when the device is idle.
+ */
+#define FREEZER_CONTROL_RESET_STATE (4)
 
 
 #endif /* SYS_MEMORYSTATUS_FREEZE_H */

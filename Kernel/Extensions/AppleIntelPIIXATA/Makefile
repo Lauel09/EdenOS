@@ -23,7 +23,7 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-shorten-64-to-32 \
 	-I${.CURDIR:H}/IOPCIFamily \
 	-I${.CURDIR:H}/IOACPIFamily/include \
 	-I${.CURDIR:H}/IOGraphics/IONDRVSupport \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
+	-I${XNU_EXPORT_HDRS}/osfmk \
 	-I${.OBJDIR}
 
 all: copyheaders

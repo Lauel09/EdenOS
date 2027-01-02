@@ -11,18 +11,18 @@ something goes wrong.
 
 ## 1. Why a new pipeline
 
-Upstream's `ISO/build.sh` is FreeBSD-host-only and requires root. Every step it
-takes needs either a kernel facility (loop devices, ZFS, GEOM) or a
+Upstream's ISO build script, no longer in the tree, was FreeBSD-host-only and
+required root. Every step it took needs either a kernel facility (loop devices, ZFS, GEOM) or a
 FreeBSD-only program, and several steps mount filesystems. None of that is
 available on a Mac, and requiring root makes the pipeline unusable in CI.
 
-| Upstream step (`ISO/build.sh`) | Portable replacement | Where |
+| Upstream step | Portable replacement | Where |
 |---|---|---|
 | `makefs` for the ISO | `xorriso -as mkisofs` | `tools/mkimage.sh` |
 | `mdconfig` + `newfs_msdos` + `mount -t msdosfs` for the ESP | `mformat`/`mcopy`, or the built-in FAT16 writer | `tools/image/fat.py` |
 | `zpool`/`zfs`/`mkuzip` for `system.uzip` | dropped: the tree is staged plainly | — |
 | `makefs` UFS + `gzip` ramdisk | not produced; the payload format is a loader decision | `Docs/BootLoader.md` |
-| `chroot … pw useradd` for the live user | static overlay files generated from templates | `ISO/overlays/` |
+| `chroot … pw useradd` for the live user | not produced | — |
 | `gpart` (GPT) | the built-in GPT writer (mtools only fills the FAT) | `tools/image/fat.py` |
 | `etdump` for El Torito verification | the built-in structural verifier | `tools/image/verify.py` |
 | `install -o root` chowns | none: output is owned by the invoking user | — |

@@ -12,9 +12,6 @@ Commit: 97e467d9a983e279f8a2caf107bf3a8ede52c009
 - cctools/otool (SPDX:APSL-2.0)
 Left out: cctools/ld, cctools/tests, cctools/libstuff_test, cctools/xcode, cctools/cctools.xcodeproj, cctools/libmacho/*.ofileList
 
-Imported from GitHub: PureDarwin/PureDarwin.git
-- cmake
-
 Imported from GitHub: https://github.com/apple-oss-distributions/bootstrap_cmds.git
 Tag: bootstrap_cmds-138
 Commit: c71d2d72f48995baaea76148f61002e5299841de

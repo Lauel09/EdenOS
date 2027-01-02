@@ -104,7 +104,7 @@ done
 if [ -n "$ADDED" ]; then
     for f in $ADDED; do
         case "$f" in
-            tools/*|ISO/*|Kernel/ravynkern/*|CoreServices/*|Applications/*|include/eden/*)
+            tools/*|Kernel/ravynkern/*|CoreServices/*|Applications/*|include/eden/*)
                 case "$f" in
                     *.c|*.h|*.m|*.mm|*.cpp|*.hpp|*.swift|*.den|*.sh|*.py|*.mk|*.cmake)
                         HEADER=$(git show ":$f" | head -n 12)

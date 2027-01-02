@@ -5,3 +5,7 @@ iokit/Kernel/IOPMrootDomain.cpp    					optional iokitcpp
 
 # ravynOS QEMU virt device-tree platform expert (lane A1d)
 iokit/Kernel/EdenDTPlatformExpert.cpp				optional iokitcpp
+
+# SMP
+iokit/Kernel/arm/AppleARMSMP.cpp    					optional iokitcpp
+

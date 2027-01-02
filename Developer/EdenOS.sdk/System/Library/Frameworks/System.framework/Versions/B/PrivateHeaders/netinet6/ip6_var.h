@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2020 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2024 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -207,13 +207,15 @@ struct  ip6stat {
 	u_quad_t ip6s_clat464_plat64_pfx_setfail;
 	u_quad_t ip6s_clat464_plat64_pfx_getfail;
 
+	u_quad_t ip6s_overlap_frag_drop;
+
 	u_quad_t ip6s_rcv_if_weak_match;
 	u_quad_t ip6s_rcv_if_no_match;
 };
 
 enum ip6s_sources_rule_index {
 	IP6S_SRCRULE_0, IP6S_SRCRULE_1, IP6S_SRCRULE_2, IP6S_SRCRULE_3, IP6S_SRCRULE_4,
-	IP6S_SRCRULE_5, IP6S_SRCRULE_6, IP6S_SRCRULE_7,
+	IP6S_SRCRULE_5, IP6S_SRCRULE_5_5, IP6S_SRCRULE_6, IP6S_SRCRULE_7,
 	IP6S_SRCRULE_7x, IP6S_SRCRULE_8
 };
 

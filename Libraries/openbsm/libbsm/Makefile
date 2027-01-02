@@ -17,13 +17,6 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${OPENBSM}/config -I${OPENBSM} -I${OPENBSM}/sys \
 	-Wno-nullability-completeness -w
 
-# arm64 (lane A3c precedent, Frameworks/CoreFoundation/Makefile): without
-# __DARWIN_ONLY_64_BIT_INO_T the stat/fstat references get the $INODE64
-# asm suffix, which the arm64 libsystem_c does not export (plain symbols
-# only). x86_64 libsystem_c exports the suffixed symbols; unchanged there.
-.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-CFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
-.endif
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-current_version,1 -Wl,-compatibility_version,1 \
 	-Wl,-install_name,/usr/lib/libbsm.0.dylib

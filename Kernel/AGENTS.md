@@ -3,7 +3,9 @@
 These rules add to the root `AGENTS.md`. They cover `Kernel/xnu`,
 `Kernel/Extensions` and the boot handoff in `tools/bootloader`.
 
-- Rebuild the kernel only with `bmake -f tools/kbuild-safe.mk kseq`.
+- Rebuild the kernel only with `tools/kbuild-arm64.sh` or
+  `tools/kbuild-amd64.sh`, on a Mac with the Command Line Tools. Move to a new
+  Apple release with `tools/xnu/update.sh`.
 - XNU, its families (`IOPCIFamily`, `IOStorageFamily`, `IOGraphics`, ...) and
   the other Apple-derived kexts are Apple open source: keep their behavior and
   their public structures exactly as Apple ships them. Fix ravyn kexts

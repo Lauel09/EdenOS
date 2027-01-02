@@ -1,6 +1,6 @@
 #!/bin/sh
 # Z6 helper: rebuild only the hfs.kext in this worktree (bmake port of Apple's
-# Xcode kext build).  kbuild-safe.sh rebuilds the kernel but not Extensions,
+# Xcode kext build).  The kbuild scripts rebuild the kernel but not Extensions,
 # so this is needed to pick up Kernel/Extensions/hfs/Makefile changes.
 set -eu
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

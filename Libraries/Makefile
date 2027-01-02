@@ -11,7 +11,7 @@ RTLIB2 = ${SYSROOT_DIR}/usr/lib/system/libcompiler_rt.dylib
 # Build libdyld.dylib early: Libsystem re-exports it.  The static
 # /usr/lib/dyld executable is a separate nested target and links against the
 # startup archives produced by Libsystem, so schedule it after Libsystem.
-SUBDIR = libfirehose_kernel CrashReporterClient MiscLibs objc4 dyld Libsystem \
+SUBDIR = CrashReporterClient MiscLibs objc4 dyld Libsystem \
 	openbsm/libbsm ICU zlib HarfBuzz libpcap libbom libsandbox \
 	libpmenergy libpmsample libaprutil dyld/dyld \
 	../CoreServices/WindowServer/mtdev \
@@ -69,7 +69,7 @@ libxml2_c2: ICU zlib
 # ------------------------------------------------------------------------
 
 RUNTIME_FLAGS = "--sysroot=${EDEN_SDKROOT} -B${TOOLCHAIN}/usr/bin \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
+	-DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	-I${EDEN_SDKROOT}/usr/local/include/kernel \
 	-I${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
 	-Wno-incompatible-sysroot -Wno-user-defined-literals \
@@ -121,7 +121,7 @@ runtime:
 #                           LIBUNWIND
 # ------------------------------------------------------------------------
 LIBUNWIND_FLAGS = -target ${CpuArch}-apple-darwin -isysroot${EDEN_SDKROOT} \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd -fuse-ld=${LD} \
+	-DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd -fuse-ld=${LD} \
 	-I${EDEN_SDKROOT}/usr/include/c++/v1 \
 	-I${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
 	-Wno-incompatible-sysroot -Wno-user-defined-literals \

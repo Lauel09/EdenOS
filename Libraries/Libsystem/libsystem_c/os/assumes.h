@@ -24,6 +24,8 @@
 #define __OS_ASSUMES_H__
 
 #include <sys/cdefs.h>
+#include <mach/kern_return.h>
+#include <mach/port.h>
 #include <stdalign.h>
 
 __BEGIN_DECLS

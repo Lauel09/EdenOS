@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2007-2019 Apple Inc. All rights reserved.
+ * Copyright (c) 2007-2024 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -79,7 +79,6 @@ extern "C" {
 #include <sys/queue.h>
 #include <libkern/tree.h>
 
-#include <net/radix.h>
 #include <netinet/in.h>
 #include <net/if_var.h>
 
@@ -246,29 +245,29 @@ union pf_rule_xport {
 
 #define PF_AEQ(a, b, c) \
 	((c == AF_INET && (a)->addr32[0] == (b)->addr32[0]) || \
-	((a)->addr32[3] == (b)->addr32[3] && \
+	(c == AF_INET6 && ((a)->addr32[3] == (b)->addr32[3] && \
 	(a)->addr32[2] == (b)->addr32[2] && \
 	(a)->addr32[1] == (b)->addr32[1] && \
-	(a)->addr32[0] == (b)->addr32[0])) \
+	(a)->addr32[0] == (b)->addr32[0]))) \
 
 #define PF_ANEQ(a, b, c) \
 	((c == AF_INET && (a)->addr32[0] != (b)->addr32[0]) || \
-	((a)->addr32[3] != (b)->addr32[3] || \
+	(c == AF_INET6 && ((a)->addr32[3] != (b)->addr32[3] || \
 	(a)->addr32[2] != (b)->addr32[2] || \
 	(a)->addr32[1] != (b)->addr32[1] || \
-	(a)->addr32[0] != (b)->addr32[0])) \
+	(a)->addr32[0] != (b)->addr32[0]))) \
 
 #define PF_ALEQ(a, b, c) \
 	((c == AF_INET && (a)->addr32[0] <= (b)->addr32[0]) || \
-	((a)->addr32[3] <= (b)->addr32[3] && \
+	(c == AF_INET6 && ((a)->addr32[3] <= (b)->addr32[3] && \
 	(a)->addr32[2] <= (b)->addr32[2] && \
 	(a)->addr32[1] <= (b)->addr32[1] && \
-	(a)->addr32[0] <= (b)->addr32[0])) \
+	(a)->addr32[0] <= (b)->addr32[0]))) \
 
 #define PF_AZERO(a, c) \
 	((c == AF_INET && !(a)->addr32[0]) || \
-	(!(a)->addr32[0] && !(a)->addr32[1] && \
-	!(a)->addr32[2] && !(a)->addr32[3])) \
+	(c == AF_INET6 && (!(a)->addr32[0] && !(a)->addr32[1] && \
+	!(a)->addr32[2] && !(a)->addr32[3]))) \
 
 #define PF_MATCHA(n, a, m, b, f) \
 	pf_match_addr(n, a, m, b, f)
@@ -716,6 +715,10 @@ struct pf_rule {
 
 #define PFAPPSTATE_HIWAT        10000   /* default same as state table */
 
+/* PF reserved special purpose tags */
+#define PF_TAG_NAME_SYSTEM_SERVICE    "com.apple.pf.system_service_tag"
+#define PF_TAG_NAME_STACK_DROP        "com.apple.pf.stack_drop_tag"
+
 enum pf_extmap {
 	PF_EXTMAP_APD   = 1,    /* Address-port-dependent mapping */
 	PF_EXTMAP_AD,           /* Address-dependent mapping */
@@ -871,8 +874,9 @@ struct pf_ruleset {
 		struct pf_rulequeue      queues[2];
 		struct {
 			struct pf_rulequeue     *ptr;
-			struct pf_rule          **ptr_array;
+			struct pf_rule          **__counted_by(rsize) ptr_array;
 			u_int32_t                rcount;
+			u_int32_t                rsize;
 			u_int32_t                ticket;
 			int                      open;
 		}                        active, inactive;
@@ -915,8 +919,8 @@ RB_PROTOTYPE(pf_anchor_node, pf_anchor, entry_node, pf_anchor_compare);
 struct pfr_table {
 	char                     pfrt_anchor[MAXPATHLEN];
 	char                     pfrt_name[PF_TABLE_NAME_SIZE];
-	u_int32_t                pfrt_flags;
-	u_int8_t                 pfrt_fback;
+	uint32_t                 pfrt_flags;
+	uint8_t                  pfrt_fback;
 };
 
 enum { PFR_FB_NONE, PFR_FB_MATCH, PFR_FB_ADDED, PFR_FB_DELETED,
@@ -928,10 +932,10 @@ struct pfr_addr {
 		struct in_addr   _pfra_ip4addr;
 		struct in6_addr  _pfra_ip6addr;
 	}                pfra_u;
-	u_int8_t         pfra_af;
-	u_int8_t         pfra_net;
-	u_int8_t         pfra_not;
-	u_int8_t         pfra_fback;
+	uint8_t          pfra_af;
+	uint8_t          pfra_net;
+	uint8_t          pfra_not;
+	uint8_t          pfra_fback;
 };
 #define pfra_ip4addr    pfra_u._pfra_ip4addr
 #define pfra_ip6addr    pfra_u._pfra_ip6addr
@@ -943,11 +947,11 @@ enum { PFR_OP_BLOCK, PFR_OP_PASS, PFR_OP_ADDR_MAX, PFR_OP_TABLE_MAX };
 struct pfr_astats {
 	struct pfr_addr  pfras_a;
 #if !defined(__LP64__)
-	u_int32_t        _pad;
+	uint32_t         _pad;
 #endif /* !__LP64__ */
-	u_int64_t        pfras_packets[PFR_DIR_MAX][PFR_OP_ADDR_MAX];
-	u_int64_t        pfras_bytes[PFR_DIR_MAX][PFR_OP_ADDR_MAX];
-	u_int64_t        pfras_tzero;
+	uint64_t         pfras_packets[PFR_DIR_MAX][PFR_OP_ADDR_MAX];
+	uint64_t         pfras_bytes[PFR_DIR_MAX][PFR_OP_ADDR_MAX];
+	uint64_t         pfras_tzero;
 };
 
 enum { PFR_REFCNT_RULE, PFR_REFCNT_ANCHOR, PFR_REFCNT_MAX };
@@ -1005,7 +1009,8 @@ struct pfi_kif {
 #define PFRES_SRCLIMIT  13              /* Source node/conn limit */
 #define PFRES_SYNPROXY  14              /* SYN proxy */
 #define PFRES_DUMMYNET  15              /* Dummynet */
-#define PFRES_MAX       16              /* total+1 */
+#define PFRES_INVPORT   16              /* Invalid TCP/UDP port */
+#define PFRES_MAX       17              /* total+1 */
 
 #define PFRES_NAMES { \
 	"match", \
@@ -1024,6 +1029,7 @@ struct pfi_kif {
 	"src-limit", \
 	"synproxy", \
 	"dummynet", \
+	"invalid-port", \
 	NULL \
 }
 
@@ -1143,11 +1149,6 @@ struct priq_opts {
 	u_int32_t       flags;
 };
 
-struct qfq_opts {
-	u_int32_t       flags;
-	u_int32_t       lmax;
-};
-
 struct hfsc_opts {
 	/* real-time service curve */
 	u_int64_t       rtsc_m1;        /* slope of the 1st segment in bps */
@@ -1232,7 +1233,6 @@ struct pf_altq {
 		struct priq_opts         priq_opts;
 		struct hfsc_opts         hfsc_opts;
 		struct fairq_opts        fairq_opts;
-		struct qfq_opts          qfq_opts;
 	} pq_u;
 
 	u_int32_t                qid;           /* return value */
@@ -1552,22 +1552,6 @@ struct pf_ifspeed {
 extern struct pf_anchor_global pf_anchors;
 extern struct pf_anchor pf_main_anchor;
 #define pf_main_ruleset pf_main_anchor.ruleset
-
-/* these ruleset functions can be linked into userland programs (pfctl) */
-extern int pf_get_ruleset_number(u_int8_t);
-extern void pf_init_ruleset(struct pf_ruleset *);
-extern int pf_anchor_setup(struct pf_rule *, const struct pf_ruleset *,
-    const char *);
-extern int pf_anchor_copyout(const struct pf_ruleset *, const struct pf_rule *,
-    struct pfioc_rule *);
-extern void pf_anchor_remove(struct pf_rule *);
-extern void pf_remove_if_empty_ruleset(struct pf_ruleset *);
-extern struct pf_anchor *pf_find_anchor(const char *);
-extern struct pf_ruleset *pf_find_ruleset(const char *);
-extern struct pf_ruleset *pf_find_ruleset_with_owner(const char *,
-    const char *, int, int *);
-extern struct pf_ruleset *pf_find_or_create_ruleset(const char *);
-extern void pf_rs_initialize(void);
 
 #ifdef  __cplusplus
 }

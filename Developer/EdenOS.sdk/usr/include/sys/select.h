@@ -107,42 +107,6 @@
 #include <sys/_types/_fd_copy.h>
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
-#ifdef KERNEL
-#include <sys/kernel_types.h>
-#include <kern/waitq.h>
-#include <sys/event.h>
-
-/*
- * Used to maintain information about processes that wish to be
- * notified when I/O becomes possible.
- */
-#ifdef KERNEL_PRIVATE
-struct selinfo {
-	struct  waitq si_waitq;         /* waitq for wait/wakeup */
-	struct  klist si_note;          /* JMM - temporary separation */
-	u_int   si_flags;               /* see below */
-};
-
-#define SI_COLL         0x0001          /* collision occurred */
-#define SI_RECORDED     0x0004          /* select has been recorded */
-#define SI_INITED       0x0008          /* selinfo has been inited */
-#define SI_CLEAR        0x0010          /* selinfo has been cleared */
-#define SI_KNPOSTING    0x0020          /* posting to knotes */
-
-#else
-struct selinfo;
-#endif
-
-__BEGIN_DECLS
-
-extern int selwait;
-void    selrecord(proc_t selector, struct selinfo *, void *);
-void    selwakeup(struct selinfo *);
-void    selthreadclear(struct selinfo *);
-
-__END_DECLS
-
-#else /* !KERNEL */
 
 __BEGIN_DECLS
 
@@ -162,10 +126,9 @@ __DARWIN_ALIAS_C(pselect)
 ;
 #endif /* __MWERKS__ */
 
-#include <sys/_select.h>        /* select() prototype */
-
 __END_DECLS
 
-#endif /* ! KERNEL */
+#include <sys/_select.h>        /* select() prototype */
+
 
 #endif /* !_SYS_SELECT_H_ */

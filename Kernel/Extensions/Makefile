@@ -2,6 +2,8 @@
 # needs (PCIe via device tree, AHCI on PCIe, USB xHCI, IOACPIFamily for
 # EdenBacklight and ACPI platform support) minus the x86-only
 # AppleAPIC/AppleI386PCI/ApplePS2Controller/IOATAFamily/AppleIntelPIIXATA.
+# arm64 IOPCIFamily gets PCIe ECAM ranges from the device tree instead of ACPI
+# (Docs/arm64/A5.md).
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 SUBDIR = IOACPIFamily IOPCIFamily IOStorageFamily IONVMEFamily IOVirtIOFamily \
 	 IOVirtIOBlock IOVirtIOFS EdenFUSE msdosfs hfs AppleFileSystemDriver \
@@ -47,7 +49,6 @@ all: kernelcache
 .endfor
 
 EXTENSIONS = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/Extensions
-XNU_OBJDIR = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu
 
 kernelcache: ${SUBDIR}
 	@echo Generating prelinked kernel cache

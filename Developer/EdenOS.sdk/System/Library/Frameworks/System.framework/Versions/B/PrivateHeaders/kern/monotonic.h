@@ -28,29 +28,5 @@
 #ifndef KERN_MONOTONIC_H
 #define KERN_MONOTONIC_H
 
-#if MONOTONIC
-
-#include <stdbool.h>
-#include <stdint.h>
-#include <sys/cdefs.h>
-
-__BEGIN_DECLS
-
-extern bool mt_debug;
-extern _Atomic uint64_t mt_pmis;
-extern _Atomic uint64_t mt_retrograde;
-
-void mt_fixed_counts(uint64_t *counts);
-void mt_cur_thread_fixed_counts(uint64_t *counts);
-void mt_cur_task_fixed_counts(uint64_t *counts);
-uint64_t mt_cur_cpu_instrs(void);
-uint64_t mt_cur_cpu_cycles(void);
-uint64_t mt_cur_thread_instrs(void);
-uint64_t mt_cur_thread_cycles(void);
-
-__END_DECLS
-
-
-#endif /* MONOTONIC */
 
 #endif /* !defined(KERN_MONOTONIC_H) */

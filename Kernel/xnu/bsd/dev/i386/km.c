@@ -50,9 +50,8 @@
 
 extern int hz;
 
-extern void cnputcusr(char);
-extern void cnputsusr(char *, int);
-extern int  cngetc(void);
+extern void console_write_char(char);
+extern void console_write(char *, int);
 
 void    kminit(void);
 void    cons_cinput(char ch);
@@ -61,12 +60,6 @@ void    cons_cinput(char ch);
  * 'Global' variables, shared only by this file and conf.c.
  */
 struct tty *km_tty[1] = { 0 };
-
-/*
- * this works early on, after initialize_screen() but before autoconf (and thus
- * before we have a kmDevice).
- */
-int disableConsoleOutput;
 
 /*
  * 'Global' variables, shared only by this file and kmDevice.m.
@@ -139,9 +132,11 @@ kmopen(dev_t dev, int flag, __unused int devtype, proc_t pp)
 		tty_unlock(tp);         /* XXX race window */
 
 		if (flag & O_POPUP) {
-			uint32_t _v = 0;
-			if (PE_parse_boot_argn("-v", &_v, sizeof(_v)) ||
-			    PE_parse_boot_argn("-s", &_v, sizeof(_v))) {
+			uint32_t v = 0;
+
+			/* The boot picture stays unless the boot is verbose. */
+			if (PE_parse_boot_argn("-v", &v, sizeof(v)) ||
+			    PE_parse_boot_argn("-s", &v, sizeof(v))) {
 				PE_initialize_console(0, kPETextScreen);
 			}
 		}
@@ -265,7 +260,7 @@ fallthrough:
 /*
  * kmputc
  *
- * Output a character to the serial console driver via cnputcusr(),
+ * Output a character to the serial console driver via console_write_char(),
  * which is exported by that driver.
  *
  * Locks:       Assumes tp in the calling tty driver code is locked on
@@ -278,12 +273,12 @@ fallthrough:
 int
 kmputc(__unused dev_t dev, char c)
 {
-	if (!disableConsoleOutput && initialized) {
+	if (initialized) {
 		/* OCRNL */
 		if (c == '\n') {
-			cnputcusr('\r');
+			console_write_char('\r');
 		}
-		cnputcusr(c);
+		console_write_char(c);
 	}
 
 	return 0;
@@ -375,7 +370,7 @@ kmoutput(struct tty *tp)
 		}
 
 		if (cc > 1) {
-			cnputsusr((char *)buf, cc);
+			console_write((char *)buf, cc);
 		} else {
 			kmputc(tp->t_dev, *buf);
 		}

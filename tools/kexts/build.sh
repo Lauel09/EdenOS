@@ -15,12 +15,7 @@ if [ -L "$SDK" ] || [ ! -d "$SDK/usr/include" ]; then
     exit 1
 fi
 TC=$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-XNUOBJ=$BUILD$ROOT/Kernel/xnu
-# The worktree's build clone is an APFS clone of the main build, so objdirs are
-# keyed by the main tree path (xnu-boot.sh uses the same fallback).
-if [ ! -d "$XNUOBJ/EXPORT_HDRS" ]; then
-    XNUOBJ=$(find "$BUILD" -type d -path '*/Kernel/xnu' -maxdepth 9 2>/dev/null | head -1)
-fi
+XNUOBJ=${XNU_OBJDIR:-$BUILD/obj-xnu-x86_64}
 CONF=$ROOT/tools/kexts/kexts.conf
 export PATH="$TC:$PATH"
 

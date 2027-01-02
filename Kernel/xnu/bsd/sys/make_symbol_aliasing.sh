@@ -40,12 +40,7 @@ if [ ! -x "${AVAILABILITY_PL}" ] ; then
     echo "Unable to locate ${AVAILABILITY_PL} (or not executable)" >&2
     exit 1
 fi
-
-# The installed header can be read-only after a previous header install.
-# Replace it by rename instead of reopening it for writing.
-OUTPUT_TMP=$(mktemp "${OUTPUT}.tmp.XXXXXX") || exit 1
-trap 'rm -f "$OUTPUT_TMP"' EXIT
-
+	    
 {
 cat <<EOF
 /* Copyright (c) 2010 Apple Inc. All rights reserved.
@@ -82,16 +77,21 @@ cat <<EOF
 EOF
 
 for ver in $(${AVAILABILITY_PL} --ios) ; do
-    ver_major=${ver%.*}
-    ver_minor=${ver#*.}
-    value=$(printf "%d%02d00" ${ver_major} ${ver_minor})
-    str=$(printf "__IPHONE_%d_%d" ${ver_major} ${ver_minor})
-    echo "#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= ${value}"
-    echo "#define __DARWIN_ALIAS_STARTING_IPHONE_${str}(x) x"
-    echo "#else"
-    echo "#define __DARWIN_ALIAS_STARTING_IPHONE_${str}(x)"
-    echo "#endif"
-    echo ""
+    set -- $(echo "$ver" | tr '.' ' ')
+    ver_major=$1
+    ver_minor=$2
+    ver_rel=$3
+    if [ -z "$ver_rel" ]; then
+	    # don't produce these defines for releases with tertiary release numbers
+        value=$(printf "%d%02d00" ${ver_major} ${ver_minor})
+        str=$(printf "__IPHONE_%d_%d" ${ver_major} ${ver_minor})
+        echo "#if defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ >= ${value}"
+        echo "#define __DARWIN_ALIAS_STARTING_IPHONE_${str}(x) x"
+        echo "#else"
+        echo "#define __DARWIN_ALIAS_STARTING_IPHONE_${str}(x)"
+        echo "#endif"
+        echo ""
+    fi
 done
 
 for ver in $(${AVAILABILITY_PL} --macosx) ; do
@@ -120,12 +120,5 @@ for ver in $(${AVAILABILITY_PL} --macosx) ; do
     echo "#endif"
     echo ""
 done
-} > "$OUTPUT_TMP"
-status=$?
+} > "$OUTPUT"
 
-if [ "$status" -eq 0 ]; then
-    chmod 0644 "$OUTPUT_TMP" && mv -f "$OUTPUT_TMP" "$OUTPUT"
-    status=$?
-fi
-
-exit "$status"

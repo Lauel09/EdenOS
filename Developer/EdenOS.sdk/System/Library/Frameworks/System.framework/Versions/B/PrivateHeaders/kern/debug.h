@@ -31,18 +31,29 @@
 
 #include <kern/kcdata.h>
 
+#include <sys/appleapiopts.h>
 #include <sys/cdefs.h>
 #include <stdint.h>
 #include <stdarg.h>
 #include <uuid/uuid.h>
 #include <mach/boolean.h>
 #include <mach/kern_return.h>
+#include <mach/vm_types.h>
+#include <kern/panic_call.h>
 
 #include <TargetConditionals.h>
+
+__BEGIN_DECLS
 
 #ifdef __APPLE_API_PRIVATE
 #ifdef __APPLE_API_UNSTABLE
 
+/*
+ * An old-style snapshot for a thread.  See `struct microstackshot_thread` for
+ * microstackshot-specific fields.
+ *
+ * XXX This is ABI for tools and the order of its fields must not change.
+ */
 struct thread_snapshot {
 	uint32_t                snapshot_magic;
 	uint32_t                nkern_frames;
@@ -65,8 +76,8 @@ struct thread_snapshot {
 
 	/*
 	 * I/O Statistics
-	 * XXX: These fields must be together
 	 */
+
 	uint64_t                disk_reads_count;
 	uint64_t                disk_reads_size;
 	uint64_t                disk_writes_count;
@@ -81,14 +92,18 @@ struct thread_snapshot {
 	uint64_t                data_size;
 	uint64_t                metadata_count;
 	uint64_t                metadata_size;
-	/* XXX: I/O Statistics end */
 
 	uint64_t                voucher_identifier; /* obfuscated voucher identifier */
 	uint64_t                total_syscalls;
 	char                    pth_name[STACKSHOT_MAX_THREAD_NAME_SIZE];
 } __attribute__((packed));
 
-/* old, non kcdata format */
+/*
+ * An old-style snapshot for a task.  See `struct microstackshot_task` for the
+ * microstackshot-specific field meanings.
+ *
+ * XXX This is ABI for tools and the order of its fields must not change.
+ */
 struct task_snapshot {
 	uint32_t snapshot_magic;
 	int32_t pid;
@@ -204,11 +219,23 @@ struct _dyld_cache_image_text_info {
 
 
 enum micro_snapshot_flags {
-	kInterruptRecord        = 0x1,
-	kTimerArmingRecord      = 0x2,
-	kUserMode               = 0x4, /* interrupted usermode, or armed by usermode */
-	kIORecord               = 0x8,
-	kPMIRecord              = 0x10,
+	kPageGrabRecord         = 0x02, /* triggered by a page grab */
+	kUserMode               = 0x04, /* interrupted user space */
+	kIORecord               = 0x08, /* triggered by I/O writes */
+	kPMIRecord              = 0x10, /* triggered by a CPU Performance Monitor Interrupt */
+	kMACFRecord             = 0x20, /* armed by MACF policy */
+	kKernelThread           = 0x40, /* sampled a kernel thread */
+	kVMFaultRecord          = 0x80, /* triggered by VM fault */
+	/*
+	 * XXX: This must fit in a byte, see `struct micro_snapshot`.
+	 */
+
+	/*
+	 * Obsolete flags, no longer supported.
+	 */
+
+	kInterruptRecord        = 0x01, /* triggered by a timer interrupt */
+	kTimerArmingRecord      = 0x02, /* triggered by arming a timer, repurposed */
 };
 
 /*
@@ -221,17 +248,21 @@ enum generic_snapshot_flags {
 
 #define VM_PRESSURE_TIME_WINDOW 5 /* seconds */
 
-enum {
+__options_decl(stackshot_flags_t, uint64_t, {
 	STACKSHOT_GET_DQ                           = 0x01,
 	STACKSHOT_SAVE_LOADINFO                    = 0x02,
 	STACKSHOT_GET_GLOBAL_MEM_STATS             = 0x04,
 	STACKSHOT_SAVE_KEXT_LOADINFO               = 0x08,
-	STACKSHOT_GET_MICROSTACKSHOT               = 0x10,
-	STACKSHOT_GLOBAL_MICROSTACKSHOT_ENABLE     = 0x20,
-	STACKSHOT_GLOBAL_MICROSTACKSHOT_DISABLE    = 0x40,
-	STACKSHOT_SET_MICROSTACKSHOT_MARK          = 0x80,
+	/*
+	 * 0x10, 0x20, 0x40 and 0x80 are reserved.
+	 *
+	 * See microstackshot_flags_t whose members used to be part of this
+	 * declaration.
+	 */
 	STACKSHOT_ACTIVE_KERNEL_THREADS_ONLY       = 0x100,
 	STACKSHOT_GET_BOOT_PROFILE                 = 0x200,
+	STACKSHOT_DO_COMPRESS                      = 0x400,
+	/* Now on by default/unused */
 	STACKSHOT_SAVE_IMP_DONATION_PIDS           = 0x2000,
 	STACKSHOT_SAVE_IN_KERNEL_BUFFER            = 0x4000,
 	STACKSHOT_RETRIEVE_EXISTING_BUFFER         = 0x8000,
@@ -255,25 +286,119 @@ enum {
 	STACKSHOT_INSTRS_CYCLES                    = 0x8000000,
 	STACKSHOT_ASID                             = 0x10000000,
 	STACKSHOT_PAGE_TABLES                      = 0x20000000,
-};
+	STACKSHOT_DISABLE_LATENCY_INFO             = 0x40000000,
+	STACKSHOT_SAVE_DYLD_COMPACTINFO            = 0x80000000,
+	STACKSHOT_INCLUDE_DRIVER_THREADS_IN_KERNEL = 0x100000000,
+	/* Include all Exclaves address space layouts, instead of just on-core ones (default) */
+	STACKSHOT_EXCLAVES                         = 0x200000000,
+	/* Skip Exclaves stack collection */
+	STACKSHOT_SKIP_EXCLAVES                    = 0x400000000,
+	STACKSHOT_MTEINFO                          = 0x800000000,
+}); // Note: Add any new flags to kcdata.py (stackshot_in_flags)
+
+__options_decl(microstackshot_flags_t, uint32_t, {
+	/*
+	 * Collect and consume kernel thread microstackshots.
+	 */
+	STACKSHOT_GET_KERNEL_MICROSTACKSHOT        = 0x0008,
+	/*
+	 * Collect user thread microstackshots.
+	 */
+	STACKSHOT_GET_MICROSTACKSHOT               = 0x0010,
+	/*
+	 * Enable and disable are longer supported; use telemetry(2) instead.
+	 */
+	STACKSHOT_GLOBAL_MICROSTACKSHOT_ENABLE     = 0x0020,
+	STACKSHOT_GLOBAL_MICROSTACKSHOT_DISABLE    = 0x0040,
+	/*
+	 * For user thread microstackshots, set a mark to consume the entries.
+	 */
+	STACKSHOT_SET_MICROSTACKSHOT_MARK          = 0x0080,
+});
+
+__options_decl(telemetry_notice_t, uint32_t, {
+	/*
+	 * User space microstackshots should be read.
+	 */
+	TELEMETRY_NOTICE_BASE                 = 0x00,
+	/*
+	 * Kernel microstackshots should be read.
+	 */
+	TELEMETRY_NOTICE_KERNEL_MICROSTACKSHOT = 0x01,
+});
 
 #define STACKSHOT_THREAD_SNAPSHOT_MAGIC     0xfeedface
 #define STACKSHOT_TASK_SNAPSHOT_MAGIC       0xdecafbad
 #define STACKSHOT_MEM_AND_IO_SNAPSHOT_MAGIC 0xbfcabcde
 #define STACKSHOT_MICRO_SNAPSHOT_MAGIC      0x31c54011
 
-#define KF_INITIALIZED (0x1)
-#define KF_SERIAL_OVRD (0x2)
-#define KF_PMAPV_OVRD (0x4)
-#define KF_MATV_OVRD (0x8)
-#define KF_STACKSHOT_OVRD (0x10)
-#define KF_COMPRSV_OVRD (0x20)
-#define KF_INTERRUPT_MASKED_DEBUG_OVRD (0x40)
-#define KF_TRAPTRACE_OVRD (0x80)
-#define KF_IOTRACE_OVRD (0x100)
+#define STACKSHOT_PAGETABLES_MASK_ALL           ~0
 
-boolean_t kern_feature_override(uint32_t fmask);
+__options_closed_decl(kf_override_flag_t, uint32_t, {
+	KF_SERIAL_OVRD                            = 0x2,
+	KF_PMAPV_OVRD                             = 0x4,
+	KF_MATV_OVRD                              = 0x8,
+	KF_STACKSHOT_OVRD                         = 0x10,
+	KF_COMPRSV_OVRD                           = 0x20,
+	KF_INTERRUPT_MASKED_DEBUG_OVRD            = 0x40,
+	KF_TRAPTRACE_OVRD                         = 0x80,
+	KF_IOTRACE_OVRD                           = 0x100,
+	KF_INTERRUPT_MASKED_DEBUG_STACKSHOT_OVRD  = 0x200,
+	KF_SCHED_HYGIENE_DEBUG_PMC_OVRD           = 0x400,
+	KF_MACH_ASSERT_OVRD                       = 0x800,
+	KF_MADVISE_FREE_DEBUG_OVRD                = 0x1000,
+	KF_DISABLE_FP_POPC_ON_PGFLT               = 0x2000,
+	KF_DISABLE_PROD_TRC_VALIDATION            = 0x4000,
+	KF_IO_TIMEOUT_OVRD                        = 0x8000,
+	KF_PREEMPTION_DISABLED_DEBUG_OVRD         = 0x10000,
+	/*
+	 * Disable panics (with retaining backtraces) on leaked proc refs across syscall boundary.
+	 */
+	KF_DISABLE_PROCREF_TRACKING_OVRD          = 0x20000,
+});
 
+#define KF_SERVER_PERF_MODE_OVRD ( \
+	KF_SERIAL_OVRD | \
+	KF_PMAPV_OVRD | \
+	KF_MATV_OVRD | \
+	KF_COMPRSV_OVRD | \
+	KF_INTERRUPT_MASKED_DEBUG_OVRD | \
+	KF_TRAPTRACE_OVRD | \
+	KF_IOTRACE_OVRD  | \
+	KF_SCHED_HYGIENE_DEBUG_PMC_OVRD | \
+	KF_MACH_ASSERT_OVRD | \
+	KF_MADVISE_FREE_DEBUG_OVRD | \
+	KF_DISABLE_PROD_TRC_VALIDATION | \
+	0)
+
+boolean_t kern_feature_override(kf_override_flag_t fmask);
+
+__options_decl(eph_panic_flags_t, uint64_t, {
+	EMBEDDED_PANIC_HEADER_FLAG_COREDUMP_COMPLETE              = 0x01,                               /* INFO: coredump completed */
+	EMBEDDED_PANIC_HEADER_FLAG_STACKSHOT_SUCCEEDED            = 0x02,                               /* INFO: stackshot completed */
+	EMBEDDED_PANIC_HEADER_FLAG_STACKSHOT_FAILED_DEBUGGERSYNC  = 0x04,                               /* ERROR: stackshot failed to sync with external debugger */
+	EMBEDDED_PANIC_HEADER_FLAG_STACKSHOT_FAILED_ERROR         = 0x08,                               /* ERROR: stackshot failed */
+	EMBEDDED_PANIC_HEADER_FLAG_STACKSHOT_FAILED_INCOMPLETE    = 0x10,                               /* ERROR: stackshot is partially complete */
+	EMBEDDED_PANIC_HEADER_FLAG_STACKSHOT_FAILED_NESTED        = 0x20,                               /* ERROR: stackshot caused a nested panic */
+	EMBEDDED_PANIC_HEADER_FLAG_NESTED_PANIC                   = 0x40,                               /* ERROR: panic handler encountered a panic */
+	EMBEDDED_PANIC_HEADER_FLAG_BUTTON_RESET_PANIC             = 0x80,                               /* INFO: force-reset panic: user held power button to force shutdown */
+	EMBEDDED_PANIC_HEADER_FLAG_COMPANION_PROC_INITIATED_PANIC = 0x100,                              /* INFO: panic was triggered by a companion processor (external to the SOC) */
+	EMBEDDED_PANIC_HEADER_FLAG_COREDUMP_FAILED                = 0x200,                              /* ERROR: coredump failed to complete */
+	EMBEDDED_PANIC_HEADER_FLAG_COMPRESS_FAILED                = 0x400,                              /* ERROR: stackshot failed to compress */
+	EMBEDDED_PANIC_HEADER_FLAG_STACKSHOT_DATA_COMPRESSED      = 0x800,                              /* INFO: stackshot data is compressed */
+	EMBEDDED_PANIC_HEADER_FLAG_ENCRYPTED_COREDUMP_SKIPPED     = 0x1000,                             /* ERROR: coredump policy requires encryption, but encryptions is not initialized or available */
+	EMBEDDED_PANIC_HEADER_FLAG_KERNEL_COREDUMP_SKIPPED_EXCLUDE_REGIONS_UNAVAILABLE   = 0x2000,      /* ERROR: coredump region exclusion list is not available */
+	EMBEDDED_PANIC_HEADER_FLAG_COREFILE_UNLINKED              = 0x4000,                             /* ERROR: coredump output file is not linked */
+	EMBEDDED_PANIC_HEADER_FLAG_INCOHERENT_PANICLOG            = 0x8000,                             /* ERROR: paniclog integrity check failed (a warning to consumer code i.e. DumpPanic) */
+	EMBEDDED_PANIC_HEADER_FLAG_EXCLAVE_PANIC                  = 0x10000,                            /* INFO: panic originated from exclaves */
+	EMBEDDED_PANIC_HEADER_FLAG_USERSPACE_INITIATED_PANIC      = 0x20000,                            /* INFO: panic was initiated by userspace */
+	EMBEDDED_PANIC_HEADER_FLAG_INTEGRATED_COPROC_INITIATED_PANIC = 0x40000,                         /* INFO: panic was initiated by an SOC-integrated coprocessor */
+});
+
+#define MAX_PANIC_INITIATOR_SIZE 256
+
+#define EMBEDDED_PANIC_HEADER_CURRENT_VERSION 8
+#define EMBEDDED_PANIC_MAGIC 0x46554E4B /* FUNK */
 #define EMBEDDED_PANIC_HEADER_OSVERSION_LEN 32
 
 /*
@@ -288,7 +413,7 @@ struct embedded_panic_header {
 	uint32_t eph_magic;                /* EMBEDDED_PANIC_MAGIC if valid */
 	uint32_t eph_crc;                  /* CRC of everything following the ph_crc in the header and the contents */
 	uint32_t eph_version;              /* embedded_panic_header version */
-	uint64_t eph_panic_flags;          /* Flags indicating any state or relevant details */
+	eph_panic_flags_t eph_panic_flags; /* Flags indicating any state or relevant details */
 	uint32_t eph_panic_log_offset;     /* Offset of the beginning of the panic log from the beginning of the header */
 	uint32_t eph_panic_log_len;        /* length of the panic log */
 	uint32_t eph_stackshot_offset;     /* Offset of the beginning of the panic stackshot from the beginning of the header */
@@ -303,54 +428,59 @@ struct embedded_panic_header {
 			    eph_x86_unused_bits:40;
 		}; // anonymous struct to group the bitfields together.
 		uint64_t eph_x86_do_not_use; /* Used for offsetof/sizeof when parsing header */
-	};
+	} __attribute__((packed));
 	char eph_os_version[EMBEDDED_PANIC_HEADER_OSVERSION_LEN];
 	char eph_macos_version[EMBEDDED_PANIC_HEADER_OSVERSION_LEN];
+	uuid_string_t eph_bootsessionuuid_string;                      /* boot session UUID */
+	uint64_t eph_roots_installed;                                  /* bitmap indicating which roots are installed on this system */
+	uint32_t eph_ext_paniclog_offset;
+	uint32_t eph_ext_paniclog_len;
+	uint32_t eph_panic_initiator_offset;
+	uint32_t eph_panic_initiator_len;
+	char eph_device_target_type[16];                               /* Device-specific target type buffer */
+	char eph_device_model_type[32];                                /* Device-specific model type buffer */
 } __attribute__((packed));
 
-#define EMBEDDED_PANIC_HEADER_FLAG_COREDUMP_COMPLETE             0x01
-#define EMBEDDED_PANIC_HEADER_FLAG_STACKSHOT_SUCCEEDED           0x02
-#define EMBEDDED_PANIC_HEADER_FLAG_STACKSHOT_FAILED_DEBUGGERSYNC 0x04
-#define EMBEDDED_PANIC_HEADER_FLAG_STACKSHOT_FAILED_ERROR        0x08
-#define EMBEDDED_PANIC_HEADER_FLAG_STACKSHOT_FAILED_INCOMPLETE   0x10
-#define EMBEDDED_PANIC_HEADER_FLAG_STACKSHOT_FAILED_NESTED       0x20
-#define EMBEDDED_PANIC_HEADER_FLAG_NESTED_PANIC                  0x40
-#define EMBEDDED_PANIC_HEADER_FLAG_BUTTON_RESET_PANIC            0x80
-#define EMBEDDED_PANIC_HEADER_FLAG_COPROC_INITIATED_PANIC        0x100
-#define EMBEDDED_PANIC_HEADER_FLAG_COREDUMP_FAILED               0x200
 
-#define EMBEDDED_PANIC_HEADER_CURRENT_VERSION 2
-#define EMBEDDED_PANIC_MAGIC 0x46554E4B /* FUNK */
+#define MACOS_PANIC_HEADER_CURRENT_VERSION 3
+#define MACOS_PANIC_MAGIC 0x44454544 /* DEED */
+
+__options_decl(mph_panic_flags_t, uint64_t, {
+	MACOS_PANIC_HEADER_FLAG_NESTED_PANIC                   = 0x01,                                /* ERROR: panic handler encountered a panic */
+	MACOS_PANIC_HEADER_FLAG_COMPANION_PROC_INITIATED_PANIC = 0x02,                                /* INFO: panic was triggered by a companion processor (external to the SOC) */
+	MACOS_PANIC_HEADER_FLAG_STACKSHOT_SUCCEEDED            = 0x04,                                /* INFO: stackshot completed */
+	MACOS_PANIC_HEADER_FLAG_STACKSHOT_DATA_COMPRESSED      = 0x08,                                /* INFO: stackshot data is compressed */
+	MACOS_PANIC_HEADER_FLAG_STACKSHOT_FAILED_DEBUGGERSYNC  = 0x10,                                /* ERROR: stackshot failed to sync with external debugger */
+	MACOS_PANIC_HEADER_FLAG_STACKSHOT_FAILED_ERROR         = 0x20,                                /* ERROR: stackshot failed */
+	MACOS_PANIC_HEADER_FLAG_STACKSHOT_FAILED_INCOMPLETE    = 0x40,                                /* ERROR: stackshot is partially complete */
+	MACOS_PANIC_HEADER_FLAG_STACKSHOT_FAILED_NESTED        = 0x80,                                /* ERROR: stackshot caused a nested panic */
+	MACOS_PANIC_HEADER_FLAG_COREDUMP_COMPLETE              = 0x100,                               /* INFO: coredump completed */
+	MACOS_PANIC_HEADER_FLAG_COREDUMP_FAILED                = 0x200,                               /* ERROR: coredump failed to complete */
+	MACOS_PANIC_HEADER_FLAG_STACKSHOT_KERNEL_ONLY          = 0x400,                               /* ERROR: stackshot contains only kernel data (e.g. due to space limitations) */
+	MACOS_PANIC_HEADER_FLAG_STACKSHOT_FAILED_COMPRESS      = 0x800,                               /* ERROR: stackshot failed to compress */
+	MACOS_PANIC_HEADER_FLAG_ENCRYPTED_COREDUMP_SKIPPED     = 0x1000,                              /* ERROR: coredump policy requires encryption, but encryptions is not initialized or available */
+	MACOS_PANIC_HEADER_FLAG_KERNEL_COREDUMP_SKIPPED_EXCLUDE_REGIONS_UNAVAILABLE     = 0x2000,     /* ERROR: coredump region exclusion list is not available */
+	MACOS_PANIC_HEADER_FLAG_COREFILE_UNLINKED              = 0x4000,                              /* ERROR: coredump output file is not linked */
+	MACOS_PANIC_HEADER_FLAG_INCOHERENT_PANICLOG            = 0x8000,                              /* ERROR: paniclog integrity check failed (a warning to consumer code i.e. DumpPanic) */
+	MACOS_PANIC_HEADER_FLAG_USERSPACE_INITIATED_PANIC      = 0x10000,                             /* INFO: panic was initiated by userspace */
+	MACOS_PANIC_HEADER_FLAG_INTEGRATED_COPROC_INITIATED_PANIC = 0x20000,                          /* INFO: panic was initiated by an SOC-integrated coprocessor */
+});
 
 struct macos_panic_header {
 	uint32_t mph_magic;                   /* MACOS_PANIC_MAGIC if valid */
 	uint32_t mph_crc;                     /* CRC of everything following mph_crc in the header and the contents */
 	uint32_t mph_version;                 /* macos_panic_header version */
 	uint32_t mph_padding;                 /* unused */
-	uint64_t mph_panic_flags;             /* Flags indicating any state or relevant details */
+	mph_panic_flags_t mph_panic_flags;    /* Flags indicating any state or relevant details */
 	uint32_t mph_panic_log_offset;        /* Offset of the panic log from the beginning of the header */
 	uint32_t mph_panic_log_len;           /* length of the panic log */
-	uint32_t mph_stackshot_offset;  /* Offset of the panic stackshot from the beginning of the header */
-	uint32_t mph_stackshot_len;     /* length of the panic stackshot */
+	uint32_t mph_stackshot_offset;        /* Offset of the panic stackshot from the beginning of the header */
+	uint32_t mph_stackshot_len;           /* length of the panic stackshot */
 	uint32_t mph_other_log_offset;        /* Offset of the other log (any logging subsequent to the stackshot) from the beginning of the header */
 	uint32_t mph_other_log_len;           /* length of the other log */
+	uint64_t mph_roots_installed;         /* bitmap indicating which roots are installed on this system */
 	char     mph_data[];                  /* panic data -- DO NOT ACCESS THIS FIELD DIRECTLY. Use the offsets above relative to the beginning of the header */
 } __attribute__((packed));
-
-#define MACOS_PANIC_HEADER_CURRENT_VERSION 2
-#define MACOS_PANIC_MAGIC 0x44454544 /* DEED */
-
-#define MACOS_PANIC_HEADER_FLAG_NESTED_PANIC                  0x01
-#define MACOS_PANIC_HEADER_FLAG_COPROC_INITIATED_PANIC        0x02
-#define MACOS_PANIC_HEADER_FLAG_STACKSHOT_SUCCEEDED           0x04
-#define MACOS_PANIC_HEADER_FLAG_STACKSHOT_DATA_COMPRESSED     0x08
-#define MACOS_PANIC_HEADER_FLAG_STACKSHOT_FAILED_DEBUGGERSYNC 0x10
-#define MACOS_PANIC_HEADER_FLAG_STACKSHOT_FAILED_ERROR        0x20
-#define MACOS_PANIC_HEADER_FLAG_STACKSHOT_FAILED_INCOMPLETE   0x40
-#define MACOS_PANIC_HEADER_FLAG_STACKSHOT_FAILED_NESTED       0x80
-#define MACOS_PANIC_HEADER_FLAG_COREDUMP_COMPLETE             0x100
-#define MACOS_PANIC_HEADER_FLAG_COREDUMP_FAILED               0x200
-#define MACOS_PANIC_HEADER_FLAG_STACKSHOT_KERNEL_ONLY         0x400
 
 /*
  * Any change to the below structure should mirror the structure defined in MacEFIFirmware
@@ -384,7 +514,13 @@ struct efi_aurr_extended_panic_log {
 #endif /* __APPLE_API_UNSTABLE */
 #endif /* __APPLE_API_PRIVATE */
 
+/*
+ * If non-zero, this physical address had an ECC error that led to a panic.
+ */
+extern uint64_t ecc_panic_physical_address;
 
 
+
+__END_DECLS
 
 #endif  /* _KERN_DEBUG_H_ */

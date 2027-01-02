@@ -61,7 +61,7 @@ static const unsigned char md5_s[64] = {
     4,11,16,23, 4,11,16,23, 4,11,16,23, 4,11,16,23,
     6,10,15,21, 6,10,15,21, 6,10,15,21, 6,10,15,21
 };
-const uint32_t pdcmd5_initial_state[4] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 };
+const uint32_t eden_md5_initial_state[4] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 };
 
 static void md5_compress(ccdigest_state_t state, size_t nblocks, const void *data)
 {
@@ -87,7 +87,7 @@ static void md5_compress(ccdigest_state_t state, size_t nblocks, const void *dat
 }
 
 /* ---- SHA-1 (FIPS 180-4) -------------------------------------------------- */
-const uint32_t pdcsha1_initial_state[5] = {
+const uint32_t eden_sha1_initial_state[5] = {
     0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0
 };
 
@@ -287,11 +287,11 @@ static void e7_final(const struct ccdigest_info *di, ccdigest_ctx_t ctx,
     }
 }
 
-void pdcdigest_final_64le(const struct ccdigest_info *di, ccdigest_ctx_t ctx, unsigned char *digest)
+void eden_digest_final_64le(const struct ccdigest_info *di, ccdigest_ctx_t ctx, unsigned char *digest)
 {
     e7_final(di, ctx, digest, 0);
 }
-void pdcdigest_final_64be(const struct ccdigest_info *di, ccdigest_ctx_t ctx, unsigned char *digest)
+void eden_digest_final_64be(const struct ccdigest_info *di, ccdigest_ctx_t ctx, unsigned char *digest)
 {
     e7_final(di, ctx, digest, 1);
 }
@@ -299,46 +299,46 @@ static void e7_final_128be(const struct ccdigest_info *di, ccdigest_ctx_t ctx, u
 {
     e7_final(di, ctx, digest, 2);
 }
-void pdcdigest_final_fn(const struct ccdigest_info *di, ccdigest_ctx_t ctx, void *digest)
+void eden_digest_final_fn(const struct ccdigest_info *di, ccdigest_ctx_t ctx, void *digest)
 {
     di->final(di, ctx, (unsigned char *)digest);
 }
-void pdcdigest_fn(const struct ccdigest_info *di, size_t len, const void *data, void *digest)
+void eden_digest_fn(const struct ccdigest_info *di, size_t len, const void *data, void *digest)
 {
     ccdigest_di_decl(di, ctx);
     ccdigest_init(di, ctx);
     ccdigest_update(di, ctx, len, data);
     di->final(di, ctx, (unsigned char *)digest);
 }
-void pdcmd5_compress(ccdigest_state_t state, size_t nblocks, const void *data)
+void eden_md5_compress(ccdigest_state_t state, size_t nblocks, const void *data)
 {
     md5_compress(state, nblocks, data);
 }
-void pdcsha1_compress(ccdigest_state_t state, size_t nblocks, const void *data)
+void eden_sha1_compress(ccdigest_state_t state, size_t nblocks, const void *data)
 {
     sha1_compress(state, nblocks, data);
 }
 
 /* ---- digest_info tables (layout from xnu ccdigest.h) -------------------- */
-const struct ccdigest_info pdcmd5_di = {
+const struct ccdigest_info eden_md5_di = {
     CCMD5_OUTPUT_SIZE, CCMD5_STATE_SIZE, CCMD5_BLOCK_SIZE, 10,
-    CC_DIGEST_OID_MD5, pdcmd5_initial_state, md5_compress, pdcdigest_final_64le
+    CC_DIGEST_OID_MD5, eden_md5_initial_state, md5_compress, eden_digest_final_64le
 };
 const struct ccdigest_info ccsha1_ltc_di = {
     CCSHA1_OUTPUT_SIZE, CCSHA1_STATE_SIZE, CCSHA1_BLOCK_SIZE, 7,
-    CC_DIGEST_OID_SHA1, pdcsha1_initial_state, sha1_compress, pdcdigest_final_64be
+    CC_DIGEST_OID_SHA1, eden_sha1_initial_state, sha1_compress, eden_digest_final_64be
 };
 const struct ccdigest_info ccsha1_eay_di = {
     CCSHA1_OUTPUT_SIZE, CCSHA1_STATE_SIZE, CCSHA1_BLOCK_SIZE, 7,
-    CC_DIGEST_OID_SHA1, pdcsha1_initial_state, sha1_compress, pdcdigest_final_64be
+    CC_DIGEST_OID_SHA1, eden_sha1_initial_state, sha1_compress, eden_digest_final_64be
 };
 const struct ccdigest_info ccsha256_ltc_di = {
     CCSHA256_OUTPUT_SIZE, CCSHA256_STATE_SIZE, CCSHA256_BLOCK_SIZE, 11,
-    CC_DIGEST_OID_SHA256, sha256_initial, sha256_compress, pdcdigest_final_64be
+    CC_DIGEST_OID_SHA256, sha256_initial, sha256_compress, eden_digest_final_64be
 };
 static const struct ccdigest_info e7_sha224 = {
     CCSHA224_OUTPUT_SIZE, CCSHA256_STATE_SIZE, CCSHA256_BLOCK_SIZE, 11,
-    CC_DIGEST_OID_SHA224, sha224_initial, sha256_compress, pdcdigest_final_64be
+    CC_DIGEST_OID_SHA224, sha224_initial, sha256_compress, eden_digest_final_64be
 };
 const struct ccdigest_info ccsha384_ltc_di = {
     CCSHA384_OUTPUT_SIZE, CCSHA512_STATE_SIZE, CCSHA512_BLOCK_SIZE, 11,
@@ -349,7 +349,7 @@ const struct ccdigest_info ccsha512_ltc_di = {
     CC_DIGEST_OID_SHA512, sha512_initial, sha512_compress, e7_final_128be
 };
 
-const struct ccdigest_info *ccmd5_di(void) { return &pdcmd5_di; }
+const struct ccdigest_info *ccmd5_di(void) { return &eden_md5_di; }
 const struct ccdigest_info *ccsha1_di(void) { return &ccsha1_ltc_di; }
 const struct ccdigest_info *ccsha224_di(void) { return &e7_sha224; }
 const struct ccdigest_info *ccsha256_di(void) { return &ccsha256_ltc_di; }

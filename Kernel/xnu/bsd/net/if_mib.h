@@ -58,10 +58,12 @@
 
 #ifndef _NET_IF_MIB_H
 #define _NET_IF_MIB_H   1
+#include <net/if_var.h>
 #include <sys/appleapiopts.h>
+#include <sys/types.h>
 
 struct ifmibdata {
-	char                            ifmd_name[IFNAMSIZ]; /* name of interface */
+	char                    ifmd_name[IFNAMSIZ]; /* name of interface */
 	unsigned int            ifmd_pcount;    /* number of promiscuous listeners */
 	unsigned int            ifmd_flags;     /* interface flags */
 	unsigned int            ifmd_snd_len;   /* instantaneous length of send queue */
@@ -70,16 +72,6 @@ struct ifmibdata {
 	unsigned int            ifmd_filler[4]; /* for future expansion */
 	struct if_data64        ifmd_data; /* generic information and statistics */
 };
-
-#ifdef PRIVATE
-struct ifmibdata_supplemental {
-	struct if_traffic_class ifmd_traffic_class;
-	struct if_data_extended ifmd_data_extended;
-	struct if_packet_stats  ifmd_packet_stats;
-	struct if_rxpoll_stats  ifmd_rxpoll_stats;
-	struct if_netif_stats   ifmd_netif_stats;
-};
-#endif /* PRIVATE */
 
 /*
  * sysctl MIB tags at the net.link.generic level
@@ -96,29 +88,7 @@ struct ifmibdata_supplemental {
 #define IFDATA_ADDRS            3       /* addresses assigned to interface */
 #define IFDATA_MULTIADDRS       4       /* multicast addresses assigned to interface */
 #ifdef PRIVATE
-#define IFDATA_SUPPLEMENTAL     5       /* supplemental link specific stats */
-#define IFDATA_LINKHEURISTICS   6       /* link heuristics stats */
-
-struct if_linkheuristics {
-	u_int64_t       iflh_link_heuristics_cnt;
-	u_int64_t       iflh_link_heuristics_time;
-	u_int64_t       iflh_congested_link_cnt;
-	u_int64_t       iflh_congested_link_time;
-	u_int64_t       iflh_lqm_good_cnt;
-	u_int64_t       iflh_lqm_good_time;
-	u_int64_t       iflh_lqm_poor_cnt;
-	u_int64_t       iflh_lqm_poor_time;
-	u_int64_t       iflh_lqm_min_viable_cnt;
-	u_int64_t       iflh_lqm_min_viable_time;
-	u_int64_t       iflh_lqm_bad_cnt;
-	u_int64_t       iflh_lqm_bad_time;
-	u_int64_t       iflh_tcp_linkheur_stealth_cnt;
-	u_int64_t       iflh_tcp_linkheur_noackpri_cnt;
-	u_int64_t       iflh_tcp_linkheur_comprxmt_cnt;
-	u_int64_t       iflh_tcp_linkheur_synrxmt_cnt;
-	u_int64_t       iflh_tcp_linkheur_rxmtfloor_cnt;
-	u_int64_t       iflh_udp_linkheur_stealth_cnt;
-};
+/* See if_mib_private.h for extended tags */
 #endif /* PRIVATE */
 
 /*
@@ -234,15 +204,8 @@ enum {
  * header files if convenient ones already exist.
  */
 
-/*
- * Structure for interface family ID table
- */
-
-struct if_family_id {
-	u_int32_t               iffmid_len;
-	u_int32_t               iffmid_id;
-	char                    iffmid_str[1];  /* variable length string */
-};
-
+#if defined(PRIVATE) && !defined(MODULES_SUPPORTED)
+#include <net/if_mib_private.h>
+#endif /* PRIVATE && !MODULES_SUPPORTED */
 
 #endif /* _NET_IF_MIB_H */

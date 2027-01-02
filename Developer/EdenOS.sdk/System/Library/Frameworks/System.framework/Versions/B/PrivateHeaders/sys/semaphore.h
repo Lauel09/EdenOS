@@ -57,11 +57,7 @@ sem_t * sem_open(const char *, int, ...);
 int sem_post(sem_t *);
 int sem_trywait(sem_t *);
 int sem_unlink(const char *);
-#ifndef LIBC_ALIAS_SEM_WAIT
 int sem_wait(sem_t *) __DARWIN_ALIAS_C(sem_wait);
-#else /* LIBC_ALIAS_SEM_WAIT */
-int sem_wait(sem_t *) LIBC_ALIAS_C(sem_wait);
-#endif /* !LIBC_ALIAS_SEM_WAIT */
 __END_DECLS
 
 

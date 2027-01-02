@@ -274,38 +274,6 @@ struct termios {
 	speed_t         c_ospeed;       /* output speed */
 };
 
-#ifdef KERNEL
-typedef __uint64_t      user_tcflag_t;
-typedef __uint64_t      user_speed_t;
-
-/*
- * LP64 version of struct termios.  tcflag_t and speed_t are long and must
- * grow when we're dealing with a 64-bit process.
- * WARNING - keep in sync with struct termios
- */
-
-struct user_termios {
-	user_tcflag_t   c_iflag;        /* input flags */
-	user_tcflag_t   c_oflag;        /* output flags */
-	user_tcflag_t   c_cflag;        /* control flags */
-	user_tcflag_t   c_lflag;        /* local flags */
-	cc_t            c_cc[NCCS];     /* control chars */
-	user_speed_t    c_ispeed __attribute((aligned(8)));     /* input speed */
-	user_speed_t    c_ospeed;       /* output speed */
-};
-
-/* 32 bit version */
-struct termios32 {
-	__uint32_t      c_iflag;        /* input flags */
-	__uint32_t      c_oflag;        /* output flags */
-	__uint32_t      c_cflag;        /* control flags */
-	__uint32_t      c_lflag;        /* local flags */
-	cc_t            c_cc[NCCS];     /* control chars */
-	__uint32_t      c_ispeed;       /* input speed */
-	__uint32_t      c_ospeed;       /* output speed */
-};
-
-#endif  /* KERNEL */
 
 /*
  * Commands passed to tcsetattr() for setting the termios structure.
@@ -348,7 +316,6 @@ struct termios32 {
 #define EXTB    38400
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
-#ifndef KERNEL
 
 #define TCIFLUSH        1
 #define TCOFLUSH        2
@@ -378,7 +345,6 @@ int     cfsetspeed(struct termios *, speed_t);
 #endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 __END_DECLS
 
-#endif /* !KERNEL */
 
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 
