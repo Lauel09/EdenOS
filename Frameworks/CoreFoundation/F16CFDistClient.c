@@ -123,7 +123,7 @@ static void f16_dn_handle_event(xpc_object_t event) {
     if (!cb) return;
 
     CFStringRef name = name_c ? CFStringCreateWithCString(kCFAllocatorDefault, name_c, kCFStringEncodingUTF8)
-                              : (CFStringRef)CFRetain((CFTypeRef)reg_name);
+                              : (reg_name ? (CFStringRef)CFRetain((CFTypeRef)reg_name) : NULL);
     CFStringRef obj = obj_c ? CFStringCreateWithCString(kCFAllocatorDefault, obj_c, kCFStringEncodingUTF8)
                             : (reg_obj ? (CFStringRef)CFRetain((CFTypeRef)reg_obj) : NULL);
     CFDictionaryRef userInfo = NULL;
