@@ -696,14 +696,18 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
     struct stat statBuf;
     struct passwd *pwd;
     struct group *grp;
+    const char *fsPath = [path fileSystemRepresentation];
 
-    if (lstat([path fileSystemRepresentation], &statBuf) != 0)
+    if (fsPath == NULL)
         return nil;
 
-    // (Not in POSIX.1-1996.)
-    if (S_ISLNK(statBuf.st_mode) && traverse) {
-        NSString *linkContents = [self pathContentOfSymbolicLinkAtPath:path];
-        return [self fileAttributesAtPath:linkContents traverseLink:traverse];
+    if (traverse) {
+        if (stat(fsPath, &statBuf) != 0) {
+            if (errno != ELOOP || lstat(fsPath, &statBuf) != 0)
+                return nil;
+        }
+    } else if (lstat(fsPath, &statBuf) != 0) {
+        return nil;
     }
 
     [result setObject:[NSNumber numberWithUnsignedLong:statBuf.st_size]

@@ -302,6 +302,59 @@ int main(void) {
         check("localized_capitalized",
               [[@"hELLo wORld" localizedCapitalizedString] isEqualToString:@"Hello World"]);
 
+        /* #326: fileAttributesAtPath:traverseLink: must let the kernel resolve
+         * symlinks so loops return nil (ELOOP) and relative links resolve from
+         * the link's own directory rather than the process working directory. */
+        NSString *loopA = [root stringByAppendingPathComponent:@"loopA"];
+        NSString *loopB = [root stringByAppendingPathComponent:@"loopB"];
+        [fileManager createSymbolicLinkAtPath:loopA withDestinationPath:loopB error:NULL];
+        [fileManager createSymbolicLinkAtPath:loopB withDestinationPath:loopA error:NULL];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        NSDictionary *loopTraversed = [fileManager fileAttributesAtPath:loopA traverseLink:YES];
+        NSDictionary *loopUntraversed = [fileManager fileAttributesAtPath:loopA traverseLink:NO];
+        check("attrs_symlink_loop_traverse_no_crash",
+              [[loopTraversed objectForKey:NSFileType] isEqualToString:NSFileTypeSymbolicLink]);
+        check("attrs_symlink_loop_notraverse_link",
+              [[loopUntraversed objectForKey:NSFileType] isEqualToString:NSFileTypeSymbolicLink]);
+
+        NSString *relDir = [root stringByAppendingPathComponent:@"reldir"];
+        [fileManager createDirectoryAtPath:relDir
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:NULL];
+        NSString *relTarget = [relDir stringByAppendingPathComponent:@"reltarget.txt"];
+        NSString *relLink = [relDir stringByAppendingPathComponent:@"rellink"];
+        write_string(@"relative-ok", relTarget);
+        [fileManager createSymbolicLinkAtPath:relLink
+                          withDestinationPath:@"reltarget.txt"
+                                        error:NULL];
+        char savedCwd[4096];
+        BOOL haveCwd = (getcwd(savedCwd, sizeof(savedCwd)) != NULL);
+        (void)chdir("/");
+        NSDictionary *relTraversed = [fileManager fileAttributesAtPath:relLink traverseLink:YES];
+        NSDictionary *relUntraversed = [fileManager fileAttributesAtPath:relLink traverseLink:NO];
+        if (haveCwd)
+            (void)chdir(savedCwd);
+        check("attrs_relative_symlink_traverse_regular",
+              [[relTraversed objectForKey:NSFileType] isEqualToString:NSFileTypeRegular] &&
+                  [[relTraversed objectForKey:NSFileSize] unsignedLongValue] == 11UL);
+        check("attrs_relative_symlink_notraverse_link",
+              [[relUntraversed objectForKey:NSFileType] isEqualToString:NSFileTypeSymbolicLink]);
+
+        NSString *brokenLink = [root stringByAppendingPathComponent:@"brokenlink"];
+        [fileManager createSymbolicLinkAtPath:brokenLink
+                          withDestinationPath:@"does-not-exist"
+                                        error:NULL];
+        NSDictionary *brokenTraversed = [fileManager fileAttributesAtPath:brokenLink
+                                                             traverseLink:YES];
+        NSDictionary *brokenUntraversed = [fileManager fileAttributesAtPath:brokenLink
+                                                               traverseLink:NO];
+        check("attrs_broken_symlink_traverse_nil", brokenTraversed == nil);
+        check("attrs_broken_symlink_notraverse_link",
+              [[brokenUntraversed objectForKey:NSFileType] isEqualToString:NSFileTypeSymbolicLink]);
+#pragma clang diagnostic pop
+
         [fileManager removeItemAtPath:root error:NULL];
 
         printf("CHECKS=%d\nFAILS=%d\nNSFILEMANAGER-NSSTRING-MISSING-METHODS-DONE\n", g_checks,
