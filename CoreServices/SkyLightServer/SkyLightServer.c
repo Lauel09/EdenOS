@@ -3913,7 +3913,8 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
                     if (dismissed_grab_wid != 0u)
                         dismissed_grab_reason = CA_GRAB_DISMISS_SHIELD;
                 }
-                wm_apply_order_focus_locked(s, old_fwid);
+                if (other == NULL || s->titled)
+                    wm_apply_order_focus_locked(s, old_fwid);
                 if (s->surface != NULL) {
                     mark_win_dirty_locked(s);
                     dirty = 1;
@@ -3953,7 +3954,8 @@ static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h, struct sc
                     }
                     s->z_order = 1;
                 }
-                wm_apply_order_focus_locked(s, old_fwid);
+                if (other == NULL || s->titled)
+                    wm_apply_order_focus_locked(s, old_fwid);
                 if (s->surface != NULL) {
                     mark_win_dirty_locked(s);
                     dirty = 1;

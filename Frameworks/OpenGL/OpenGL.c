@@ -282,27 +282,26 @@ CGLError CGLChoosePixelFormat(const CGLPixelFormatAttribute *attributes,
 {
     if (!pixelFormatp)
         return kCGLBadAddress;
-    EdenGLPixelFormat *pf = (EdenGLPixelFormat *)calloc(1, sizeof(*pf));
-    if (!pf)
-        return kCGLBadAlloc;
-    pf->refcount = 1;
-    pf->color_size = 32;
-    pf->alpha_size = 8;
-    pf->depth_size = 24;
-    pf->stencil_size = 8;
-    pf->double_buffer = 1;
-    pf->accelerated = 1;
+    int has_hw = eden_vk_icd_is_hardware();
+    int want_accel = 0;
+    int color_size = 32;
+    int alpha_size = 8;
+    int depth_size = 24;
+    int stencil_size = 8;
     /* macOS CGL defaults to Legacy (2.1) when kCGLPFAOpenGLProfile is omitted. */
-    pf->profile = kCGLOGLPVersion_Legacy;
+    int profile = kCGLOGLPVersion_Legacy;
 
     if (attributes) {
         for (int i = 0; attributes[i] != 0 && i < 128; i++) {
             uint32_t a = attributes[i];
-            if (a == kCGLPFAColorSize)          pf->color_size = (int)attributes[++i];
-            else if (a == kCGLPFAAlphaSize)     pf->alpha_size = (int)attributes[++i];
-            else if (a == kCGLPFADepthSize)     pf->depth_size = (int)attributes[++i];
-            else if (a == kCGLPFAStencilSize)   pf->stencil_size = (int)attributes[++i];
-            else if (a == kCGLPFAOpenGLProfile) pf->profile = (int)attributes[++i];
+            if (a == kCGLPFAColorSize)          color_size = (int)attributes[++i];
+            else if (a == kCGLPFAAlphaSize)     alpha_size = (int)attributes[++i];
+            else if (a == kCGLPFADepthSize)     depth_size = (int)attributes[++i];
+            else if (a == kCGLPFAStencilSize)   stencil_size = (int)attributes[++i];
+            else if (a == kCGLPFAOpenGLProfile) profile = (int)attributes[++i];
+            else if (a == kCGLPFAAccelerated || a == kCGLPFAAcceleratedCompute) {
+                want_accel = 1;
+            }
             else if (a == kCGLPFASampleBuffers || a == kCGLPFASamples ||
                      a == kCGLPFADisplayMask || a == kCGLPFAAccumSize ||
                      a == kCGLPFAAuxBuffers || a == kCGLPFARendererID) {
@@ -310,6 +309,25 @@ CGLError CGLChoosePixelFormat(const CGLPixelFormatAttribute *attributes,
             }
         }
     }
+    if (want_accel && !has_hw) {
+        *pixelFormatp = NULL;
+        if (numberOfScreensp)
+            *numberOfScreensp = 0;
+        return kCGLNoError;
+    }
+
+    EdenGLPixelFormat *pf = (EdenGLPixelFormat *)calloc(1, sizeof(*pf));
+    if (!pf)
+        return kCGLBadAlloc;
+    pf->refcount = 1;
+    pf->color_size = color_size;
+    pf->alpha_size = alpha_size;
+    pf->depth_size = depth_size;
+    pf->stencil_size = stencil_size;
+    pf->double_buffer = 1;
+    pf->accelerated = has_hw;
+    pf->profile = profile;
+
     *pixelFormatp = (CGLPixelFormatObj)pf;
     if (numberOfScreensp)
         *numberOfScreensp = 1;
@@ -401,7 +419,7 @@ CGLError CGLDescribePixelFormat(CGLPixelFormatObj pixelFormat, int screenNumber,
     case kCGLPFAAlphaSize:           *valuep = pf ? pf->alpha_size : 8;    break;
     case kCGLPFADepthSize:           *valuep = pf ? pf->depth_size : 24;   break;
     case kCGLPFAStencilSize:         *valuep = pf ? pf->stencil_size : 8;  break;
-    case kCGLPFAAccelerated:         *valuep = 1; break;
+    case kCGLPFAAccelerated:         *valuep = pf ? pf->accelerated : 0; break;
     case kCGLPFAOpenGLProfile:       *valuep = pf ? pf->profile : kCGLOGLPVersion_Legacy; break;
     case kCGLPFAVirtualScreenCount:  *valuep = 1; break;
     default:                         *valuep = 0; break;
@@ -1432,9 +1450,42 @@ void _eden_gl_flush_iosurfaces(void)
     if (!ectx)
         return;
     pthread_mutex_lock(&ectx->lock);
+    if (ectx->iosurf_count > 0) {
+        typedef void (*PFN_glGetIntegerv)(unsigned int, int *);
+        PFN_glGetIntegerv fn_getiv = (PFN_glGetIntegerv)_eden_gl_resolve("glGetIntegerv");
+        int draw_fbo = 0;
+        if (fn_getiv)
+            fn_getiv(0x8CA6u /* GL_DRAW_FRAMEBUFFER_BINDING */, &draw_fbo);
+        if (draw_fbo != 0) {
+            for (size_t i = 0; i < ectx->iosurf_count; i++) {
+                if (ectx->iosurf_bindings[i].fbo_id == (unsigned int)draw_fbo)
+                    ectx->iosurf_bindings[i].dirty = 1;
+            }
+        }
+        for (size_t i = 0; i < ectx->iosurf_count; i++) {
+            if (ectx->iosurf_bindings[i].dirty)
+                eden_gl_readback_binding_locked(ectx, &ectx->iosurf_bindings[i]);
+        }
+    }
+    pthread_mutex_unlock(&ectx->lock);
+}
+
+void _eden_gl_on_draw_framebuffer_write(void)
+{
+    EdenGLContext *ectx = tls_current_ctx;
+    if (!ectx || ectx->iosurf_count == 0)
+        return;
+    typedef void (*PFN_glGetIntegerv)(unsigned int, int *);
+    PFN_glGetIntegerv fn_getiv = (PFN_glGetIntegerv)_eden_gl_resolve("glGetIntegerv");
+    int draw_fbo = 0;
+    if (fn_getiv)
+        fn_getiv(0x8CA6u /* GL_DRAW_FRAMEBUFFER_BINDING */, &draw_fbo);
+    if (draw_fbo == 0)
+        return;
+    pthread_mutex_lock(&ectx->lock);
     for (size_t i = 0; i < ectx->iosurf_count; i++) {
-        if (ectx->iosurf_bindings[i].dirty)
-            eden_gl_readback_binding_locked(ectx, &ectx->iosurf_bindings[i]);
+        if (ectx->iosurf_bindings[i].fbo_id == (unsigned int)draw_fbo)
+            ectx->iosurf_bindings[i].dirty = 1;
     }
     pthread_mutex_unlock(&ectx->lock);
 }
@@ -1442,7 +1493,7 @@ void _eden_gl_flush_iosurfaces(void)
 void _eden_gl_on_framebuffer_texture2d(unsigned int target, unsigned int attachment, unsigned int texture)
 {
     EdenGLContext *ectx = tls_current_ctx;
-    if (!ectx || attachment != 0x8CE0u /* GL_COLOR_ATTACHMENT0 */)
+    if (!ectx || attachment < 0x8CE0u /* GL_COLOR_ATTACHMENT0 */ || attachment > 0x8CE7u)
         return;
     if (target != 0x8D40u /* GL_FRAMEBUFFER */ && target != 0x8CA9u /* GL_DRAW_FRAMEBUFFER */)
         return;

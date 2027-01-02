@@ -2419,8 +2419,10 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
 - (BOOL)supportsPullModelInterpolation { return NO; }
 - (BOOL)supportsTextureSampleCount:(NSUInteger)sampleCount { return sampleCount == 1; }
 - (BOOL)supportsCounterSampling:(NSUInteger)samplingPoint {
-    (void)samplingPoint;
-    return NO;
+    if (samplingPoint > MTLCounterSamplingPointAtBlitBoundary) {
+        return NO;
+    }
+    return [[self counterSets] count] > 0;
 }
 - (NSUInteger)argumentBuffersSupport { return MTLArgumentBuffersTier1; }
 - (NSUInteger)maxThreadgroupMemoryLength { return 32768; }

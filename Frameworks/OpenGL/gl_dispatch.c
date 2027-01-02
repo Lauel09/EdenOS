@@ -21,6 +21,7 @@ extern void *_eden_gl_resolve(const char *name);
 extern void _eden_gl_flush_iosurfaces(void);
 extern void _eden_gl_on_framebuffer_texture2d(unsigned int target, unsigned int attachment, unsigned int texture);
 extern void _eden_gl_on_bind_framebuffer(unsigned int target, unsigned int framebuffer);
+extern void _eden_gl_on_draw_framebuffer_write(void);
 extern void _eden_gl_on_delete_textures(int n, const unsigned int *textures);
 
 #define EDEN_GL_VOID(name, params, args)                                    \
@@ -242,7 +243,13 @@ void glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget, 
 }
 EDEN_GL_VOID(glFramebufferRenderbuffer, (GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer), (target, attachment, renderbuffertarget, renderbuffer))
 EDEN_GL_RET(GLenum, 0, glCheckFramebufferStatus, (GLenum target), (target))
-EDEN_GL_VOID(glBlitFramebuffer, (GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter), (srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter))
+void glBlitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter) {
+    typedef void (*PFN)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+    static PFN fn = NULL;
+    if (!fn) fn = (PFN)_eden_gl_resolve("glBlitFramebuffer");
+    if (fn) fn(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
+    _eden_gl_on_draw_framebuffer_write();
+}
 EDEN_GL_VOID(glGenRenderbuffers, (GLsizei n, GLuint *renderbuffers), (n, renderbuffers))
 EDEN_GL_VOID(glBindRenderbuffer, (GLenum target, GLuint renderbuffer), (target, renderbuffer))
 EDEN_GL_VOID(glDeleteRenderbuffers, (GLsizei n, const GLuint *renderbuffers), (n, renderbuffers))
@@ -379,7 +386,13 @@ EDEN_GL_VOID(glTexCoord2f, (GLfloat s, GLfloat t), (s, t))
 EDEN_GL_VOID(glTexCoordPointer, (GLint size, GLenum type, GLsizei stride, const void *ptr), (size, type, stride, ptr))
 
 /* --- Additional GL 3.0-4.5 Core Entrypoints (WebRender / ANGLE) --- */
-EDEN_GL_VOID(glFramebufferTextureLayer, (GLenum target, GLenum attachment, GLuint texture, GLint level, GLint layer), (target, attachment, texture, level, layer))
+void glFramebufferTextureLayer(GLenum target, GLenum attachment, GLuint texture, GLint level, GLint layer) {
+    typedef void (*PFN)(GLenum, GLenum, GLuint, GLint, GLint);
+    static PFN fn = NULL;
+    if (!fn) fn = (PFN)_eden_gl_resolve("glFramebufferTextureLayer");
+    if (fn) fn(target, attachment, texture, level, layer);
+    _eden_gl_on_framebuffer_texture2d((unsigned int)target, (unsigned int)attachment, (unsigned int)texture);
+}
 EDEN_GL_VOID(glTexStorage3D, (GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth), (target, levels, internalformat, width, height, depth))
 EDEN_GL_VOID(glCopyImageSubData, (GLuint srcName, GLenum srcTarget, GLint srcLevel, GLint srcX, GLint srcY, GLint srcZ, GLuint dstName, GLenum dstTarget, GLint dstLevel, GLint dstX, GLint dstY, GLint dstZ, GLsizei srcWidth, GLsizei srcHeight, GLsizei srcDepth), (srcName, srcTarget, srcLevel, srcX, srcY, srcZ, dstName, dstTarget, dstLevel, dstX, dstY, dstZ, srcWidth, srcHeight, srcDepth))
 EDEN_GL_RET(GLboolean, GL_FALSE, glIsSampler, (GLuint sampler), (sampler))

@@ -453,6 +453,20 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 }
 
 -(BOOL)performKeyEquivalent:(NSEvent *)event {
+    if ([_delegate respondsToSelector:@selector(menuHasKeyEquivalent:forEvent:target:action:)]) {
+        id target = nil;
+        SEL action = NULL;
+        if ([_delegate menuHasKeyEquivalent:self forEvent:event target:&target action:&action]) {
+            if (action != NULL)
+                return [NSApp sendAction:action to:target from:self];
+            return YES;
+        }
+        return NO;
+    }
+
+    if ([_delegate respondsToSelector:@selector(menuNeedsUpdate:)])
+        [_delegate menuNeedsUpdate:self];
+
     int       i,count=[_itemArray count];
     NSString *characters=[event charactersIgnoringModifiers];
     unsigned  modifiers=[event modifierFlags];

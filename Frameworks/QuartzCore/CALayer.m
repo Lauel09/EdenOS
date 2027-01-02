@@ -15,6 +15,7 @@ extern void objc_destroyWeak(id *location);
 #import <IOSurface/IOSurface.h>
 #include <dlfcn.h>
 #include <math.h>
+#include <pthread.h>
 
 NSString * const kCAFilterLinear=@"linear";
 NSString * const kCAFilterNearest=@"nearest";
@@ -150,20 +151,84 @@ static NSValue *eden_layer_rect_value(CGRect rect) {
     return [NSValue valueWithBytes:&rect objCType:@encode(CGRect)];
 }
 
+typedef struct {
+    CALayer *layer;
+    CGRect rect;
+} EdenPendingLayerRedraw;
+
+static pthread_mutex_t sEdenRedrawLock = PTHREAD_MUTEX_INITIALIZER;
+static EdenPendingLayerRedraw *sEdenRedrawQueue = NULL;
+static size_t sEdenRedrawCount = 0;
+static size_t sEdenRedrawCap = 0;
+static BOOL sEdenRedrawScheduled = NO;
+
+static void eden_layer_drain_host_redraws(void) {
+    EdenPendingLayerRedraw *items = NULL;
+    size_t count = 0;
+    pthread_mutex_lock(&sEdenRedrawLock);
+    items = sEdenRedrawQueue;
+    count = sEdenRedrawCount;
+    sEdenRedrawQueue = NULL;
+    sEdenRedrawCount = 0;
+    sEdenRedrawCap = 0;
+    sEdenRedrawScheduled = NO;
+    pthread_mutex_unlock(&sEdenRedrawLock);
+
+    for (size_t i = 0; i < count; i++) {
+        eden_layer_mark_host_dirty(items[i].layer, items[i].rect);
+        [items[i].layer release];
+    }
+    free(items);
+}
+
 static void eden_layer_request_host_redraw(CALayer *layer, CGRect rect) {
+    if (layer == nil)
+        return;
     if ([NSThread isMainThread]) {
         eden_layer_mark_host_dirty(layer, rect);
-    } else {
-        CALayer *retained = [layer retain];
+        return;
+    }
+    BOOL needSchedule = NO;
+    pthread_mutex_lock(&sEdenRedrawLock);
+    BOOL merged = NO;
+    for (size_t i = 0; i < sEdenRedrawCount; i++) {
+        if (sEdenRedrawQueue[i].layer == layer) {
+            sEdenRedrawQueue[i].rect = CGRectUnion(sEdenRedrawQueue[i].rect, rect);
+            merged = YES;
+            break;
+        }
+    }
+    if (!merged) {
+        if (sEdenRedrawCount == sEdenRedrawCap) {
+            size_t newCap = sEdenRedrawCap ? sEdenRedrawCap * 2 : 32;
+            EdenPendingLayerRedraw *nq = (EdenPendingLayerRedraw *)realloc(
+                sEdenRedrawQueue, newCap * sizeof(EdenPendingLayerRedraw));
+            if (nq != NULL) {
+                sEdenRedrawQueue = nq;
+                sEdenRedrawCap = newCap;
+            }
+        }
+        if (sEdenRedrawCount < sEdenRedrawCap) {
+            sEdenRedrawQueue[sEdenRedrawCount].layer = [layer retain];
+            sEdenRedrawQueue[sEdenRedrawCount].rect = rect;
+            sEdenRedrawCount++;
+        }
+    }
+    if (!sEdenRedrawScheduled && sEdenRedrawCount > 0) {
+        sEdenRedrawScheduled = YES;
+        needSchedule = YES;
+    }
+    pthread_mutex_unlock(&sEdenRedrawLock);
+
+    if (needSchedule) {
         CFRunLoopRef mainRL = CFRunLoopGetMain();
         if (mainRL != NULL) {
             CFRunLoopPerformBlock(mainRL, kCFRunLoopCommonModes, ^{
-                eden_layer_mark_host_dirty(retained, rect);
-                [retained release];
+                eden_layer_drain_host_redraws();
             });
             CFRunLoopWakeUp(mainRL);
         } else {
-            [retained release];
+            eden_layer_drain_host_redraws();
         }
     }
 }
@@ -299,6 +364,7 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
    [oldSublayers release];
    [newSublayers makeObjectsPerformSelector:@selector(_setSuperLayer:) withObject:self];
    [newSublayers makeObjectsPerformSelector:@selector(_setContext:) withObject:_context];
+   eden_layer_request_host_redraw(self, _bounds);
 }
 
 -(id)delegate {
@@ -330,6 +396,7 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(void)setPosition:(CGPoint)value {
+   CGPoint oldPos = _position;
    CAAnimation *animation=[self animationForKey:@"position"];
 
    if(animation==nil && ![CATransaction disableActions]){
@@ -339,7 +406,13 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
      [self addAnimation:action forKey:@"position"];
    }
 
-   _position=value;
+   if (!CGPointEqualToPoint(oldPos, value)) {
+    eden_layer_request_host_redraw(self, _bounds);
+    _position=value;
+    eden_layer_request_host_redraw(self, _bounds);
+   } else {
+    _position=value;
+   }
 }
 
 -(CGRect)bounds {
@@ -357,11 +430,15 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
      [self addAnimation:action forKey:@"bounds"];
    }
 
-   _bounds=value;
    if (!CGRectEqualToRect(oldBounds, value)) {
+    eden_layer_request_host_redraw(self, oldBounds);
+    _bounds=value;
     if (_needsDisplayOnBoundsChange)
      [self setNeedsDisplay];
     [self setNeedsLayout];
+    eden_layer_request_host_redraw(self, value);
+   } else {
+    _bounds=value;
    }
 }
 
@@ -468,7 +545,12 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(void)setTransform:(CATransform3D)value {
+   BOOL changed = !CATransform3DEqualToTransform(_transform, value);
+   if (changed)
+    eden_layer_request_host_redraw(self, _bounds);
    _transform=value;
+   if (changed)
+    eden_layer_request_host_redraw(self, _bounds);
 }
 
 -(CGAffineTransform)affineTransform {
@@ -476,7 +558,7 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(void)setAffineTransform:(CGAffineTransform)m {
-   _transform=CATransform3DMakeAffineTransform(m);
+   [self setTransform:CATransform3DMakeAffineTransform(m)];
 }
 
 -(CATransform3D)sublayerTransform {
@@ -484,7 +566,10 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(void)setSublayerTransform:(CATransform3D)value {
+   BOOL changed = !CATransform3DEqualToTransform(_sublayerTransform, value);
    _sublayerTransform=value;
+   if (changed)
+    eden_layer_request_host_redraw(self, _bounds);
 }
 
 -(NSString *)minificationFilter {

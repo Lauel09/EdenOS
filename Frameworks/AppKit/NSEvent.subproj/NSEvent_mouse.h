@@ -42,6 +42,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSEventPhase _scrollPhase;
     NSEventPhase _scrollMomentumPhase;
     BOOL _directionInvertedFromDevice;
+    struct __CGEvent *_cgEvent;
 }
 
 - (id)initWithLocation:(NSPoint)location

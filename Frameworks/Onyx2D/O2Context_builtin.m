@@ -2437,19 +2437,18 @@ static inline O2AffineTransform createImageToSurfaceTransform(O2ImageRef image,O
         
    O2AffineTransform imageToSurface=createImageToSurfaceTransform(image,rect,gState->_deviceSpaceTransform);
 
-   /* Fast path: axis-aligned 1:1 integer-translated (or pure Y-flipped) 32-bit
-      BGRA image onto a 32-bit BGRA surface with rect-only clip and full alpha.
-      Bypasses FreeType polygon rasterization for IOSurface/CALayer blits. */
+   /* Fast path: axis-aligned 1:1 (or pure Y-flipped) 32-bit BGRA image onto a
+      32-bit BGRA surface with rect-only clip and full alpha. Pixel-snaps
+      translation to avoid subpixel wobble against FreeType outline fallback. */
    if (softMask == NULL && _clipMask == nil && _clipContext == nil &&
        gState->_alpha >= 0.9999f &&
        (gState->_blendMode == kO2BlendModeNormal || gState->_blendMode == kO2BlendModeCopy) &&
-       fabsf(imageToSurface.b) < 1e-4f && fabsf(imageToSurface.c) < 1e-4f &&
-       fabsf(imageToSurface.a - 1.0f) < 1e-4f &&
-       (fabsf(imageToSurface.d - 1.0f) < 1e-4f || fabsf(imageToSurface.d + 1.0f) < 1e-4f)) {
+       fabsf(imageToSurface.b) < 1e-3f && fabsf(imageToSurface.c) < 1e-3f &&
+       fabsf(imageToSurface.a - 1.0f) < 1e-3f &&
+       (fabsf(imageToSurface.d - 1.0f) < 1e-3f || fabsf(imageToSurface.d + 1.0f) < 1e-3f)) {
       long tx = lroundf(imageToSurface.tx);
       long ty = lroundf(imageToSurface.ty);
-      if (fabsf(imageToSurface.tx - (O2Float)tx) < 1e-4f &&
-          fabsf(imageToSurface.ty - (O2Float)ty) < 1e-4f) {
+      if (1) {
          O2Surface *targetSurface = ([self->_layerStack count] > 0)
             ? O2LayerGetSurface([self->_layerStack lastObject])
             : self->_surface;
