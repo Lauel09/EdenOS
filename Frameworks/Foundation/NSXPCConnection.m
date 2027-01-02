@@ -415,65 +415,59 @@ static double _nsxpc_unbox_fp(id boxed)
     return 0.0;
 }
 
-/* Invoke a client reply block with decoded arguments (0..4 args) respecting
- * AAPCS64 and SysV AMD64 GP vs FP register calling conventions. */
+/* Maximum number of reply block arguments supported by register-packed dispatch. */
+enum { kNSXPCMaxReplyArgs = 6 };
+
+typedef void (*_nsxpc_reply_invoke_fn)(
+    id,
+    uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t,
+    double, double, double, double, double, double);
+
+/* Invoke a client reply block with decoded arguments (0..6 args) respecting
+ * AAPCS64 (x0=block, x1..x6=GP, d0..d5=FP) and SysV AMD64 (rdi=block,
+ * rsi..r9+stack=GP, xmm0..xmm5=FP) independent GP/FP argument channels. */
 static void _nsxpc_invoke_reply_block(id replyBlock, NSArray *decodedArgs)
 {
     if (replyBlock == nil) return;
+    struct _nsxpc_block_layout *blk = (struct _nsxpc_block_layout *)replyBlock;
+    if (blk->invoke == NULL) return;
+
     const char *sigStr = _nsxpc_block_signature(replyBlock);
     NSMethodSignature *bsig = sigStr ? [NSMethodSignature signatureWithObjCTypes:sigStr] : nil;
     NSUInteger n = bsig ? ([bsig numberOfArguments] > 0 ? [bsig numberOfArguments] - 1 : 0)
                         : [decodedArgs count];
-    if (n > 4) n = 4;
+    if (n > kNSXPCMaxReplyArgs) n = kNSXPCMaxReplyArgs;
 
-    const char *types[4] = { "@", "@", "@", "@" };
-    uintptr_t gp[4] = { 0, 0, 0, 0 };
-    double fp[4] = { 0.0, 0.0, 0.0, 0.0 };
-    unsigned fpMask = 0;
+    uintptr_t gp[kNSXPCMaxReplyArgs] = { 0 };
+    double fp[kNSXPCMaxReplyArgs] = { 0.0 };
+    NSUInteger gpCount = 0;
+    NSUInteger fpCount = 0;
 
     for (NSUInteger i = 0; i < n; i++) {
+        const char *typeStr = "@";
         if (bsig != nil && (i + 1) < [bsig numberOfArguments]) {
-            types[i] = [bsig getArgumentTypeAtIndex:i + 1];
+            typeStr = [bsig getArgumentTypeAtIndex:i + 1];
         }
         id item = (i < [decodedArgs count]) ? [decodedArgs objectAtIndex:i] : nil;
-        if (_nsxpc_type_is_fp(types[i])) {
-            fp[i] = _nsxpc_unbox_fp(item);
-            fpMask |= (1u << i);
+        if (_nsxpc_type_is_fp(typeStr)) {
+            const char *qt = _nsxpc_skip_qualifiers(typeStr);
+            if (qt[0] == 'f') {
+                float fv = [item isKindOfClass:[NSNumber class]] ? [item floatValue] : 0.0f;
+                uint64_t bits = 0;
+                memcpy(&bits, &fv, sizeof(float));
+                memcpy(&fp[fpCount++], &bits, sizeof(double));
+            } else {
+                fp[fpCount++] = _nsxpc_unbox_fp(item);
+            }
         } else {
-            gp[i] = _nsxpc_unbox_gp(item, types[i]);
+            gp[gpCount++] = _nsxpc_unbox_gp(item, typeStr);
         }
     }
 
-    if (n == 0) {
-        ((void (^)(void))replyBlock)();
-    } else if (n == 1) {
-        if (fpMask == 0x1) {
-            ((void (^)(double))replyBlock)(fp[0]);
-        } else {
-            ((void (^)(uintptr_t))replyBlock)(gp[0]);
-        }
-    } else if (n == 2) {
-        switch (fpMask) {
-            case 0x0: ((void (^)(uintptr_t, uintptr_t))replyBlock)(gp[0], gp[1]); break;
-            case 0x1: ((void (^)(double, uintptr_t))replyBlock)(fp[0], gp[1]); break;
-            case 0x2: ((void (^)(uintptr_t, double))replyBlock)(gp[0], fp[1]); break;
-            case 0x3: ((void (^)(double, double))replyBlock)(fp[0], fp[1]); break;
-        }
-    } else if (n == 3) {
-        if (fpMask == 0) {
-            ((void (^)(uintptr_t, uintptr_t, uintptr_t))replyBlock)(gp[0], gp[1], gp[2]);
-        } else if (fpMask == 0x1) {
-            ((void (^)(double, uintptr_t, uintptr_t))replyBlock)(fp[0], gp[1], gp[2]);
-        } else if (fpMask == 0x2) {
-            ((void (^)(uintptr_t, double, uintptr_t))replyBlock)(gp[0], fp[1], gp[2]);
-        } else if (fpMask == 0x4) {
-            ((void (^)(uintptr_t, uintptr_t, double))replyBlock)(gp[0], gp[1], fp[2]);
-        } else {
-            ((void (^)(double, double, double))replyBlock)(fp[0], fp[1], fp[2]);
-        }
-    } else {
-        ((void (^)(uintptr_t, uintptr_t, uintptr_t, uintptr_t))replyBlock)(gp[0], gp[1], gp[2], gp[3]);
-    }
+    _nsxpc_reply_invoke_fn fn = (_nsxpc_reply_invoke_fn)blk->invoke;
+    fn(replyBlock,
+       gp[0], gp[1], gp[2], gp[3], gp[4], gp[5],
+       fp[0], fp[1], fp[2], fp[3], fp[4], fp[5]);
 }
 
 /* Box a raw GP register argument received by a server-synthesized reply block. */
@@ -567,7 +561,9 @@ static void _nsxpc_send_reply_array(xpc_connection_t xpcConn, xpc_object_t reqEv
 }
 @end
 
-/* Synthesize a server-side reply block matching the client's reply block signature. */
+/* Synthesize a server-side reply block matching the client's reply block signature.
+ * Uses a single register-packed block accepting 6 GP + 6 FP slots so every mix of
+ * objects, integers, floats, and doubles across 0..6 arguments is captured intact. */
 static id _nsxpc_make_server_reply_block(xpc_connection_t xpcConn,
                                          xpc_object_t reqEvent,
                                          const char *replySigStr)
@@ -576,87 +572,47 @@ static id _nsxpc_make_server_reply_block(xpc_connection_t xpcConn,
         ? [NSMethodSignature signatureWithObjCTypes:replySigStr]
         : nil;
     NSUInteger n = bsig ? ([bsig numberOfArguments] > 0 ? [bsig numberOfArguments] - 1 : 0) : 1;
-    if (n > 4) n = 4;
+    if (n > kNSXPCMaxReplyArgs) n = kNSXPCMaxReplyArgs;
 
-    NSString *t0 = (bsig && n > 0) ? [NSString stringWithUTF8String:[bsig getArgumentTypeAtIndex:1]] : @"@";
-    NSString *t1 = (bsig && n > 1) ? [NSString stringWithUTF8String:[bsig getArgumentTypeAtIndex:2]] : @"@";
-    NSString *t2 = (bsig && n > 2) ? [NSString stringWithUTF8String:[bsig getArgumentTypeAtIndex:3]] : @"@";
-    NSString *t3 = (bsig && n > 3) ? [NSString stringWithUTF8String:[bsig getArgumentTypeAtIndex:4]] : @"@";
-
-    unsigned fpMask = 0;
-    if (n > 0 && _nsxpc_type_is_fp([t0 UTF8String])) fpMask |= 0x1;
-    if (n > 1 && _nsxpc_type_is_fp([t1 UTF8String])) fpMask |= 0x2;
-    if (n > 2 && _nsxpc_type_is_fp([t2 UTF8String])) fpMask |= 0x4;
-    if (n > 3 && _nsxpc_type_is_fp([t3 UTF8String])) fpMask |= 0x8;
+    NSMutableArray *argTypes = [[NSMutableArray alloc] initWithCapacity:n];
+    for (NSUInteger i = 0; i < n; i++) {
+        const char *t = (bsig != nil && (i + 1) < [bsig numberOfArguments])
+            ? [bsig getArgumentTypeAtIndex:i + 1]
+            : "@";
+        [argTypes addObject:[NSString stringWithUTF8String:t]];
+    }
 
     _NSXPCReplyState *state = [[_NSXPCReplyState alloc] initWithConnection:xpcConn request:reqEvent];
 
-    id block = nil;
-    if (n == 0) {
-        block = [^{
-            [state sendReplyArray:[NSArray array]];
-        } copy];
-    } else if (n == 1) {
-        if (fpMask == 0x1) {
-            block = [^(double a0) {
-                [state sendReplyArray:[NSArray arrayWithObject:[NSNumber numberWithDouble:a0]]];
-            } copy];
-        } else {
-            block = [^(uintptr_t a0) {
-                id o0 = _nsxpc_box_raw_gp(a0, [t0 UTF8String]);
-                [state sendReplyArray:[NSArray arrayWithObject:o0]];
-            } copy];
+    id block = [^(uintptr_t g0, uintptr_t g1, uintptr_t g2, uintptr_t g3,
+                  uintptr_t g4, uintptr_t g5,
+                  double d0, double d1, double d2, double d3,
+                  double d4, double d5) {
+        uintptr_t gp[kNSXPCMaxReplyArgs] = { g0, g1, g2, g3, g4, g5 };
+        double fp[kNSXPCMaxReplyArgs] = { d0, d1, d2, d3, d4, d5 };
+        NSMutableArray *arr = [NSMutableArray arrayWithCapacity:n];
+        NSUInteger gpIdx = 0;
+        NSUInteger fpIdx = 0;
+        for (NSUInteger i = 0; i < n; i++) {
+            const char *t = [[argTypes objectAtIndex:i] UTF8String];
+            if (_nsxpc_type_is_fp(t)) {
+                const char *qt = _nsxpc_skip_qualifiers(t);
+                if (qt[0] == 'f') {
+                    float fv = 0.0f;
+                    memcpy(&fv, &fp[fpIdx++], sizeof(float));
+                    [arr addObject:[NSNumber numberWithFloat:fv]];
+                } else {
+                    [arr addObject:[NSNumber numberWithDouble:fp[fpIdx++]]];
+                }
+            } else {
+                [arr addObject:_nsxpc_box_raw_gp(gp[gpIdx++], t)];
+            }
         }
-    } else if (n == 2) {
-        if (fpMask == 0x0) {
-            block = [^(uintptr_t a0, uintptr_t a1) {
-                NSArray *arr = [NSArray arrayWithObjects:
-                    _nsxpc_box_raw_gp(a0, [t0 UTF8String]),
-                    _nsxpc_box_raw_gp(a1, [t1 UTF8String]), nil];
-                [state sendReplyArray:arr];
-            } copy];
-        } else if (fpMask == 0x1) {
-            block = [^(double a0, uintptr_t a1) {
-                NSArray *arr = [NSArray arrayWithObjects:
-                    [NSNumber numberWithDouble:a0],
-                    _nsxpc_box_raw_gp(a1, [t1 UTF8String]), nil];
-                [state sendReplyArray:arr];
-            } copy];
-        } else if (fpMask == 0x2) {
-            block = [^(uintptr_t a0, double a1) {
-                NSArray *arr = [NSArray arrayWithObjects:
-                    _nsxpc_box_raw_gp(a0, [t0 UTF8String]),
-                    [NSNumber numberWithDouble:a1], nil];
-                [state sendReplyArray:arr];
-            } copy];
-        } else {
-            block = [^(double a0, double a1) {
-                NSArray *arr = [NSArray arrayWithObjects:
-                    [NSNumber numberWithDouble:a0],
-                    [NSNumber numberWithDouble:a1], nil];
-                [state sendReplyArray:arr];
-            } copy];
-        }
-    } else if (n == 3) {
-        block = [^(uintptr_t a0, uintptr_t a1, uintptr_t a2) {
-            NSArray *arr = [NSArray arrayWithObjects:
-                _nsxpc_box_raw_gp(a0, [t0 UTF8String]),
-                _nsxpc_box_raw_gp(a1, [t1 UTF8String]),
-                _nsxpc_box_raw_gp(a2, [t2 UTF8String]), nil];
-            [state sendReplyArray:arr];
-        } copy];
-    } else {
-        block = [^(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3) {
-            NSArray *arr = [NSArray arrayWithObjects:
-                _nsxpc_box_raw_gp(a0, [t0 UTF8String]),
-                _nsxpc_box_raw_gp(a1, [t1 UTF8String]),
-                _nsxpc_box_raw_gp(a2, [t2 UTF8String]),
-                _nsxpc_box_raw_gp(a3, [t3 UTF8String]), nil];
-            [state sendReplyArray:arr];
-        } copy];
-    }
+        [state sendReplyArray:arr];
+    } copy];
 
     [state release];
+    [argTypes release];
     return [block autorelease];
 }
 
