@@ -147,7 +147,7 @@ int qtn_proc_set_path_exclusion_pattern(qtn_proc_t qp, const char *pattern);
 
 /*
  * Spec 4.3 (macOS only).  Declared when <spawn.h> was included first: the
- * ravynOS SDK's <spawn.h> cannot yet be included on its own, so this header
+ * EdenOS SDK's <spawn.h> cannot yet be included on its own, so this header
  * does not pull it in.
  */
 #ifdef _SPAWN_H_

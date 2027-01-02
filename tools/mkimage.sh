@@ -1237,12 +1237,7 @@ write_real() {
         die "disk packer failed"
 
     # The combined image boots to login on AHCI/IDE (BSD root disk0s1 via
-    # IOFDiskPartitionScheme), but not from a USB stick: no USB host /
-    # mass-storage driver is staged in the ESP (Kernel/Extensions/Makefile
-    # leaves EdenXHCIPort unbuilt and IOUSBFamily fails to link — see
-    # Docs/handoff/E2.md), so the XHCI device never becomes an IOMedia and
-    # IOFindBSDRoot waits forever.  Until that stack lands, also emit the
-    # proven two-drive bundle: an MBR-wrapped HFS root disk plus the bare FAT
+    # IOFDiskPartitionScheme).  Also emit the two-drive bundle: an MBR-wrapped HFS root disk plus the bare FAT
     # ESP.  bootcheck --profile real prefers these sidecars and passes them
     # as two drives, exactly like tools/xnu-boot.sh.
     if [ "$MKHFS_ACTIVE" = 1 ] && [ -x "$MKHFS_BIN" ]; then

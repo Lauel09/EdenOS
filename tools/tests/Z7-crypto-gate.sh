@@ -1,6 +1,6 @@
 #!/bin/bash
 # Z7 gate for Y7 leftover 2 (corecrypto HKDF + AES-GCM).  Same probe source
-# runs on the host (Apple toolchain) and in the guest (ravyn cross toolchain);
+# runs on the host (Apple toolchain) and in the guest (Eden cross toolchain);
 # the Z7CRY lines must match.  One foreground boot under a shared bootslot.
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

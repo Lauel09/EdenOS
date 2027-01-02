@@ -1,4 +1,4 @@
-/* ravynOS build compat for Apple open-source libxml2 2.9.13.
+/* EdenOS build compat for Apple open-source libxml2 2.9.13.
  *
  * Apple's published source references xmlConvertCRNG_topLevel() from
  * rngparser.c but does not ship its definition (it is produced by Apple's

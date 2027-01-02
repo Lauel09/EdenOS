@@ -1,0 +1,23 @@
+diff --git a/osfmk/vm/vm_compressor.c b/osfmk/vm/vm_compressor.c
+index 147488f..0c94b0e 100644
+--- a/osfmk/vm/vm_compressor.c
++++ b/osfmk/vm/vm_compressor.c
+@@ -889,6 +889,18 @@ vm_compressor_set_size(void)
+ 		compressor_pool_size = compressor_pool_max_size;
+ 	}
+ 
++	/*
++	 * The compressor submap is a static kmem claim of about the pool size.
++	 * 16 times a small RAM does not fit a small kernel address space, so
++	 * take at most a quarter of the largest free hole and leave the rest
++	 * to the zones and the kmem ranges.
++	 */
++	extern vm_map_size_t kmem_largest_free_hole(void);
++	vm_map_size_t va_limit = trunc_page(kmem_largest_free_hole() / 4);
++	if (compressor_pool_size > va_limit) {
++		compressor_pool_size = va_limit;
++	}
++
+ 	c_seg_max_pages = (c_seg_bufsize / PAGE_SIZE);
+ 	c_seg_slot_var_array_min_len = c_seg_max_pages;
+ 

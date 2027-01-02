@@ -1,4 +1,4 @@
-/* ravynOS NSDateIntervalFormatter, clean-room from the public SDK header
+/* EdenOS NSDateIntervalFormatter, clean-room from the public SDK header
    and host behaviour probes (en_US_POSIX goldens in tools/tests/F34-fmt). */
 #import <Foundation/NSDateIntervalFormatter.h>
 #import <Foundation/NSDate.h>

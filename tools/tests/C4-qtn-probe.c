@@ -1,7 +1,7 @@
 /*
  * C4-qtn-probe.c — host/guest parity probe for the libquarantine file API.
  * Symbols are resolved at runtime; the same source builds against the Apple
- * host SDK and the ravynOS SDK.  All paths contain the PID but no path is
+ * host SDK and the EdenOS SDK.  All paths contain the PID but no path is
  * printed, so output is byte-identical on both sides.
  */
 #define _DARWIN_C_SOURCE

@@ -25,7 +25,7 @@ MSLC     ?= $(ROOT)/contrib/mslc
 
 ifeq ($(_SYS_ARCH),arm64)
   TRIPLE    ?= aarch64-apple-darwin19
-  _DEF_SDK  := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+  _DEF_SDK  := $(or $(realpath $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include/../..),$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk)
   SDK       ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEF_SDK))
   SYSROOT   ?= $(if $(SYSROOT_DIR),$(SYSROOT_DIR),$(BUILD)/sysroot-arm64)
   ARCH_CAPS :=

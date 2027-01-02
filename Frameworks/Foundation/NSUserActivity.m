@@ -1,4 +1,4 @@
-/* ravynOS NSUserActivity, clean-room from the public
+/* EdenOS NSUserActivity, clean-room from the public
    Foundation/NSUserActivity.h interface and host behaviour probes. */
 #import <Foundation/NSUserActivity.h>
 #import <Foundation/NSDictionary.h>

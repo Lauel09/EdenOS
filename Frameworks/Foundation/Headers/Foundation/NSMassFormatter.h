@@ -1,4 +1,4 @@
-/* ravynOS NSMassFormatter: API per macOS SDK Foundation/NSMassFormatter.h. */
+/* EdenOS NSMassFormatter: API per macOS SDK Foundation/NSMassFormatter.h. */
 #import <Foundation/NSFormatter.h>
 
 @class NSNumberFormatter;

@@ -29,7 +29,7 @@ for src in NSButtonImageSource NSClassSwapper NSCustomObject NSCustomResource \
            NSNibControlConnector NSNibHelpConnector NSNibLoading \
            NSNibOutletConnector NSWindowTemplate; do
   echo "D1: compiling nib.subproj/$src.m into private objdir"
-  "$TOOLS/clang" -c $WORLD_WARN_FLAGS -fobjc-exceptions -g -D__ravynos__ -D_BuildingFramework \
+  "$TOOLS/clang" -c $WORLD_WARN_FLAGS -fobjc-exceptions -g -D__edenos__ -D__ravynos__ -D_BuildingFramework \
     -DFREETYPE_PRESENT -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
     $IFLAGS -o "$OBJ/nib.subproj/$src.o" "$ROOT/Frameworks/AppKit/nib.subproj/$src.m"
   OBJECTS="$OBJECTS $OBJ/nib.subproj/$src.o"

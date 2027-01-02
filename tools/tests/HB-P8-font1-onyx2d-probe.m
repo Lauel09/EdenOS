@@ -17,7 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
 typedef unsigned long uLong;
 typedef unsigned long uLongf;
 typedef unsigned int  uInt;
@@ -29,7 +29,7 @@ extern uLong crc32(uLong crc, const uint8_t *buf, uInt len);
 #include <zlib.h>
 #endif
 
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
 extern uint64_t O2FontFreeTypeUniqueID(void *font);
 extern uint32_t O2FontFreeTypeVariationHash(void *font);
 extern size_t   O2GlyphCacheCurrentBytes(void);
@@ -471,7 +471,7 @@ static void run_variation_cache_check(CGFontRef baseFont) {
     size_t cacheBytes = 0;
     uint64_t id300 = 0, id700 = 0;
     uint32_t h300 = 0, h700 = 0;
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
     id300 = O2FontFreeTypeUniqueID((void *)f300);
     id700 = O2FontFreeTypeUniqueID((void *)f700);
     h300  = O2FontFreeTypeVariationHash((void *)f300);
@@ -530,7 +530,7 @@ static void run_batched_positions_and_abi_check(CGFontRef cgFont, CTFontRef ctFo
 
     int abiOk = 1;
     const char *missingSym = "none";
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
     const char *syms[] = {
         "CGContextSetFontSmoothingBackgroundColor",
         "CGContextSetAllowsFontSmoothing",

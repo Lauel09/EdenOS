@@ -1,4 +1,4 @@
-# System-wide zshrc for interactive shells (ravynOS).
+# System-wide zshrc for interactive shells (EdenOS).
 # Everything here must degrade silently on a minimal userland.
 
 # Only for interactive shells.

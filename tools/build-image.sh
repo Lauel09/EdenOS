@@ -56,7 +56,7 @@ run() { # LOG COMMAND...
 # EdenOS's own code; the outside libraries are in the "desktop-base" target.
 OWN="eden-frameworks eden-harmony-shell-ui eden-app-pulse eden-app-beacon
 eden-app-system-information eden-app-terminal eden-app-system-settings eden-app-atlas eden-ipconfigd
-eden-mdnsresponder eden-fseventsd
+eden-ifnamer eden-mdnsresponder eden-fseventsd
 eden-usernoted eden-coreaudiod eden-loginwindow eden-dock eden-systemuiserver
 eden-reportcrash eden-login"
 [ "$ARCH" = arm64 ] && OWN="$OWN eden-kernelcache" || OWN="$OWN eden-kernel-amd64"

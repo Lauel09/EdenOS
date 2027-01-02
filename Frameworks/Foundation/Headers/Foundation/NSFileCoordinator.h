@@ -1,4 +1,4 @@
-/* ravynOS NSFileCoordinator: API per macOS SDK Foundation/NSFileCoordinator.h. */
+/* EdenOS NSFileCoordinator: API per macOS SDK Foundation/NSFileCoordinator.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSFileManager.h>

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Y1 gate (item 5): public CGEvent surface must match the host Mac.
 # Compiles Y1-cgprobe.c for the host (ApplicationServices) and for the guest
-# (ravyn CoreGraphics) and compares the deterministic lines.
+# (Eden CoreGraphics) and compares the deterministic lines.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=$ROOT/../build
@@ -22,10 +22,10 @@ clang -framework ApplicationServices -o "$T/host" "$ROOT/tools/tests/Y1-cgprobe.
 sh "$ROOT/tools/tests/Y1-build-cgevent.sh" >/dev/null
 CG_SRC=$ROOT/Frameworks/CoreGraphics
 CGOBJ=$(mktemp -d)
-"$TOOLS/clang" -c -g -D__ravynos__ -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
+"$TOOLS/clang" -c -g -D__edenos__ -D__ravynos__ -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
   -fblocks -I"$CG_SRC" -Wno-implicit-function-declaration \
   -o "$CGOBJ/CGEvent.o" "$CG_SRC/CGEvent.m"
-"$TOOLS/clang" -D__ravynos__ -mmacos-version-min=10.15 --sysroot=$SDK \
+"$TOOLS/clang" -D__edenos__ -D__ravynos__ -mmacos-version-min=10.15 --sysroot=$SDK \
   -I"$CG_SRC" -F"$SYSROOT/System/Library/Frameworks" -o "$T/guest" \
   "$ROOT/tools/tests/Y1-cgprobe.c" "$CGOBJ/CGEvent.o" \
   -framework CoreFoundation -lSystem

@@ -7,7 +7,7 @@
  * signature; out-parameters are pre-filled with 0xab so the probe can print
  * how many bytes each call wrote.  Only return codes, write widths and
  * machine-independent values are printed, so the host (macOS) and guest
- * (ravynOS) outputs must be byte-identical.
+ * (EdenOS) outputs must be byte-identical.
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>

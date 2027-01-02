@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* ravynOS NSRelativeDateTimeFormatter: clean-room from the public SDK header
+/* EdenOS NSRelativeDateTimeFormatter: clean-room from the public SDK header
    and en_US host behaviour probes (tools/tests/F42-probe/formatters.m golden).
    Only the en locale is measured; other locales fall back to en. */
 #import <Foundation/NSRelativeDateTimeFormatter.h>

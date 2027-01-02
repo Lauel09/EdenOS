@@ -1,5 +1,5 @@
 #!/bin/sh
-# Host differential fuzz: ravyn's clean-room CC_MD5/SHA1/SHA2 (X4CommonDigest.c)
+# Host differential fuzz: Eden's clean-room CC_MD5/SHA1/SHA2 (X4CommonDigest.c)
 # against the host's Apple CommonCrypto, 3000 random messages per algorithm,
 # half hashed in one call and half in random 1..130-byte chunks.  Catches the
 # buffering/padding cases (leftover 56..63 bytes, partial-block flush) that

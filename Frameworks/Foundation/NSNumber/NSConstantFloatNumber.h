@@ -1,4 +1,4 @@
-/* ravynOS: host-clang constant-float NSNumber subclass. _value at offset 8. */
+/* EdenOS: host-clang constant-float NSNumber subclass. _value at offset 8. */
 #import <Foundation/NSNumber.h>
 
 @interface NSConstantFloatNumber : NSNumber {

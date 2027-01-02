@@ -1,6 +1,6 @@
 /*
  * Z7 corecrypto SPI parity probe: HKDF (cchkdf) + AES-GCM mode.
- * The same source is built with the host Apple toolchain and the ravyn cross
+ * The same source is built with the host Apple toolchain and the Eden cross
  * toolchain; the deterministic Z7CRY lines must match byte for byte.
  * Declarations are copied from Apple's open-source corecrypto headers
  * (Kernel/Extensions/corecrypto/include/corecrypto/{ccdigest,cchkdf,ccaes,

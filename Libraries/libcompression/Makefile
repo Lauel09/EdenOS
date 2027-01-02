@@ -17,7 +17,7 @@ ifeq ($(ARCH),amd64)
 else
   CLANG_ARCH := arm64
   EXTRA_CFLAGS :=
-  SDK_DIR ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+  SDK_DIR ?= $(or $(realpath $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include/../..),$(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk)
 endif
 
 ifeq ($(ARCH),amd64)

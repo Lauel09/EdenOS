@@ -1,4 +1,4 @@
-/* ravynOS NSFileWrapper: API per macOS SDK Foundation/NSFileWrapper.h. */
+/* EdenOS NSFileWrapper: API per macOS SDK Foundation/NSFileWrapper.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>

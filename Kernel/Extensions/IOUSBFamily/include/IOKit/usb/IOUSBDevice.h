@@ -51,6 +51,7 @@ class IOUSBController;
 class IOUSBControllerV2;
 class IOUSBInterface;
 class IOUSBHubPolicyMaker;
+struct eden_usb_dev_info;
 /*!
     @class IOUSBDevice
     @abstract The IOService object representing a device on the USB bus.
@@ -169,6 +170,8 @@ public:
     virtual void SetProperties();
     
     static IOUSBDevice *NewDevice(void);
+    /* Fills a new nub from the FreeBSD stack's description of the device. */
+    bool initWithStack(IOUSBController *controller, const eden_usb_dev_info *info);
     
     virtual void SetPort(void *port);			// Obsolete, do NOT use
 

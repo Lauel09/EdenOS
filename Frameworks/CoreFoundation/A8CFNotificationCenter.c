@@ -1,5 +1,5 @@
 /*
- * A8CFNotificationCenter.c -- CFNotificationCenter for ravynOS / EdenOS.
+ * A8CFNotificationCenter.c -- CFNotificationCenter for EdenOS.
  *
  * Clean-room implementation from the public CFNotificationCenter.h
  * interface and host-observed behaviour.

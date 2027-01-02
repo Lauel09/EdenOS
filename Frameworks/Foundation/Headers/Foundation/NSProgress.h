@@ -1,4 +1,4 @@
-/* ravynOS NSProgress: API per macOS SDK Foundation/NSProgress.h. */
+/* EdenOS NSProgress: API per macOS SDK Foundation/NSProgress.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSMutableArray.h>

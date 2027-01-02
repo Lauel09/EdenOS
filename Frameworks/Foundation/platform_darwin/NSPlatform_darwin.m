@@ -80,8 +80,9 @@ void NSPlatformSleepThreadForTimeInterval(NSTimeInterval interval) {
     return [self hostName];
 }
 
-NSString * const NSPlatformExecutableDirectory=@"ravynOS";
-NSString * const NSPlatformAlternateExecutableDirectory=@"MacOS";
+NSString * const NSPlatformExecutableDirectory=@"MacOS";
+// Bundles built by the older app make rules keep their executable here.
+NSString * const NSPlatformAlternateExecutableDirectory=@"ravynOS";
 NSString * const NSPlatformResourceNameSuffix=@"";
 
 NSString * const NSPlatformExecutableFileExtension=@"";

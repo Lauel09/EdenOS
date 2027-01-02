@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* ravynOS NSMorphology: clean-room from the public SDK header and en_US host
+/* EdenOS NSMorphology: clean-room from the public SDK header and en_US host
    behaviour probes (tools/tests/F42-probe/morphology.m golden). */
 #import <Foundation/NSMorphology.h>
 #import <Foundation/NSDictionary.h>

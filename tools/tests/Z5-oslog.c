@@ -1,11 +1,11 @@
 /*
  * Z5 os_log probe.  Calls the public <os/log.h> Mach-O entry points the same
  * way an unmodified Mac binary does, so the guest's libsystem_trace ABI and
- * the read path can be compared with the host.  The ravyn SDK's os/log.h is
+ * the read path can be compared with the host.  The Eden SDK's os/log.h is
  * a declaration-only stub (no os_log() macros and no os_log_t typedef), so the
  * Apple ABI is declared here exactly as in the host SDK (SDK: os/log.h:436-475).
  *
- * Stage prints isolate any ravyn libsystem_trace defect to one call.
+ * Stage prints isolate any Eden libsystem_trace defect to one call.
  *
  * Apple: usr/include/os/log.h (SDK), os_log(3).
  */

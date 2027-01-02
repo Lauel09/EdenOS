@@ -5,7 +5,7 @@
 #include <string.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
-/* C3: generic stubs for libxpc exports with no public specification in ravynOS
+/* C3: generic stubs for libxpc exports with no public specification in EdenOS
  * yet (see Docs/compat/C3.md INFO_NEEDED list). Return 0/NULL. */
 
 long __xpc_connection_set_logging(void) { EDEN_UNIMPL_LOG("libxpc", __xpc_connection_set_logging); return 0; }

@@ -1,4 +1,4 @@
-/* ravynOS NSItemProvider: API per macOS SDK Foundation/NSItemProvider.h. */
+/* EdenOS NSItemProvider: API per macOS SDK Foundation/NSItemProvider.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSArray.h>
 

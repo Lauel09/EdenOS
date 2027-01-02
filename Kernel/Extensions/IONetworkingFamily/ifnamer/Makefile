@@ -8,10 +8,10 @@ EDEN_ARCH ?= arm64
 EDEN_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../../../..)
 include $(EDEN_ROOT)/tools/build/eden-toolchain.mk
 
-TARGET := ravyn-ifnamer
+TARGET := eden-ifnamer
 OBJDIR := $(EDEN_BUILD_DIR)/obj-$(EDEN_ARCH)/Kernel/Extensions/IONetworkingFamily/ifnamer
 BIN := $(OBJDIR)/$(TARGET)
-PLIST := $(EDEN_ROOT)/SystemLibrary/LaunchDaemons/org.ravyn.ifnamer.plist
+PLIST := $(EDEN_ROOT)/SystemLibrary/LaunchDaemons/org.edenos.ifnamer.plist
 
 CFLAGS := $(EDEN_COMMON_CFLAGS) -O2 -Wall -Wextra -Werror -Wno-incompatible-sysroot \
 	-I$(EDEN_ROOT)/Kernel/Extensions/IONetworkingFamily \
@@ -43,8 +43,11 @@ $(BIN): $(OBJDIR)/$(TARGET).o | $(OBJDIR)
 
 install: $(BIN)
 	mkdir -p $(EDEN_SYSROOT)/usr/libexec $(EDEN_SYSROOT)/System/Library/LaunchDaemons
+	# Remove the job staged under the old name, so that it cannot run twice.
+	rm -f $(EDEN_SYSROOT)/usr/libexec/ravyn-ifnamer \
+		$(EDEN_SYSROOT)/System/Library/LaunchDaemons/org.ravyn.ifnamer.plist
 	install -m 755 $(BIN) $(EDEN_SYSROOT)/usr/libexec/$(TARGET)
-	install -m 644 $(PLIST) $(EDEN_SYSROOT)/System/Library/LaunchDaemons/org.ravyn.ifnamer.plist
+	install -m 644 $(PLIST) $(EDEN_SYSROOT)/System/Library/LaunchDaemons/org.edenos.ifnamer.plist
 
 verify: install
 	$(call eden-verify-bin,$(EDEN_SYSROOT)/usr/libexec/$(TARGET))

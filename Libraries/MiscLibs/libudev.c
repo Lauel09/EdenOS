@@ -1,8 +1,8 @@
 /*
- * libudev.c: Minimal libudev stub for ravynOS
+ * libudev.c: Minimal libudev stub for EdenOS
  *
  * Provides just enough of the libudev API for libinput to initialize.
- * Since ravynOS does not have a full udev device manager, all enumeration
+ * Since EdenOS does not have a full udev device manager, all enumeration
  * calls enumerate a small static table of evdev nodes (/dev/input/event0
  * keyboard, event1 mouse), listed only when the node exists.
  */
@@ -42,8 +42,8 @@ struct udev_devdesc {
 };
 
 static const struct udev_devdesc udev_devtable[] = {
-	{ "event0", "ravynOS Keyboard", "ID_INPUT_KEYBOARD" },
-	{ "event1", "ravynOS Mouse", "ID_INPUT_MOUSE" },
+	{ "event0", "EdenOS Keyboard", "ID_INPUT_KEYBOARD" },
+	{ "event1", "EdenOS Mouse", "ID_INPUT_MOUSE" },
 };
 #define UDEV_NDEVS (sizeof(udev_devtable) / sizeof(udev_devtable[0]))
 

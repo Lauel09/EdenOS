@@ -137,7 +137,7 @@ static NSString * const kTerminalDefaultPath =
     _window = [[NSWindow alloc] initWithContentRect:frame
         styleMask:(NSTitledWindowMask | NSClosableWindowMask)
         backing:NSBackingStoreBuffered defer:NO];
-    [_window setTitle:@"ravynOS Desktop"];
+    [_window setTitle:@"EdenOS Desktop"];
     [_window center];
 
     _content = [[DesktopContentView alloc] initWithFrame:
@@ -238,7 +238,9 @@ static NSString * const kTerminalDefaultPath =
 
 - (void)openTerminal:(id)sender
 {
-    const char *override = getenv("RAVYN_TERMINAL");
+    const char *override = getenv("EDEN_TERMINAL");
+    if (!override)
+        override = getenv("RAVYN_TERMINAL"); // older name
     NSString *path = override ? [NSString stringWithUTF8String:override]
                               : kTerminalDefaultPath;
 

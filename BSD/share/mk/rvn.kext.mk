@@ -91,3 +91,9 @@ ${.OBJDIR}/kmod_info.c:
 	 echo '__private_extern__ int _kext_apple_cc = __APPLE_CC__;') >${.TARGET}
 
 .include <bsd.lib.mk>
+
+# CXXFLAGS was expanded above, before bsd.dep.mk added its options to CFLAGS.
+# Without them a changed header does not rebuild the C++ objects that use it.
+.if !defined(_meta_filemon) && !empty(DEPEND_CFLAGS)
+CXXFLAGS += ${${DEPEND_CFLAGS_CONDITION}:?${DEPEND_CFLAGS}:}
+.endif

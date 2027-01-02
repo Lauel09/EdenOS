@@ -1,4 +1,4 @@
-/* ravynOS NSDateComponentsFormatter: API per macOS SDK
+/* EdenOS NSDateComponentsFormatter: API per macOS SDK
    Foundation/NSDateComponentsFormatter.h. */
 #import <Foundation/NSFormatter.h>
 #import <Foundation/NSString.h>

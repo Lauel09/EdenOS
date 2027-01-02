@@ -1,4 +1,4 @@
-/* ravynOS NSFilePresenter: API per macOS SDK Foundation/NSFilePresenter.h. */
+/* EdenOS NSFilePresenter: API per macOS SDK Foundation/NSFilePresenter.h. */
 #import <Foundation/NSObject.h>
 
 @class NSError, NSOperationQueue, NSSet, NSURL, NSURLResourceKey, NSFileVersion;

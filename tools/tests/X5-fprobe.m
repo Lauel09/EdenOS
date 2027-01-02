@@ -1,8 +1,8 @@
 /* X5-fprobe.m -- deterministic Foundation/CF parity probe for sprint 3 X5.
  *
  * One "X5_KEY value" line per check.  The SAME source is compiled against the
- * host macOS SDK (Apple Foundation == the spec) and against the ravynOS SDK
- * (ravyn Foundation).  X5-parity.sh runs both and diffs per key.
+ * host macOS SDK (Apple Foundation == the spec) and against the EdenOS SDK
+ * (Eden Foundation).  X5-parity.sh runs both and diffs per key.
  *
  * Everything that varies (locale, time zone, dates, temp dir) is pinned or
  * normalised.  No pids, no absolute paths that differ, no wall-clock output.
@@ -38,7 +38,7 @@
 #import <Foundation/NSDateComponents.h>
 #endif
 
-/* ravyn's NSDateFormatter header omits setLocale:; declare it here and guard
+/* Eden's NSDateFormatter header omits setLocale:; declare it here and guard
  * the call with respondsToSelector: so the probe runs on both systems. */
 @interface NSDateFormatter (X5Locale)
 - (void)setLocale:(id)loc;
@@ -51,7 +51,7 @@
 #include <unistd.h>
 #include <sys/param.h>
 
-/* Local declaration so the JSON check compiles against the ravyn SDK, which
+/* Local declaration so the JSON check compiles against the Eden SDK, which
  * ships no NSJSONSerialization header (or implementation). */
 @protocol X5JSONProto
 + (NSData *)dataWithJSONObject:(id)obj options:(NSUInteger)opts error:(id *)err;

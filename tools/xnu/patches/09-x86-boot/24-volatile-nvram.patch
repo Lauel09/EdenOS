@@ -1,0 +1,47 @@
+diff --git a/iokit/Kernel/IONVRAMCHRPHandler.cpp b/iokit/Kernel/IONVRAMCHRPHandler.cpp
+index 0cc7f6e..8e5cebd 100644
+--- a/iokit/Kernel/IONVRAMCHRPHandler.cpp
++++ b/iokit/Kernel/IONVRAMCHRPHandler.cpp
+@@ -307,6 +307,21 @@ IONVRAMCHRPHandler::init(IODTNVRAM *provider, const uint8_t *image, IOByteCount
+ 	require(handler->_controllerLock != nullptr, exit);
+ 
+ 	propertiesOk = handler->getNVRAMProperties();
++#if defined(__x86_64__)
++	if (!propertiesOk && (image == nullptr)) {
++		/*
++		 * The loader describes no NVRAM store. Keep the variables in
++		 * memory; with no bank there is nothing to read or write back.
++		 */
++		DEBUG_ALWAYS("No NVRAM store, variables are volatile\n");
++		handler->_bankSize = 0;
++		handler->_bankCount = 0;
++		handler->_commonPartitionSize = 0x10000;
++		handler->_varDict = OSDictionary::withCapacity(1);
++		require(handler->_varDict != nullptr, exit);
++		return handler;
++	}
++#endif /* defined(__x86_64__) */
+ 	require_action(propertiesOk, exit, DEBUG_ERROR("Unable to get NVRAM properties\n"));
+ 	require_action(length == handler->_bankSize, exit, DEBUG_ERROR("length 0x%llx != _bankSize 0x%x\n", length, handler->_bankSize));
+ 
+@@ -508,7 +523,7 @@ IONVRAMCHRPHandler::unserializeVariables(void)
+ 		currentRegion = &variableRegions[regionIndex];
+ 		const uint8_t * imageData = _nvramImage + currentRegion->offset;
+ 
+-		if (currentRegion->size == 0) {
++		if ((currentRegion->size == 0) || (_nvramImage == nullptr)) {
+ 			continue;
+ 		}
+ 
+@@ -917,6 +932,11 @@ IONVRAMCHRPHandler::sync(void)
+ 
+ 	NVRAMLOCK(_controllerLock);
+ 
++#if defined(__x86_64__)
++	/* Volatile variables: nothing to commit, with or without a controller. */
++	require_action(_bankSize != 0, exit, ret = kIOReturnSuccess);
++#endif /* defined(__x86_64__) */
++
+ 	if (_reload) {
+ 		ret = reloadInternal();
+ 		require_noerr_action(ret, exit, DEBUG_ERROR("Reload failed, ret=%#x", ret));

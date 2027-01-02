@@ -1,6 +1,6 @@
 #!/bin/sh
 # X2 item 3 gate: compile tools/tests/X2-display-probe.c unchanged for the
-# macOS host and the ravynOS guest, boot the guest, and require every
+# macOS host and the EdenOS guest, boot the guest, and require every
 # deterministic format/error line to match.  Machine-specific values are
 # checked against the guest's 1280x800 framebuffer, not against the host.
 set -u
