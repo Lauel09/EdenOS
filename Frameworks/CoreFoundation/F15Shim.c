@@ -12,6 +12,8 @@
 #include <sys/stat.h>
 #include <sys/mount.h>
 #include <sys/attr.h>
+#include <sys/time.h>
+#include <sys/xattr.h>
 #include <limits.h>
 
 extern void CFLog(int32_t lev, CFStringRef format, ...);
@@ -236,7 +238,14 @@ Boolean CFURLCopyResourcePropertyForKey(CFURLRef url, CFStringRef key, void *pro
         return true;
     }
     if (keyIs(key, kCFURLIsExcludedFromBackupKey)) {
-        *out = boolVal(false);
+        struct stat bst;
+        if (lstat(path, &bst) != 0) {
+            if (error) *error = f32CocoaError(260);
+            return false;
+        }
+        ssize_t xr = getxattr(path, "com.apple.metadata:com_apple_backup_excludeItem",
+                              NULL, 0, 0, XATTR_NOFOLLOW);
+        *out = boolVal(xr >= 0);
         return true;
     }
     if (keyIs(key, kCFURLCustomIconKey)) {
@@ -463,6 +472,14 @@ CFDictionaryRef CFURLCopyResourcePropertiesForKeys(CFURLRef url, CFArrayRef keys
     return (CFDictionaryRef)dict;
 }
 
+static CFErrorRef f32CocoaWriteError(int err) {
+    CFIndex code = 512; /* NSFileWriteUnknownError */
+    if (err == ENOENT) code = 4; /* NSFileNoSuchFileError */
+    else if (err == EACCES || err == EPERM) code = 513; /* NSFileWriteNoPermissionError */
+    else if (err == EROFS) code = 642; /* NSFileWriteVolumeReadOnlyError */
+    return f32CocoaError(code);
+}
+
 Boolean CFURLSetResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef propertyValue, CFErrorRef *error) {
     if (error) *error = NULL;
     if (!url || !key) return false;
@@ -470,17 +487,98 @@ Boolean CFURLSetResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef 
     if (!f32PathOfURL(url, path, sizeof path)) return true;
     struct stat lst;
     if (lstat(path, &lst) != 0) {
-        if (error) *error = f32CocoaError(4);
+        if (error) *error = f32CocoaWriteError(errno);
         return false;
     }
-    if (keyIs(key, kCFURLIsHiddenKey) && propertyValue == kCFBooleanTrue) {
-        (void)chflags(path, (unsigned int)lst.st_flags | 0x8000u);
+    if (keyIs(key, kCFURLIsHiddenKey)) {
+        if (propertyValue != kCFBooleanTrue && propertyValue != kCFBooleanFalse) {
+            if (error) *error = f32CocoaError(512);
+            return false;
+        }
+        unsigned int flags = (unsigned int)lst.st_flags;
+        if (propertyValue == kCFBooleanTrue) flags |= 0x8000u; /* UF_HIDDEN */
+        else flags &= ~0x8000u;
+        if (chflags(path, flags) != 0) {
+            if (error) *error = f32CocoaWriteError(errno);
+            return false;
+        }
         return true;
     }
-    if (keyIs(key, kCFURLIsHiddenKey) && propertyValue == kCFBooleanFalse) {
-        (void)chflags(path, (unsigned int)lst.st_flags & ~0x8000u);
+    if (keyIs(key, kCFURLIsUserImmutableKey)) {
+        if (propertyValue != kCFBooleanTrue && propertyValue != kCFBooleanFalse) {
+            if (error) *error = f32CocoaError(512);
+            return false;
+        }
+        unsigned int flags = (unsigned int)lst.st_flags;
+        if (propertyValue == kCFBooleanTrue) flags |= 0x00000002u; /* UF_IMMUTABLE */
+        else flags &= ~0x00000002u;
+        if (chflags(path, flags) != 0) {
+            if (error) *error = f32CocoaWriteError(errno);
+            return false;
+        }
         return true;
     }
+    if (keyIs(key, kCFURLContentModificationDateKey)) {
+        if (!propertyValue || CFGetTypeID(propertyValue) != CFDateGetTypeID()) {
+            if (error) *error = f32CocoaError(512);
+            return false;
+        }
+        double ts = CFDateGetAbsoluteTime((CFDateRef)propertyValue) + 978307200.0;
+        time_t sec = (time_t)ts;
+        suseconds_t usec = (suseconds_t)((ts - (double)sec) * 1e6);
+        if (usec < 0) { sec -= 1; usec += 1000000; }
+        struct timeval tv[2];
+        tv[0].tv_sec = lst.st_atimespec.tv_sec;
+        tv[0].tv_usec = (suseconds_t)(lst.st_atimespec.tv_nsec / 1000);
+        tv[1].tv_sec = sec;
+        tv[1].tv_usec = usec;
+        if (utimes(path, tv) != 0) {
+            if (error) *error = f32CocoaWriteError(errno);
+            return false;
+        }
+        return true;
+    }
+    if (keyIs(key, kCFURLCreationDateKey)) {
+        if (!propertyValue || CFGetTypeID(propertyValue) != CFDateGetTypeID()) {
+            if (error) *error = f32CocoaError(512);
+            return false;
+        }
+        double ts = CFDateGetAbsoluteTime((CFDateRef)propertyValue) + 978307200.0;
+        struct timespec cr;
+        cr.tv_sec = (time_t)ts;
+        cr.tv_nsec = (long)((ts - (double)cr.tv_sec) * 1e9);
+        if (cr.tv_nsec < 0) { cr.tv_sec -= 1; cr.tv_nsec += 1000000000L; }
+        struct attrlist al;
+        memset(&al, 0, sizeof al);
+        al.bitmapcount = ATTR_BIT_MAP_COUNT;
+        al.commonattr = ATTR_CMN_CRTIME;
+        if (setattrlist(path, &al, &cr, sizeof cr, 0) != 0) {
+            if (error) *error = f32CocoaWriteError(errno);
+            return false;
+        }
+        return true;
+    }
+    if (keyIs(key, kCFURLIsExcludedFromBackupKey)) {
+        if (propertyValue != kCFBooleanTrue && propertyValue != kCFBooleanFalse) {
+            if (error) *error = f32CocoaError(512);
+            return false;
+        }
+        static const char kBackupAttr[] = "com.apple.metadata:com_apple_backup_excludeItem";
+        if (propertyValue == kCFBooleanTrue) {
+            static const char kBackupVal[] = "com.apple.backupd";
+            if (setxattr(path, kBackupAttr, kBackupVal, sizeof(kBackupVal) - 1, 0, XATTR_NOFOLLOW) != 0) {
+                if (error) *error = f32CocoaWriteError(errno);
+                return false;
+            }
+        } else {
+            if (removexattr(path, kBackupAttr, XATTR_NOFOLLOW) != 0 && errno != ENOATTR) {
+                if (error) *error = f32CocoaWriteError(errno);
+                return false;
+            }
+        }
+        return true;
+    }
+    /* Match macOS: unknown or read-only keys are ignored and return true. */
     return true;
 }
 

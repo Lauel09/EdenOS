@@ -13,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSArray.h>
 #import <Foundation/NSError.h>
 #import <Foundation/NSURL.h>
+#include <sys/stat.h>
 
 static NSArray *visibleContents(NSFileManager *fm, NSString *path, NSUInteger options, NSError **error)
 {
@@ -24,9 +25,17 @@ static NSArray *visibleContents(NSFileManager *fm, NSString *path, NSUInteger op
     if (options & NSDirectoryEnumerationSkipsHiddenFiles) {
         NSMutableArray *visible = [NSMutableArray array];
         NSString *name;
-        for (name in contents)
-            if (![name hasPrefix:@"."])
-                [visible addObject:name];
+        for (name in contents) {
+            if ([name hasPrefix:@"."])
+                continue;
+#ifdef UF_HIDDEN
+            NSString *fullPath = [path stringByAppendingPathComponent:name];
+            struct stat st;
+            if (lstat([fullPath fileSystemRepresentation], &st) == 0 && (st.st_flags & UF_HIDDEN))
+                continue;
+#endif
+            [visible addObject:name];
+        }
         return visible;
     }
     return contents;

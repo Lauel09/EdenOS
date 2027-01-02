@@ -12,7 +12,12 @@
 #import <Foundation/NSMutableArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSError.h>
+#import <Foundation/FoundationErrors.h>
 #import <Foundation/NSLock.h>
+
+#ifndef NSUserCancelledError
+#define NSUserCancelledError 3072
+#endif
 #import <Foundation/NSOperation.h>
 #import <Foundation/NSOperationQueue.h>
 #import <Foundation/NSString.h>
@@ -22,21 +27,39 @@
 #import <Foundation/NSNull.h>
 #import <Foundation/NSSet.h>
 #include <Block.h>
+#include <pthread.h>
 #import <unistd.h>
 
-static NSRecursiveLock *gAccessLock = nil;
+static pthread_mutex_t gAccessMutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gAccessCond = PTHREAD_COND_INITIALIZER;
+static pthread_t gAccessOwner;
+static unsigned int gAccessDepth = 0;
 static NSMutableArray *gPresenters = nil;
 static NSMutableArray *gPendingReacquirers = nil;
 static unsigned long gPurposeCounter = 0;
 static NSRecursiveLock *gPresenterLock = nil;
 
 static void edenCoordinatorInit(void) {
-    if (gAccessLock == nil) {
-        gAccessLock = [[NSRecursiveLock alloc] init];
+    if (gPresenterLock == nil) {
         gPresenterLock = [[NSRecursiveLock alloc] init];
         gPresenters = [[NSMutableArray alloc] init];
         gPendingReacquirers = [[NSMutableArray alloc] init];
     }
+}
+
+static NSError *edenCancelledError(void) {
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
+}
+
+static void edenAccessUnlock(void) {
+    pthread_mutex_lock(&gAccessMutex);
+    if (gAccessDepth > 0) {
+        gAccessDepth--;
+        if (gAccessDepth == 0) {
+            pthread_cond_broadcast(&gAccessCond);
+        }
+    }
+    pthread_mutex_unlock(&gAccessMutex);
 }
 
 static void edenRunOnPresenterQueue(id<NSFilePresenter> presenter, void (^block)(void)) {
@@ -290,59 +313,85 @@ static void edenAccommodateDeletion(id<NSFilePresenter> presenter) {
     }
 }
 
-- (void)_edenRunReadingURL:(NSURL *)url options:(NSFileCoordinatorReadingOptions)options accessor:(void (^)(NSURL *))reader {
-    if (url == nil) { reader(nil); return; }
+- (BOOL)_edenAcquireAccessLock:(NSError **)outError {
+    pthread_t selfThread = pthread_self();
+    pthread_mutex_lock(&gAccessMutex);
+    while (gAccessDepth > 0 && !pthread_equal(gAccessOwner, selfThread)) {
+        if (__atomic_load_n(&_isCancelled, __ATOMIC_ACQUIRE)) {
+            pthread_mutex_unlock(&gAccessMutex);
+            if (outError) *outError = edenCancelledError();
+            return NO;
+        }
+        pthread_cond_wait(&gAccessCond, &gAccessMutex);
+    }
+    if (__atomic_load_n(&_isCancelled, __ATOMIC_ACQUIRE)) {
+        pthread_mutex_unlock(&gAccessMutex);
+        if (outError) *outError = edenCancelledError();
+        return NO;
+    }
+    gAccessOwner = selfThread;
+    gAccessDepth++;
+    pthread_mutex_unlock(&gAccessMutex);
+    return YES;
+}
+
+- (void)_edenRunReadingURL:(NSURL *)url options:(NSFileCoordinatorReadingOptions)options error:(NSError **)outError accessor:(void (^)(NSURL *))reader {
+    if (![self _edenAcquireAccessLock:outError]) return;
+    if (url == nil) {
+        @try { reader(nil); }
+        @finally { edenAccessUnlock(); }
+        return;
+    }
     NSURL *resolved = url;
     if ((options & NSFileCoordinatorReadingResolvesSymbolicLink) && [url isFileURL])
         resolved = [url URLByResolvingSymlinksInPath];
-    [gAccessLock lock];
     [self _edenClaimURLs:[NSArray arrayWithObject:resolved] writer:[NSArray arrayWithObject:[NSNumber numberWithBool:NO]] delete:NO withoutChanges:(options & NSFileCoordinatorReadingWithoutChanges) ? YES : NO];
     @try { reader(resolved); }
-    @finally { [gAccessLock unlock]; }
+    @finally { edenAccessUnlock(); }
 }
 
 - (void)coordinateReadingItemAtURL:(NSURL *)url options:(NSFileCoordinatorReadingOptions)options error:(NSError **)outError byAccessor:(void (^)(NSURL *))reader {
     if (outError) *outError = nil;
-    [self _edenRunReadingURL:url options:options accessor:reader];
+    [self _edenRunReadingURL:url options:options error:outError accessor:reader];
 }
 
 - (void)coordinateWritingItemAtURL:(NSURL *)url options:(NSFileCoordinatorWritingOptions)options error:(NSError **)outError byAccessor:(void (^)(NSURL *))writer {
     if (outError) *outError = nil;
-    if (url == nil) return;
-    [gAccessLock lock];
+    if (![self _edenAcquireAccessLock:outError]) return;
+    if (url == nil) { edenAccessUnlock(); return; }
     [self _edenClaimURLs:[NSArray arrayWithObject:url] writer:[NSArray arrayWithObject:[NSNumber numberWithBool:YES]] delete:(options & NSFileCoordinatorWritingForDeleting) ? YES : NO withoutChanges:YES];
     @try { writer(url); }
     @finally {
         [self _edenFinishClaimURLs:[NSArray arrayWithObject:url] writer:[NSArray arrayWithObject:[NSNumber numberWithBool:YES]] delete:(options & NSFileCoordinatorWritingForDeleting) ? YES : NO];
-        [gAccessLock unlock];
+        edenAccessUnlock();
     }
 }
 
 - (void)coordinateReadingItemAtURL:(NSURL *)readingURL options:(NSFileCoordinatorReadingOptions)readingOptions writingItemAtURL:(NSURL *)writingURL options:(NSFileCoordinatorWritingOptions)writingOptions error:(NSError **)outError byAccessor:(void (^)(NSURL *, NSURL *))readerWriter {
     if (outError) *outError = nil;
-    if (readingURL == nil || writingURL == nil) return;
+    if (![self _edenAcquireAccessLock:outError]) return;
+    if (readingURL == nil || writingURL == nil) { edenAccessUnlock(); return; }
     NSURL *resolved = readingURL;
     if ((readingOptions & NSFileCoordinatorReadingResolvesSymbolicLink) && [readingURL isFileURL])
         resolved = [readingURL URLByResolvingSymlinksInPath];
-    [gAccessLock lock];
     [self _edenClaimURLs:[NSArray arrayWithObjects:resolved, writingURL, nil]
                   writer:[NSArray arrayWithObjects:[NSNumber numberWithBool:NO], [NSNumber numberWithBool:YES], nil]
                   delete:NO
           withoutChanges:(readingOptions & NSFileCoordinatorReadingWithoutChanges) ? YES : NO];
     @try { readerWriter(resolved, writingURL); }
-    @finally { [gAccessLock unlock]; }
+    @finally { edenAccessUnlock(); }
 }
 
 - (void)coordinateWritingItemAtURL:(NSURL *)url1 options:(NSFileCoordinatorWritingOptions)options1 writingItemAtURL:(NSURL *)url2 options:(NSFileCoordinatorWritingOptions)options2 error:(NSError **)outError byAccessor:(void (^)(NSURL *, NSURL *))writer {
     if (outError) *outError = nil;
-    if (url1 == nil || url2 == nil) return;
-    [gAccessLock lock];
+    if (![self _edenAcquireAccessLock:outError]) return;
+    if (url1 == nil || url2 == nil) { edenAccessUnlock(); return; }
     [self _edenClaimURLs:[NSArray arrayWithObjects:url1, url2, nil]
                   writer:[NSArray arrayWithObjects:[NSNumber numberWithBool:YES], [NSNumber numberWithBool:YES], nil]
                   delete:NO
           withoutChanges:YES];
     @try { writer(url1, url2); }
-    @finally { [gAccessLock unlock]; }
+    @finally { edenAccessUnlock(); }
 }
 
 - (void)coordinateAccessWithIntents:(NSArray *)intents queue:(NSOperationQueue *)queue byAccessor:(void (^)(NSError *))accessor {
@@ -359,12 +408,16 @@ static void edenAccommodateDeletion(id<NSFilePresenter> presenter) {
         if (writing && ([intent _edenWritingOptions] & NSFileCoordinatorWritingForDeleting)) anyDelete = YES;
     }
     void (^run)(void) = ^{
-        [gAccessLock lock];
+        NSError *cancelErr = nil;
+        if (![self _edenAcquireAccessLock:&cancelErr]) {
+            accessor(cancelErr);
+            return;
+        }
         [self _edenClaimURLs:urls writer:writers delete:anyDelete withoutChanges:NO];
         @try { accessor(nil); }
         @finally {
             [self _edenFinishClaimURLs:urls writer:writers delete:anyDelete];
-            [gAccessLock unlock];
+            edenAccessUnlock();
         }
     };
     if (queue != nil)
@@ -375,7 +428,7 @@ static void edenAccommodateDeletion(id<NSFilePresenter> presenter) {
 
 - (void)prepareForReadingItemsAtURLs:(NSArray *)readingURLs options:(NSFileCoordinatorReadingOptions)readingOptions writingItemsAtURLs:(NSArray *)writingURLs options:(NSFileCoordinatorWritingOptions)writingOptions error:(NSError **)outError byAccessor:(void (^)(void (^)(void)))batchAccessor {
     if (outError) *outError = nil;
-    [gAccessLock lock];
+    if (![self _edenAcquireAccessLock:outError]) return;
     NSMutableArray *urls = [NSMutableArray array];
     NSMutableArray *writers = [NSMutableArray array];
     for (NSURL *url in readingURLs) { [urls addObject:url]; [writers addObject:[NSNumber numberWithBool:NO]]; }
@@ -386,11 +439,11 @@ static void edenAccommodateDeletion(id<NSFilePresenter> presenter) {
         if (finished) return;
         finished = YES;
         [self _edenFinishClaimURLs:urls writer:writers delete:(writingOptions & NSFileCoordinatorWritingForDeleting) ? YES : NO];
-        [gAccessLock unlock];
+        edenAccessUnlock();
     });
     if (!finished) {
         finished = YES;
-        [gAccessLock unlock];
+        edenAccessUnlock();
     }
 }
 
@@ -422,6 +475,11 @@ static void edenAccommodateDeletion(id<NSFilePresenter> presenter) {
             edenRunOnPresenterQueue(presenter, ^{ [presenter presentedItemDidChangeUbiquityAttributes:attributes]; });
 }
 
-- (void)cancel { _isCancelled = YES; }
+- (void)cancel {
+    pthread_mutex_lock(&gAccessMutex);
+    __atomic_store_n(&_isCancelled, YES, __ATOMIC_RELEASE);
+    pthread_cond_broadcast(&gAccessCond);
+    pthread_mutex_unlock(&gAccessMutex);
+}
 
 @end

@@ -160,6 +160,17 @@ static void NSFileManagerCollectSubpaths(NSFileManager *manager, NSString *path,
 }
 
 -(NSArray *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error {
+    if (url == nil) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoSuchFileError userInfo:nil];
+        return nil;
+    }
+    if (![url isFileURL]) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnsupportedSchemeError userInfo:nil];
+        return nil;
+    }
+
     NSString *path = [url path];
     NSArray *names = [self contentsOfDirectoryAtPath:path error:error];
     NSMutableArray *result;
@@ -168,18 +179,55 @@ static void NSFileManagerCollectSubpaths(NSFileManager *manager, NSString *path,
     if (names == nil)
         return nil;
 
+    NSURL *baseDirURL = nil;
+    if (mask & NSDirectoryEnumerationProducesRelativePathURLs)
+        baseDirURL = [NSURL fileURLWithPath:path isDirectory:YES];
+
     result = [NSMutableArray array];
     count = [names count];
     for (i = 0; i < count; i++) {
         NSString *name = [names objectAtIndex:i];
-        NSString *fullPath;
+        NSString *fullPath = [path stringByAppendingPathComponent:name];
+        const char *cpath = [fullPath fileSystemRepresentation];
+        struct stat lst;
+        BOOL hasStat = (cpath != NULL && lstat(cpath, &lst) == 0);
         BOOL isDirectory = NO;
 
-        if ((mask & NSDirectoryEnumerationSkipsHiddenFiles) && [name hasPrefix:@"."])
-            continue;
-        fullPath = [path stringByAppendingPathComponent:name];
-        [self fileExistsAtPath:fullPath isDirectory:&isDirectory];
-        [result addObject:[NSURL fileURLWithPath:fullPath isDirectory:isDirectory]];
+        if (mask & NSDirectoryEnumerationSkipsHiddenFiles) {
+            if ([name hasPrefix:@"."])
+                continue;
+#ifdef UF_HIDDEN
+            if (hasStat && (lst.st_flags & UF_HIDDEN))
+                continue;
+#endif
+        }
+
+        if (hasStat) {
+            if (S_ISDIR(lst.st_mode)) {
+                isDirectory = YES;
+            } else if (S_ISLNK(lst.st_mode)) {
+                struct stat st;
+                if (stat(cpath, &st) == 0 && S_ISDIR(st.st_mode))
+                    isDirectory = YES;
+            }
+        }
+
+        NSURL *entryURL = nil;
+        if (baseDirURL != nil) {
+            NSString *encoded = [name stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+            if (encoded == nil)
+                encoded = name;
+            if (isDirectory)
+                encoded = [encoded stringByAppendingString:@"/"];
+            entryURL = [NSURL URLWithString:encoded relativeToURL:baseDirURL];
+        }
+        if (entryURL == nil)
+            entryURL = [NSURL fileURLWithPath:fullPath isDirectory:isDirectory];
+
+        if ([keys count] > 0)
+            [entryURL resourceValuesForKeys:keys error:NULL];
+
+        [result addObject:entryURL];
     }
     return result;
 }
@@ -305,8 +353,10 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
     if ([handler respondsToSelector:@selector(fileManager:willProcessPath:)])
         [handler fileManager:self willProcessPath:path];
 
-    if ([self removeItemAtPath:path error:&error] == NO && handler != nil) {
-        [self _errorHandler:handler src:path dest:@"" operation:[error description]];
+    if ([self removeItemAtPath:path error:&error] == NO) {
+        if (handler != nil) {
+            [self _errorHandler:handler src:path dest:@"" operation:[error description]];
+        }
         return NO;
     }
     
@@ -320,8 +370,10 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
     if ([handler respondsToSelector:@selector(fileManager:willProcessPath:)])
         [handler fileManager:self willProcessPath:src];
 
-    if ([self moveItemAtPath:src toPath:dest error:&error] == NO && handler != nil) {
-        [self _errorHandler:handler src:src dest:dest operation:[error description]];
+    if ([self moveItemAtPath:src toPath:dest error:&error] == NO) {
+        if (handler != nil) {
+            [self _errorHandler:handler src:src dest:dest operation:[error description]];
+        }
         return NO;
     }
     
@@ -460,8 +512,13 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
 
 -(BOOL)copyPath:(NSString *)src toPath:(NSString *)dest handler:handler {
     NSError *error = nil;
-    if ([self copyItemAtPath:src toPath:dest error:&error] == NO && handler != nil) {
-        [self _errorHandler:handler src:src dest:dest operation:[error description]];
+    if ([handler respondsToSelector:@selector(fileManager:willProcessPath:)])
+        [handler fileManager:self willProcessPath:src];
+
+    if ([self copyItemAtPath:src toPath:dest error:&error] == NO) {
+        if (handler != nil) {
+            [self _errorHandler:handler src:src dest:dest operation:[error description]];
+        }
         return NO;
     }
     
@@ -774,6 +831,72 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
 
 -(BOOL)isExecutableFileAtPath:(NSString *)path {
     return access([path fileSystemRepresentation], X_OK) ? NO : YES;
+}
+
+-(BOOL)isDeletableFileAtPath:(NSString *)path {
+    if (path == nil || [path length] == 0)
+        return NO;
+
+    NSString *std = [path stringByStandardizingPath];
+    if ([std isEqualToString:@"/"])
+        return NO;
+
+    NSString *parent = [std stringByDeletingLastPathComponent];
+    if (parent == nil || [parent length] == 0)
+        parent = @".";
+
+    const char *parentFs = [parent fileSystemRepresentation];
+    if (parentFs == NULL || access(parentFs, W_OK | X_OK) != 0)
+        return NO;
+
+    struct stat parentStat;
+    if (stat(parentFs, &parentStat) != 0)
+        return NO;
+#ifdef UF_IMMUTABLE
+    if ((parentStat.st_flags & (UF_IMMUTABLE | SF_IMMUTABLE)) != 0)
+        return NO;
+#endif
+
+    const char *fsPath = [std fileSystemRepresentation];
+    struct stat fileStat;
+    if (fsPath != NULL && lstat(fsPath, &fileStat) == 0) {
+        if ((parentStat.st_mode & S_ISVTX) != 0) {
+            uid_t uid = geteuid();
+            if (uid != 0 && fileStat.st_uid != uid && parentStat.st_uid != uid)
+                return NO;
+        }
+    }
+    return YES;
+}
+
+-(NSArray *)componentsToDisplayForPath:(NSString *)path {
+    if (path == nil || [path length] == 0)
+        return nil;
+
+    const char *fsPath = [path fileSystemRepresentation];
+    struct stat st;
+    if (fsPath == NULL || lstat(fsPath, &st) != 0)
+        return nil;
+
+    NSArray *comps = [path pathComponents];
+    NSUInteger count = [comps count];
+    if (count == 0)
+        return nil;
+
+    NSMutableArray *display = [NSMutableArray arrayWithCapacity:count];
+    NSString *cur = @"";
+    for (NSUInteger i = 0; i < count; i++) {
+        NSString *comp = [comps objectAtIndex:i];
+        if (i == count - 1 && count > 1 && [comp isEqualToString:@"/"])
+            break;
+        if (i == 0)
+            cur = comp;
+        else
+            cur = [cur stringByAppendingPathComponent:comp];
+        NSString *name = [self displayNameAtPath:cur];
+        [display addObject:(name != nil ? name : comp)];
+    }
+    return display;
 }
 
 -(BOOL)createSymbolicLinkAtPath:(NSString *)path withDestinationPath:(NSString *)destPath error:(NSError **)error {

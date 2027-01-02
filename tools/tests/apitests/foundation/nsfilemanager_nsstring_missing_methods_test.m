@@ -353,7 +353,146 @@ int main(void) {
         check("attrs_broken_symlink_traverse_nil", brokenTraversed == nil);
         check("attrs_broken_symlink_notraverse_link",
               [[brokenUntraversed objectForKey:NSFileType] isEqualToString:NSFileTypeSymbolicLink]);
+
+        /* #324: legacy copyPath:/movePath:/removeFileAtPath: must return NO on
+         * failure even when handler is nil. */
+        NSString *legMissing = [root stringByAppendingPathComponent:@"legacy-missing.txt"];
+        NSString *legSrc = [root stringByAppendingPathComponent:@"legacy-src.txt"];
+        NSString *legDst = [root stringByAppendingPathComponent:@"legacy-dst.txt"];
+        write_string(@"src", legSrc);
+        write_string(@"dst", legDst);
+        check("legacy_remove_missing_returns_no", [fileManager removeFileAtPath:legMissing
+                                                                        handler:nil] == NO);
+        check("legacy_copy_missing_returns_no", [fileManager copyPath:legMissing
+                                                               toPath:legDst
+                                                              handler:nil] == NO);
+        check("legacy_copy_existing_dst_returns_no", [fileManager copyPath:legSrc
+                                                                    toPath:legDst
+                                                                   handler:nil] == NO);
+        check("legacy_move_missing_returns_no", [fileManager movePath:legMissing
+                                                               toPath:legDst
+                                                              handler:nil] == NO);
+        check("legacy_move_existing_dst_returns_no", [fileManager movePath:legSrc
+                                                                    toPath:legDst
+                                                                   handler:nil] == NO);
 #pragma clang diagnostic pop
+
+        /* #323: isDeletableFileAtPath: and componentsToDisplayForPath:. */
+        NSString *delNormal = [root stringByAppendingPathComponent:@"deletable.txt"];
+        write_string(@"ok", delNormal);
+        NSString *delRoDir = [root stringByAppendingPathComponent:@"ro-del-dir"];
+        [fileManager createDirectoryAtPath:delRoDir
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:NULL];
+        NSString *delInRoDir = [delRoDir stringByAppendingPathComponent:@"child.txt"];
+        write_string(@"locked", delInRoDir);
+        chmod([delRoDir fileSystemRepresentation], 0555);
+        check("deletable_normal_yes", [fileManager isDeletableFileAtPath:delNormal] == YES);
+        check("deletable_in_ro_dir_no", [fileManager isDeletableFileAtPath:delInRoDir] == NO);
+        check("deletable_root_no", [fileManager isDeletableFileAtPath:@"/"] == NO);
+        chmod([delRoDir fileSystemRepresentation], 0755);
+
+        NSArray *dispNormal = [fileManager componentsToDisplayForPath:delNormal];
+        check("display_components_normal_nonempty",
+              dispNormal != nil && [dispNormal count] >= 2 &&
+                  [[dispNormal lastObject] isEqualToString:@"deletable.txt"]);
+        check("display_components_missing_nil",
+              [fileManager componentsToDisplayForPath:legMissing] == nil);
+        NSArray *dispRoot = [fileManager componentsToDisplayForPath:@"/"];
+        check("display_components_root_one", dispRoot != nil && [dispRoot count] == 1);
+
+        /* #327: contentsOfDirectoryAtURL: options (SkipsHiddenFiles with UF_HIDDEN,
+         * ProducesRelativePathURLs) and includingPropertiesForKeys:. */
+        NSString *listDir = [root stringByAppendingPathComponent:@"list-opts"];
+        [fileManager createDirectoryAtPath:listDir
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:NULL];
+        write_string(@"vis", [listDir stringByAppendingPathComponent:@"visible.txt"]);
+        write_string(@"dot", [listDir stringByAppendingPathComponent:@".dotfile"]);
+        NSString *ufHiddenPath = [listDir stringByAppendingPathComponent:@"uf-hidden.txt"];
+        write_string(@"hid", ufHiddenPath);
+#ifdef UF_HIDDEN
+        chflags([ufHiddenPath fileSystemRepresentation], UF_HIDDEN);
+#endif
+        NSURL *listURL = [NSURL fileURLWithPath:listDir isDirectory:YES];
+        NSArray *allURLs = [fileManager contentsOfDirectoryAtURL:listURL
+                                      includingPropertiesForKeys:@[ NSURLIsHiddenKey ]
+                                                         options:0
+                                                           error:NULL];
+        check("dir_url_all_count_3", allURLs != nil && [allURLs count] == 3);
+        NSArray *visURLs =
+            [fileManager contentsOfDirectoryAtURL:listURL
+                       includingPropertiesForKeys:@[ NSURLIsHiddenKey ]
+                                          options:NSDirectoryEnumerationSkipsHiddenFiles
+                                            error:NULL];
+        check("dir_url_skips_dot_and_uf_hidden",
+              visURLs != nil && [visURLs count] == 1 &&
+                  [[[visURLs objectAtIndex:0] lastPathComponent] isEqualToString:@"visible.txt"]);
+        NSArray *relURLs =
+            [fileManager contentsOfDirectoryAtURL:listURL
+                       includingPropertiesForKeys:nil
+                                          options:NSDirectoryEnumerationSkipsHiddenFiles |
+                                                  NSDirectoryEnumerationProducesRelativePathURLs
+                                            error:NULL];
+        check("dir_url_produces_relative_url",
+              relURLs != nil && [relURLs count] == 1 &&
+                  [[relURLs objectAtIndex:0] baseURL] != nil &&
+                  [[[relURLs objectAtIndex:0] relativeString] isEqualToString:@"visible.txt"]);
+
+        /* #322: Every NSFileManager error: method must populate NSError on failure. */
+        NSError *fmErr = nil;
+        check("err_attrs_missing",
+              [fileManager attributesOfItemAtPath:legMissing error:&fmErr] == nil && fmErr != nil);
+        fmErr = nil;
+        check("err_fs_attrs_missing", [fileManager attributesOfFileSystemForPath:legMissing
+                                                                           error:&fmErr] == nil &&
+                                          fmErr != nil);
+        fmErr = nil;
+        check("err_contents_missing", [fileManager contentsOfDirectoryAtPath:legMissing
+                                                                       error:&fmErr] == nil &&
+                                          fmErr != nil);
+        fmErr = nil;
+        check("err_contents_url_missing",
+              [fileManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:legMissing]
+                         includingPropertiesForKeys:nil
+                                            options:0
+                                              error:&fmErr] == nil &&
+                  fmErr != nil);
+        fmErr = nil;
+        check("err_copy_missing", [fileManager copyItemAtPath:legMissing
+                                                       toPath:legDst
+                                                        error:&fmErr] == NO &&
+                                      fmErr != nil);
+        fmErr = nil;
+        check("err_move_missing", [fileManager moveItemAtPath:legMissing
+                                                       toPath:legDst
+                                                        error:&fmErr] == NO &&
+                                      fmErr != nil);
+        fmErr = nil;
+        check("err_link_missing", [fileManager linkItemAtPath:legMissing
+                                                       toPath:legDst
+                                                        error:&fmErr] == NO &&
+                                      fmErr != nil);
+        fmErr = nil;
+        check("err_remove_missing",
+              [fileManager removeItemAtPath:legMissing error:&fmErr] == NO && fmErr != nil);
+        fmErr = nil;
+        check("err_dest_symlink_missing",
+              [fileManager destinationOfSymbolicLinkAtPath:legMissing error:&fmErr] == nil &&
+                  fmErr != nil);
+        fmErr = nil;
+        check("err_subpaths_missing", [fileManager subpathsOfDirectoryAtPath:legMissing
+                                                                       error:&fmErr] == nil &&
+                                          fmErr != nil);
+        fmErr = nil;
+        check("err_set_attrs_missing", [fileManager setAttributes:@{
+                                           NSFilePosixPermissions : @0644
+                                       }
+                                                     ofItemAtPath:legMissing
+                                                            error:&fmErr] == NO &&
+                                           fmErr != nil);
 
         [fileManager removeItemAtPath:root error:NULL];
 
