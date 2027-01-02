@@ -441,6 +441,59 @@ int main(void) {
                   [[relURLs objectAtIndex:0] baseURL] != nil &&
                   [[[relURLs objectAtIndex:0] relativeString] isEqualToString:@"visible.txt"]);
 
+        /* #322: Every NSFileManager error: method must populate NSError on failure. */
+        NSError *fmErr = nil;
+        check("err_attrs_missing",
+              [fileManager attributesOfItemAtPath:legMissing error:&fmErr] == nil && fmErr != nil);
+        fmErr = nil;
+        check("err_fs_attrs_missing", [fileManager attributesOfFileSystemForPath:legMissing
+                                                                           error:&fmErr] == nil &&
+                                          fmErr != nil);
+        fmErr = nil;
+        check("err_contents_missing", [fileManager contentsOfDirectoryAtPath:legMissing
+                                                                       error:&fmErr] == nil &&
+                                          fmErr != nil);
+        fmErr = nil;
+        check("err_contents_url_missing",
+              [fileManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:legMissing]
+                         includingPropertiesForKeys:nil
+                                            options:0
+                                              error:&fmErr] == nil &&
+                  fmErr != nil);
+        fmErr = nil;
+        check("err_copy_missing", [fileManager copyItemAtPath:legMissing
+                                                       toPath:legDst
+                                                        error:&fmErr] == NO &&
+                                      fmErr != nil);
+        fmErr = nil;
+        check("err_move_missing", [fileManager moveItemAtPath:legMissing
+                                                       toPath:legDst
+                                                        error:&fmErr] == NO &&
+                                      fmErr != nil);
+        fmErr = nil;
+        check("err_link_missing", [fileManager linkItemAtPath:legMissing
+                                                       toPath:legDst
+                                                        error:&fmErr] == NO &&
+                                      fmErr != nil);
+        fmErr = nil;
+        check("err_remove_missing",
+              [fileManager removeItemAtPath:legMissing error:&fmErr] == NO && fmErr != nil);
+        fmErr = nil;
+        check("err_dest_symlink_missing",
+              [fileManager destinationOfSymbolicLinkAtPath:legMissing error:&fmErr] == nil &&
+                  fmErr != nil);
+        fmErr = nil;
+        check("err_subpaths_missing", [fileManager subpathsOfDirectoryAtPath:legMissing
+                                                                       error:&fmErr] == nil &&
+                                          fmErr != nil);
+        fmErr = nil;
+        check("err_set_attrs_missing", [fileManager setAttributes:@{
+                                           NSFilePosixPermissions : @0644
+                                       }
+                                                     ofItemAtPath:legMissing
+                                                            error:&fmErr] == NO &&
+                                           fmErr != nil);
+
         [fileManager removeItemAtPath:root error:NULL];
 
         printf("CHECKS=%d\nFAILS=%d\nNSFILEMANAGER-NSSTRING-MISSING-METHODS-DONE\n", g_checks,

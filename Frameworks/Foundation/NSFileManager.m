@@ -86,13 +86,21 @@ NSString * const NSFileSystemFreeSize=@"NSFileSystemFreeSize";
    //NSUnimplementedMethod();
 }
 
+static void _edenSetUnimplementedFileError(NSError **error, BOOL writing) {
+   if (error != NULL) {
+      *error = [NSError errorWithDomain:NSCocoaErrorDomain
+                                   code:writing ? NSFileWriteUnknownError : NSFileReadUnknownError
+                               userInfo:nil];
+   }
+}
+
 -(NSDictionary *)attributesOfFileSystemForPath:(NSString *)path error:(NSError **)errorp {
-   //NSUnimplementedMethod();
-   return 0;
+   _edenSetUnimplementedFileError(errorp, NO);
+   return nil;
 }
 -(NSDictionary *)attributesOfItemAtPath:(NSString *)path error:(NSError **)error {
-   //NSUnimplementedMethod();
-   return 0;
+   _edenSetUnimplementedFileError(error, NO);
+   return nil;
 }
 -(BOOL)changeCurrentDirectoryPath:(NSString *)path {
    //NSUnimplementedMethod();
@@ -107,20 +115,20 @@ NSString * const NSFileSystemFreeSize=@"NSFileSystemFreeSize";
    return 0;
 }
 -(NSArray *)contentsOfDirectoryAtPath:(NSString *)path error:(NSError **)error {
-   //NSUnimplementedMethod();
-   return 0;
+   _edenSetUnimplementedFileError(error, NO);
+   return nil;
 }
 -(NSArray *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error {
-   fprintf(stderr, "NSFileManager: contentsOfDirectoryAtURL: unimplemented on this platform\n");
-   return 0;
+   _edenSetUnimplementedFileError(error, NO);
+   return nil;
 }
 -(BOOL)copyItemAtPath:(NSString *)fromPath toPath:(NSString *)toPath error:(NSError **)error {
-   //NSUnimplementedMethod();
-   return 0;
+   _edenSetUnimplementedFileError(error, YES);
+   return NO;
 }
 -(NSString *)destinationOfSymbolicLinkAtPath:(NSString *)path error:(NSError **)error {
-   //NSInvalidAbstractInvocation();
-   return 0;
+   _edenSetUnimplementedFileError(error, NO);
+   return nil;
 }
 
 -(NSString *)displayNameAtPath:(NSString *)path {
@@ -148,20 +156,20 @@ NSString * const NSFileSystemFreeSize=@"NSFileSystemFreeSize";
 }
 
 -(BOOL)linkItemAtPath:(NSString *)fromPath toPath:(NSString *)toPath error:(NSError **)error {
-   //NSUnimplementedMethod();
-   return 0;
+   _edenSetUnimplementedFileError(error, YES);
+   return NO;
 }
 -(BOOL)linkPath:(NSString *)source toPath:(NSString *)destination handler:handler {
    //NSUnimplementedMethod();
    return 0;
 }
 -(BOOL)moveItemAtPath:(NSString *)fromPath toPath:(NSString *)toPath error:(NSError **)error {
-   //NSUnimplementedMethod();
-   return 0;
+   _edenSetUnimplementedFileError(error, YES);
+   return NO;
 }
 -(BOOL)removeItemAtPath:(NSString *)path error:(NSError **)error {
-   //NSUnimplementedMethod();
-   return 0;
+   _edenSetUnimplementedFileError(error, YES);
+   return NO;
 }
 
 -(BOOL)removeItemAtURL:(NSURL *)url error:(NSError **)error {
@@ -185,8 +193,8 @@ NSString * const NSFileSystemFreeSize=@"NSFileSystemFreeSize";
 }
 
 -(BOOL)setAttributes:(NSDictionary *)attributes ofItemAtPath:(NSString *)path error:(NSError **)error {
-   //NSUnimplementedMethod();
-   return 0;
+   _edenSetUnimplementedFileError(error, YES);
+   return NO;
 }
 
 -(NSString *)stringWithFileSystemRepresentation:(const char *)string length:(NSUInteger)length {
@@ -223,8 +231,8 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
 }
 
 -(NSArray *)subpathsOfDirectoryAtPath:(NSString *)path error:(NSError **)error {
-   //NSUnimplementedMethod();
-   return 0;
+   _edenSetUnimplementedFileError(error, NO);
+   return nil;
 }
 
 -(NSData *)contentsAtPath:(NSString *)path {
@@ -373,8 +381,8 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
 }
 
 -(BOOL)createSymbolicLinkAtPath:(NSString *)path withDestinationPath:(NSString *)destPath error:(NSError **)error {
-   //NSUnimplementedMethod();
-   return 0;
+   _edenSetUnimplementedFileError(error, YES);
+   return NO;
 }
 
 -(NSString *)pathContentOfSymbolicLinkAtPath:(NSString *)path {
