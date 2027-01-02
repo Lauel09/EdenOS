@@ -352,8 +352,21 @@ build_cmake_lib_arch() {
     if [ "$CLEAN_BUILD" -eq 1 ]; then
         rm -rf "$build_dir"
     fi
+    local brew_prefix="${HOMEBREW_PREFIX:-$(brew --prefix 2>/dev/null || true)}"
+    if [ -n "$brew_prefix" ] && [ -f "$build_dir/CMakeCache.txt" ] && grep -qF "$brew_prefix" "$build_dir/CMakeCache.txt"; then
+        rm -rf "$build_dir"
+    fi
     rm -rf "$stage_dir"
     mkdir -p "$build_dir" "$stage_dir"
+
+    local ccache_args=()
+    if command -v ccache >/dev/null 2>&1; then
+        ccache_args=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+    fi
+    local ignore_args=()
+    if [ -n "$brew_prefix" ]; then
+        ignore_args=(-DCMAKE_IGNORE_PREFIX_PATH="$brew_prefix")
+    fi
 
     echo "[${name}-${arch}] Configuring & building with CMake + Ninja..."
     cmake -S "$src_dir" -B "$build_dir" -G Ninja \
@@ -363,6 +376,7 @@ build_cmake_lib_arch() {
         -DCMAKE_OSX_SYSROOT="$HOST_SDK" \
         -DCMAKE_C_COMPILER=/usr/bin/clang \
         -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+        "${ccache_args[@]}" \
         -DCMAKE_C_FLAGS="$arch_cflags" \
         -DCMAKE_CXX_FLAGS="$arch_cflags" \
         -DCMAKE_BUILD_TYPE=Release \
@@ -374,6 +388,10 @@ build_cmake_lib_arch() {
         -DCMAKE_EXE_LINKER_FLAGS="-Wl,-syslibroot,$sysroot -L$sysroot/usr/lib -L$sysroot/usr/lib/system" \
         -DCMAKE_PREFIX_PATH="$sysroot/usr" \
         -DCMAKE_FIND_ROOT_PATH="$sysroot" \
+        -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
+        -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY \
+        -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY \
+        "${ignore_args[@]}" \
         "${extra_cmake_args[@]}"
 
     cmake --build "$build_dir" --parallel "$JOBS"

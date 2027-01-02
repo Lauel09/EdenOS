@@ -114,7 +114,7 @@ file(CHMOD "${_eden_bootstrap_wrap}/cc" "${_eden_bootstrap_wrap}/cxx"
     PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 
 # Strict QEMU TCG Penryn baseline: zero AVX/AVX2/FMA instructions allowed.
-set(EDEN_X86_64_ARCH_FLAGS "-march=penryn -mno-avx -mno-avx2 -mno-fma")
+set(EDEN_X86_64_ARCH_FLAGS "-march=penryn -mno-avx -mno-avx2 -mno-fma -Wno-incompatible-sysroot")
 set(CMAKE_C_FLAGS_INIT "${EDEN_X86_64_ARCH_FLAGS}")
 set(CMAKE_CXX_FLAGS_INIT "${EDEN_X86_64_ARCH_FLAGS}")
 set(CMAKE_OBJC_FLAGS_INIT "${EDEN_X86_64_ARCH_FLAGS}")

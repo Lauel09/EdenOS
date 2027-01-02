@@ -42,9 +42,7 @@ set(_hsui_deps
 if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
     list(APPEND _hsui_deps eden-libraries)
 endif()
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/PrivateFrameworks/CoreUI.framework/Versions/A/CoreUI")
-    list(APPEND _hsui_deps CoreFoundation Foundation CoreGraphics CoreText IOSurface SkyLight CoreUI)
-endif()
+list(APPEND _hsui_deps CoreFoundation Foundation CoreGraphics CoreText IOSurface SkyLight CoreUI)
 
 add_custom_command(
     OUTPUT "${_hsui_lib}" "${_hsui_hdr}"
@@ -59,29 +57,23 @@ add_custom_command(
 )
 add_custom_target(eden-harmony-shell-ui DEPENDS "${_hsui_lib}" "${_hsui_hdr}")
 
+file(GLOB_RECURSE _sysuiserver_extra_srcs CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/*.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/*.m"
+    "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/*.c"
+)
 add_custom_command(
     OUTPUT "${EDEN_SYSROOT}/System/Library/CoreServices/SystemUIServer"
     APPEND
     DEPENDS
         "${_hsui_lib}"
         "${_hsui_hdr}"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/main.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIAppState.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIAppState.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIClockTimer.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIClockTimer.c"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIMenuGrabState.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIMenuGrabState.c"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIStatusStrip.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/SUIStatusStrip.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIPopoverHost.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIPopoverHost.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUISoundPopover.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUISoundPopover.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIWiFiPopover.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIWiFiPopover.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIClockPopover.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIClockPopover.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIAppearancePopover.h"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemUIServer/Popups/SUIAppearancePopover.m"
+        ${_sysuiserver_extra_srcs}
+)
+add_custom_command(
+    OUTPUT "${EDEN_SYSROOT}/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+    APPEND
+    DEPENDS
+        "${_hsui_lib}"
+        "${_hsui_hdr}"
 )

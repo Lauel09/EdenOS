@@ -20,9 +20,15 @@ LDFLAGS += -F${SYSROOT_DIR}/System/Library/Frameworks \
 
 fmwk-install-hook:
 .for dir in ${EDEN_SDKROOT}/System/Library/PrivateFrameworks/ ${SYSROOT_DIR}/System/Library/PrivateFrameworks/
-	mkdir -p ${dir}
-	rm -rf ${dir}${FRAMEWORK}.framework
-	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+	mkdir -p ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources
+	cp -f ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK} ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/.${FRAMEWORK}.tmp
+	mv -f ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/.${FRAMEWORK}.tmp ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/${FRAMEWORK}
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers/. ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Headers/
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/. ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/
+	ln -sfn ${FMWK_VERSION} ${dir}${FRAMEWORK}.framework/Versions/Current
+	ln -sfn Versions/Current/${FRAMEWORK} ${dir}${FRAMEWORK}.framework/${FRAMEWORK}
+	ln -sfn Versions/Current/Headers ${dir}${FRAMEWORK}.framework/Headers
+	ln -sfn Versions/Current/Resources ${dir}${FRAMEWORK}.framework/Resources
 .endfor
 
 .include <rvn.framework.mk>

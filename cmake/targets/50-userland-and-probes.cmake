@@ -44,8 +44,11 @@ function(eden_add_guest_probe NAME)
         "-mmacos-version-min=${EDEN_MACOS_VERSION_MIN}"
         "--sysroot=${EDEN_SDKROOT}"
         "--ld-path=${CMAKE_LINKER}"
+        "SHELL:-Wl,-syslibroot,${EDEN_SYSROOT}"
         "-F${EDEN_SYSROOT}/System/Library/Frameworks"
+        "-F${EDEN_SYSROOT}/System/Library/PrivateFrameworks"
         "-F${EDEN_SDKROOT}/System/Library/Frameworks"
+        "-L${EDEN_SYSROOT}/usr/lib/swift"
         ${GP_LINK_OPTIONS}
     )
     foreach(_fw IN LISTS GP_FRAMEWORKS)
@@ -182,8 +185,11 @@ if(EXISTS "${_ws_src}/main.m")
         "-mmacos-version-min=${EDEN_MACOS_VERSION_MIN}"
         "--sysroot=${EDEN_SDKROOT}"
         "--ld-path=${CMAKE_LINKER}"
+        "SHELL:-Wl,-syslibroot,${EDEN_SYSROOT}"
         -pthread
         "-F${EDEN_SYSROOT}/System/Library/Frameworks"
+        "-F${EDEN_SYSROOT}/System/Library/PrivateFrameworks"
+        "-L${EDEN_SYSROOT}/usr/lib/swift"
         "${_ws_obj}/libinput/libinput.a"
         "${_ws_obj}/libinput/libquirks.a"
         "${_ws_obj}/libinput/libinput-util.a"
@@ -391,6 +397,11 @@ add_custom_command(
 add_custom_target(eden-app-terminal DEPENDS "${_terminal_bin}")
 
 set(_sys_settings_bin "${EDEN_SYSROOT}/System/Applications/System Settings.app/Contents/MacOS/System Settings")
+file(GLOB_RECURSE _sys_settings_srcs CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/*.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/*.m"
+    "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/*.c"
+)
 add_custom_command(
     OUTPUT "${_sys_settings_bin}"
     COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings"
@@ -398,11 +409,7 @@ add_custom_command(
         "stage-${_eden_app_arch}"
     DEPENDS
         "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/Makefile"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/main.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/SSTheme.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/SSBackend.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/SSPaneViews.m"
-        "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/SSAppController.m"
+        ${_sys_settings_srcs}
         "${CMAKE_SOURCE_DIR}/CoreServices/SystemSettings/Info.plist"
         Cocoa
         CoreAudio
@@ -430,9 +437,7 @@ set(_atlas_deps
     "${CMAKE_SOURCE_DIR}/CoreServices/Filer/FilerMain.m"
     "${CMAKE_SOURCE_DIR}/CoreServices/Filer/Info.plist"
 )
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa")
-    list(APPEND _atlas_deps Cocoa QuartzCore)
-endif()
+list(APPEND _atlas_deps Cocoa QuartzCore)
 add_custom_command(
     OUTPUT "${_atlas_bin}"
     COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/CoreServices/Filer"
@@ -669,9 +674,7 @@ set(_loginwindow_deps
 if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
     list(APPEND _loginwindow_deps eden-libraries)
 endif()
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SkyLight.framework/Versions/A/SkyLight")
-    list(APPEND _loginwindow_deps CoreFoundation IOSurface SkyLight CoreGraphics CoreText CoreUI)
-endif()
+list(APPEND _loginwindow_deps CoreFoundation IOSurface SkyLight CoreGraphics CoreText CoreUI)
 add_custom_command(
     OUTPUT "${_loginwindow_bin}" "${_loginwindow_local}" "${_loginwindow_plist}"
     COMMAND ${CMAKE_COMMAND} -E env
@@ -712,9 +715,7 @@ set(_dock_deps
 if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
     list(APPEND _dock_deps eden-libraries)
 endif()
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SkyLight.framework/Versions/A/SkyLight")
-    list(APPEND _dock_deps CoreFoundation Foundation IOSurface SkyLight CoreGraphics CoreText CoreUI CoreServices)
-endif()
+list(APPEND _dock_deps CoreFoundation Foundation IOSurface SkyLight CoreGraphics CoreText CoreUI CoreServices QuartzCore AppKit)
 add_custom_command(
     OUTPUT "${_dock_bin}" "${_dock_plist}"
     COMMAND ${CMAKE_COMMAND} -E env
@@ -750,9 +751,7 @@ set(_sysuiserver_deps
 if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
     list(APPEND _sysuiserver_deps eden-libraries)
 endif()
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/SkyLight.framework/Versions/A/SkyLight")
-    list(APPEND _sysuiserver_deps CoreFoundation Foundation IOSurface SkyLight CoreGraphics CoreText CoreUI SystemConfiguration CoreWLAN CoreAudio)
-endif()
+list(APPEND _sysuiserver_deps CoreFoundation Foundation IOSurface SkyLight CoreGraphics CoreText CoreUI SystemConfiguration CoreWLAN CoreAudio)
 add_custom_command(
     OUTPUT "${_sysuiserver_bin}" "${_sysuiserver_plist}"
     COMMAND ${CMAKE_COMMAND} -E env
@@ -952,9 +951,7 @@ set(_cryptokit_deps
     "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/module.modulemap"
     "${CMAKE_SOURCE_DIR}/Frameworks/CryptoKit/Info.plist"
 )
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
-    list(APPEND _cryptokit_deps Foundation)
-endif()
+list(APPEND _cryptokit_deps Foundation)
 add_custom_command(
     OUTPUT "${_cryptokit_fw}"
     COMMAND ${CMAKE_COMMAND} -E env
@@ -971,12 +968,7 @@ set(_charts_deps
     "${CMAKE_SOURCE_DIR}/Frameworks/Charts/Charts.swift"
     "${CMAKE_SOURCE_DIR}/Frameworks/Charts/Info.plist"
 )
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
-    list(APPEND _charts_deps Foundation)
-endif()
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics")
-    list(APPEND _charts_deps CoreGraphics)
-endif()
+list(APPEND _charts_deps Foundation CoreGraphics)
 add_custom_command(
     OUTPUT "${_charts_fw}"
     COMMAND ${CMAKE_COMMAND} -E env
@@ -993,15 +985,7 @@ set(_visionkit_deps
     "${CMAKE_SOURCE_DIR}/Frameworks/VisionKit/VisionKit.swift"
     "${CMAKE_SOURCE_DIR}/Frameworks/VisionKit/Info.plist"
 )
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit")
-    list(APPEND _visionkit_deps AppKit)
-endif()
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
-    list(APPEND _visionkit_deps Foundation)
-endif()
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics")
-    list(APPEND _visionkit_deps CoreGraphics)
-endif()
+list(APPEND _visionkit_deps AppKit Foundation CoreGraphics)
 add_custom_command(
     OUTPUT "${_visionkit_fw}"
     COMMAND ${CMAKE_COMMAND} -E env
@@ -1034,9 +1018,7 @@ set(_dts_deps
     "${CMAKE_SOURCE_DIR}/Frameworks/DeveloperToolsSupport/DeveloperToolsSupport.swift"
     "${CMAKE_SOURCE_DIR}/Frameworks/DeveloperToolsSupport/Info.plist"
 )
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
-    list(APPEND _dts_deps Foundation)
-endif()
+list(APPEND _dts_deps Foundation)
 add_custom_command(
     OUTPUT "${_dts_fw}"
     COMMAND ${CMAKE_COMMAND} -E env
@@ -1053,9 +1035,7 @@ set(_ct_deps
     "${CMAKE_SOURCE_DIR}/Frameworks/CoreTransferable/CoreTransferable.swift"
     "${CMAKE_SOURCE_DIR}/Frameworks/CoreTransferable/Info.plist"
 )
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation")
-    list(APPEND _ct_deps Foundation)
-endif()
+list(APPEND _ct_deps Foundation)
 add_custom_command(
     OUTPUT "${_ct_fw}"
     COMMAND ${CMAKE_COMMAND} -E env
@@ -1268,9 +1248,7 @@ set(_reportcrash_deps
 if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
     list(APPEND _reportcrash_deps eden-libraries)
 endif()
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation")
-    list(APPEND _reportcrash_deps CoreFoundation)
-endif()
+list(APPEND _reportcrash_deps CoreFoundation)
 
 # ReportCrash links CoreSymbolication, so a clean sysroot needs it first.
 set(_coresym_bin "${EDEN_SYSROOT}/System/Library/PrivateFrameworks/CoreSymbolication.framework/Versions/A/CoreSymbolication")
@@ -1280,9 +1258,7 @@ set(_coresym_deps ${_coresym_srcs})
 if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
     list(APPEND _coresym_deps eden-libraries)
 endif()
-if(NOT EXISTS "${EDEN_SYSROOT}/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation")
-    list(APPEND _coresym_deps CoreFoundation)
-endif()
+list(APPEND _coresym_deps CoreFoundation)
 add_custom_command(
     OUTPUT "${_coresym_bin}"
     COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/PrivateFrameworks/CoreSymbolication"

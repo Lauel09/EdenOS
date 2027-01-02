@@ -435,8 +435,13 @@ build_arch() {
         slice_arch="arm64"
         target="arm64-apple-macos15.0"
         cc_extra=""
-        swift_extra="-Xfrontend -disable-objc-msgsend-selector-stubs"
-        swift_frontend_extra="-disable-objc-msgsend-selector-stubs"
+        if xcrun swiftc -frontend -help-hidden 2>/dev/null | grep -q -- "-disable-objc-msgsend-selector-stubs"; then
+            swift_extra="-Xfrontend -disable-objc-msgsend-selector-stubs"
+            swift_frontend_extra="-disable-objc-msgsend-selector-stubs"
+        else
+            swift_extra=""
+            swift_frontend_extra=""
+        fi
     else
         slice_arch="x86_64"
         target="x86_64-apple-macos15.0"

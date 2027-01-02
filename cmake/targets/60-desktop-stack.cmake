@@ -140,11 +140,13 @@ add_custom_command(
     COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building libeden_vkmetal"
 )
 add_custom_target(eden-vkmetal DEPENDS "${_vkmetal_stamp}")
-# On a clean configure Metal is left out of the sysroot because the library
-# above does not exist yet.
-if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/libeden_vkmetal.dylib")
-    add_dependencies(Metal eden-vkmetal)
-endif()
+# Metal and MetalKit depend on eden-vkmetal (and its stamp file directly so
+# Ninja always builds libeden_vkmetal and stages eden_vkmetal.h before Metal
+# compiles, even on warm sysroots).
+eden_add_framework_node(Metal               A CoreFoundation Foundation IOSurface QuartzCore eden-vkmetal "${_vkmetal_stamp}")
+add_dependencies(Metal framework-class-reexports)
+eden_add_framework_node(MetalKit            A CoreFoundation Foundation CoreGraphics ImageIO Metal)
+add_dependencies(MetalKit framework-class-reexports)
 
 # Swift overlays and SwiftUI stack.  Base overlays, Combine module,
 # Foundation payload and Combine/Observation are built by the clean-graph
@@ -212,14 +214,83 @@ eden_add_script_target(eden-wpewebkit
     COMMENT "Staging WPE WebKit engine"
     DEPENDS eden-wpewebkit-media
 )
-# On a clean sysroot WebKit.framework is left out of eden-frameworks until the
-# WPE WebKit engine exists; build it after eden-wpewebkit on both arm64 and amd64.
+# WebKit.framework depends on eden-wpewebkit (and its stamp file directly so
+# Ninja always stages WPEPlatformEden headers before WebKit compiles, even on
+# warm sysroots).
+eden_add_framework_node(WebKit              A CoreFoundation Foundation CFNetwork ImageIO CoreText CoreGraphics AppKit JavaScriptCore IOSurface eden-wpewebkit "${EDEN_STAMP_DIR}/wpewebkit.stamp")
+add_dependencies(WebKit framework-class-reexports)
 set(_eden_desktop_webkit_deps WebKit)
-if(NOT EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEWebKit-2.0.dylib")
-    add_dependencies(WebKit eden-wpewebkit)
-endif()
 # The Swift WebKit overlay links WebKit.framework.
 add_dependencies(eden-swift-overlays WebKit)
+
+# SkyLightServer compositor (links libvulkan.1 from SwiftShader + CoreUI/HarmonyTheme).
+set(_skylightserver_bin "${EDEN_SYSROOT}/System/Library/CoreServices/SkyLightServer")
+set(_skylightserver_local "${EDEN_SYSROOT}/usr/local/bin/SkyLightServer")
+file(GLOB_RECURSE _skylightserver_srcs CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/CoreServices/SkyLightServer/*.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/SkyLightServer/*.h"
+)
+add_custom_command(
+    OUTPUT "${_skylightserver_bin}" "${_skylightserver_local}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "CC=${EDEN_WRAP_DIR}/cc"
+        "LD=${CMAKE_LINKER}"
+        ${EDEN_BMAKE} -C "${CMAKE_SOURCE_DIR}/CoreServices/SkyLightServer"
+        "ROOT_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+        "TOOLCHAIN=${EDEN_TOOLCHAIN}"
+        "TOOLS=${EDEN_TOOLCHAIN_BIN}"
+        "SYSROOT_DIR=${EDEN_SYSROOT}"
+        "EDEN_SDKROOT=${_eden_target_sdkroot}"
+        "MACOS_VERSION_MIN=${EDEN_MACOS_VERSION_MIN}"
+        "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+        all
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/CoreServices/SkyLightServer/Makefile"
+        ${_skylightserver_srcs}
+        "${CMAKE_SOURCE_DIR}/CoreServices/cfprefsd/bplist.c"
+        "${CMAKE_SOURCE_DIR}/Resources/HarmonyTheme/modern.json"
+        "${CMAKE_SOURCE_DIR}/Resources/HarmonyTheme/accents.json"
+        "${CMAKE_SOURCE_DIR}/tools/build-harmony-theme.py"
+        CoreFoundation IOSurface CoreGraphics CoreText CoreUI
+        eden-harmony-theme
+        eden-swiftshader
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging SkyLightServer"
+)
+add_custom_target(eden-skylightserver DEPENDS "${_skylightserver_bin}" "${_skylightserver_local}")
+
+# Desktop background services (eden-wallpaper, eden-auth, cfprefsd, distnoted,
+# lsd, pboard, configd, securityd, airportd, diskarbitrationd) + launch plists,
+# fonts, and system symbols.
+set(_desktop_services_stamp "${EDEN_STAMP_DIR}/desktop-services.stamp")
+set(_eden_wallpaper_bin "${EDEN_SYSROOT}/usr/libexec/eden-wallpaper")
+add_custom_command(
+    OUTPUT "${_desktop_services_stamp}" "${_eden_wallpaper_bin}"
+    COMMAND ${CMAKE_COMMAND} -E env
+        "EDEN_BUILD_DIR=${EDEN_BUILD_DIR}"
+        "EDEN_SDKROOT=${EDEN_SDKROOT}"
+        "EDEN_NINJA_TOOLS=${EDEN_WRAP_DIR}"
+        bash "${CMAKE_SOURCE_DIR}/tools/build-desktop-services.sh" "${_eden_desktop_arch}"
+    COMMAND ${CMAKE_COMMAND} -E touch "${_desktop_services_stamp}"
+    DEPENDS
+        "${CMAKE_SOURCE_DIR}/tools/build-desktop-services.sh"
+        "${CMAKE_SOURCE_DIR}/BSD/libexec/eden-wallpaper/eden-wallpaper.c"
+        "${CMAKE_SOURCE_DIR}/BSD/libexec/eden-auth/eden-auth.c"
+        "${CMAKE_SOURCE_DIR}/BSD/libexec/eden-rootgrow/eden-rootgrow.c"
+        "${CMAKE_SOURCE_DIR}/CoreServices/cfprefsd/bplist.c"
+        sysroot
+        CoreFoundation
+        CoreGraphics
+        ImageIO
+        eden-skylightserver
+    USES_TERMINAL
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging desktop services + wallpaper helper"
+)
+add_custom_target(eden-desktop-services DEPENDS "${_desktop_services_stamp}" "${_eden_wallpaper_bin}")
 
 # Everything the desktop image runs. No program in the image uses SwiftUI yet.
 add_custom_target(desktop-base
@@ -230,6 +301,8 @@ add_custom_target(desktop-base
         eden-upstream-imageio
         eden-upstream-opengl
         eden-swiftshader
+        eden-skylightserver
+        eden-desktop-services
         eden-pdfkit
         eden-jsc
         eden-llvm-libs
