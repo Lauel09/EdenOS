@@ -7,6 +7,8 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEvent_mouse.h>
+#import <CoreGraphics/CGEvent.h>
+#include <math.h>
 
 static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
         switch (type) {
@@ -211,6 +213,43 @@ static NSInteger _defaultButtonNumberForMouseType(NSEventType type) {
 
 - (BOOL)isDirectionInvertedFromDevice {
     return _directionInvertedFromDevice;
+}
+
+- (struct __CGEvent *)CGEvent {
+    if (_cgEvent == NULL) {
+        CGScrollEventUnit unit = _hasPreciseScrollingDeltas
+            ? kCGScrollEventUnitPixel
+            : kCGScrollEventUnitLine;
+        int32_t w1 = (int32_t)llround(_hasPreciseScrollingDeltas ? _scrollingDeltaY : (double)_deltaY);
+        int32_t w2 = (int32_t)llround(_hasPreciseScrollingDeltas ? _scrollingDeltaX : (double)_deltaX);
+        CGEventRef ev = CGEventCreateScrollWheelEvent2(NULL, unit, 2, w1, w2, 0);
+        if (ev != NULL) {
+            CGEventSetIntegerValueField(ev, kCGScrollWheelEventIsContinuous,
+                                        _hasPreciseScrollingDeltas ? 1 : 0);
+            CGEventSetDoubleValueField(ev, kCGScrollWheelEventDeltaAxis1, (double)_deltaY);
+            CGEventSetDoubleValueField(ev, kCGScrollWheelEventDeltaAxis2, (double)_deltaX);
+            CGEventSetIntegerValueField(ev, kCGScrollWheelEventPointDeltaAxis1,
+                                        (int64_t)llround(_scrollingDeltaY));
+            CGEventSetIntegerValueField(ev, kCGScrollWheelEventPointDeltaAxis2,
+                                        (int64_t)llround(_scrollingDeltaX));
+            CGEventSetDoubleValueField(ev, kCGScrollWheelEventFixedPtDeltaAxis1, _scrollingDeltaY);
+            CGEventSetDoubleValueField(ev, kCGScrollWheelEventFixedPtDeltaAxis2, _scrollingDeltaX);
+            CGEventSetIntegerValueField(ev, kCGScrollWheelEventScrollPhase, (int64_t)_scrollPhase);
+            CGEventSetIntegerValueField(ev, kCGScrollWheelEventMomentumPhase,
+                                        (int64_t)_scrollMomentumPhase);
+            CGEventSetFlags(ev, (CGEventFlags)_modifierFlags);
+            _cgEvent = (struct __CGEvent *)ev;
+        }
+    }
+    return _cgEvent;
+}
+
+- (void)dealloc {
+    if (_cgEvent != NULL) {
+        CFRelease((CFTypeRef)_cgEvent);
+        _cgEvent = NULL;
+    }
+    [super dealloc];
 }
 
 @end

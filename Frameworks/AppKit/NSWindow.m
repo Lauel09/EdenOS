@@ -1837,6 +1837,17 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
     if (!tellWS && !NSEqualSizes(newFrame.size, requestedSize))
         tellWS = YES;
 
+    if (tellWS &&
+        (_styleMask & NSTitledWindowMask) != 0 &&
+        (_styleMask & (NSAppKitPrivateWindow | NSWindowStyleMaskFullScreen)) == 0 &&
+        _level < NSMainMenuWindowLevel) {
+        NSScreen *constrainScreen = [self screen];
+        if (constrainScreen == nil)
+            constrainScreen = [NSScreen mainScreen];
+        if (constrainScreen != nil)
+            newFrame = [self constrainFrameRect:newFrame toScreen:constrainScreen];
+    }
+
     BOOL didSize=NSEqualSizes(newFrame.size,_frame.size)?NO:YES;
     BOOL didMove=NSEqualPoints(newFrame.origin,_frame.origin)?NO:YES;
 
@@ -2889,19 +2900,29 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
 
 -(NSRect)constrainFrameRect:(NSRect)rect toScreen:(NSScreen *)screen {
    if ( !screen) return rect;
+   if ((_styleMask & NSTitledWindowMask) == 0 ||
+       (_styleMask & NSWindowStyleMaskFullScreen) != 0 ||
+       _level >= NSMainMenuWindowLevel) {
+    return rect;
+   }
    NSRect visRect = [screen visibleFrame];
+   if (NSIsEmptyRect(visRect))
+    return rect;
 
+   if (rect.size.height > visRect.size.height) {
+    rect.size.height = visRect.size.height;
+   }
    if (NSMaxX(rect) > NSMaxX(visRect)) {
     rect.origin.x = NSMaxX(visRect) - rect.size.width;
-   }
-   if (NSMaxY(rect) > NSMaxY(visRect)) {
-    rect.origin.y = NSMaxY(visRect) - rect.size.height;
    }
    if (NSMinX(rect) < NSMinX(visRect)) {
     rect.origin.x = NSMinX(visRect);
    }
    if (NSMinY(rect) < NSMinY(visRect)) {
     rect.origin.y = NSMinY(visRect);
+   }
+   if (NSMaxY(rect) > NSMaxY(visRect)) {
+    rect.origin.y = NSMaxY(visRect) - rect.size.height;
    }
    return rect;
 }
@@ -2923,7 +2944,8 @@ extern void CGNativeBorderFrameWidthsForStyle(unsigned styleMask, CGFloat *top, 
    objc_setAssociatedObject(child,&kEdenWindowParentFrameKey,
                             [NSValue valueWithRect:[self frame]],
                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-   [child makeKeyAndOrderFront:nil];
+   if (ordered != NSWindowOut)
+    [child orderWindow:ordered relativeTo:[self windowNumber]];
 }
 
 -(void)removeChildWindow:(NSWindow *)child {
@@ -3732,8 +3754,6 @@ static char kEdenMouseDownViewKey;
 -(void)orderWindow:(NSWindowOrderingMode)place relativeTo:(NSInteger)relativeTo {
    static unsigned g_orderSeq=0;
 
-   [self postNotificationName:NSWindowWillMoveNotification];
-
    switch(place){
     case NSWindowAbove:
      [self update];
@@ -3806,7 +3826,6 @@ static char kEdenMouseDownViewKey;
       }
    }
 
-   [self postNotificationName:NSWindowDidMoveNotification];
    [NSApp _edenPostOcclusionStateIfChanged];
 }
 
@@ -4259,7 +4278,7 @@ static char kEdenActiveCursorRectKey;
     } else if ([self respondsToSelector: @selector( windowWillUseStandardFrame:defaultFrame: )]) {
         zoomedFrame = [self windowWillUseStandardFrame: self defaultFrame: zoomedFrame];
     }
-    //  zoomedFrame = [self constrainFrameRect: zoomedFrame toScreen: screen];
+    zoomedFrame = [self constrainFrameRect: zoomedFrame toScreen: screen];
 
     return zoomedFrame;
 }

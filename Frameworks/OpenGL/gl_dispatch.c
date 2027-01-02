@@ -18,6 +18,11 @@
 #include "glext.h"
 
 extern void *_eden_gl_resolve(const char *name);
+extern void _eden_gl_flush_iosurfaces(void);
+extern void _eden_gl_on_framebuffer_texture2d(unsigned int target, unsigned int attachment, unsigned int texture);
+extern void _eden_gl_on_bind_framebuffer(unsigned int target, unsigned int framebuffer);
+extern void _eden_gl_on_draw_framebuffer_write(void);
+extern void _eden_gl_on_delete_textures(int n, const unsigned int *textures);
 
 #define EDEN_GL_VOID(name, params, args)                                    \
     void name params {                                                      \
@@ -47,8 +52,20 @@ EDEN_GL_VOID(glGetDoublev, (GLenum pname, GLdouble *data), (pname, data))
 EDEN_GL_RET(GLboolean, GL_FALSE, glIsEnabled, (GLenum cap), (cap))
 EDEN_GL_VOID(glEnable, (GLenum cap), (cap))
 EDEN_GL_VOID(glDisable, (GLenum cap), (cap))
-EDEN_GL_VOID(glFlush, (void), ())
-EDEN_GL_VOID(glFinish, (void), ())
+void glFlush(void) {
+    typedef void (*PFN)(void);
+    static PFN fn = NULL;
+    if (!fn) fn = (PFN)_eden_gl_resolve("glFlush");
+    if (fn) fn();
+    _eden_gl_flush_iosurfaces();
+}
+void glFinish(void) {
+    typedef void (*PFN)(void);
+    static PFN fn = NULL;
+    if (!fn) fn = (PFN)_eden_gl_resolve("glFinish");
+    if (fn) fn();
+    _eden_gl_flush_iosurfaces();
+}
 EDEN_GL_VOID(glHint, (GLenum target, GLenum mode), (target, mode))
 
 /* --- Viewport, Scissor, Clear, Raster State --- */
@@ -155,6 +172,20 @@ EDEN_GL_VOID(glDisableVertexAttribArray, (GLuint index), (index))
 EDEN_GL_VOID(glVertexAttribPointer, (GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, const void *pointer), (index, size, type, normalized, stride, pointer))
 EDEN_GL_VOID(glVertexAttribIPointer, (GLuint index, GLint size, GLenum type, GLsizei stride, const void *pointer), (index, size, type, stride, pointer))
 EDEN_GL_VOID(glVertexAttribDivisor, (GLuint index, GLuint divisor), (index, divisor))
+EDEN_GL_VOID(glVertexAttrib1f, (GLuint index, GLfloat x), (index, x))
+EDEN_GL_VOID(glVertexAttrib2f, (GLuint index, GLfloat x, GLfloat y), (index, x, y))
+EDEN_GL_VOID(glVertexAttrib3f, (GLuint index, GLfloat x, GLfloat y, GLfloat z), (index, x, y, z))
+EDEN_GL_VOID(glVertexAttrib4f, (GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w), (index, x, y, z, w))
+EDEN_GL_VOID(glVertexAttrib1fv, (GLuint index, const GLfloat *v), (index, v))
+EDEN_GL_VOID(glVertexAttrib2fv, (GLuint index, const GLfloat *v), (index, v))
+EDEN_GL_VOID(glVertexAttrib3fv, (GLuint index, const GLfloat *v), (index, v))
+EDEN_GL_VOID(glVertexAttrib4fv, (GLuint index, const GLfloat *v), (index, v))
+EDEN_GL_VOID(glPointParameterf, (GLenum pname, GLfloat param), (pname, param))
+EDEN_GL_VOID(glClientActiveTexture, (GLenum texture), (texture))
+EDEN_GL_VOID(glLoadMatrixf, (const GLfloat *m), (m))
+EDEN_GL_VOID(glTexGeni, (GLenum coord, GLenum pname, GLint param), (coord, pname, param))
+EDEN_GL_VOID(glTexGenf, (GLenum coord, GLenum pname, GLfloat param), (coord, pname, param))
+EDEN_GL_VOID(glTexGenfv, (GLenum coord, GLenum pname, const GLfloat *params), (coord, pname, params))
 
 /* --- Drawing --- */
 EDEN_GL_VOID(glDrawArrays, (GLenum mode, GLint first, GLsizei count), (mode, first, count))
@@ -168,7 +199,13 @@ EDEN_GL_VOID(glDrawRangeElements, (GLenum mode, GLuint start, GLuint end, GLsize
 EDEN_GL_VOID(glActiveTexture, (GLenum texture), (texture))
 EDEN_GL_VOID(glGenTextures, (GLsizei n, GLuint *textures), (n, textures))
 EDEN_GL_VOID(glBindTexture, (GLenum target, GLuint texture), (target, texture))
-EDEN_GL_VOID(glDeleteTextures, (GLsizei n, const GLuint *textures), (n, textures))
+void glDeleteTextures(GLsizei n, const GLuint *textures) {
+    typedef void (*PFN)(GLsizei, const GLuint *);
+    static PFN fn = NULL;
+    _eden_gl_on_delete_textures((int)n, (const unsigned int *)textures);
+    if (!fn) fn = (PFN)_eden_gl_resolve("glDeleteTextures");
+    if (fn) fn(n, textures);
+}
 EDEN_GL_RET(GLboolean, GL_FALSE, glIsTexture, (GLuint texture), (texture))
 EDEN_GL_VOID(glTexImage2D, (GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *pixels), (target, level, internalformat, width, height, border, format, type, pixels))
 EDEN_GL_VOID(glTexSubImage2D, (GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels), (target, level, xoffset, yoffset, width, height, format, type, pixels))
@@ -188,13 +225,31 @@ EDEN_GL_VOID(glSamplerParameterf, (GLuint sampler, GLenum pname, GLfloat param),
 
 /* --- Framebuffers & Renderbuffers --- */
 EDEN_GL_VOID(glGenFramebuffers, (GLsizei n, GLuint *framebuffers), (n, framebuffers))
-EDEN_GL_VOID(glBindFramebuffer, (GLenum target, GLuint framebuffer), (target, framebuffer))
+void glBindFramebuffer(GLenum target, GLuint framebuffer) {
+    typedef void (*PFN)(GLenum, GLuint);
+    static PFN fn = NULL;
+    if (!fn) fn = (PFN)_eden_gl_resolve("glBindFramebuffer");
+    if (fn) fn(target, framebuffer);
+    _eden_gl_on_bind_framebuffer((unsigned int)target, (unsigned int)framebuffer);
+}
 EDEN_GL_VOID(glDeleteFramebuffers, (GLsizei n, const GLuint *framebuffers), (n, framebuffers))
 EDEN_GL_RET(GLboolean, GL_FALSE, glIsFramebuffer, (GLuint framebuffer), (framebuffer))
-EDEN_GL_VOID(glFramebufferTexture2D, (GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level), (target, attachment, textarget, texture, level))
+void glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level) {
+    typedef void (*PFN)(GLenum, GLenum, GLenum, GLuint, GLint);
+    static PFN fn = NULL;
+    if (!fn) fn = (PFN)_eden_gl_resolve("glFramebufferTexture2D");
+    if (fn) fn(target, attachment, textarget, texture, level);
+    _eden_gl_on_framebuffer_texture2d((unsigned int)target, (unsigned int)attachment, (unsigned int)texture);
+}
 EDEN_GL_VOID(glFramebufferRenderbuffer, (GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer), (target, attachment, renderbuffertarget, renderbuffer))
 EDEN_GL_RET(GLenum, 0, glCheckFramebufferStatus, (GLenum target), (target))
-EDEN_GL_VOID(glBlitFramebuffer, (GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter), (srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter))
+void glBlitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter) {
+    typedef void (*PFN)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+    static PFN fn = NULL;
+    if (!fn) fn = (PFN)_eden_gl_resolve("glBlitFramebuffer");
+    if (fn) fn(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
+    _eden_gl_on_draw_framebuffer_write();
+}
 EDEN_GL_VOID(glGenRenderbuffers, (GLsizei n, GLuint *renderbuffers), (n, renderbuffers))
 EDEN_GL_VOID(glBindRenderbuffer, (GLenum target, GLuint renderbuffer), (target, renderbuffer))
 EDEN_GL_VOID(glDeleteRenderbuffers, (GLsizei n, const GLuint *renderbuffers), (n, renderbuffers))
@@ -329,6 +384,60 @@ EDEN_GL_VOID(glPopMatrix, (void), ())
 EDEN_GL_VOID(glPushMatrix, (void), ())
 EDEN_GL_VOID(glTexCoord2f, (GLfloat s, GLfloat t), (s, t))
 EDEN_GL_VOID(glTexCoordPointer, (GLint size, GLenum type, GLsizei stride, const void *ptr), (size, type, stride, ptr))
+
+/* --- Additional GL 3.0-4.5 Core Entrypoints (WebRender / ANGLE) --- */
+void glFramebufferTextureLayer(GLenum target, GLenum attachment, GLuint texture, GLint level, GLint layer) {
+    typedef void (*PFN)(GLenum, GLenum, GLuint, GLint, GLint);
+    static PFN fn = NULL;
+    if (!fn) fn = (PFN)_eden_gl_resolve("glFramebufferTextureLayer");
+    if (fn) fn(target, attachment, texture, level, layer);
+    _eden_gl_on_framebuffer_texture2d((unsigned int)target, (unsigned int)attachment, (unsigned int)texture);
+}
+EDEN_GL_VOID(glTexStorage3D, (GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth), (target, levels, internalformat, width, height, depth))
+EDEN_GL_VOID(glCopyImageSubData, (GLuint srcName, GLenum srcTarget, GLint srcLevel, GLint srcX, GLint srcY, GLint srcZ, GLuint dstName, GLenum dstTarget, GLint dstLevel, GLint dstX, GLint dstY, GLint dstZ, GLsizei srcWidth, GLsizei srcHeight, GLsizei srcDepth), (srcName, srcTarget, srcLevel, srcX, srcY, srcZ, dstName, dstTarget, dstLevel, dstX, dstY, dstZ, srcWidth, srcHeight, srcDepth))
+EDEN_GL_RET(GLboolean, GL_FALSE, glIsSampler, (GLuint sampler), (sampler))
+EDEN_GL_VOID(glSamplerParameteriv, (GLuint sampler, GLenum pname, const GLint *param), (sampler, pname, param))
+EDEN_GL_VOID(glSamplerParameterfv, (GLuint sampler, GLenum pname, const GLfloat *param), (sampler, pname, param))
+EDEN_GL_VOID(glGetSamplerParameteriv, (GLuint sampler, GLenum pname, GLint *params), (sampler, pname, params))
+EDEN_GL_VOID(glGetSamplerParameterfv, (GLuint sampler, GLenum pname, GLfloat *params), (sampler, pname, params))
+EDEN_GL_VOID(glGenTransformFeedbacks, (GLsizei n, GLuint *ids), (n, ids))
+EDEN_GL_VOID(glBindTransformFeedback, (GLenum target, GLuint id), (target, id))
+EDEN_GL_VOID(glDeleteTransformFeedbacks, (GLsizei n, const GLuint *ids), (n, ids))
+EDEN_GL_RET(GLboolean, GL_FALSE, glIsTransformFeedback, (GLuint id), (id))
+EDEN_GL_VOID(glBeginTransformFeedback, (GLenum primitiveMode), (primitiveMode))
+EDEN_GL_VOID(glEndTransformFeedback, (void), ())
+EDEN_GL_VOID(glTransformFeedbackVaryings, (GLuint program, GLsizei count, const GLchar *const *varyings, GLenum bufferMode), (program, count, varyings, bufferMode))
+EDEN_GL_VOID(glGetTransformFeedbackVarying, (GLuint program, GLuint index, GLsizei bufSize, GLsizei *length, GLsizei *size, GLenum *type, GLchar *name), (program, index, bufSize, length, size, type, name))
+EDEN_GL_VOID(glPauseTransformFeedback, (void), ())
+EDEN_GL_VOID(glResumeTransformFeedback, (void), ())
+EDEN_GL_VOID(glGetQueryObjecti64v, (GLuint id, GLenum pname, GLint64 *params), (id, pname, params))
+EDEN_GL_VOID(glBlendEquationSeparatei, (GLuint buf, GLenum modeRGB, GLenum modeAlpha), (buf, modeRGB, modeAlpha))
+EDEN_GL_VOID(glBlendFuncSeparatei, (GLuint buf, GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum dstAlpha), (buf, srcRGB, dstRGB, srcAlpha, dstAlpha))
+EDEN_GL_VOID(glGetVertexAttribIiv, (GLuint index, GLenum pname, GLint *params), (index, pname, params))
+EDEN_GL_VOID(glGetVertexAttribIuiv, (GLuint index, GLenum pname, GLuint *params), (index, pname, params))
+EDEN_GL_VOID(glVertexAttribI4i, (GLuint index, GLint x, GLint y, GLint z, GLint w), (index, x, y, z, w))
+EDEN_GL_VOID(glVertexAttribI4iv, (GLuint index, const GLint *v), (index, v))
+EDEN_GL_VOID(glVertexAttribI4ui, (GLuint index, GLuint x, GLuint y, GLuint z, GLuint w), (index, x, y, z, w))
+EDEN_GL_VOID(glVertexAttribI4uiv, (GLuint index, const GLuint *v), (index, v))
+EDEN_GL_VOID(glUniform2ui, (GLint location, GLuint v0, GLuint v1), (location, v0, v1))
+EDEN_GL_VOID(glUniform3ui, (GLint location, GLuint v0, GLuint v1, GLuint v2), (location, v0, v1, v2))
+EDEN_GL_VOID(glUniform4ui, (GLint location, GLuint v0, GLuint v1, GLuint v2, GLuint v3), (location, v0, v1, v2, v3))
+EDEN_GL_VOID(glUniform1uiv, (GLint location, GLsizei count, const GLuint *value), (location, count, value))
+EDEN_GL_VOID(glUniform2uiv, (GLint location, GLsizei count, const GLuint *value), (location, count, value))
+EDEN_GL_VOID(glUniform3uiv, (GLint location, GLsizei count, const GLuint *value), (location, count, value))
+EDEN_GL_VOID(glUniform4uiv, (GLint location, GLsizei count, const GLuint *value), (location, count, value))
+EDEN_GL_VOID(glGetUniformuiv, (GLuint program, GLint location, GLuint *params), (program, location, params))
+EDEN_GL_VOID(glCompressedTexImage3D, (GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLsizei imageSize, const void *data), (target, level, internalformat, width, height, depth, border, imageSize, data))
+EDEN_GL_VOID(glCompressedTexSubImage3D, (GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLsizei imageSize, const void *data), (target, level, xoffset, yoffset, zoffset, width, height, depth, format, imageSize, data))
+EDEN_GL_VOID(glGetUniformIndices, (GLuint program, GLsizei uniformCount, const GLchar *const *uniformNames, GLuint *uniformIndices), (program, uniformCount, uniformNames, uniformIndices))
+EDEN_GL_VOID(glGetActiveUniformBlockiv, (GLuint program, GLuint uniformBlockIndex, GLenum pname, GLint *params), (program, uniformBlockIndex, pname, params))
+EDEN_GL_VOID(glGetInternalformativ, (GLenum target, GLenum internalformat, GLenum pname, GLsizei count, GLint *params), (target, internalformat, pname, count, params))
+EDEN_GL_VOID(glInvalidateFramebuffer, (GLenum target, GLsizei numAttachments, const GLenum *attachments), (target, numAttachments, attachments))
+EDEN_GL_VOID(glInvalidateSubFramebuffer, (GLenum target, GLsizei numAttachments, const GLenum *attachments, GLint x, GLint y, GLsizei width, GLsizei height), (target, numAttachments, attachments, x, y, width, height))
+EDEN_GL_VOID(glClipControl, (GLenum origin, GLenum depth), (origin, depth))
+EDEN_GL_VOID(glDrawArraysInstancedBaseInstance, (GLenum mode, GLint first, GLsizei count, GLsizei instancecount, GLuint baseinstance), (mode, first, count, instancecount, baseinstance))
+EDEN_GL_VOID(glDrawElementsInstancedBaseInstance, (GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instancecount, GLuint baseinstance), (mode, count, type, indices, instancecount, baseinstance))
+EDEN_GL_VOID(glDrawElementsInstancedBaseVertexBaseInstance, (GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instancecount, GLint basevertex, GLuint baseinstance), (mode, count, type, indices, instancecount, basevertex, baseinstance))
 EDEN_GL_VOID(glTexEnvf, (GLenum target, GLenum pname, GLfloat param), (target, pname, param))
 EDEN_GL_VOID(glTexEnvi, (GLenum target, GLenum pname, GLint param), (target, pname, param))
 EDEN_GL_VOID(glTranslatef, (GLfloat x, GLfloat y, GLfloat z), (x, y, z))

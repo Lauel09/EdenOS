@@ -4150,6 +4150,10 @@ static mach_port_t _eden_app_menu_ensure_cb_port(void) {
     if(event == nil)
         return;
 
+   if([event type]==NSMouseMoved || [event type]==NSLeftMouseDragged ||
+      [event type]==NSRightMouseDragged || [event type]==NSOtherMouseDragged)
+    [NSCursor setHiddenUntilMouseMoves:NO];
+
    if([event type]==NSLeftMouseDown && [self _handleMenuBarMouseDown:event])
     return;
 

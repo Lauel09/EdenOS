@@ -62,8 +62,14 @@ enum {
 };
 
 /* Process-scoped font registry hook: returns a +1 CGFont for a name
-   registered through CTFontManager, or NULL. */
+   registered through CTFontManager or installed in system font dirs, or NULL. */
 CGFontRef _EdenCTFontManagerCopyFontForName(CFStringRef name);
+
+/* Resolve the file URL for a font's PostScript name (+1 CFURLRef or NULL). */
+CFURLRef _EdenCTFontManagerCopyURLForPostScriptName(CFStringRef psName);
+
+/* Read PostScript name (nameID 6) from raw SFNT data (+1 CFStringRef or NULL). */
+CFStringRef _EdenCTFontManagerCopyPostScriptNameForData(CFDataRef data, unsigned face);
 
 /* Best face of a family for the wanted symbolic traits (bold/italic bits)
    and normalized weight target; a +1 CGFont or NULL. Searches the installed

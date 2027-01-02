@@ -2418,6 +2418,30 @@ static void eden_vkm_cmdbuf_finish_trampoline(void *ctx) {
 - (BOOL)supportsBCTextureCompression { return NO; }
 - (BOOL)supportsPullModelInterpolation { return NO; }
 - (BOOL)supportsTextureSampleCount:(NSUInteger)sampleCount { return sampleCount == 1; }
+- (BOOL)supportsCounterSampling:(NSUInteger)samplingPoint {
+    if (samplingPoint > MTLCounterSamplingPointAtBlitBoundary) {
+        return NO;
+    }
+    return [[self counterSets] count] > 0;
+}
+- (NSUInteger)argumentBuffersSupport { return MTLArgumentBuffersTier1; }
+- (NSUInteger)maxThreadgroupMemoryLength { return 32768; }
+- (NSUInteger)maxArgumentBufferSamplerCount { return 16; }
+- (uint64_t)recommendedMaxWorkingSetSize { return 256ULL * 1024ULL * 1024ULL; }
+- (NSUInteger)currentAllocatedSize { return 0; }
+- (uint64_t)maxTransferRate { return 0; }
+- (BOOL)supports32BitMSAA { return NO; }
+- (BOOL)supportsQueryTextureLOD { return NO; }
+- (BOOL)supportsPrimitiveMotionBlur { return NO; }
+- (BOOL)supportsRaytracing { return NO; }
+- (BOOL)supportsRaytracingFromRender { return NO; }
+- (BOOL)supportsFunctionPointers { return NO; }
+- (BOOL)supportsFunctionPointersFromRender { return NO; }
+- (BOOL)supportsDynamicLibraries { return NO; }
+- (BOOL)supportsRenderDynamicLibraries { return NO; }
+- (BOOL)supportsShaderBarycentricCoordinates { return NO; }
+- (BOOL)areBarycentricCoordsSupported { return NO; }
+- (BOOL)supportsVertexAmplificationCount:(NSUInteger)count { return count == 1; }
 - (BOOL)supportsFamily:(NSInteger)gpuFamily {
     BOOL ok = NO;
     switch (gpuFamily) {

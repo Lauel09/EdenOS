@@ -68,7 +68,39 @@
 - (nullable id<MTLSharedEvent>)newSharedEvent;
 - (nullable id<MTLSharedEvent>)newSharedEventWithHandle:(MTLSharedEventHandle *)sharedEventHandle;
 @property (nullable, readonly) NSArray<id<MTLCounterSet>> *counterSets;
+- (BOOL)supportsCounterSampling:(NSUInteger)samplingPoint;
+@property (readonly) NSUInteger argumentBuffersSupport;
+@property (readonly) NSUInteger maxThreadgroupMemoryLength;
+@property (readonly) NSUInteger maxArgumentBufferSamplerCount;
+@property (readonly) uint64_t recommendedMaxWorkingSetSize;
+@property (readonly) NSUInteger currentAllocatedSize;
+@property (readonly) uint64_t maxTransferRate;
+@property (readonly) BOOL supports32BitMSAA;
+@property (readonly) BOOL supportsQueryTextureLOD;
+@property (readonly) BOOL supportsPrimitiveMotionBlur;
+@property (readonly) BOOL supportsRaytracing;
+@property (readonly) BOOL supportsRaytracingFromRender;
+@property (readonly) BOOL supportsFunctionPointers;
+@property (readonly) BOOL supportsFunctionPointersFromRender;
+@property (readonly) BOOL supportsDynamicLibraries;
+@property (readonly) BOOL supportsRenderDynamicLibraries;
+@property (readonly) BOOL supportsShaderBarycentricCoordinates;
+@property (readonly) BOOL areBarycentricCoordsSupported;
+- (BOOL)supportsVertexAmplificationCount:(NSUInteger)count;
 @end
+
+typedef NS_ENUM(NSUInteger, MTLArgumentBuffersTier) {
+    MTLArgumentBuffersTier1 = 0,
+    MTLArgumentBuffersTier2 = 1,
+};
+
+typedef NS_ENUM(NSUInteger, MTLCounterSamplingPoint) {
+    MTLCounterSamplingPointAtStageBoundary = 0,
+    MTLCounterSamplingPointAtDrawBoundary = 1,
+    MTLCounterSamplingPointAtDispatchBoundary = 2,
+    MTLCounterSamplingPointAtTileDispatchBoundary = 3,
+    MTLCounterSamplingPointAtBlitBoundary = 4,
+};
 
 #ifdef __cplusplus
 extern "C" {

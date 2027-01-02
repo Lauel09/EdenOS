@@ -932,6 +932,7 @@ static NSString *O2FontNormalizedName(NSString *name) {
 
 static NSString *O2FontFamilyAlias(NSString *normalized) {
    if([normalized hasPrefix:@"helvetica"] || [normalized hasPrefix:@"arial"] ||
+      [normalized hasPrefix:@"roboto"] || [normalized hasPrefix:@"googlesans"] ||
       [normalized hasPrefix:@"nimbussans"] || [normalized hasPrefix:@"liberationsans"])
     return @"liberationsans";
    if([normalized hasPrefix:@"newyork"] || [normalized hasPrefix:@"uiserif"] ||
@@ -961,6 +962,28 @@ static NSString *O2FontFamilyAlias(NSString *normalized) {
     return @"dejavusans";
    if([normalized hasPrefix:@"notosanssymbols"])
     return @"notosanssymbols2";
+   if([normalized hasPrefix:@"kohinoordevanagari"] || [normalized hasPrefix:@"devanagarisangammn"] ||
+      [normalized hasPrefix:@"devanagarimt"])
+    return @"notosansdevanagari";
+   if([normalized hasPrefix:@"kohinoorbangla"] || [normalized hasPrefix:@"banglasangammn"] ||
+      [normalized hasPrefix:@"banglamn"])
+    return @"notosansbengali";
+   if([normalized hasPrefix:@"kohinoortelugu"] || [normalized hasPrefix:@"telugusangammn"] ||
+      [normalized hasPrefix:@"telugumn"])
+    return @"notosanstelugu";
+   if([normalized hasPrefix:@"tamilsangammn"] || [normalized hasPrefix:@"tamilmn"] ||
+      [normalized hasPrefix:@"inaimathi"])
+    return @"notosanstamil";
+   if([normalized hasPrefix:@"kohinoorgujarati"] || [normalized hasPrefix:@"gujaratisangammn"] ||
+      [normalized hasPrefix:@"gujaratimt"])
+    return @"notosansgujarati";
+   if([normalized hasPrefix:@"kannadasangammn"] || [normalized hasPrefix:@"kannadamn"])
+    return @"notosanskannada";
+   if([normalized hasPrefix:@"malayalamsangammn"] || [normalized hasPrefix:@"malayalammn"])
+    return @"notosansmalayalam";
+   if([normalized hasPrefix:@"gurmukhisangammn"] || [normalized hasPrefix:@"gurmukhimn"] ||
+      [normalized hasPrefix:@"gurmukhimt"])
+    return @"notosansgurmukhi";
    if ([normalized hasPrefix:@".applesystemuifont"] || [normalized hasPrefix:@".sfns"] ||
        [normalized hasPrefix:@".sfui"] || [normalized hasPrefix:@"sfpro"] ||
        [normalized hasPrefix:@"sfcompact"] || [normalized hasPrefix:@"sanfrancisco"] ||
@@ -1073,8 +1096,18 @@ static NSString *O2FontPathForName(NSString *name) {
      }
     }
    }
-   if(best==nil && count>0)
-    best=[candidates objectAtIndex:0];
+   if(best==nil && count>0){
+    for(i=0;i<count;i++){
+     NSString *path=[candidates objectAtIndex:i];
+     NSString *base=O2FontNormalizedName([[path lastPathComponent] stringByDeletingPathExtension]);
+     if([base isEqualToString:@"intervariable"] || [base isEqualToString:@"liberationsansregular"]){
+      best=path;
+      break;
+     }
+    }
+    if(best==nil)
+     best=[candidates objectAtIndex:0];
+   }
 
    static int logged=0;
    if(best!=nil && !logged && ![O2FontNormalizedName([[best lastPathComponent] stringByDeletingPathExtension]) hasPrefix:alias]){

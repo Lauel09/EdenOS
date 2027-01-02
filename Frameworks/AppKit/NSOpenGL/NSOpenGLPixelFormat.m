@@ -14,7 +14,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSOpenGLPixelFormat
 
 -(id)initWithAttributes:(const NSOpenGLPixelFormatAttribute *)attributes {
-   CGLChoosePixelFormat(attributes,(CGLPixelFormatObj *)&_cglPixelFormat,&_numberOfVirtualScreens);
+   if (CGLChoosePixelFormat(attributes,(CGLPixelFormatObj *)&_cglPixelFormat,&_numberOfVirtualScreens) != kCGLNoError ||
+       _cglPixelFormat == NULL) {
+      [self release];
+      return nil;
+   }
    return self;
 }
 

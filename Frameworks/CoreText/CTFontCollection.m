@@ -46,12 +46,19 @@ static CTFontDescriptorRef _EdenFontDescriptorForURL(CFURLRef url) {
     if (data == nil) return NULL;
     CFDataRef cfData = CFDataCreate(NULL, [data bytes], (CFIndex)[data length]);
     CGDataProviderRef provider = cfData ? CGDataProviderCreateWithCFData(cfData) : NULL;
-    if (cfData) CFRelease(cfData);
-    if (provider == NULL) return NULL;
+    if (provider == NULL) {
+        if (cfData) CFRelease(cfData);
+        return NULL;
+    }
     CGFontRef cg = CGFontCreateWithDataProvider(provider);
     CGDataProviderRelease(provider);
-    if (cg == NULL) return NULL;
-    CFStringRef ps = CGFontCopyFullName(cg);
+    if (cg == NULL) {
+        if (cfData) CFRelease(cfData);
+        return NULL;
+    }
+    CFStringRef ps = cfData ? _EdenCTFontManagerCopyPostScriptNameForData(cfData, 0) : NULL;
+    if (cfData) CFRelease(cfData);
+    if (ps == NULL) ps = CGFontCopyFullName(cg);
     if (ps == NULL) { CGFontRelease(cg); return NULL; }
     NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
     [attrs setObject:(id)ps forKey:(id)kCTFontNameAttribute];
