@@ -52,6 +52,7 @@ Real apps decide the work. An API is built when a real app needs it. Its behavio
 - [Project Structure](#project-structure)
 - [Contributing](#contributing)
 - [Use of AI](#use-of-ai)
+- [FAQ](#faq)
 - [License](#license)
 - [About](#about)
 
@@ -295,6 +296,14 @@ AI agents work on the EdenOS code. They follow the same rules as everyone else, 
 
 > [!TIP]
 > If an AI tool wrote or reviewed part of your change, you may say so in the pull request description. Do not add AI `Co-Authored-By` lines to commits.
+
+---
+
+## FAQ
+
+### How is EdenOS different from ravynOS?
+
+EdenOS started from [ravynOS](https://github.com/ravynsoft/ravynos), which provided an initial XNU/Darwin and LLVM base. Since then, EdenOS has added over 4.3 million lines of code — including ~1.5M+ lines of original engineering across the Harmony desktop shell (`SkyLightServer`, `Dock`, `SystemUIServer`, `Atlas`), native apps, macOS frameworks, kernel drivers, and a ~507K-line macOS-parity test suite. See [Beyond ravynOS](Docs/BEYOND-RAVYNOS.md) for the full breakdown.
 
 ---
 
