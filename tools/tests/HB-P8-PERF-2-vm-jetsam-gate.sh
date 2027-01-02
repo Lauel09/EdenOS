@@ -103,7 +103,7 @@ for _a in $ARCHES; do
     if [ "$_carch" = "x86_64" ]; then
         check_no_avx "$WORK/hb-p8-perf2-probe-x86_64" "amd64-probe"
         for _obj in vm_compressor.o vm_compressor_algorithms.o vm_compressor_backing_store.o lz4.o; do
-            _f=$(find "$ROOT/out/amd64-xnu/RELEASE_X86_64" -name "$_obj" 2>/dev/null | head -n 1 || true)
+            _f=$(find "${XNU_OBJDIR:-$BUILD/obj-xnu-x86_64}/RELEASE_X86_64" -name "$_obj" 2>/dev/null | head -n 1 || true)
             if [ -n "$_f" ]; then
                 check_no_avx "$_f" "amd64-kernel-$_obj"
             fi

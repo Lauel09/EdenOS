@@ -177,19 +177,12 @@ build_and_stage_arch() {
 
     # 2. Build and stage IOVirtIOFamily.kext and IOVirtIOBlock.kext
     local kobj_root="$BUILD/obj-p8-perf1-kext-$arch_tag"
-    local kext_cxx_wrap="$cxx_wrap"
-    if [ "$arch_tag" = "amd64" ] && [ -f "$ROOT/out/amd64-xnu/libkern/kmod/libkmod.a" ]; then
-        kext_cxx_wrap="$objprefix/tools/clang++-kext-amd64"
-        printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/clang++" --target=%s %s -L"%s/out/amd64-xnu/libkern/kmod" "$@"\n' \
-            "$TC" "$target_triple" "$extra_flags" "$ROOT" > "$kext_cxx_wrap"
-        chmod +x "$kext_cxx_wrap"
-    fi
     local common_bmake=(
         TARGET_ARCH="$karch" CpuArch="$karch" DARWIN_MAJOR=21
         ROOT_SOURCE_DIR="$ROOT" ROOT_BINARY_DIR="$BUILD"
         XNU_SOURCE_DIR="$ROOT/Kernel/xnu" KEXT_SOURCE_DIR="$ROOT/Kernel/Extensions"
         EDEN_SDKROOT="$sdkroot" SYSROOT_DIR="$sysroot" MAKEOBJDIRPREFIX="$kobj_root"
-        CC="$cc_wrap" CXX="$kext_cxx_wrap" TARGET_CLANG="$cc_wrap" TARGET_CLANGXX="$kext_cxx_wrap"
+        CC="$cc_wrap" CXX="$cxx_wrap" TARGET_CLANG="$cc_wrap" TARGET_CLANGXX="$cxx_wrap"
         TOOLCHAIN="$TC_ROOT" TOOLS="$TC"
     )
     for kext in IOVirtIOFamily IOVirtIOBlock; do

@@ -71,7 +71,7 @@ _WORLD_SWIFT_EXTRAS = \
 	coretransferable \
 	swift-stringprocessing
 
-world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
+world: version .WAIT Developer .WAIT Kernel \
 	.WAIT Libraries .WAIT liblzma libsandbox libpmenergy libaprutil .WAIT libpmsample \
 	.WAIT Frameworks .WAIT libcups swift-core .WAIT ${_WORLD_SWIFT_EXTRAS} .WAIT BSD .WAIT login mdnsresponder \
 	zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver
@@ -244,6 +244,13 @@ MACOS_VERSION_MIN = 10.15
 RUNTIME_SPEC_PATH = ${ROOT_SOURCE_DIR}/Developer/xcbuild/Specifications
 
 XNU_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Kernel/xnu
+# tools/kbuild-xnu.sh builds the kernel here; kexts use the headers it exports.
+.if "${TARGET_ARCH}" == "x86_64" || "${TARGET_ARCH}" == "amd64"
+XNU_OBJDIR ?= ${ROOT_BINARY_DIR}/obj-xnu-x86_64
+.else
+XNU_OBJDIR ?= ${ROOT_BINARY_DIR}/obj-xnu-arm64
+.endif
+XNU_EXPORT_HDRS = ${XNU_OBJDIR}/EXPORT_HDRS
 KEXT_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Kernel/Extensions
 SDK_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Developer/EdenOS.sdk
 PLATFORM_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Developer/EdenOS.platform
@@ -276,6 +283,7 @@ SUBDIR ?= ${TOP_SUBDIR}
 	LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR \
 	DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN MACOSX_DEPLOYMENT_TARGET \
 	RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR \
+	XNU_OBJDIR XNU_EXPORT_HDRS \
 	KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR EDEN_SDKROOT \
 	EDEN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE MAKEOBJDIRPREFIX \
 	TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR \
