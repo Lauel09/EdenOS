@@ -527,7 +527,7 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
     IOSurfaceRef fillSurf = DockTextureCreate(fillW, hpx);
     ctx = DockTextureBegin(fillSurf);
     if (ctx != NULL) {
-        dock_draw_shelf_shape(ctx, CGRectMake(-radius, 0, (CGFloat)fillW + 2.0 * radius, fx),
+        dock_draw_shelf_shape(ctx, CGRectMake(-capW, 0, (CGFloat)fillW + 2.0 * capW, fx),
                               radius, &_theme, borderPx);
         DockTextureEnd(fillSurf, ctx);
     }
