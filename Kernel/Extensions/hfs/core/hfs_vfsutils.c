@@ -3847,7 +3847,7 @@ check_for_dataless_file(struct vnode *vp, uint64_t op_type)
 	 * files there (OSS hfs: "Dataless files are not supported on HFS+").
 	 * Older kernels keep the namespace resolver upcall.
 	 */
-#if defined(__arm64__)
+#if defined(__arm64__) || defined(__x86_64__)
 	printf("hfs: dataless file encountered (namespace upcall removed in XNU 12377)\n");
 	error = EIO;
 #else

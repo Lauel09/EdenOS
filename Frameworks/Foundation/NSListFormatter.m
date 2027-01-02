@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* ravynOS NSListFormatter: clean-room from the public SDK header and en_US
+/* EdenOS NSListFormatter: clean-room from the public SDK header and en_US
    host behaviour probes (tools/tests/F42-probe/formatters.m golden). */
 #import <Foundation/NSListFormatter.h>
 #import <Foundation/NSArray.h>

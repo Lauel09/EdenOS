@@ -243,7 +243,7 @@ ensure_sysroot_prereqs() {
     if [ ! -f "$_sysroot/usr/lib/libz.1.dylib" ]; then
         _sdk_libz=""
         if [ "$_arch" = "arm64" ]; then
-            _cand="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/lib/libz.1.dylib"
+            _cand="$( (CDPATH= cd -P -- "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")/usr/lib/libz.1.dylib"
             [ -f "$_cand" ] && _sdk_libz="$_cand"
         else
             _cand="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk/usr/lib/libz.1.dylib"

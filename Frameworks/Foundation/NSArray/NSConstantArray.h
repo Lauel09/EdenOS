@@ -1,4 +1,4 @@
-/* ravynOS: host-clang constant-array NSArray subclass.
+/* EdenOS: host-clang constant-array NSArray subclass.
  * Layout must match clang's static emission: isa, _count at 8, _objects at 16. */
 #import <Foundation/NSArray.h>
 

@@ -1,5 +1,5 @@
 /*
- * edenresolv: ravynOS search module answering host lookups from DNS.
+ * edenresolv: EdenOS search module answering host lookups from DNS.
  *
  * Apple answers gethostbyname through mDNSResponder (libdns_service IPC);
  * this guest has no mDNSResponder daemon and libdns_service is a stub, so

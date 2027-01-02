@@ -10,24 +10,9 @@
 
 <div align="center">
 
-# EdenOS
 ### An open-source desktop operating system
 
 **Built on Apple's XNU kernel. Made to run unmodified Mac apps, on arm64 and x86_64.**
-
-[![Image pipeline](https://img.shields.io/github/actions/workflow/status/Lauel09/EdenOS/real-image.yml?branch=main&label=Image%20pipeline&style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/Lauel09/EdenOS/actions/workflows/real-image.yml)
-[![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-0161B6?style=for-the-badge&logo=mozilla&logoColor=white)](#license)
-[![Platform: arm64 and x86_64](https://img.shields.io/badge/Platform-arm64_%7C_x86__64-1F7A63?style=for-the-badge)](#supported-platforms)
-
-<img src="https://img.shields.io/github/repo-size/Lauel09/EdenOS?style=flat-square&color=blue" alt="Repo Size">
-<img src="https://img.shields.io/github/stars/Lauel09/EdenOS?style=flat-square&color=yellow" alt="Stars">
-<img src="https://img.shields.io/github/forks/Lauel09/EdenOS?style=flat-square&color=lightgrey" alt="Forks">
-<img src="https://img.shields.io/github/last-commit/Lauel09/EdenOS/main?style=flat-square&color=green" alt="Last Commit">
-<img src="https://img.shields.io/github/issues/Lauel09/EdenOS?style=flat-square&color=orange" alt="Issues">
-
-<br>
-
-[![Download the arm64 development build](https://img.shields.io/badge/Download-arm64_development_build-0161B6?style=for-the-badge&logoColor=white)](https://github.com/Lauel09/EdenOS/releases/tag/desktop-fleet-20261224)
 
 </div>
 

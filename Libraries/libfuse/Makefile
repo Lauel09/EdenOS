@@ -7,7 +7,7 @@ ROOT_BINARY_DIR ?= $(if $(EDEN_BUILD_DIR),$(EDEN_BUILD_DIR),$(abspath $(ROOT_SOU
 TOOLCHAIN_BIN ?= $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 EDEN_CC = $(TOOLCHAIN_BIN)/clang
 EDEN_LD = $(TOOLCHAIN_BIN)/ld64.lld
-ARM64_SDK = $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk)
+ARM64_SDK = $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(or $(realpath $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include/../..),$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk))
 AMD64_SDK = $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-amd64.sdk)
 
 ifeq ($(TARGET_ARCH),arm64)

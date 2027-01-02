@@ -161,7 +161,7 @@ for _a in $ARCHES; do
     _carch="arm64"; [ "$_a" = "amd64" ] && _carch="x86_64"
     _sr="$BUILD/sysroot-$_a"
     /usr/bin/clang -x objective-c -arch "$_carch" -O2 -fno-objc-arc \
-        -fno-objc-msgsend-selector-stubs -D__RAVYNOS__=1 \
+        -fno-objc-msgsend-selector-stubs -D__EDENOS__=1 -D__RAVYNOS__=1 \
         -isysroot "$SDK" -iframework "$SDK/System/Library/Frameworks" \
         -mmacosx-version-min=11.0 \
         -c "$PROBE_SRC" -o "$WORK/font1-probe-$_carch.o"

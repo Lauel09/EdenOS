@@ -63,7 +63,7 @@
 #define NI_WITHSCOPEID 0
 #endif
 
-/* In the host SDK's route.h; the ravynOS SDK omits it. */
+/* In the host SDK's route.h; the EdenOS SDK omits it. */
 #ifndef RTF_GLOBAL
 #define RTF_GLOBAL 0x40000000
 #endif
@@ -3146,7 +3146,7 @@ static const struct protox protox[] = {
  * struct rtstat_64 are not in the public SDK; the op number (11) and the
  * six uint64 fields in rtstat order are host-probed facts (the 48-byte
  * sysctl result matched struct rtstat field for field).  Kernels without
- * it, ravynOS included, serve the 32-bit NET_RT_STAT instead.
+ * it, EdenOS included, serve the 32-bit NET_RT_STAT instead.
  */
 #define NET_RT_STAT64	11
 struct rtstat_64 {

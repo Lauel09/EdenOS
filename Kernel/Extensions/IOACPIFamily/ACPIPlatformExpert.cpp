@@ -42,8 +42,8 @@
 #include "acpi_tables_parser.h"
 #include "uacpi_osal_xnu.h"
 
-// PDACPII2C.cpp (PureDarwin): HID over I2C devices from the ACPI namespace
-void pd_acpi_publish_i2c_hid(IOService *expert);
+// EdenDesignWareI2CACPI.cpp: I2C controllers and HID over I2C devices from the ACPI namespace
+void eden_dwiic_acpi_publish(ACPIPlatformExpert *expert);
 
 #if defined(__i386__) || defined(__x86_64__)
 extern "C" void lapic_end_of_interrupt(void);
@@ -1106,9 +1106,9 @@ bool ACPIPlatformExpert::initUACPI(void)
         uacpi_object_unref(s5Obj);
     }
 
+    // before enumeration, so PCI I2C controllers find their ACPI data when they start
+    eden_dwiic_acpi_publish(this);
     enumerateUACPINamespace();
-    // after enumeration: publishes I2C controller nubs for PNP0C50 HID devices
-    pd_acpi_publish_i2c_hid(this);
     return true;
 }
 

@@ -1,8 +1,8 @@
 /*
  * C10CommonCrypto.c - clean-room CommonCrypto random, HMAC, PBKDF2 and AES
- * cryptor for ravynOS.
+ * cryptor for EdenOS.
  *
- * This is ravyn-original code.  Exactly these sources were used:
+ * This is EdenOS-original code.  Exactly these sources were used:
  *   - SDK: MacOSX.sdk/usr/include/CommonCrypto/{CommonCrypto,CommonCryptoError,
  *     CommonRandom,CommonDigest,CommonHMAC,CommonKeyDerivation,CommonCryptor}.h
  *     (signatures, struct sizes, constants and kCC* status values only);
@@ -12,7 +12,7 @@
  *     (HMAC), RFC 8018 (PBKDF2), PKCS#7 padding.
  * Apple's corecrypto source was never opened, read or copied.  No Apple
  * vendored CommonCrypto lib/*.c was compiled.  Digests are the in-tree
- * ravyn-original X4CommonDigest.c implementation.
+ * EdenOS-original X4CommonDigest.c implementation.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -468,7 +468,7 @@ static void c10_ctr_inc(unsigned char ctr[16]) {
 }
 
 /* ------------------------------ DES / 3DES ------------------------------- */
-/* ravyn-original implementation of FIPS 46-3 (the published DES algorithm).
+/* EdenOS-original implementation of FIPS 46-3 (the published DES algorithm).
  * Sources: FIPS 46-3 / NIST SP 800-20; SDK CommonCryptor.h for the algorithm
  * ids and key sizes.  No Apple source was read or compiled. */
 typedef struct { uint64_t sk[16]; } c10_des;

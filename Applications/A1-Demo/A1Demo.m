@@ -1,5 +1,5 @@
 /*
- * A1-Demo — a long-running Cocoa/AppKit demo for ravynOS.
+ * A1-Demo — a long-running Cocoa/AppKit demo for EdenOS.
  *
  * Opens one window containing the standard Aqua controls and a proper main
  * menu (app menu with About/Quit).  It stays up until the user quits it:

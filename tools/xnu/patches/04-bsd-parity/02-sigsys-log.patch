@@ -1,0 +1,98 @@
+bsd: log the process and number of a system call that does not exist
+
+diff --git a/bsd/kern/subr_xxx.c b/bsd/kern/subr_xxx.c
+index e62c6a4..d46dc88 100644
+--- a/bsd/kern/subr_xxx.c
++++ b/bsd/kern/subr_xxx.c
+@@ -69,6 +69,7 @@
+ #include <sys/vnode.h>
+ #include <sys/uio.h>
+ #include <sys/sysproto.h>
++#include <sys/time.h>
+ 
+ #include <sys/signalvar.h>              /* for psignal() */
+ #include <kern/debug.h>
+@@ -171,6 +172,25 @@ nullsys(void)
+ {
+ }
+ 
++/*
++ * Names the call that is about to end a process with SIGSYS, at most five
++ * times a second. A negative number is a Mach trap.
++ */
++void
++log_bad_syscall(int number)
++{
++	static struct timeval last;
++	static int count;
++	char name[MAXCOMLEN + 1] = {};
++	proc_t p = current_proc();
++
++	if (!ppsratecheck(&last, &count, 5)) {
++		return;
++	}
++	proc_name(proc_pid(p), name, sizeof(name));
++	printf("SIGSYS: %s[%d]: no system call %d\n", name, proc_pid(p), number);
++}
++
+ /*
+  * nonexistent system call-- signal process (may want to handle it)
+  * flag error if process won't see signal immediately
+@@ -180,6 +200,7 @@ nullsys(void)
+ int
+ nosys(__unused struct proc *p, __unused struct nosys_args *args, __unused int32_t *retval)
+ {
++	log_bad_syscall(current_uthread()->syscall_code);
+ 	if (send_sigsys) {
+ 		psignal_uthread(current_thread(), SIGSYS);
+ 	}
+diff --git a/osfmk/arm64/bsd_arm64.c b/osfmk/arm64/bsd_arm64.c
+index 181b47f..3f97717 100644
+--- a/osfmk/arm64/bsd_arm64.c
++++ b/osfmk/arm64/bsd_arm64.c
+@@ -57,6 +57,8 @@
+ #include <security/mac_mach_internal.h>
+ #endif
+ 
++extern void log_bad_syscall(int number); /* bsd/kern/subr_xxx.c */
++
+ extern void throttle_lowpri_io(int);
+ void mach_syscall(struct arm_saved_state*);
+ typedef kern_return_t (*mach_call_t)(void *);
+@@ -320,6 +322,7 @@ skip_machcall:
+ 	return;
+ 
+ bad:
++	log_bad_syscall(-call_number);
+ 	exc_code = call_number;
+ 	exception_triage(EXC_SYSCALL, &exc_code, 1);
+ 	/* NOTREACHED */
+diff --git a/osfmk/i386/bsd_i386.c b/osfmk/i386/bsd_i386.c
+index b306145..c47c90c 100644
+--- a/osfmk/i386/bsd_i386.c
++++ b/osfmk/i386/bsd_i386.c
+@@ -75,6 +75,8 @@ extern void throttle_lowpri_io(int);
+ #include <security/mac_mach_internal.h>
+ #endif
+ 
++extern void log_bad_syscall(int number); /* bsd/kern/subr_xxx.c */
++
+ void * find_user_regs(thread_t);
+ 
+ unsigned int get_msr_exportmask(void);
+@@ -540,6 +542,7 @@ mach_call_munger(x86_saved_state_t *state)
+ 	if (mach_call == (mach_call_t)kern_invalid) {
+ 		DEBUG_KPRINT_SYSCALL_MACH(
+ 			"mach_call_munger: kern_invalid 0x%x\n", regs->eax);
++		log_bad_syscall(-call_number);
+ 		i386_exception(EXC_SYSCALL, call_number, 1);
+ 		/* NOTREACHED */
+ 	}
+@@ -658,6 +661,7 @@ mach_call_munger64(x86_saved_state_t *state)
+ 	mach_call = (mach_call_t)mach_trap_table[call_number].mach_trap_function;
+ 
+ 	if (mach_call == (mach_call_t)kern_invalid) {
++		log_bad_syscall(-call_number);
+ 		i386_exception(EXC_SYSCALL, regs->rax, 1);
+ 		/* NOTREACHED */
+ 	}

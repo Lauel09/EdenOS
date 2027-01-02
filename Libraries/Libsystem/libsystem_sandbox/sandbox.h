@@ -2,7 +2,7 @@
  * sandbox.h — the libsystem_sandbox check API used by Apple daemons
  * (notifyd's sandbox_check_by_audit_token(), for one).
  *
- * ravynOS has no Sandbox.kext and applies no sandbox profiles, so every
+ * EdenOS has no Sandbox.kext and applies no sandbox profiles, so every
  * process is unsandboxed and every check answers "allowed" (0).  That is the
  * true answer on this system, not a bypass: when a sandbox exists, these
  * must consult it.  Names and the exported SANDBOX_CHECK_* constants follow

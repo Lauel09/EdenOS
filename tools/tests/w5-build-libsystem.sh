@@ -23,7 +23,7 @@ for v in $VARS; do
     val=$(env -u SUBDIR bmake -V "$v" 2>/dev/null || true)
     [ -n "$val" ] && export "$v=$val"
 done
-# The real build overrides CC to the ravynOS cross clang after the toolchain
+# The real build overrides CC to the EdenOS cross clang after the toolchain
 # is built; top-level `bmake -V CC` still reports host `cc`.  Set it here.
 export CC="$TOOLS/clang"
 export CXX="$TOOLS/clang++"

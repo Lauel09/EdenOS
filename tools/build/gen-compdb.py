@@ -48,7 +48,11 @@ def resolve_toolchain(build_dir: Path, arch: str):
         triple = "aarch64-apple-darwin"
         clang_arch = "arm64"
         sysroot = build_dir / "sysroot-arm64"
-        sdkroot = build_dir / "Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        sdks = build_dir / "Developer/Platforms/EdenOS.platform/Developer/SDKs"
+        if (sdks / "EdenOS-arm64.sdk/usr/include").is_dir():
+            sdkroot = (sdks / "EdenOS-arm64.sdk").resolve()
+        else:
+            sdkroot = sdks / "ravynOS-arm64.sdk"
         ninja_db = build_dir / "ninja-arm64/compile_commands.json"
         cpu_flags = []
         arch_defs = ["-D__aarch64__=1", "-D__arm64__=1"]

@@ -1,7 +1,7 @@
 /*
  * Y7-libprobe.c — host-vs-guest parity probe for libSystem gap families.
  * Build: cc -O0 -Wall -o Y7-libprobe Y7-libprobe.c
- * Runs on the host Mac and in the ravynOS guest; output must be identical.
+ * Runs on the host Mac and in the EdenOS guest; output must be identical.
  */
 #include <errno.h>
 #include <stdint.h>
@@ -13,7 +13,7 @@
 #include <sys/random.h>
 #include <os/lock.h>
 
-/* The ravyn SDK's spawn.h pulls in a missing sys/_sigset.h seed header, so
+/* The Eden SDK's spawn.h pulls in a missing sys/_sigset.h seed header, so
  * declare the 8-byte opaque Apple type locally (host probe: sizeof == 8). */
 typedef struct { void *_opaque; } posix_spawn_file_actions_t;
 extern int posix_spawn_file_actions_init(posix_spawn_file_actions_t *);

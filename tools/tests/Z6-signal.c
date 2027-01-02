@@ -2,7 +2,7 @@
  * Z6-signal.c - signals and process-groups probe.
  *
  * Clean-room probe using only public POSIX APIs.  Compiled for the macOS host
- * and the ravynOS guest; output is compared line by line.  Apple: signal(2),
+ * and the EdenOS guest; output is compared line by line.  Apple: signal(2),
  * waitpid(2), SIGCHLD/SIGTSTP/SIGCONT/SIGSTOP, job control (WUNTRACED).
  */
 #include <sys/types.h>

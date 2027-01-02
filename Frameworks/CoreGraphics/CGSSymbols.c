@@ -170,7 +170,7 @@ int CGSGetDisplaysWithOpenGLDisplayMask(unsigned int m, unsigned int max, void *
 { return SLSGetDisplaysWithOpenGLDisplayMask(m, max, l, n); }
 int CGSKitVersion(void) { return SLSKitVersion(); }
 
-/* Legacy entry point ravyn's AppKit calls.  Apple removed it from SDK 26, so
+/* Legacy entry point Eden's AppKit calls.  Apple removed it from SDK 26, so
  * there is no tbd declaration; it must still resolve for old binaries.  The
  * CFArray is toll-free bridged to the NSArray AppKit expects. */
 static void *cgs_empty_numbers;

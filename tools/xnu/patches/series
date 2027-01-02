@@ -1,1 +1,11 @@
 01-build-bringup
+02-export-filter
+03-platform-update
+04-bsd-parity
+05-freedom-policy
+06-desktop
+07-kext-exports
+08-kmem-compressor
+09-x86-boot
+10-arm64-boot
+11-signature-entitlements

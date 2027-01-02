@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* zlib ABI: the ravynOS SDK carries libz but not zlib.h.  Prototypes as
+/* zlib ABI: the EdenOS SDK carries libz but not zlib.h.  Prototypes as
    documented by zlib.h (uLong is unsigned long, Bytef is unsigned char). */
 extern int compress2(unsigned char *dest, unsigned long *destLen, const unsigned char *source, unsigned long sourceLen, int level);
 extern int uncompress(unsigned char *dest, unsigned long *destLen, const unsigned char *source, unsigned long sourceLen);

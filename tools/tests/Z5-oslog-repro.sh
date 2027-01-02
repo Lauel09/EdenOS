@@ -1,7 +1,7 @@
 #!/bin/sh
 # Z5 item 3 reproduction gate (diagnostic, not a passing feature gate).
 #
-# os_log from an unmodified-SDK binary must land in a readable log.  In ravyn
+# os_log from an unmodified-SDK binary must land in a readable log.  In Eden
 # it SIGSEGVs inside os_log_create: libsystem_trace allocates a raw struct and
 # calls os_retain() on it, which faults at offset 0x20; _CFStringCreateWithCString
 # is also unresolved in this binary.  This gate PASSes only when that exact

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* ravynOS NSPersonNameComponents: clean-room from the public SDK header. */
+/* EdenOS NSPersonNameComponents: clean-room from the public SDK header. */
 #import <Foundation/NSPersonNameComponents.h>
 
 @implementation NSPersonNameComponents

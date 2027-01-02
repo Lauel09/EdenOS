@@ -605,6 +605,30 @@ static int send_desktop_control(mach_port_t srv, uint32_t action, const char *la
     return send_desktop_control_ex(srv, action, label, out_rep, NULL);
 }
 
+/* A starting SkyLightServer answers before it knows the display size. Ask until
+ * it does, so that the login window is not laid out for a default size. */
+static void lw_wait_display_size(mach_port_t srv, ca_msg_desktop_ctrl_rep_t *rep) {
+    const int64_t start_ms = lw_now_ms();
+    const int64_t deadline_ms = start_ms + 60000;
+    if (rep->disp_width > 0 && rep->disp_height > 0)
+        return;
+    while (!g_stop && lw_now_ms() < deadline_ms) {
+        ca_msg_desktop_ctrl_rep_t q;
+        int port_dead = 0;
+        memset(&q, 0, sizeof(q));
+        if (send_desktop_control_ex(srv, CA_DESKTOP_ACT_QUERY, "", &q, &port_dead) == 0 &&
+            q.disp_width > 0 && q.disp_height > 0) {
+            *rep = q;
+            fprintf(stderr, "LOGINWINDOW: waited %lldms for the display size (%ux%u)\n",
+                    (long long)(lw_now_ms() - start_ms), q.disp_width, q.disp_height);
+            return;
+        }
+        if (port_dead)
+            return; /* the caller's restart handling takes over */
+        usleep(100000);
+    }
+}
+
 /* Wait for SkyLightServer to finish display initialization (st == 0 and
  * non-zero disp_width x disp_height) before announcing session readiness or
  * launching Dock/SystemUIServer/Alacritty (P0-LIVE-8). */
@@ -1787,6 +1811,7 @@ static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
     ca_msg_desktop_ctrl_rep_t rep;
     memset(&rep, 0, sizeof(rep));
     send_desktop_control(carender, CA_DESKTOP_ACT_LOGIN_SCREEN, is_lock ? "Lock" : "Login", &rep);
+    lw_wait_display_size(carender, &rep);
 
     /* CARenderServer returns physical framebuffer pixels (e.g. 2560x1600 at 2x).
      * Convert to logical points via HarmonyMetrics so layout & CoreText CTM

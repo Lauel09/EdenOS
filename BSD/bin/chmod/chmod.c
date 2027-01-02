@@ -238,7 +238,7 @@ usage(void)
 static int
 may_have_nfs4acl(const FTSENT *ent, int hflag)
 {
-	/* ravynOS: no NFSv4 ACL pathconf on Darwin; never an ACL fs. */
+	/* EdenOS: no NFSv4 ACL pathconf on Darwin; never an ACL fs. */
 	(void)ent;
 	return (0);
 }

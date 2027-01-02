@@ -140,7 +140,7 @@ build_arch() {
         cpu_proc="arm64"
         extra_flags=""
         sysroot="$BUILD_ROOT/sysroot-arm64"
-        sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        sdk="$( (CDPATH= cd -P -- "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")"
         onyx_obj="$BUILD_ROOT/out/arm64-obj$ROOT/Frameworks/Onyx2D"
         ninja_onyx_obj="$BUILD_ROOT/ninja-arm64/bmake-obj$ROOT/Frameworks/Onyx2D"
     else

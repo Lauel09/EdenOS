@@ -67,7 +67,7 @@ if [ -z "$SDK" ]; then
 			die "amd64 SDK missing or symlinked at $SDK (refusing to fall back to arm64)"
 		fi
 	else
-		SDK=$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+		SDK="$( (CDPATH= cd -P -- "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")"
 	fi
 fi
 if [ -z "$TAPI_BIN" ]; then

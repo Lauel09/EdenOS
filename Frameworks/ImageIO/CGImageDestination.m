@@ -266,7 +266,7 @@ static BOOL extract_pixels(CGImageRef img, pixdata *out)
         if (little) { /* 32Little memory: last=R,G,B,A, first=B,G,R,A */
             if (first) { chB = 0; chG = 1; chR = 2; chA = 3; }
             else       { chR = 0; chG = 1; chB = 2; chA = 3; }
-        } else { /* 32Big, and ravyn's ByteOrderDefault convention: R,G,B,A */
+        } else { /* 32Big, and Eden's ByteOrderDefault convention: R,G,B,A */
             chR = 0; chG = 1; chB = 2; chA = 3;
             if (first) { chA = 0; chR = 1; chG = 2; chB = 3; }
         }

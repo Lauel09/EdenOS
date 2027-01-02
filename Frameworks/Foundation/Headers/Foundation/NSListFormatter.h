@@ -1,4 +1,4 @@
-/* ravynOS NSListFormatter: API per macOS SDK Foundation/NSListFormatter.h. */
+/* EdenOS NSListFormatter: API per macOS SDK Foundation/NSListFormatter.h. */
 #import <Foundation/NSFormatter.h>
 
 @class NSArray, NSLocale, NSString;

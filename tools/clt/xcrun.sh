@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# xcrun(1) for ravynOS: locate or run a tool in the active developer directory.
+# xcrun(1) for EdenOS: locate or run a tool in the active developer directory.
 # The developer directory is $DEVELOPER_DIR, else /var/db/xcode_select_link,
 # else the Command Line Tools, as on macOS.  Host-pinned by B67-probe.sh.
 VERSION=1

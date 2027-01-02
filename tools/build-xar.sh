@@ -29,7 +29,7 @@ XAR_REPO_DIR="$UPSTREAM_DIR/xar"
 XAR_SRC="$XAR_REPO_DIR/xar"
 HOST_SDK=${HOST_SDK:-$(eden_find_sdk)}
 PRIVATE_INC="$ROOT/Developer/EdenOS.sdk/usr/include/Private"
-ARM64_SDK_DIR="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+ARM64_SDK_DIR="$( (CDPATH= cd -P -- "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")"
 if [ -n "${EDEN_SDKROOT:-}" ] && [ -d "$EDEN_SDKROOT" ]; then
     AMD64_SDK_DIR="$EDEN_SDKROOT"
 else

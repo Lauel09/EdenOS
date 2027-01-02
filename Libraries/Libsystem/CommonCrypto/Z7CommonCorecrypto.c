@@ -6,7 +6,7 @@
  * The algorithms are public standards: RFC 5869 (HKDF), NIST SP 800-38D (GCM),
  * FIPS 197 (AES).  Struct layouts and return codes follow Apple's headers and
  * a host probe (tools/tests/Z7-cryptoprobe.c).  License: Apple APL 2.0 for the
- * ABI definitions; the implementation below is ravyn-original.
+ * ABI definitions; the implementation below is EdenOS-original.
  */
 #include <stdint.h>
 #include <stdlib.h>

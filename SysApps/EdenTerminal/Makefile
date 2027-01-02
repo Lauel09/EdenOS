@@ -2,12 +2,12 @@
 # EdenOS modifications: Copyright (C) 2026 Siddharth Upadhyay.
 # Licensed under this file's existing license terms.
 
-# Vendored GNUstep Prompt terminal -> ravynOS Terminal.app
+# Vendored GNUstep Prompt terminal -> EdenOS Terminal.app
 #
 # Plain make so it works without bmake/GNUstep-make; the sources are
 # upstream and unmodified (see VERSION). Two SDK targets:
 #
-#   make            ravynOS arm64 SDK/sysroot (default; TARGET_ARCH=arm64)
+#   make            EdenOS arm64 SDK/sysroot (default; TARGET_ARCH=arm64)
 #   make host       the host Mac's real macOS SDK (validation build)
 #   make install    stage Terminal.app into $(SYSROOT)/Applications
 #
@@ -31,14 +31,14 @@ else
 TRIPLE  = x86_64-apple-darwin
 endif
 
-SDK     ?= $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-$(TARGET_ARCH).sdk
+SDK     ?= $(or $(realpath $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-$(TARGET_ARCH).sdk/usr/include/../..),$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-$(TARGET_ARCH).sdk)
 SYSROOT ?= $(BUILD)/sysroot-$(TARGET_ARCH)
 TC      ?= $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 CC      = $(TC)/usr/bin/clang
 LD      = $(TC)/usr/bin/ld64
 
 CFLAGS = --target=$(TRIPLE) -fno-objc-arc -fobjc-exceptions \
-         -Wno-ignored-pragmas -DTERMINAL_RAVYN_APPKIT \
+         -Wno-ignored-pragmas -DTERMINAL_EDEN_APPKIT \
          -include $(CURDIR)/compat/gnustep_compat.h \
          -g -O1 --sysroot=$(SDK) \
          -I$(REPO)/Frameworks -I$(REPO)/Frameworks/AppKit/Headers \
@@ -72,7 +72,7 @@ install: $(PRODUCT)
 	      $(SYSROOT)/Applications/Terminal.app/Contents/Resources/
 	@echo "staged $(SYSROOT)/Applications/Terminal.app"
 
-# Host-SDK validation build of the same sources (no ravynOS SDK).
+# Host-SDK validation build of the same sources (no EdenOS SDK).
 host:
 	@mkdir -p $(APPOUT)/host-obj
 	@set -e; for f in $(SRCS); do \

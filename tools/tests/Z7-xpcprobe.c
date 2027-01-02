@@ -1,5 +1,5 @@
 /*
- * Z7 XPC data-accessor parity probe.  Host (Apple SDK) and guest (ravyn SDK)
+ * Z7 XPC data-accessor parity probe.  Host (Apple SDK) and guest (Eden SDK)
  * build the SAME source; the Z7XPC lines must match byte for byte.
  */
 #include <stdio.h>

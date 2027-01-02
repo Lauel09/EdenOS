@@ -13,7 +13,7 @@ int main(void) {
     printf("WARP_RC=%d\n", (int)e);
     e = CGDisplayShowCursor(CGMainDisplayID());
     printf("SHOW_RC=%d\n", (int)e);
-#ifdef __ravynos__
+#if defined(__edenos__) || defined(__ravynos__)
     /* Clean-room SkyLight cursor ABI signatures. */
     extern int SLSMainConnectionID(void);
     extern int SLSHideCursor(int), SLSShowCursor(int), SLSWarpCursorPosition(int, float, float);

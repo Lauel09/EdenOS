@@ -1,0 +1,36 @@
+diff --git a/bsd/kern/kern_csr.c b/bsd/kern/kern_csr.c
+index 604f16a..02408bb 100644
+--- a/bsd/kern/kern_csr.c
++++ b/bsd/kern/kern_csr.c
+@@ -226,6 +226,11 @@ csr_bootstrap(void)
+ 	} else {
+ 		csr_config &= ~CSR_ALLOW_UNAUTHENTICATED_ROOT;
+ 	}
++
++	/* FREEDOM: no configured policy means nothing is restricted. */
++	if (!config_active) {
++		csr_config = CSR_VALID_FLAGS;
++	}
+ }
+ STARTUP(TUNABLES, STARTUP_RANK_FIRST, csr_bootstrap);
+ 
+@@ -296,7 +301,8 @@ csr_get_active_config(csr_config_t *config)
+ 	if (args->flags & kBootArgsFlagCSRActiveConfig) {
+ 		*config = args->csrActiveConfig & CSR_VALID_FLAGS;
+ 	} else {
+-		*config = 0;
++		/* FREEDOM: no configured policy means nothing is restricted. */
++		*config = CSR_VALID_FLAGS;
+ 	}
+ 
+ 	return 0;
+@@ -306,6 +312,9 @@ int
+ csr_check(csr_config_t mask)
+ {
+ 	boot_args *args = (boot_args *)PE_state.bootArgs;
++	if (!(args->flags & kBootArgsFlagCSRActiveConfig)) {
++		return (mask & ~CSR_VALID_FLAGS) ? EPERM : 0;
++	}
+ 	if (mask & CSR_ALLOW_DEVICE_CONFIGURATION) {
+ 		return (args->flags & kBootArgsFlagCSRConfigMode) ? 0 : EPERM;
+ 	}

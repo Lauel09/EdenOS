@@ -45,7 +45,7 @@ host_header = "PID     Status  Label"  # tab-expanded form from `launchctl list`
 rows.append(("list header format", host_header, header,
              host_header == header))
 # Row 2: list <label> returns that job (Apple old-launchd ipc.c GETJOB exports
-# the found job j).  ravyn bug fixed this sprint: was exporting ctx->j.
+# the found job j).  Eden bug fixed this sprint: was exporting ctx->j.
 rows.append(("list <label> Label field", '"Label" = "com.apple.syslogd";',
              label_known, label_known == '"Label" = "com.apple.syslogd";'))
 

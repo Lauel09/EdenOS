@@ -2,7 +2,7 @@
  * Z6-kqueue.c - kqueue filter semantics probe.
  *
  * Clean-room probe using only public <sys/event.h> APIs.  Compiled for the
- * macOS host and the ravynOS guest; output is compared line by line.  Apple:
+ * macOS host and the EdenOS guest; output is compared line by line.  Apple:
  * kqueue(2)/kevent(2), EVFILT_READ/WRITE, EVFILT_TIMER, EVFILT_PROC, EVFILT_VNODE.
  */
 #include <sys/types.h>

@@ -171,7 +171,7 @@ for _a in $ARCHES; do
     _extra=""
     [ "$_carch" = "x86_64" ] && _extra="-mno-avx -mno-avx2"
     /usr/bin/clang -x objective-c -arch "$_carch" $_extra -O2 -fno-objc-arc \
-        -fno-objc-msgsend-selector-stubs -D__RAVYNOS__=1 \
+        -fno-objc-msgsend-selector-stubs -D__EDENOS__=1 -D__RAVYNOS__=1 \
         -isysroot "$SDK" -iframework "$SDK/System/Library/Frameworks" \
         -I"$ROOT/Frameworks/ColorSync" \
         -I"$ROOT/Frameworks/CoreGraphics" \

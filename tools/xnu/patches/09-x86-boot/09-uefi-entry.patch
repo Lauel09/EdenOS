@@ -1,0 +1,63 @@
+diff --git a/osfmk/x86_64/start.s b/osfmk/x86_64/start.s
+index ab52abc..606cf68 100644
+--- a/osfmk/x86_64/start.s
++++ b/osfmk/x86_64/start.s
+@@ -170,8 +170,6 @@ LEXT(pstart)
+ 	/*
+ 	 * Set up segmentation
+ 	 */
+-	movl	$EXT(protected_mode_gdtr), %eax
+-	lgdtl	(%eax)
+ 
+ 	/*
+ 	 * Rebase Boot page tables to kernel base address.
+@@ -191,9 +189,25 @@ LEXT(pstart)
+ /* the following code is shared by the BSP CPU and all AP CPUs */
+ L_pstart_common:
+ 	/*
+-	 * switch to 64 bit mode
++	 * The UEFI loader enters _start in long mode, and AP processors have
++	 * switched to it before they join here. Install the kernel's page
++	 * tables and GDT.
+ 	 */
+-	SWITCH_TO_64BIT_MODE
++	.code64
++	movl	$MSR_IA32_EFER, %ecx
++	rdmsr
++	orl	$MSR_IA32_EFER_NXE, %eax
++	wrmsr
++	movl	$(CR4_PAE), %eax
++	movq	%rax, %cr4
++	movq	%cr0, %rax
++	orl	$(CR0_PG|CR0_WP), %eax
++	movq	%rax, %cr0
++	xorq	%rax, %rax
++	movl	$EXT(BootPML4), %eax
++	movq	%rax, %cr3
++	movl	$EXT(master_gdtr), %eax
++	lgdt	(%rax)
+ 
+ 	/* Flush data segment selectors */
+ 	xor	%eax, %eax
+@@ -202,6 +216,11 @@ L_pstart_common:
+ 	mov	%ax, %es
+ 	mov	%ax, %fs
+ 	mov	%ax, %gs
++	pushq	$KERNEL64_CS
++	leaq	L_reloadCS(%rip), %rax
++	push	%rax
++	lretq
++L_reloadCS:
+ 
+ 	test	%edi, %edi /* Populate stack canary on BSP */
+ 	jz	Lvstartshim
+@@ -272,6 +291,9 @@ LEXT(slave_pstart)
+ 
+ 	xor 	%edi, %edi		/* AP, no "kernbootstruct" */
+ 
++	/* The SIPI trampoline leaves this processor in protected mode. */
++	SWITCH_TO_64BIT_MODE
++
+ 	jmp	L_pstart_common		/* hop a ride to vstart() */
+ 
+ 
