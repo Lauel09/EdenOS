@@ -2605,7 +2605,78 @@ static int lw_collect_user_apps(uid_t uid, pid_t exclude1, pid_t exclude2, pid_t
     return n;
 }
 
-static long lw_teardown_session(uid_t uid) {
+static void lw_show_black_curtain(mach_port_t carender) {
+    int phys_w = g_last_disp_w ? (int)g_last_disp_w : (int)CA_DEFAULT_DISP_WIDTH;
+    int phys_h = g_last_disp_h ? (int)g_last_disp_h : (int)CA_DEFAULT_DISP_HEIGHT;
+    if (carender == MACH_PORT_NULL || phys_w <= 0 || phys_h <= 0)
+        return;
+
+    int w = phys_w, h = phys_h, bpe = 4, bpr_i = w * bpe;
+    int pf = (int)0x42475241; /* 'BGRA' */
+    CFMutableDictionaryRef props = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 5, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!props)
+        return;
+    CFNumberRef nW = CFNumberCreate(NULL, kCFNumberIntType, &w);
+    CFNumberRef nH = CFNumberCreate(NULL, kCFNumberIntType, &h);
+    CFNumberRef nBPE = CFNumberCreate(NULL, kCFNumberIntType, &bpe);
+    CFNumberRef nBPR = CFNumberCreate(NULL, kCFNumberIntType, &bpr_i);
+    CFNumberRef nPF = CFNumberCreate(NULL, kCFNumberIntType, &pf);
+    CFDictionarySetValue(props, kIOSurfaceWidth, nW);
+    CFDictionarySetValue(props, kIOSurfaceHeight, nH);
+    CFDictionarySetValue(props, kIOSurfaceBytesPerElement, nBPE);
+    CFDictionarySetValue(props, kIOSurfaceBytesPerRow, nBPR);
+    CFDictionarySetValue(props, kIOSurfacePixelFormat, nPF);
+    IOSurfaceRef surf = IOSurfaceCreate(props);
+    CFRelease(nW);
+    CFRelease(nH);
+    CFRelease(nBPE);
+    CFRelease(nBPR);
+    CFRelease(nPF);
+    CFRelease(props);
+    if (!surf)
+        return;
+    IOSurfaceLock(surf, 0, NULL);
+    uint8_t *base = (uint8_t *)IOSurfaceGetBaseAddress(surf);
+    size_t bpr = IOSurfaceGetBytesPerRow(surf);
+    if (base && bpr >= (size_t)phys_w * 4u) {
+        for (int y = 0; y < phys_h; y++) {
+            uint32_t *row = (uint32_t *)(void *)(base + (size_t)y * bpr);
+            for (int x = 0; x < phys_w; x++)
+                row[x] = 0xFF000000u; /* opaque black BGRA */
+        }
+    }
+    IOSurfaceUnlock(surf, 0, NULL);
+
+    CGSConnectionID cid = SLSMainConnectionID();
+    CGRect localR = CGRectMake(0, 0, phys_w, phys_h);
+    CGSRegionRef rgn = NULL;
+    if (cid == 0 || SLSNewRegionWithRect(&localR, &rgn) != kSLSErrorSuccess || !rgn) {
+        CFRelease(surf);
+        return;
+    }
+    CGSWindowID wid = 0;
+    if (SLSNewWindow(cid, 2, 0.0f, 0.0f, rgn, &wid) != kSLSErrorSuccess || wid == 0) {
+        SLSReleaseRegion(rgn);
+        CFRelease(surf);
+        return;
+    }
+    SLSReleaseRegion(rgn);
+    if (lw_win_set_surface(carender, wid, surf) == 0) {
+        /* Shielding level survives SLSSessionReset so the screen stays black
+         * throughout teardown and /sbin/poweroff without flashing wallpaper. */
+        lw_win_set_level(carender, wid, LW_SHIELDING_LEVEL, 1);
+        (void)SLSWindowSetBackdropMaterial(cid, wid, SLBackdropMaterialNone,
+                                           SLBackdropAppearanceDark, 0.0f, 0.0f, 0.0f);
+        SLSOrderWindow(cid, wid, kCGSOrderAbove, 0);
+        lw_win_flush_rect(carender, wid, 0, 0, phys_w, phys_h);
+    } else {
+        SLSReleaseWindow(cid, wid);
+        CFRelease(surf);
+    }
+}
+
+static long lw_teardown_session(uid_t uid, int is_power_action) {
     int64_t t0 = lw_now_ms();
     lw_set_state(LW_STATE_LOGGING_OUT);
 
@@ -2621,11 +2692,7 @@ static long lw_teardown_session(uid_t uid) {
     }
     (void)lw_signal_uid_processes(uid, SIGTERM);
 
-#if defined(__x86_64__)
-    const int64_t pre_bootout_ms = 2000;
-#else
-    const int64_t pre_bootout_ms = 350;
-#endif
+    const int64_t pre_bootout_ms = is_power_action ? 250 : 350;
     while (lw_now_ms() - t0 < pre_bootout_ms) {
         int st = 0;
         pid_t reaped;
@@ -2637,7 +2704,7 @@ static long lw_teardown_session(uid_t uid) {
         }
         if (lw_signal_uid_processes(uid, 0) == 0)
             break;
-        usleep(20000);
+        usleep(15000);
     }
 
     /* 2. Invoke launchctl bootout gui/<uid> so launchd stops respawning any
@@ -2656,7 +2723,9 @@ static long lw_teardown_session(uid_t uid) {
 
     int64_t t_post = lw_now_ms();
     int escalated = 0;
-    while (lw_now_ms() - t_post < 2500) {
+    const int64_t post_limit_ms = is_power_action ? 800 : 2500;
+    const int64_t sigkill_after_ms = is_power_action ? 250 : 500;
+    while (lw_now_ms() - t_post < post_limit_ms) {
         int st = 0;
         pid_t reaped;
         while ((reaped = waitpid(-1, &st, WNOHANG)) > 0) {
@@ -2679,7 +2748,7 @@ static long lw_teardown_session(uid_t uid) {
         if (!any_tracked && uid_alive == 0)
             break;
 
-        if (!escalated && lw_now_ms() - t_post >= 500) {
+        if (!escalated && lw_now_ms() - t_post >= sigkill_after_ms) {
             escalated = 1;
             for (int i = 0; i < 3; i++) {
                 if (tracked[i] > 1) {
@@ -2689,7 +2758,7 @@ static long lw_teardown_session(uid_t uid) {
             }
             (void)lw_signal_uid_processes(uid, SIGKILL);
         }
-        usleep(20000);
+        usleep(15000);
     }
 
     /* 4. Reset SkyLightServer session state to guarantee 0 leaked windows/IOSurfaces */
@@ -2737,7 +2806,7 @@ static void lw_trigger_power(int is_reboot) {
      * sync and unmount HFS+ before reboot(2), or the next boot sees a dirty root
      * and cannot mount it. */
     sync();
-    usleep(500000);
+    usleep(50000);
     sync();
 
     char *argv[] = {(char *)bin, NULL};
@@ -2978,7 +3047,10 @@ int main(int argc, char **argv) {
                     pending_target_count = lw_collect_user_apps(
                         uinfo.uid, dock_pid, sui_pid, pending_targets,
                         (int)(sizeof(pending_targets) / sizeof(pending_targets[0])));
-                    pending_deadline_ms = lw_now_ms() + 10000;
+                    pending_deadline_ms =
+                        lw_now_ms() + ((want == LW_ACTION_SHUTDOWN || want == LW_ACTION_RESTART)
+                                           ? 1500
+                                           : 10000);
                     lw_set_pending_action(want);
                     fprintf(stderr, "LOGINWINDOW: %s requested; asking %d running app(s) to quit\n",
                             want == LW_ACTION_RESTART
@@ -3188,7 +3260,12 @@ int main(int argc, char **argv) {
             break;
 
         /* ---- Phase 3: Graceful Teardown & Power / Return to Login ---- */
-        lw_teardown_session(uinfo.uid);
+        int is_power_action =
+            (session_exit_action == LW_ACTION_SHUTDOWN || session_exit_action == LW_ACTION_RESTART);
+        if (is_power_action) {
+            lw_show_black_curtain(carender);
+        }
+        lw_teardown_session(uinfo.uid, is_power_action);
 
         if (session_exit_action == LW_ACTION_RESTART) {
             lw_trigger_power(1);

@@ -108,11 +108,11 @@ terminate_user_processes(void)
 		(void)kill(pids[i], SIGTERM);
 	}
 
-	/* Phase 2: poll up to a bounded 1s grace window for clean exit. */
-	uint64_t deadline = monotonic_ms() + 1000ULL;
+	/* Phase 2: poll up to a bounded 300ms grace window for clean exit. */
+	uint64_t deadline = monotonic_ms() + 300ULL;
 	size_t remaining = count;
 	while (remaining > 0 && monotonic_ms() < deadline) {
-		usleep(25000); /* 25 ms */
+		usleep(15000); /* 15 ms */
 		remaining = collect_user_pids(pids, 1024, mypid);
 	}
 
@@ -121,7 +121,7 @@ terminate_user_processes(void)
 		for (size_t i = 0; i < remaining; i++) {
 			(void)kill(pids[i], SIGKILL);
 		}
-		uint64_t kill_deadline = monotonic_ms() + 200ULL;
+		uint64_t kill_deadline = monotonic_ms() + 100ULL;
 		while (monotonic_ms() < kill_deadline) {
 			if (collect_user_pids(pids, 1024, mypid) == 0) {
 				break;
@@ -216,12 +216,12 @@ main(int argc, char *argv[])
 	if (!quick && !nosync) {
 		/* Quiesce PID 1 (launchd) so KeepAlive daemons do not respawn mid-shutdown. */
 		(void)kill(1, SIGTSTP);
-		usleep(50000);
+		usleep(25000);
 		terminate_user_processes();
 		sync();
 		unmount_non_root_filesystems();
 		sync();
-		usleep(100000); /* 100 ms settle for HFS+ journal/buffer flush */
+		usleep(50000); /* 50 ms settle for HFS+ journal/buffer flush */
 		sync();
 	} else if (!nosync) {
 		sync();
