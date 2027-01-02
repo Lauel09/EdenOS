@@ -166,7 +166,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
     echo "CHECK probe-amd64-verify-bin: PASS"
 
     gate_info "Step 2: Run verify-code.sh --asan on probe source"
-    sh "$GATE_ROOT/tools/fleet/verify-code.sh" --asan "$PROBE_SRC" \
+    sh "$GATE_ROOT/tools/verify-code.sh" --asan "$PROBE_SRC" \
         || gate_die "verify-code.sh --asan failed"
     echo "CHECK probe-verify-code-asan: PASS"
 

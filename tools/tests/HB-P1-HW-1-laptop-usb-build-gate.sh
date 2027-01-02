@@ -94,7 +94,7 @@ if [ -n "$KERNEL_DYLIBS" ]; then
     fail "amd64 kernel unexpectedly references shared libraries"
 fi
 
-sh "$ROOT/tools/fleet/verify-bin.sh" amd64 \
+sh "$ROOT/tools/verify-bin.sh" amd64 \
     "$SYSROOT/bin/sh" \
     "$SYSROOT/sbin/launchd" \
     "$SYSROOT/usr/lib/dyld"

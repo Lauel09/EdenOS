@@ -930,7 +930,7 @@ build_arch() {
     _count=0
     for _bin in "$_sysroot"/usr/lib/libgst*.dylib "$_sysroot"/usr/lib/gstreamer-1.0/*.dylib; do
         [ -f "$_bin" ] && [ ! -L "$_bin" ] || continue
-        sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_bin"
+        sh "$ROOT/tools/verify-bin.sh" "$_arch" "$_bin"
         _count=$((_count + 1))
     done
 

@@ -720,7 +720,7 @@ if [ -f "$_appkit_sdk" ] && [ -f "$_appkit_sysroot" ]; then
     else
         fail "otool -L failed on $_appkit_sysroot"
     fi
-    if sh "$GATE_ROOT/tools/fleet/verify-bin.sh" amd64 "$_appkit_sysroot"; then
+    if sh "$GATE_ROOT/tools/verify-bin.sh" amd64 "$_appkit_sysroot"; then
         pass "verify-bin.sh amd64 PASS on AppKit (0 leaks, 0 AVX)"
     else
         fail "verify-bin.sh amd64 FAILED on AppKit"

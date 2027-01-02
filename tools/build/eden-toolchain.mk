@@ -87,5 +87,5 @@ endef
 # Helper: run verify-bin.sh on a built binary
 #   $(call eden-verify-bin,/path/to/binary)
 define eden-verify-bin
-	sh $(EDEN_ROOT)/tools/fleet/verify-bin.sh $(EDEN_ARCH) "$(1)"
+	sh $(EDEN_ROOT)/tools/verify-bin.sh $(EDEN_ARCH) "$(1)"
 endef

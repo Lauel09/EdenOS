@@ -106,7 +106,7 @@ current main tree still says 24 pt. Keep both in theme data, not
 | 4 | **Spaces, displays, full-screen reveal, notch/aperture, drag-reorder** and clones. | Full-screen auto-hide/reveal timing; space switch with clone; active display switch; reorder persistence; notch truncation; animation duration checks |
 
 Cross-cutting gates (every milestone): both `arm64` and `amd64` builds;
-`tools/fleet/verify-code.sh` and `verify-bin.sh`; compare against macOS with
+`tools/verify-code.sh` and `verify-bin.sh`; compare against macOS with
 the same checks; no per-frame table scans or IPC in draw/mouse paths; logs under
 `arm64` after the last edit.
 

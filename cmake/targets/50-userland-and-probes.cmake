@@ -1250,27 +1250,8 @@ if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
 endif()
 list(APPEND _reportcrash_deps CoreFoundation)
 
-# ReportCrash links CoreSymbolication, so a clean sysroot needs it first.
-set(_coresym_bin "${EDEN_SYSROOT}/System/Library/PrivateFrameworks/CoreSymbolication.framework/Versions/A/CoreSymbolication")
-file(GLOB_RECURSE _coresym_srcs CONFIGURE_DEPENDS
-    "${CMAKE_SOURCE_DIR}/PrivateFrameworks/CoreSymbolication/*")
-set(_coresym_deps ${_coresym_srcs})
-if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
-    list(APPEND _coresym_deps eden-libraries)
-endif()
-list(APPEND _coresym_deps CoreFoundation)
-add_custom_command(
-    OUTPUT "${_coresym_bin}"
-    COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/PrivateFrameworks/CoreSymbolication"
-        "BUILD=${EDEN_BUILD_DIR}"
-        "ARCH=${_eden_app_arch}"
-        "SYSROOT_DIR=${EDEN_SYSROOT}"
-        "EDEN_SDKROOT=${_eden_target_sdkroot}"
-    DEPENDS ${_coresym_deps}
-    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging CoreSymbolication"
-)
-add_custom_target(eden-coresymbolication DEPENDS "${_coresym_bin}")
-list(APPEND _reportcrash_deps "${_coresym_bin}")
+# ReportCrash links CoreSymbolication (defined in 40-frameworks.cmake).
+list(APPEND _reportcrash_deps CoreSymbolication)
 
 add_custom_command(
     OUTPUT "${_reportcrash_bin}" "${_reportcrash_plist}"

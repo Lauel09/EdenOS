@@ -210,7 +210,7 @@ verify_staged_dylib() {
     done
     local verify_arch="$expect_arch"
     [ "$verify_arch" = "x86_64" ] && verify_arch="amd64"
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$verify_arch" "$dylib"
+    sh "$ROOT/tools/verify-bin.sh" "$verify_arch" "$dylib"
     printf "  OK  %-38s arch=%-6s id=%s deps=[%s]\n" \
         "${dylib#$sysroot}" "$got_arch" "$got_id" "$(echo "$deps" | tr '\n' ' ' | sed 's/ $//')"
 }

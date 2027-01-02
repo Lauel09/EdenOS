@@ -15,7 +15,7 @@ WK_DIR="$GATE_ROOT/Frameworks/WebKit"
 
 gate_info "Static hygiene checks (sh -n + check-format + verify-code + zero-hardcoding)"
 sh -n "$0" || gate_die "sh -n failed on $0"
-sh "$GATE_ROOT/tools/fleet/check-format.sh" \
+sh "$GATE_ROOT/tools/check-format.sh" \
     "$WK_DIR/WKWPEBridge.h" \
     "$WK_DIR/WKWPEBridge.mm" \
     "$WK_DIR/WKWebView.m" \

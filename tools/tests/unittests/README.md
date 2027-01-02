@@ -9,5 +9,5 @@ Place tests for **EdenOS-specific internals, Harmony UI metrics/themes, and Free
 Host-runnable C/C++ unit tests must pass cleanly under AddressSanitizer + UndefinedBehaviorSanitizer:
 
 ```sh
-sh tools/fleet/verify-code.sh --asan tools/tests/unittests/<path/to/test.c> -- -Iinclude -std=c11
+sh tools/verify-code.sh --asan tools/tests/unittests/<path/to/test.c> -- -Iinclude -std=c11
 ```

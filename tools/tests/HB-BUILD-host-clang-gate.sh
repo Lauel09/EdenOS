@@ -5,14 +5,14 @@
 # Year: 2026
 #
 # HB-BUILD-host-clang-gate.sh -- The toolchain compiler must be native on Apple silicon.
-# Checks tools/fleet/host-clang.sh on a throwaway build folder, then the real ../build.
+# Checks tools/host-clang.sh on a throwaway build folder, then the real ../build.
 # No x86_64 program is started, so this cannot hang when Rosetta does.
 set -eu
 [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || {
     echo "SKIP: not an Apple silicon host"; exit 0; }
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
-FIX="$ROOT/tools/fleet/host-clang.sh"
+FIX="$ROOT/tools/host-clang.sh"
 REL=Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 T=$(mktemp -d "${TMPDIR:-/tmp}/host-clang.XXXXXX")
 trap 'rm -rf "${T:?}"' EXIT

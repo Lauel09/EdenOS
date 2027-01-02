@@ -194,7 +194,7 @@ check_static_dyld() {
     fi
     check_emit "dyld_exists_${EDEN_ARCH}" "1"
 
-    if sh "$GATE_ROOT/tools/fleet/verify-bin.sh" "$EDEN_ARCH" "$_dyld_bin" >"$GATE_OUT/verify-bin-${EDEN_ARCH}.log" 2>&1; then
+    if sh "$GATE_ROOT/tools/verify-bin.sh" "$EDEN_ARCH" "$_dyld_bin" >"$GATE_OUT/verify-bin-${EDEN_ARCH}.log" 2>&1; then
         check_emit "dyld_verify_bin_${EDEN_ARCH}" "1"
     else
         cat "$GATE_OUT/verify-bin-${EDEN_ARCH}.log" >&2

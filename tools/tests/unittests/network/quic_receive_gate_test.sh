@@ -32,7 +32,7 @@ fi
 
 # shellcheck disable=SC2046
 QUIC_GATE_CERT="$OUT/server.crt" QUIC_GATE_KEY="$OUT/server.key" \
-sh "$ROOT/tools/fleet/verify-code.sh" --asan "$HERE/quic_receive_gate_test.c" -- \
+sh "$ROOT/tools/verify-code.sh" --asan "$HERE/quic_receive_gate_test.c" -- \
     -std=gnu11 -fblocks -Wno-unused-parameter \
     -DNW_TLS_VERIFY_TIMEOUT_NS=2000000000LL \
     -I"$ROOT" -I"$ROOT/Libraries/Libsystem/libsystem_network" \

@@ -43,7 +43,7 @@ def init_temp_repo(td: str) -> Path:
     for rel in [
         "tools/dev/anti-cheat-lint.py",
         "tools/dev/prove-pr.sh",
-        "tools/fleet/check-format.sh",
+        "tools/check-format.sh",
         "tools/tests/compare-parity.py",
     ]:
         src = REPO_ROOT / rel

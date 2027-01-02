@@ -2,7 +2,7 @@
 # Canonical clang-format style for Eden-original C/C++/Objective-C/Objective-C++ code.
 # Aligned with .editorconfig (4-space indent, LF, UTF-8).
 # Vendored / Apple APSL / FreeBSD / LLVM trees keep their upstream formatting;
-# tools/fleet/check-format.sh enforces this only on Eden-owned trees and changed hunks.
+# tools/check-format.sh enforces this only on Eden-owned trees and changed hunks.
 ---
 BasedOnStyle: LLVM
 IndentWidth: 4

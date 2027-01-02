@@ -13,5 +13,5 @@ These rules add to the root `AGENTS.md` for `CoreServices/SkyLightServer/`.
 - **Protocol & memory safety:** Validate every `CARenderProto.h` IPC payload length, surface ID, stride, and `width * height * 4` overflow before touching shared memory. Log structured diagnostics via `include/eden/EdenDiag.h` (`EDEN_LOG_WARN`/`EDEN_LOG_ERROR`) and assert internal state invariants with `EDEN_ASSERT`.
 
 ## Verification
-- Run `sh tools/fleet/verify-code.sh` and `sh tools/fleet/check-format.sh` on modified files, plus `sh tools/fleet/verify-bin.sh <arm64|amd64>` on the staged binary.
+- Run `sh tools/verify-code.sh` and `sh tools/check-format.sh` on modified files, plus `sh tools/verify-bin.sh <arm64|amd64>` on the staged binary.
 - Verify with `sh tools/tests/HB-GUI-interact-gate.sh --arch arm64`: build + one terminal-driven boot that checks login, no panic/crash, desktop programs running, SkyLightServer restarts after `kill -9`, test apps stay alive 20 s, and idle CPU within limit. The maintainer checks look and feel by hand.

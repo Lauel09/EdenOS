@@ -19,7 +19,7 @@
  *   5. Error recovery if notifyd fails temporarily.
  *
  * Build & run via:
- *   sh tools/fleet/verify-code.sh --asan \
+ *   sh tools/verify-code.sh --asan \
  *      tools/tests/unittests/skylight/shield_state_notify_test.c
  */
 

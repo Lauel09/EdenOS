@@ -596,7 +596,7 @@ _stale_img=""
 if [ "$NEED_STAGE" -eq 0 ] && [ "$SYSROOT" = "$BUILD/sysroot-$ARCH" ]; then
     _stale_img="$HFS_IMG"
 fi
-sh "$REPO/tools/fleet/gui-programs.sh" stale "$SYSROOT" "$_stale_img" | while IFS= read -r _line; do
+sh "$REPO/tools/gui-programs.sh" stale "$SYSROOT" "$_stale_img" | while IFS= read -r _line; do
     warn "$_line"
 done || true
 

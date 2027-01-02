@@ -114,8 +114,8 @@ if [ "$SELF_TEST" -eq 1 ]; then
     fi
 
     gate_info "Step 2: Run cppcheck + host ASan/UBSan unit test"
-    if sh "$GATE_ROOT/tools/fleet/verify-code.sh" "$STORE_H" "$STORE_C" "$MAIN_C" \
-        && sh "$GATE_ROOT/tools/fleet/verify-code.sh" --asan "$UNIT_TEST" -- -lsqlite3; then
+    if sh "$GATE_ROOT/tools/verify-code.sh" "$STORE_H" "$STORE_C" "$MAIN_C" \
+        && sh "$GATE_ROOT/tools/verify-code.sh" --asan "$UNIT_TEST" -- -lsqlite3; then
         record_check "verify-code-asan-unit-test" 1 "cppcheck + ASan/UBSan clean"
     else
         record_check "verify-code-asan-unit-test" 0 "verify-code.sh failed"
@@ -125,7 +125,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
     for _arch in $GATE_ARCHES; do
         gate_arch_vars "$_arch"
         _bin="$EDEN_SYSROOT/System/Library/CoreServices/usernoted"
-        if [ -f "$_bin" ] && sh "$GATE_ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_bin"; then
+        if [ -f "$_bin" ] && sh "$GATE_ROOT/tools/verify-bin.sh" "$_arch" "$_bin"; then
             record_check "verify-bin-usernoted-${_arch}" 1 "staged binary clean"
         else
             record_check "verify-bin-usernoted-${_arch}" 0 "missing or failed verify-bin.sh"

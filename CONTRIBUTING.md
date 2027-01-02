@@ -26,7 +26,7 @@ The short version:
 - **Commits:** one logical change, only after its probe passes. Say what
   changed, why, and the source of every Apple fact. Do **not** add
   `Co-Authored-By:` or AI tool signature lines — `AGENTS.md` forbids
-  them and `tools/fleet/hooks/commit-msg` strips them automatically.
+  them and `tools/hooks/commit-msg` strips them automatically.
   (If an AI tool wrote or reviewed part of a change, you may note that
   factually in the PR description without attribution trailers.)
 - **Pull request text:** at most 250 words, using every heading of the
@@ -114,7 +114,7 @@ In Atlas (`CoreServices/Filer`), Pulse and Beacon, the first line is replaced by
   another project. They keep their own license and notices
   ([LICENSES.md](LICENSES.md)).
 
-`sh tools/fleet/install-hooks.sh` installs a commit check that rejects a
+`sh tools/install-hooks.sh` installs a commit check that rejects a
 new file without the header.
 
 Machine-readable project status lives in `Docs/status.jsonl`
