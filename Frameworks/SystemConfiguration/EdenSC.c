@@ -1929,7 +1929,7 @@ resolveThread(void *arg)
 }
 
 static int
-resolveBounded(const char *name, int timeoutMs, struct addrinfo **res)
+resolveBounded(const char *name, int timeoutMs, struct addrinfo **res, Boolean *outTimedOut)
 {
 	struct resolveJob	*job;
 	struct timespec		deadline;
@@ -1937,6 +1937,7 @@ resolveBounded(const char *name, int timeoutMs, struct addrinfo **res)
 	int			rc = EAI_AGAIN;
 
 	*res = NULL;
+	if (outTimedOut != NULL) *outTimedOut = FALSE;
 	job = calloc(1, sizeof(*job));
 	if (job == NULL) return EAI_MEMORY;
 	pthread_mutex_init(&job->lock, NULL);
@@ -1970,6 +1971,7 @@ resolveBounded(const char *name, int timeoutMs, struct addrinfo **res)
 	} else {
 		job->abandoned = TRUE;
 		pthread_mutex_unlock(&job->lock);
+		if (outTimedOut != NULL) *outTimedOut = TRUE;
 	}
 	return rc;
 }
@@ -2129,12 +2131,17 @@ SCNetworkReachabilityGetFlags(SCNetworkReachabilityRef target, SCNetworkReachabi
 		}
 	} else {
 		struct addrinfo *res = NULL;
-		if ((resolveBounded(r->name, 250, &res) == 0) && (res != NULL)) {
+		Boolean timedOut = FALSE;
+		int rc = resolveBounded(r->name, 250, &res, &timedOut);
+		if ((rc == 0) && (res != NULL)) {
 			value = flagsForAddress(res->ai_addr);
 			freeaddrinfo(res);
+		} else if (timedOut) {
+			/* Lookup timed out before DNS answered; do not claim reachable. */
+			value = 0;
 		} else {
-			value = defaultRoute(AF_INET, NULL, 0, NULL, 0)
-				? kSCNetworkReachabilityFlagsReachable : 0;
+			/* Lookup failed (e.g., EAI_NONAME); host is not reachable. */
+			value = 0;
 		}
 	}
 	*flags = value;
