@@ -2978,7 +2978,6 @@ static void vk_render_window_titlebar_cb(uint8_t *dst_bgra, uint32_t dst_stride,
 static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t stride,
                               struct ca_clip clip, const ca_desktop_snapshot_t *desk,
                               int skip_backdrop) {
-    int smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
     int mb_h = ca_scaled_menubar_h(g_disp.backing_scale);
     int shadow_h = ca_scaled_menubar_shadow_h(g_disp.backing_scale);
     if ((int)h < mb_h)
@@ -3028,74 +3027,9 @@ static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t st
         }
     }
 
-    /* When SystemUIServer owns the menu bar (has_status_bar == 1), it draws both
-     * the left app/menu titles (with active capsule pills) and the right status strip
-     * over this frosted-glass backdrop. Draw fallback left-bar & clock only when
-     * SystemUIServer is not attached. */
-    if (desk == NULL || !desk->has_status_bar) {
-        /* Small geometric EdenOS diamond accent mark (Eden Teal + Terracotta) */
-        int ecx = 27 * smul, ecy = mb_h / 2;
-        int rad = 5 * smul;
-        for (int dy = -rad; dy <= rad; dy++) {
-            int span = rad - (dy < 0 ? -dy : dy);
-            for (int dx = -span; dx <= span; dx++) {
-                if (dy <= 0)
-                    put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 31, 122, 99, 255);
-                else
-                    put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 184, 74, 57, 255);
-            }
-        }
-
-        int right_limit = (int)w - 64 * smul;
-        if (right_limit < 120 * smul)
-            right_limit = (int)w;
-        struct ca_clip menu_clip =
-            clip_intersect(bar, (struct ca_clip){44 * smul, 0, right_limit, mb_h});
-        sl_clip_rect_t sl_menu_clip = {menu_clip.x0, menu_clip.y0, menu_clip.x1, menu_clip.y1};
-
-        /* Active-application left-side menu bar: SemiBold App Name + Medium App Menus */
-        const char *app_name = "EdenOS";
-        if (desk != NULL && desk->active_app[0] != '\0')
-            app_name = desk->active_app;
-        else if (desk != NULL && desk->active_title[0] != '\0')
-            app_name = desk->active_title;
-        int cur_x = 44 * smul;
-        int eff_dark = (!mb_is_classic && !mb_is_hc) ? 1 : dark;
-        uint8_t tr = eff_dark ? 244 : 18, tg = eff_dark ? 246 : 24, tb = eff_dark ? 252 : 34;
-        uint8_t mr = eff_dark ? 214 : 38, mg = eff_dark ? 220 : 46, mb_ = eff_dark ? 232 : 58;
-        int app_w = sl_chrome_draw_text_bgra(
-            base, stride, sl_menu_clip, app_name, SL_TEXT_STYLE_MENUBAR_BOLD, cur_x, 0,
-            right_limit - cur_x, mb_h, SL_TEXT_ALIGN_LEFT, tr, tg, tb, 244, g_disp.backing_scale);
-        cur_x += (app_w > 0 ? app_w : (int)strlen(app_name) * 7 * smul) + 16 * smul;
-
-        const char *menus = (desk != NULL && desk->active_menu[0] != '\0') ? desk->active_menu : "";
-        if (menus[0] != '\0' && cur_x < right_limit - 20 * smul) {
-            (void)sl_chrome_draw_text_bgra(base, stride, sl_menu_clip, menus,
-                                           SL_TEXT_STYLE_MENUBAR_REGULAR, cur_x, 0,
-                                           right_limit - cur_x, mb_h, SL_TEXT_ALIGN_LEFT, mr, mg,
-                                           mb_, 232, g_disp.backing_scale);
-        }
-
-        /* Right-aligned live HH:MM fallback clock */
-        char clock_buf[16];
-        time_t now = time(NULL);
-        struct tm tm_now;
-        if (localtime_r(&now, &tm_now) != NULL) {
-            snprintf(clock_buf, sizeof(clock_buf), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
-            g_disp.last_clock_hour = tm_now.tm_hour;
-            g_disp.last_clock_min = tm_now.tm_min;
-            g_disp.clock_drawn = 1;
-        } else {
-            snprintf(clock_buf, sizeof(clock_buf), "00:00");
-        }
-        if ((int)w > 160 * smul) {
-            sl_clip_rect_t sl_bar = {bar.x0, bar.y0, bar.x1, bar.y1};
-            (void)sl_chrome_draw_text_bgra(base, stride, sl_bar, clock_buf,
-                                           SL_TEXT_STYLE_MENUBAR_BOLD, 120 * smul, 0,
-                                           (int)w - 134 * smul, mb_h, SL_TEXT_ALIGN_RIGHT, tr, tg,
-                                           tb, 242, g_disp.backing_scale);
-        }
-    }
+    /* SystemUIServer owns all menu bar content (Eden leaf, active app/menu
+     * titles, and status items). Keep the bar surface clean until it attaches
+     * so there is no flash of legacy placeholder chrome at session start. */
 }
 
 static void draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t stride,
@@ -3319,33 +3253,9 @@ static void draw_cursor_bgra(uint8_t *base, uint32_t stride, struct ca_clip full
 }
 
 int ca_render_server_check_clock_dirty(void) {
-    time_t now = time(NULL);
-    struct tm tm_now;
-    if (localtime_r(&now, &tm_now) == NULL)
-        return 0;
-
-    int changed = 0;
-    uint32_t dw = 0;
-    int32_t mb_h = CA_MENUBAR_HEIGHT;
-    int32_t smul = 1;
-    pthread_mutex_lock(&g_ca_lock);
-    if (g_disp.available) {
-        dw = g_disp.width;
-        mb_h = ca_scaled_menubar_h(g_disp.backing_scale);
-        smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
-        if (!g_disp.clock_drawn || g_disp.last_clock_hour != tm_now.tm_hour ||
-            g_disp.last_clock_min != tm_now.tm_min) {
-            changed = 1;
-        }
-    }
-    pthread_mutex_unlock(&g_ca_lock);
-
-    if (changed && dw > 0) {
-        int32_t cw = 80 * smul;
-        int32_t x0 = ((int32_t)dw > cw) ? ((int32_t)dw - cw) : 0;
-        ca_damage_mark_rect(x0, 0, (int32_t)dw, mb_h);
-    }
-    return changed;
+    /* SystemUIServer owns the menu bar clock; SkyLightServer no longer renders
+     * a fallback clock. */
+    return 0;
 }
 
 uint32_t ca_render_server_reap_dead_contexts(void) {
@@ -3666,10 +3576,11 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
      * layers inside its blur ROI, so cap culling at the lowest blurred window
      * whose padded ROI intersects dirty (or nwins when dirty is outside every
      * blur ROI). */
-    size_t max_occ_idx = ca_occlusion_max_index_for_clip(
+    size_t max_occ_idx = ca_occlusion_max_index_for_clip_for_mode(
         (ca_dirty_rect_t){dirty.x0, dirty.y0, dirty.x1, dirty.y1}, wins, nwins,
-        sl_backdrop_blur_is_enabled(), ca_scaled_titlebar_h(g_disp.backing_scale),
-        g_disp.backing_scale);
+        sl_backdrop_blur_is_enabled(),
+        sl_backdrop_theme_supports_blur() && !sl_backdrop_get_harmony_high_contrast(),
+        ca_scaled_titlebar_h(g_disp.backing_scale), g_disp.backing_scale);
     for (size_t rev = max_occ_idx; rev > 0; rev--) {
         size_t i = rev - 1;
         if (wins[i].menubar_extra || wins[i].surface == NULL)
@@ -3955,15 +3866,18 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
          * left by windows above it (outside the clip) from earlier frames.
          * Repeat expansion to a fixed point: expanding for one blurred window
          * can pull in another blurred window already checked in the pass. */
-        if (nclips > 0 && sl_backdrop_blur_is_enabled()) {
+        int blur_on = sl_backdrop_blur_is_enabled();
+        int ft_glass_on = (!blur_on && sl_backdrop_theme_supports_blur() &&
+                           !sl_backdrop_get_harmony_high_contrast());
+        if (nclips > 0 && (blur_on || ft_glass_on)) {
             int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
             int32_t mb_h = (desk.shield_active || (desk.login_mode && !desk.session_ready))
                                ? 0
                                : ca_scaled_menubar_h(g_disp.backing_scale);
             ca_blur_clip_target_t targets[CA_BLUR_CLIP_MAX_TARGETS];
-            size_t ntargets =
-                ca_collect_blur_clip_targets(targets, CA_BLUR_CLIP_MAX_TARGETS, wins, nwins,
-                                             g_disp.width, mb_h, tb_h, g_disp.backing_scale);
+            size_t ntargets = ca_collect_blur_clip_targets_for_mode(
+                targets, CA_BLUR_CLIP_MAX_TARGETS, wins, nwins, g_disp.width, mb_h, tb_h,
+                g_disp.backing_scale, blur_on);
             for (int i = 0; i < nclips; i++) {
                 ca_dirty_rect_t c = {clips[i].x0, clips[i].y0, clips[i].x1, clips[i].y1};
                 (void)ca_blur_clip_expand(&c, targets, ntargets, CA_BLUR_CLIP_MAX_PASSES);

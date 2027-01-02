@@ -109,19 +109,45 @@ typedef struct ca_blur_clip_target {
     ca_dirty_rect_t roi;
 } ca_blur_clip_target_t;
 
-static inline size_t ca_collect_blur_clip_targets(ca_blur_clip_target_t *targets,
-                                                  size_t max_targets,
-                                                  const ca_window_snapshot_t *wins, size_t nwins,
-                                                  uint32_t disp_w, int32_t menubar_h,
-                                                  int32_t titlebar_h, float scale) {
+static inline int ca_window_uses_backdrop_blur(int32_t material, int blur_enabled) {
+    if (material <= SL_BACKDROP_MATERIAL_NONE || material > SL_BACKDROP_MATERIAL_MAX)
+        return 0;
+    if (blur_enabled)
+        return 1;
+    /* Modern non-High-Contrast Dock, Popover, and Menu surfaces run the
+     * FluidTouch optical glass pipeline even when global backdrop blur is OFF
+     * (matches apply_backdrop_fast_or_blur_bgra in CARenderServerCore.c). */
+    return (sl_backdrop_theme_supports_blur() && !sl_backdrop_get_harmony_high_contrast() &&
+            (material == SL_BACKDROP_MATERIAL_DOCK || material == SL_BACKDROP_MATERIAL_POPOVER ||
+             material == SL_BACKDROP_MATERIAL_MENU));
+}
+
+static inline int32_t ca_window_backdrop_blur_pad(int32_t material, float blur_r) {
+    int32_t pad = sl_backdrop_blur_pad(blur_r);
+    /* SLFluidTouch caps its mip-pyramid sampling halo at 48 px. */
+    if (sl_backdrop_theme_supports_blur() && !sl_backdrop_get_harmony_high_contrast() &&
+        (material == SL_BACKDROP_MATERIAL_DOCK || material == SL_BACKDROP_MATERIAL_POPOVER ||
+         material == SL_BACKDROP_MATERIAL_MENU || material == SL_BACKDROP_MATERIAL_HUD_WINDOW)) {
+        if (pad < 48)
+            pad = 48;
+    }
+    return pad;
+}
+
+static inline size_t ca_collect_blur_clip_targets_for_mode(ca_blur_clip_target_t *targets,
+                                                           size_t max_targets,
+                                                           const ca_window_snapshot_t *wins,
+                                                           size_t nwins, uint32_t disp_w,
+                                                           int32_t menubar_h, int32_t titlebar_h,
+                                                           float scale, int blur_enabled) {
     if (targets == NULL || max_targets == 0)
         return 0;
     size_t n = 0;
     /* The menu bar is a full-width backdrop-blurred surface drawn by the
-     * compositor itself.  Any dirty clip touching it must recomposite clean
-     * background across the padded blur ROI, or the blur samples stale
-     * finished-bar pixels outside the clip. */
-    if (disp_w > 0 && menubar_h > 0 && n < max_targets) {
+     * compositor itself when global backdrop blur is enabled.  Any dirty clip
+     * touching it must recomposite clean background across the padded blur ROI,
+     * or the blur samples stale finished-bar pixels outside the clip. */
+    if (blur_enabled && disp_w > 0 && menubar_h > 0 && n < max_targets) {
         float blur_r = sl_backdrop_resolve_blur_radius(SL_BACKDROP_MATERIAL_MENUBAR, 0.0f, scale);
         int32_t pad = sl_backdrop_blur_pad(blur_r);
         targets[n].frame = (ca_dirty_rect_t){0, 0, (int32_t)disp_w, menubar_h};
@@ -131,8 +157,7 @@ static inline size_t ca_collect_blur_clip_targets(ca_blur_clip_target_t *targets
     for (size_t wi = 0; wins != NULL && wi < nwins && n < max_targets; wi++) {
         const ca_window_snapshot_t *w = &wins[wi];
         if (w->menubar_extra || w->w <= 0 || w->h <= 0 ||
-            w->backdrop_material <= SL_BACKDROP_MATERIAL_NONE ||
-            w->backdrop_material > SL_BACKDROP_MATERIAL_MAX)
+            !ca_window_uses_backdrop_blur(w->backdrop_material, blur_enabled))
             continue;
         int32_t fx = w->x;
         int32_t fy = w->titled ? (w->y - titlebar_h) : w->y;
@@ -140,7 +165,7 @@ static inline size_t ca_collect_blur_clip_targets(ca_blur_clip_target_t *targets
         int32_t fh = w->titled ? (w->h + titlebar_h) : w->h;
         float blur_r =
             sl_backdrop_resolve_blur_radius(w->backdrop_material, w->backdrop_blur_radius, scale);
-        int32_t pad = sl_backdrop_blur_pad(blur_r);
+        int32_t pad = ca_window_backdrop_blur_pad(w->backdrop_material, blur_r);
         int32_t roi_y0 = fy - pad;
         if (menubar_h > 0 && fy >= menubar_h && roi_y0 < menubar_h)
             roi_y0 = menubar_h;
@@ -149,6 +174,15 @@ static inline size_t ca_collect_blur_clip_targets(ca_blur_clip_target_t *targets
         n++;
     }
     return n;
+}
+
+static inline size_t ca_collect_blur_clip_targets(ca_blur_clip_target_t *targets,
+                                                  size_t max_targets,
+                                                  const ca_window_snapshot_t *wins, size_t nwins,
+                                                  uint32_t disp_w, int32_t menubar_h,
+                                                  int32_t titlebar_h, float scale) {
+    return ca_collect_blur_clip_targets_for_mode(targets, max_targets, wins, nwins, disp_w,
+                                                 menubar_h, titlebar_h, scale, 1);
 }
 
 static inline int ca_blur_clip_expand(ca_dirty_rect_t *clip, const ca_blur_clip_target_t *targets,
@@ -195,17 +229,17 @@ static inline int ca_blur_clip_expand(ca_dirty_rect_t *clip, const ca_blur_clip_
  * higher opaque window draws).  Outside every blurred window's padded ROI — or
  * strictly below the lowest intersecting blurred window — opaque occlusion
  * culling remains bit-for-bit exact. */
-static inline size_t ca_occlusion_max_index_for_clip(ca_dirty_rect_t dirty,
-                                                     const ca_window_snapshot_t *wins,
-                                                     size_t nwins, int blur_enabled,
-                                                     int32_t titlebar_h, float scale) {
-    if (!blur_enabled || wins == NULL || nwins == 0)
+static inline size_t ca_occlusion_max_index_for_clip_for_mode(ca_dirty_rect_t dirty,
+                                                              const ca_window_snapshot_t *wins,
+                                                              size_t nwins, int blur_enabled,
+                                                              int include_fluid_touch,
+                                                              int32_t titlebar_h, float scale) {
+    if ((!blur_enabled && !include_fluid_touch) || wins == NULL || nwins == 0)
         return nwins;
     for (size_t wi = 0; wi < nwins; wi++) {
         const ca_window_snapshot_t *w = &wins[wi];
         if (w->menubar_extra || w->w <= 0 || w->h <= 0 ||
-            w->backdrop_material <= SL_BACKDROP_MATERIAL_NONE ||
-            w->backdrop_material > SL_BACKDROP_MATERIAL_MAX)
+            !ca_window_uses_backdrop_blur(w->backdrop_material, blur_enabled))
             continue;
         int32_t fx = w->x;
         int32_t fy = w->titled ? (w->y - titlebar_h) : w->y;
@@ -213,7 +247,7 @@ static inline size_t ca_occlusion_max_index_for_clip(ca_dirty_rect_t dirty,
         int32_t fh = w->titled ? (w->h + titlebar_h) : w->h;
         float blur_r =
             sl_backdrop_resolve_blur_radius(w->backdrop_material, w->backdrop_blur_radius, scale);
-        int32_t pad = sl_backdrop_blur_pad(blur_r);
+        int32_t pad = ca_window_backdrop_blur_pad(w->backdrop_material, blur_r);
         int32_t rx0 = fx - pad;
         int32_t ry0 = fy - pad;
         int32_t rx1 = fx + fw + pad;
@@ -222,6 +256,14 @@ static inline size_t ca_occlusion_max_index_for_clip(ca_dirty_rect_t dirty,
             return wi;
     }
     return nwins;
+}
+
+static inline size_t ca_occlusion_max_index_for_clip(ca_dirty_rect_t dirty,
+                                                     const ca_window_snapshot_t *wins, size_t nwins,
+                                                     int blur_enabled, int32_t titlebar_h,
+                                                     float scale) {
+    return ca_occlusion_max_index_for_clip_for_mode(dirty, wins, nwins, blur_enabled, 0, titlebar_h,
+                                                    scale);
 }
 
 typedef struct ca_server_stats {
@@ -1479,7 +1521,8 @@ static inline void ca_sort_dirty_rects_scanline(ca_dirty_rect_t *rects, int coun
     for (int i = 1; i < count; i++) {
         ca_dirty_rect_t key = rects[i];
         int j = i - 1;
-        while (j >= 0 && (rects[j].y0 > key.y0 || (rects[j].y0 == key.y0 && rects[j].x0 > key.x0))) {
+        while (j >= 0 &&
+               (rects[j].y0 > key.y0 || (rects[j].y0 == key.y0 && rects[j].x0 > key.x0))) {
             rects[j + 1] = rects[j];
             j--;
         }
