@@ -701,6 +701,7 @@ CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font) {
     if (kt == NULL) return NULL;
     NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
     CFStringRef ps = CTFontCopyPostScriptName(font);
+    CFURLRef url = ps ? _EdenCTFontManagerCopyURLForPostScriptName(ps) : NULL;
     if (ps) { [attrs setObject:(id)ps forKey:(id)kCTFontNameAttribute]; CFRelease(ps); }
     [attrs setObject:[NSNumber numberWithDouble:CTFontGetSize(font)] forKey:(id)kCTFontSizeAttribute];
     NSDictionary *variation = [kt variation];
@@ -708,6 +709,7 @@ CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font) {
     NSString *usage = [kt uiUsage];
     if (usage) [attrs setObject:usage forKey:(id)kCTFontDescriptorTextStyleAttribute];
     _EdenCTFontDescriptor *result = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
+    if (url) { [result setURL:url]; CFRelease(url); }
     [result setSourceCGFont:[kt cgFont]];
     _EdenCTFontDescriptorSetSystemUIFont((CTFontDescriptorRef)result, [kt isUIFont]);
     return (CTFontDescriptorRef)result;
@@ -926,11 +928,21 @@ CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef l
        Monospaced parent fonts (e.g. JetBrainsMono) MUST cascade to DejaVuSansMono
        before proportional DejaVuSans so terminal Braille/box-drawing stays fixed-width. */
     static const char *const kProportionalCascade[] = {
-        "Inter-Regular", "JetBrainsMono-Regular",    "LiberationSerif-Regular",
-        "DejaVuSans",    "NotoSansSymbols2-Regular", "Noto Color Emoji",
+        "Inter-Regular",          "LiberationSans-Regular",
+        "LiberationSerif-Regular", "DejaVuSans",
+        "NotoSansDevanagari-Regular", "NotoSansBengali-Regular",
+        "NotoSansTelugu-Regular", "NotoSansTamil-Regular",
+        "NotoSansGujarati-Regular", "NotoSansKannada-Regular",
+        "NotoSansMalayalam-Regular", "NotoSansGurmukhi-Regular",
+        "NotoSansSymbols2-Regular", "Noto Color Emoji",
     };
     static const char *const kMonoCascade[] = {
-        "JetBrainsMono-Regular",    "DejaVuSansMono",   "LiberationMono-Regular", "DejaVuSans",
+        "JetBrainsMono-Regular",  "DejaVuSansMono",
+        "LiberationMono-Regular", "DejaVuSans",
+        "NotoSansDevanagari-Regular", "NotoSansBengali-Regular",
+        "NotoSansTelugu-Regular", "NotoSansTamil-Regular",
+        "NotoSansGujarati-Regular", "NotoSansKannada-Regular",
+        "NotoSansMalayalam-Regular", "NotoSansGurmukhi-Regular",
         "NotoSansSymbols2-Regular", "Noto Color Emoji",
     };
     BOOL isMono = font ? ((CTFontGetSymbolicTraits(font) & kCTFontTraitMonoSpace) != 0) : NO;

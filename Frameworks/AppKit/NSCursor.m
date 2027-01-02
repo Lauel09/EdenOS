@@ -441,6 +441,8 @@ static NSMutableArray *_cursorStack=nil;
    return shared;
 }
 
+static BOOL sEdenCursorHiddenUntilMouseMoves = NO;
+
 +(void)hide {
    [[NSDisplay currentDisplay] hideCursor];
 }
@@ -450,10 +452,17 @@ static NSMutableArray *_cursorStack=nil;
 }
 
 +(void)setHiddenUntilMouseMoves:(BOOL)flag {
-   if(flag)
-    [self hide];
-   else
-    [self unhide];
+   if(flag){
+    if(!sEdenCursorHiddenUntilMouseMoves){
+     sEdenCursorHiddenUntilMouseMoves=YES;
+     [self hide];
+    }
+   } else {
+    if(sEdenCursorHiddenUntilMouseMoves){
+     sEdenCursorHiddenUntilMouseMoves=NO;
+     [self unhide];
+    }
+   }
 }
 
 -(id)initWithImage:(NSImage *)image foregroundColorHint:(NSColor *)foregroundHint backgroundColorHint:(NSColor *)backgroundHint hotSpot:(NSPoint)hotSpot {

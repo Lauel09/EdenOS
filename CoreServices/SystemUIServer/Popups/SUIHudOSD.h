@@ -87,6 +87,9 @@ void SUIHudStateHide(SUIHudState *state);
 
 void SUIHudComputeRectPt(int displayWidthPt, int displayHeightPt, double widthPt, double heightPt,
                          double *outXPt, double *outYPt);
+void SUIHudComputeRectForMenuBarPt(int displayWidthPt, int displayHeightPt, double widthPt,
+                                   double heightPt, double menuBarHeightPt, double *outXPt,
+                                   double *outYPt);
 void SUIHudComputeLayout(const HSUITheme *theme, SUIHudLayout *outLayout);
 void SUIHudDrawContent(HSUICanvas *canvas, const HSUITheme *theme, const SUIHudState *state,
                        const SUIHudLayout *layout);

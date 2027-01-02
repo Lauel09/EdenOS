@@ -4059,7 +4059,7 @@ int SLSSetHarmonyPreferences(CGSConnectionID cid, const SLHarmonyPreferences *pr
     req.mask = prefs->mask ? prefs->mask : SL_HARMONY_PREF_ALL;
     req.theme_family = prefs->theme_family;
     req.accent_color = prefs->accent_color;
-    req.backdrop_blur = prefs->enable_backdrop_blur ? 1u : 0u;
+    req.backdrop_blur = prefs->enable_backdrop_blur > 2u ? 2u : prefs->enable_backdrop_blur;
     req.reduce_motion = prefs->reduce_motion ? 1u : 0u;
     req.increase_contrast = prefs->increase_contrast ? 1u : 0u;
     if (prefs->theme_id[0] != '\0') {

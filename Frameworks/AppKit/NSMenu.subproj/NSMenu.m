@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindow.h>
@@ -453,6 +454,20 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 }
 
 -(BOOL)performKeyEquivalent:(NSEvent *)event {
+    if ([_delegate respondsToSelector:@selector(menuHasKeyEquivalent:forEvent:target:action:)]) {
+        id target = nil;
+        SEL action = NULL;
+        if ([_delegate menuHasKeyEquivalent:self forEvent:event target:&target action:&action]) {
+            if (action != NULL)
+                return [NSApp sendAction:action to:target from:self];
+            return YES;
+        }
+        return NO;
+    }
+
+    if ([_delegate respondsToSelector:@selector(menuNeedsUpdate:)])
+        [_delegate menuNeedsUpdate:self];
+
     int       i,count=[_itemArray count];
     NSString *characters=[event charactersIgnoringModifiers];
     unsigned  modifiers=[event modifierFlags];
@@ -561,7 +576,7 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 
 -(CGFloat)menuBarHeight {
    if([NSApp mainMenu]==self)
-    return HM_MENUBAR_HEIGHT_PT;
+    return [NSAppearance _harmonyMenuBarHeight];
    return 0.0;
 }
 
@@ -602,10 +617,18 @@ static BOOL _menuBarVisible=YES;
 }
 
 -(void)cancelTracking {
+   if(_isTracking){
+    _isTracking=NO;
+    return;
+   }
    [self _closeTrackingWindow];
 }
 
 -(void)cancelTrackingWithoutAnimation {
+   if(_isTracking){
+    _isTracking=NO;
+    return;
+   }
    [self _closeTrackingWindow];
 }
 
@@ -716,11 +739,12 @@ static BOOL _menuBarVisible=YES;
     return NO;
 
    NSMenuBarView *barView=[[[NSMenuBarView alloc] initWithMenu:self] autorelease];
-   [barView setFrameSize:NSMakeSize([[NSScreen mainScreen] frame].size.width, HM_MENUBAR_HEIGHT_PT)];
+   CGFloat menuBarH=[NSAppearance _harmonyMenuBarHeight];
+   [barView setFrameSize:NSMakeSize([[NSScreen mainScreen] frame].size.width, menuBarH)];
    NSRect itemRect=[barView rectForMenuAtIndex:index];
    CGFloat screenHeight=[[NSScreen mainScreen] frame].size.height;
    [window setFrameTopLeftPoint:NSMakePoint(NSMinX(itemRect)+4.0,
-                                            screenHeight-HM_MENUBAR_HEIGHT_PT)];
+                                            screenHeight-menuBarH)];
    [window orderFront:nil];
    return [submenu _trackWindow:window];
 }

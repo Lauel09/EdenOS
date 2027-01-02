@@ -32,10 +32,8 @@ static const double kSUIStripDividerTrailPt = 7.0;
 static const double kSUIStripClientGapPt = 6.0;
 static const double kSUIStripClientIconSlotW = 20.0;
 static const double kSUIStripClientIconPt = 16.0;
-static const double kSUIStripClientPadPt = 14.0;
+static const double kSUIStripClientPadPt = HM_STATUS_BAR_CONTENT_PADDING_PT;
 static const double kSUIStripClientMinW = 26.0;
-static const double kSUIStripPillInsetYPt = 3.0;
-static const double kSUIStripPillRadiusPt = 4.5;
 static const double kSUIStripBuiltinSymbolPt = 16.0;
 static const double kSUIStripAudioSymbolPt = 16.5;
 static const double kSUIStripClockFontPt = 13.0;
@@ -256,9 +254,12 @@ static void sui_strip_draw_pill(HSUICanvas *canvas, const HSUITheme *theme, HSUI
             int32_t sw = (int32_t)llround(slot.width * canvas->scale);
             int32_t sh = (int32_t)llround(slot.height * canvas->scale);
             if (sw > 0 && sh > 1) {
-                HSUICanvasFillRectPx(canvas, sx, 0, sw, 1, HSUIColorFromRGBA8(117, 147, 245, 255));
-                HSUICanvasFillRectPx(canvas, sx, sh - 1, sw, 1,
-                                     HSUIColorFromRGBA8(18, 70, 213, 255));
+                if (theme->palette.menuBarSelectionBorderTop.a8 > 0)
+                    HSUICanvasFillRectPx(canvas, sx, 0, sw, 1,
+                                         theme->palette.menuBarSelectionBorderTop);
+                if (theme->palette.menuBarSelectionBorderBottom.a8 > 0)
+                    HSUICanvasFillRectPx(canvas, sx, sh - 1, sw, 1,
+                                         theme->palette.menuBarSelectionBorderBottom);
             }
         } else {
             double alpha = theme->dark ? 0.14 : 0.10;
@@ -268,11 +269,17 @@ static void sui_strip_draw_pill(HSUICanvas *canvas, const HSUITheme *theme, HSUI
         }
         return;
     }
+    double inset = theme->metrics.menuBarSelectionInsetY;
+    double radius = theme->metrics.menuBarSelectionRadius;
+    if (inset < 0.0)
+        inset = 0.0;
+    if (radius < 0.0)
+        radius = 0.0;
     double alpha = active ? (theme->dark ? 0.23 : 0.17) : (theme->dark ? 0.14 : 0.10);
-    HSUIColor fill = HSUIColorScaleAlpha(theme->palette.label, alpha);
-    HSUIRectPt pill = HSUIRectMake(slot.x, kSUIStripPillInsetYPt, slot.width,
-                                   slot.height - 2.0 * kSUIStripPillInsetYPt);
-    HSUICanvasFillRoundedRectPt(canvas, pill, kSUIStripPillRadiusPt, fill);
+    HSUIColor fill = active ? theme->palette.menuBarSelectionTop
+                            : HSUIColorScaleAlpha(theme->palette.label, alpha);
+    HSUIRectPt pill = HSUIRectMake(slot.x, inset, slot.width, slot.height - 2.0 * inset);
+    HSUICanvasFillRoundedRectPt(canvas, pill, radius, fill);
 }
 
 bool SUIStatusStripDrawCanvas(HSUICanvas *canvas, const HSUITheme *theme,
@@ -283,28 +290,55 @@ bool SUIStatusStripDrawCanvas(HSUICanvas *canvas, const HSUITheme *theme,
 
     bool classicBar = sui_strip_is_classic(theme);
     const double h = layout->heightPt;
-    if (classicBar) {
-        /* Solid metallic grey Mavericks vertical gradient + bright specular crown + dark bottom
-         * hairline (zero blur). */
-        sui_strip_fill_vgrad_pt(canvas, HSUIRectMake(0.0, 0.0, layout->widthPt, h - 1.0),
-                                theme->palette.menuBarTop, theme->palette.menuBarBottom);
-        if (!theme->dark)
-            HSUICanvasFillRectPx(canvas, 0, 0, canvas->widthPx, 1,
-                                 HSUIColorFromRGBA8(255, 255, 255, 185));
-        HSUICanvasFillRectPt(canvas, HSUIRectMake(0.0, h - 1.0, layout->widthPt, 1.0),
-                             theme->palette.menuBarSeparator);
-    } else {
-        /* Transparent surface so SkyLightServer's frosted translucent menubar shows
-         * seamlessly beneath all status icons and CoreText clock. */
-        HSUICanvasClear(canvas, HSUIColorFromRGBA8(0, 0, 0, 0));
+    HSUICanvasClear(canvas, HSUIColorFromRGBA8(0, 0, 0, 0));
+
+    /* Tahoe / Golden Gate Modern translucent top bar always uses white ink
+     * regardless of Light vs Dark appearance. Classic and High-Contrast opaque
+     * bars retain their appearance's ink tokens for WCAG AA contrast. */
+    HSUITheme adaptedTheme = *theme;
+    if (!classicBar && !theme->highContrast && !theme->dark) {
+        CUIHarmonyAppearance inkApp = CUIHarmonyAppearanceDark;
+        double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+        adaptedTheme.dark = true;
+        if (CUIHarmonyThemeCopyColorForId(theme->themeId, inkApp, theme->accent, "labelColor", &r,
+                                          &g, &b, &a)) {
+            adaptedTheme.palette.label =
+                HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
+                                   (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
+        } else {
+            adaptedTheme.palette.label = HSUIColorFromRGBA8(255, 255, 255, 255);
+        }
+        if (CUIHarmonyThemeCopyColorForId(theme->themeId, inkApp, theme->accent,
+                                          "secondaryLabelColor", &r, &g, &b, &a)) {
+            adaptedTheme.palette.secondaryLabel =
+                HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
+                                   (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
+        } else {
+            adaptedTheme.palette.secondaryLabel = HSUIColorFromRGBA8(230, 230, 230, 255);
+        }
+        if (CUIHarmonyThemeCopyColorForId(theme->themeId, inkApp, theme->accent,
+                                          "menuBarSelectionTopColor", &r, &g, &b, &a)) {
+            adaptedTheme.palette.menuBarSelectionTop =
+                HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
+                                   (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
+        }
+        if (CUIHarmonyThemeCopyColorForId(theme->themeId, inkApp, theme->accent,
+                                          "menuBarSelectionTextColor", &r, &g, &b, &a)) {
+            adaptedTheme.palette.menuBarSelectionText =
+                HSUIColorFromRGBA8((uint8_t)llround(r * 255.0), (uint8_t)llround(g * 255.0),
+                                   (uint8_t)llround(b * 255.0), (uint8_t)llround(a * 255.0));
+        } else {
+            adaptedTheme.palette.menuBarSelectionText = HSUIColorFromRGBA8(255, 255, 255, 255);
+        }
+        theme = &adaptedTheme;
     }
 
-    bool classicLight = classicBar && !theme->dark;
-    HSUIColor fg = classicLight ? HSUIColorFromRGBA8(0, 0, 0, 255) : theme->palette.label;
+    HSUIColor fg = theme->palette.label;
     HSUIColor dimFg = theme->palette.secondaryLabel;
     HSUIColor mutedFg = theme->palette.systemRed;
-    HSUIColor activeInk = HSUIColorFromRGBA8(255, 255, 255, 255);
-    HSUIColor embossInk = HSUIColorFromRGBA8(255, 255, 255, 135);
+    HSUIColor activeInk = theme->palette.menuBarSelectionText;
+    HSUIColor embossInk = theme->palette.menuBarTextEmboss;
+    bool hasEmboss = (embossInk.a8 > 0);
     const double cy = h * 0.5;
 
     /* 1. Clock */
@@ -314,38 +348,38 @@ bool SUIStatusStripDrawCanvas(HSUICanvas *canvas, const HSUITheme *theme,
     sui_strip_draw_pill(canvas, theme, layout->clockRect, clockActive,
                         snap->hoverBuiltin == SUI_POPOVER_CLOCK);
     HSUIFontStyle clockStyle = classicBar ? HSUIFontStyleMedium : HSUIFontStyleRegular;
-    if (classicLight && !clockActive) {
+    if (hasEmboss && !clockActive) {
         HSUIRectPt embRect = HSUIRectMake(layout->clockRect.x, layout->clockRect.y + 1.0,
                                           layout->clockRect.width, layout->clockRect.height);
         HSUICanvasDrawText(canvas, embRect, clockText, kSUIStripClockFontPt, clockStyle,
                            HSUITextAlignCenter, embossInk, false, NULL, NULL);
     }
     HSUICanvasDrawText(canvas, layout->clockRect, clockText, kSUIStripClockFontPt, clockStyle,
-                       HSUITextAlignCenter, (classicBar && clockActive) ? activeInk : fg, false,
-                       NULL, NULL);
+                       HSUITextAlignCenter, clockActive ? activeInk : fg, false, NULL, NULL);
 
     /* 2. Appearance */
     bool appActive = (snap->activePopover == SUI_POPOVER_APPEARANCE);
     sui_strip_draw_pill(canvas, theme, layout->appearanceRect, appActive,
                         snap->hoverBuiltin == SUI_POPOVER_APPEARANCE);
     double appCx = layout->appearanceRect.x + layout->appearanceRect.width * 0.5;
-    if (classicLight && !appActive) {
+    if (hasEmboss && !appActive) {
         (void)HSUICanvasDrawSymbol(canvas, appCx, cy + 1.0,
                                    snap->darkMode ? "moon.fill" : "sun.max.fill",
                                    kSUIStripBuiltinSymbolPt, embossInk);
     }
     (void)HSUICanvasDrawSymbol(canvas, appCx, cy, snap->darkMode ? "moon.fill" : "sun.max.fill",
-                               kSUIStripBuiltinSymbolPt,
-                               (classicBar && appActive) ? activeInk : fg);
+                               kSUIStripBuiltinSymbolPt, appActive ? activeInk : fg);
 
     /* 3. Wi-Fi / Network */
     bool wifiActive = (snap->activePopover == SUI_POPOVER_NETWORK);
     sui_strip_draw_pill(canvas, theme, layout->wifiRect, wifiActive,
                         snap->hoverBuiltin == SUI_POPOVER_NETWORK);
     bool netActive = (snap->wifiUp || snap->netUp);
-    HSUIColor wifiInk = (classicBar && wifiActive) ? activeInk : (netActive ? fg : dimFg);
+    HSUIColor wifiInk =
+        wifiActive ? activeInk : (netActive ? fg : HSUIColorScaleAlpha(fg, 0.80));
+    (void)dimFg;
     double wifiCx = layout->wifiRect.x + layout->wifiRect.width * 0.5;
-    if (classicLight && !wifiActive) {
+    if (hasEmboss && !wifiActive) {
         (void)HSUICanvasDrawSymbol(canvas, wifiCx, cy + 0.5, netActive ? "wifi" : "wifi.slash",
                                    kSUIStripAudioSymbolPt, embossInk);
     }
@@ -357,9 +391,9 @@ bool SUIStatusStripDrawCanvas(HSUICanvas *canvas, const HSUITheme *theme,
     sui_strip_draw_pill(canvas, theme, layout->soundRect, soundActive,
                         snap->hoverBuiltin == SUI_POPOVER_SOUND);
     const char *sndSym = sui_strip_sound_symbol(snap->audioVolume, snap->audioMuted);
-    HSUIColor sndInk = (classicBar && soundActive) ? activeInk : (snap->audioMuted ? mutedFg : fg);
+    HSUIColor sndInk = soundActive ? activeInk : (snap->audioMuted ? mutedFg : fg);
     double sndCx = layout->soundRect.x + layout->soundRect.width * 0.5;
-    if (classicLight && !soundActive) {
+    if (hasEmboss && !soundActive) {
         (void)HSUICanvasDrawSymbol(canvas, sndCx, cy + 1.0, sndSym, kSUIStripAudioSymbolPt,
                                    embossInk);
     }
@@ -378,20 +412,24 @@ bool SUIStatusStripDrawCanvas(HSUICanvas *canvas, const HSUITheme *theme,
             continue;
         HSUIRectPt slot = layout->clientRects[k];
         bool hovered = (snap->hoverItemId == itemId);
-        if (classicBar) {
-            if (hovered) {
+        if (hovered) {
+            if (classicBar) {
                 HSUIColor fill =
                     HSUIColorScaleAlpha(theme->palette.label, theme->dark ? 0.14 : 0.10);
                 HSUICanvasFillRectPt(
                     canvas, HSUIRectMake(slot.x, 0.0, slot.width, slot.height - 1.0), fill);
+            } else {
+                double inset = theme->metrics.menuBarSelectionInsetY;
+                double radius = theme->metrics.menuBarSelectionRadius;
+                if (inset < 0.0)
+                    inset = 0.0;
+                if (radius < 0.0)
+                    radius = 0.0;
+                HSUIRectPt pill =
+                    HSUIRectMake(slot.x, inset, slot.width, slot.height - 2.0 * inset);
+                HSUICanvasFillRoundedRectPt(canvas, pill, radius,
+                                            theme->palette.menuBarSelectionTop);
             }
-        } else {
-            HSUIColor pillFill =
-                hovered ? HSUIColorScaleAlpha(theme->palette.accent, 0.38)
-                        : HSUIColorScaleAlpha(theme->palette.label, theme->dark ? 0.09 : 0.06);
-            HSUIRectPt pill = HSUIRectMake(slot.x, kSUIStripPillInsetYPt, slot.width,
-                                           slot.height - 2.0 * kSUIStripPillInsetYPt);
-            HSUICanvasFillRoundedRectPt(canvas, pill, kSUIStripPillRadiusPt, pillFill);
         }
 
         bool hasIcon = (it->iconSurface != NULL || it->iconPixels != NULL);
@@ -575,8 +613,8 @@ bool SUIStatusStripApplyTheme(SUIStatusStrip *strip, const HSUITheme *theme) {
         return false;
     strip->theme = *theme;
     strip->hasTheme = true;
-    /* Keep status strip backdrop transparent (no blur/shadow) over SkyLight's
-     * menubar; only cache the live theme palette for rendering. */
+    if (theme->metrics.menuBarHeight > 0.0)
+        strip->heightPt = theme->metrics.menuBarHeight;
     return true;
 }
 

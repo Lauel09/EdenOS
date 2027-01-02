@@ -52,6 +52,7 @@
 
 @interface DockMenuService () {
     NSInteger _selectedCommand;
+    __weak NSMenu *_activeMenu;
 }
 - (NSMenu *)buildMenuForEntries:(NSArray<DockMenuEntry *> *)entries;
 - (void)dockMenuItemSelected:(NSMenuItem *)sender;
@@ -138,13 +139,22 @@
     }
     CGFloat appKitY = (screenH > 0.0) ? (screenH - (CGFloat)screenTopLeft.y)
                                       : (CGFloat)screenTopLeft.y;
+    _activeMenu = menu;
     [menu popUpMenuPositioningItem:nil
                         atLocation:NSMakePoint((CGFloat)screenTopLeft.x, appKitY)
                             inView:nil];
+    _activeMenu = nil;
     NSInteger command = _selectedCommand;
     _selectedCommand = -1;
     if (handler != nil) {
         handler(command);
+    }
+}
+
+- (void)cancelActiveMenu {
+    NSMenu *menu = _activeMenu;
+    if (menu != nil) {
+        [menu cancelTracking];
     }
 }
 

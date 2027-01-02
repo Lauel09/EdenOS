@@ -51,6 +51,10 @@ NS_ASSUME_NONNULL_BEGIN
      atScreenTopLeft:(DockPoint)screenTopLeft
              handler:(void (^)(NSInteger command))handler;
 
+/* Cancels any currently tracking Dock NSMenu (e.g. when a global IOHID click
+ * lands outside the menu window). */
+- (void)cancelActiveMenu;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -95,7 +95,9 @@ NSImage *SSSystemSymbolImage(NSString *symbolName, CGFloat pointSize, NSColor *t
 @property (nonatomic, readwrite) NSInteger themeFamily;
 @property (nonatomic, readwrite, copy) NSString *themeId;
 @property (nonatomic, readwrite) NSInteger accentIndex;
+@property (nonatomic, readwrite) NSInteger glassStyle;
 @property (nonatomic, readwrite) BOOL backdropBlurEnabled;
+@property (nonatomic, readwrite) BOOL reduceTransparencyEnabled;
 @property (nonatomic, readwrite, strong) NSAppearance *appearance;
 @property (nonatomic, readwrite, strong) NSColor *windowBackground;
 @property (nonatomic, readwrite, strong) NSColor *sidebarBackground;
@@ -175,9 +177,9 @@ static void *SSResolveCoreUISymbol(const char *name) {
         CFRelease(v);
     }
     if (!rawId) {
-        CFPropertyListRef fv = CFPreferencesCopyValue(
-            CFSTR("ThemeFamily"), CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
-            kCFPreferencesAnyHost);
+        CFPropertyListRef fv =
+            CFPreferencesCopyValue(CFSTR("ThemeFamily"), CFSTR("org.edenos.Harmony"),
+                                   kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         if (fv) {
             if (CFGetTypeID(fv) == CFStringGetTypeID()) {
                 char buf[64] = {0};
@@ -218,8 +220,7 @@ static void *SSResolveCoreUISymbol(const char *name) {
             char tname[64] = {0};
             if (infoFn(i, tid, sizeof(tid), tname, sizeof(tname)) && tid[0] != '\0') {
                 NSString *idStr = [NSString stringWithUTF8String:tid];
-                NSString *nameStr =
-                    tname[0] ? [NSString stringWithUTF8String:tname] : idStr;
+                NSString *nameStr = tname[0] ? [NSString stringWithUTF8String:tname] : idStr;
                 [list addObject:@{@"id" : idStr, @"name" : nameStr}];
             }
         }
@@ -282,23 +283,53 @@ static void *SSResolveCoreUISymbol(const char *name) {
     return idx;
 }
 
-+ (BOOL)isBackdropBlurEnabled {
++ (NSInteger)glassStyle {
     CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
                              kCFPreferencesAnyHost);
     if (![self activeThemeSupportsOption:@"backdropBlur"]) {
-        return NO;
-    }
-    SEL sel = NSSelectorFromString(@"_harmonyBackdropBlurEnabled");
-    if ([NSAppearance respondsToSelector:sel]) {
-        return ((BOOL (*)(id, SEL))[(id)[NSAppearance class] methodForSelector:sel])(
-            [NSAppearance class], sel);
+        return 0;
     }
     NSString *tid = [self harmonyThemeId];
     typedef bool (*def_blur_fn_t)(const char *);
-    def_blur_fn_t defFn = (def_blur_fn_t)SSResolveCoreUISymbol("CUIHarmonyThemeDefaultBackdropBlurForId");
-    BOOL en = defFn ? (defFn([tid UTF8String]) ? YES : NO) : NO;
+    def_blur_fn_t defFn =
+        (def_blur_fn_t)SSResolveCoreUISymbol("CUIHarmonyThemeDefaultBackdropBlurForId");
+    NSInteger level = (defFn && defFn([tid UTF8String])) ? 1 : 0;
+    CFPropertyListRef gv = CFPreferencesCopyValue(CFSTR("GlassStyle"), CFSTR("org.edenos.Harmony"),
+                                                  kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (gv) {
+        if (CFGetTypeID(gv) == CFNumberGetTypeID()) {
+            int32_t num = 0;
+            if (CFNumberGetValue((CFNumberRef)gv, kCFNumberSInt32Type, &num)) {
+                level = (num <= 0) ? 0 : ((num >= 2) ? 2 : 1);
+            }
+        }
+        CFRelease(gv);
+        return level;
+    }
     CFPropertyListRef v =
         CFPreferencesCopyValue(CFSTR("EnableBackdropBlur"), CFSTR("org.edenos.Harmony"),
+                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (v) {
+        if (CFGetTypeID(v) == CFBooleanGetTypeID())
+            level = CFBooleanGetValue((CFBooleanRef)v) ? 1 : 0;
+        CFRelease(v);
+    }
+    return level;
+}
+
++ (BOOL)isBackdropBlurEnabled {
+    return ([self glassStyle] > 0);
+}
+
++ (BOOL)isReduceTransparencyEnabled {
+    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                             kCFPreferencesAnyHost);
+    if (![self activeThemeSupportsOption:@"increaseContrast"]) {
+        return NO;
+    }
+    BOOL en = NO;
+    CFPropertyListRef v =
+        CFPreferencesCopyValue(CFSTR("IncreaseContrast"), CFSTR("org.edenos.Harmony"),
                                kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     if (v) {
         if (CFGetTypeID(v) == CFBooleanGetTypeID())
@@ -309,15 +340,18 @@ static void *SSResolveCoreUISymbol(const char *name) {
 }
 
 - (void)_applyDark:(BOOL)dark
-           themeId:(NSString *)themeId
-       themeFamily:(NSInteger)fam
-       accentIndex:(NSInteger)acc
-      backdropBlur:(BOOL)blur {
+               themeId:(NSString *)themeId
+           themeFamily:(NSInteger)fam
+           accentIndex:(NSInteger)acc
+            glassStyle:(NSInteger)glassStyle
+    reduceTransparency:(BOOL)reduceTrans {
     self.dark = dark;
     self.themeId = themeId ?: @"modern";
     self.themeFamily = fam;
     self.accentIndex = acc;
-    self.backdropBlurEnabled = blur;
+    self.glassStyle = (glassStyle <= 0) ? 0 : ((glassStyle >= 2) ? 2 : 1);
+    self.backdropBlurEnabled = (self.glassStyle > 0);
+    self.reduceTransparencyEnabled = reduceTrans;
     NSAppearance *app =
         [NSAppearance appearanceNamed:(dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
     self.appearance = app;
@@ -348,10 +382,11 @@ static void *SSResolveCoreUISymbol(const char *name) {
 
 - (void)applyDark:(BOOL)dark {
     [self _applyDark:dark
-             themeId:[SSTheme harmonyThemeId]
-         themeFamily:[SSTheme harmonyThemeFamily]
-         accentIndex:[SSTheme harmonyAccentColor]
-        backdropBlur:[SSTheme isBackdropBlurEnabled]];
+                   themeId:[SSTheme harmonyThemeId]
+               themeFamily:[SSTheme harmonyThemeFamily]
+               accentIndex:[SSTheme harmonyAccentColor]
+                glassStyle:[SSTheme glassStyle]
+        reduceTransparency:[SSTheme isReduceTransparencyEnabled]];
 }
 
 + (instancetype)currentTheme {
@@ -431,20 +466,23 @@ static void *SSResolveCoreUISymbol(const char *name) {
     NSString *newTid = [self harmonyThemeId];
     NSInteger newFam = [self harmonyThemeFamily];
     NSInteger newAcc = [self harmonyAccentColor];
-    BOOL newBlur = [self isBackdropBlurEnabled];
+    NSInteger newGlass = [self glassStyle];
+    BOOL newRedTrans = [self isReduceTransparencyEnabled];
     NSAppearance *expectedApp =
         [NSAppearance appearanceNamed:(newDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
     BOOL appOutOfSync = (NSApp && expectedApp && ![[NSApp appearance] isEqual:expectedApp]);
     BOOL tidSame = (theme.themeId && [theme.themeId isEqualToString:newTid]);
     if (newDark == theme.dark && tidSame && newFam == theme.themeFamily &&
-        newAcc == theme.accentIndex && newBlur == theme.backdropBlurEnabled && !appOutOfSync) {
+        newAcc == theme.accentIndex && newGlass == theme.glassStyle &&
+        newRedTrans == theme.reduceTransparencyEnabled && !appOutOfSync) {
         return;
     }
     [theme _applyDark:newDark
-              themeId:newTid
-          themeFamily:newFam
-          accentIndex:newAcc
-         backdropBlur:newBlur];
+                   themeId:newTid
+               themeFamily:newFam
+               accentIndex:newAcc
+                glassStyle:newGlass
+        reduceTransparency:newRedTrans];
     [[NSNotificationCenter defaultCenter] postNotificationName:SSThemeChangedNotification
                                                         object:theme];
 }

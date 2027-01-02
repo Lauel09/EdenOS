@@ -608,7 +608,7 @@ void sui_stop_brightness_persistence(void) {
 SUIAppState g_sui = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
     .next_item_id = 1,
-    .pop_y = SUI_STRIP_H + 4,
+    .pop_y = CA_MENUBAR_HEIGHT + 4,
     .disp_w_px = (int)CA_DEFAULT_DISP_WIDTH,
     .disp_h_px = (int)CA_DEFAULT_DISP_HEIGHT,
     .disp_w = (int)CA_DEFAULT_DISP_WIDTH,
@@ -643,6 +643,12 @@ SUIAppState g_sui = {
     .audio_dev = kAudioObjectUnknown,
     .audio_vol = 0.75f,
 };
+
+double sui_menubar_height_pt(void) {
+    if (g_sui.hsui_theme_valid && g_sui.hsui_theme.metrics.menuBarHeight > 0.0)
+        return g_sui.hsui_theme.metrics.menuBarHeight;
+    return (double)CA_MENUBAR_HEIGHT;
+}
 
 void SUIAppStateInit(void) {
     sui_menu_store_init(&g_sui.app_menus);
@@ -1278,9 +1284,14 @@ void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer, CFNoti
     g_sui.last_sls_dark = dark;
     HSUITheme refreshed;
     memset(&refreshed, 0, sizeof(refreshed));
-    bool got_theme = HSUIThemeLoadFor((CUIHarmonyThemeFamily)fam,
-                                      dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
-                                      (CUIHarmonyAccent)acc, blur != 0, false, &refreshed);
+    /* Load via HSUIThemeLoadCurrent so IncreaseContrast / Reduce Transparency
+     * resolves HighContrastLight / HighContrastDark accurately. */
+    bool got_theme = HSUIThemeLoadCurrent(&refreshed);
+    if (!got_theme) {
+        got_theme = HSUIThemeLoadFor((CUIHarmonyThemeFamily)fam,
+                                     dark ? CUIHarmonyAppearanceDark : CUIHarmonyAppearanceLight,
+                                     (CUIHarmonyAccent)acc, blur != 0, false, &refreshed);
+    }
 
     pthread_mutex_lock(&g_sui.lock);
     g_sui.dark_mode = dark;

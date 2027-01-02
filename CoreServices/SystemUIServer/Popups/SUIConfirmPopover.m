@@ -184,9 +184,15 @@ static void sui_confirm_draw(void *ctx, HSUICanvas *canvas, const HSUITheme *the
 
     HSUIRectPt bounds = HSUIRectMake(0.0, 0.0, layout.widthPt, layout.totalHeightPt);
     HSUICanvasClear(canvas, HSUIColorFromRGBA8(0, 0, 0, 0));
+    bool opaqueFill = theme->highContrast || (theme->metrics.bevelStrength > 0.0) ||
+                      (strcmp(theme->styles.popoverStyle, "classic") == 0);
     HSUIColor bg = theme->palette.menuBackground;
-    if (!theme->backdropBlurEnabled && bg.a < 0.96)
-        bg = HSUIColorWithAlpha(bg, 0.96);
+    if (opaqueFill) {
+        if (bg.a < 0.96)
+            bg = HSUIColorWithAlpha(bg, 1.0);
+    } else {
+        bg = HSUIColorWithAlpha(bg, 0.22);
+    }
     HSUICanvasFillRoundedRectPt(canvas, bounds, layout.cornerRadiusPt, bg);
     HSUIStyleResolve(theme->styles.popoverStyle)
         ->drawSurfaceAccent(canvas, theme, bounds, layout.cornerRadiusPt);

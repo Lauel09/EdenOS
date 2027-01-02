@@ -86,3 +86,24 @@
 - Files:
   - TTF/Noto-COLRv1.ttf
     sha256: b8e25ea68db82f9e4d0aee921f4420be2be39887bd5c893a2ad98710531f9d0c
+
+## Noto Sans Indic Fallback Fonts (Devanagari, Bengali, Telugu, Tamil, Gujarati, Kannada, Malayalam, Gurmukhi)
+- Upstream: https://github.com/notofonts/noto-fonts (hinted/ttf/NotoSans*)
+- License: SIL OFL-1.1 (OFL-1.1)
+- Files:
+  - TTF/NotoSansBengali-Regular.ttf
+    sha256: 6300c5370cd688b0641343de4c786de6d412bb6c578d129dae75e93a0322dcab
+  - TTF/NotoSansDevanagari-Regular.ttf
+    sha256: 385e78e6359a9d88a0f243d53b1209d7548361ba2194e2b9ec779bcaa7e8949d
+  - TTF/NotoSansGujarati-Regular.ttf
+    sha256: 8d5c22d7b729ef2839e6d1fe2cde77b2d083907be3659bca63676baa76e01fd6
+  - TTF/NotoSansGurmukhi-Regular.ttf
+    sha256: bbde4d85fdfb998eff6921cb2c7a9a7924a1c95560a6aa9a06172530e4f596da
+  - TTF/NotoSansKannada-Regular.ttf
+    sha256: 5c804033c57f2c2844b1cd425f45b9a78d81d2f71bf358351b24258ebe168aea
+  - TTF/NotoSansMalayalam-Regular.ttf
+    sha256: 42eb462ff13e820ebbeaaec4e7b426bd1de145d02cef8b634f5a3efd376b513c
+  - TTF/NotoSansTamil-Regular.ttf
+    sha256: 6532db33b8b264abe3a098a40619feb489b5ddf5ab1d2b46e72b51eeb548001b
+  - TTF/NotoSansTelugu-Regular.ttf
+    sha256: 2c05072e8018a9be1cb0582953d9edf9a0cf129cdfb74e611de763b09c411f7f
