@@ -1,0 +1,19 @@
+diff --git a/libkern/kxld/kxld_object.c b/libkern/kxld/kxld_object.c
+index 2bb3c63..6b84e40 100644
+--- a/libkern/kxld/kxld_object.c
++++ b/libkern/kxld/kxld_object.c
+@@ -733,6 +733,14 @@ init_from_final_linked_image(KXLDObject *object, u_int *filetype_out,
+ 			break;
+ 		case LC_DYSYMTAB:
+ 			object->dysymtab_hdr = (struct dysymtab_command *) cmd_hdr;
++#if KERNEL
++			/* The running kernel is not relocated, and its relocation
++			 * entries cannot be found by their file offsets in memory.
++			 */
++			if (kxld_object_is_kernel(object)) {
++				break;
++			}
++#endif /* KERNEL */
+ 			rval = kxld_reloc_create_macho(&object->extrelocs, &object->relocator,
+ 			    (struct relocation_info *) ((void *) (my_file + object->dysymtab_hdr->extreloff)),
+ 			    object->dysymtab_hdr->nextrel);

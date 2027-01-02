@@ -1,0 +1,21 @@
+diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -11147,7 +11147,7 @@
+ {
+ 	off_t offset;
+ 	ssize_t bytesread;
+-	int error, eofflag;
++	int error, eofflag = 0;
+ 
+ 	AUDIT_ARG(fd, uap->fd);
+ 	error = getdirentries_common(uap->fd, uap->buf, uap->count,
+@@ -11171,7 +11171,7 @@
+ {
+ 	off_t offset;
+ 	ssize_t bytesread;
+-	int error, eofflag;
++	int error, eofflag = 0;
+ 	user_size_t bufsize;
+ 
+ 	AUDIT_ARG(fd, uap->fd);

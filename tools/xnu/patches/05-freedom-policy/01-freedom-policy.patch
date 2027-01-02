@@ -1,0 +1,327 @@
+FREEDOM: code signing never blocks the owner; ktrace wheel opt-in.
+
+diff --git a/bsd/kern/kern_ktrace.c b/bsd/kern/kern_ktrace.c
+index 57795c7..8246dc3 100644
+--- a/bsd/kern/kern_ktrace.c
++++ b/bsd/kern/kern_ktrace.c
+@@ -270,6 +270,8 @@ ktrace_background_active(void)
+ 	return ktrace_state == KTRACE_STATE_BG;
+ }
+ 
++static int ktrace_allow_wheel = 0;
++
+ static bool
+ _current_task_can_own_ktrace(void)
+ {
+@@ -281,6 +283,16 @@ _current_task_can_own_ktrace(void)
+ 	    KTRACE_ALLOW_ENTITLEMENT);
+ #endif /* DEVELOPMENT || DEBUG */
+ 
++	/* FREEDOM opt-in: kern.ktrace.allow_wheel lets gid 0 members in. */
++	if (!is_superuser && ktrace_allow_wheel != 0) {
++		int is_member = 0;
++		kauth_cred_t cred = kauth_cred_get();
++		if (kauth_cred_getgid(cred) == 0 ||
++		    (kauth_cred_ismember_gid(cred, 0, &is_member) == 0 && is_member)) {
++			allow_non_superuser = true;
++		}
++	}
++
+ 	return is_superuser || allow_non_superuser;
+ }
+ 
+@@ -563,6 +575,11 @@ SYSCTL_PROC(_ktrace, OID_AUTO, init_background, CTLFLAG_RW | CTLFLAG_LOCKED,
+     (void *)SYSCTL_INIT_BACKGROUND, sizeof(int),
+     ktrace_sysctl, "I", "initialize calling process as background");
+ 
++SYSCTL_NODE(_kern, OID_AUTO, ktrace, CTLFLAG_RW | CTLFLAG_LOCKED, 0, "ktrace");
++
++SYSCTL_INT(_kern_ktrace, OID_AUTO, allow_wheel, CTLFLAG_RW | CTLFLAG_LOCKED,
++    &ktrace_allow_wheel, 0, "Allow wheel group (gid 0) access to ktrace");
++
+ static int
+ ktrace_sysctl SYSCTL_HANDLER_ARGS
+ {
+diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
+index c020709..4dcba77 100644
+--- a/bsd/kern/kern_proc.c
++++ b/bsd/kern/kern_proc.c
+@@ -3783,8 +3783,9 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+ 
+ 		proc_lock(pt);
+ 		retflags = (uint32_t)proc_getcsflags(pt);
+-		if (cs_process_enforcement(pt)) {
+-			retflags |= CS_ENFORCEMENT;
++		/* FREEDOM: unsigned processes report valid and ad hoc. */
++		if ((retflags & CS_VALID) == 0) {
++			retflags |= CS_VALID | CS_ADHOC;
+ 		}
+ 		if (csproc_get_platform_binary(pt)) {
+ 			retflags |= CS_PLATFORM_BINARY;
+@@ -3792,10 +3793,8 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+ 		if (csproc_get_platform_path(pt)) {
+ 			retflags |= CS_PLATFORM_PATH;
+ 		}
+-		//Don't return CS_REQUIRE_LV if we turned it on with CS_FORCED_LV but still report CS_FORCED_LV
+-		if ((proc_getcsflags(pt) & CS_FORCED_LV) == CS_FORCED_LV) {
+-			retflags &= (~CS_REQUIRE_LV);
+-		}
++		retflags &= ~(CS_KILL | CS_KILLED | CS_HARD | CS_ENFORCEMENT |
++		    CS_REQUIRE_LV | CS_FORCED_LV);
+ 		proc_unlock(pt);
+ 
+ 		if (uaddr != USER_ADDR_NULL) {
+@@ -3804,55 +3803,16 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+ 		break;
+ 	}
+ 	case CS_OPS_MARKINVALID:
++		/* FREEDOM: never invalidate or kill. */
+ 		if (mark_invalid_allowed == false) {
+ 			error = EPERM;
+ 			goto out;
+ 		}
+-		proc_lock(pt);
+-		if ((proc_getcsflags(pt) & CS_VALID) == CS_VALID) {           /* is currently valid */
+-			proc_csflags_clear(pt, CS_VALID);       /* set invalid */
+-			cs_process_invalidated(pt);
+-			if ((proc_getcsflags(pt) & CS_KILL) == CS_KILL) {
+-				proc_csflags_set(pt, CS_KILLED);
+-				proc_unlock(pt);
+-				if (cs_debug) {
+-					printf("CODE SIGNING: marked invalid by pid %d: "
+-					    "p=%d[%s] honoring CS_KILL, final status 0x%x\n",
+-					    proc_selfpid(), proc_getpid(pt), pt->p_comm,
+-					    (unsigned int)proc_getcsflags(pt));
+-				}
+-				psignal(pt, SIGKILL);
+-			} else {
+-				proc_unlock(pt);
+-			}
+-		} else {
+-			proc_unlock(pt);
+-		}
+-
+ 		break;
+ 
+ 	case CS_OPS_MARKHARD:
+-		proc_lock(pt);
+-		proc_csflags_set(pt, CS_HARD);
+-		if ((proc_getcsflags(pt) & CS_VALID) == 0) {
+-			/* @@@ allow? reject? kill? @@@ */
+-			proc_unlock(pt);
+-			error = EINVAL;
+-			goto out;
+-		} else {
+-			proc_unlock(pt);
+-		}
+-		break;
+-
+ 	case CS_OPS_MARKKILL:
+-		proc_lock(pt);
+-		proc_csflags_set(pt, CS_KILL);
+-		if ((proc_getcsflags(pt) & CS_VALID) == 0) {
+-			proc_unlock(pt);
+-			psignal(pt, SIGKILL);
+-		} else {
+-			proc_unlock(pt);
+-		}
++		/* FREEDOM: accepted, without effect. */
+ 		break;
+ 
+ 	case CS_OPS_PIDOFFSET:
+@@ -3867,18 +3827,26 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+ 		tvp = pt->p_textvp;
+ 		toff = pt->p_textoff;
+ 
+-		if (tvp == NULLVP || usize != sizeof(cdhash_info.hash)) {
++		if (usize != sizeof(cdhash_info.hash) || uaddr == USER_ADDR_NULL) {
+ 			proc_rele(pt);
+ 			return EINVAL;
+ 		}
+ 
+-		error = vn_getcdhash(tvp, toff, cdhash_info.hash, &cdhash_info.type);
+-		proc_rele(pt);
+-
+-		if (error == 0) {
+-			error = copyout(cdhash_info.hash, uaddr, sizeof(cdhash_info.hash));
++		error = ENOENT;
++		if (tvp != NULLVP) {
++			error = vn_getcdhash(tvp, toff, cdhash_info.hash, &cdhash_info.type);
++		}
++		if (error != 0) {
++			/* FREEDOM: a stable made-up cdhash for unsigned binaries. */
++			bzero(cdhash_info.hash, sizeof(cdhash_info.hash));
++			memcpy(cdhash_info.hash, pt->p_comm,
++			    MIN(sizeof(cdhash_info.hash), sizeof(pt->p_comm)));
++			cdhash_info.hash[0] ^= (unsigned char)(proc_getpid(pt) & 0xff);
++			cdhash_info.hash[1] ^= (unsigned char)((proc_getpid(pt) >> 8) & 0xff);
+ 		}
++		proc_rele(pt);
+ 
++		error = copyout(cdhash_info.hash, uaddr, sizeof(cdhash_info.hash));
+ 		return error;
+ 
+ 	case CS_OPS_CDHASH_WITH_INFO:
+@@ -3902,38 +3870,26 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+ 		return error;
+ 
+ 	case CS_OPS_ENTITLEMENTS_BLOB: {
+-		void *start;
+-		size_t length;
++		void *start = NULL;
++		size_t length = 0;
+ 		struct cs_blob* blob;
++		CS_GenericBlob* xmlblob = NULL;
+ 
+ 		proc_lock(pt);
+-		if ((proc_getcsflags(pt) & (CS_VALID | CS_DEBUGGED)) == 0) {
+-			proc_unlock(pt);
+-			error = EINVAL;
+-			goto out;
+-		}
+ 		blob = csproc_get_blob(pt);
+ 		proc_unlock(pt);
+ 
+-		if (!blob) {
+-			error = EBADEXEC;
+-			goto out;
+-		}
+-
+-		void* osent = csblob_os_entitlements_get(blob);
+-		if (!osent) {
+-			goto out;
+-		}
+-		CS_GenericBlob* xmlblob = NULL;
+-		if (amfi != NULL && amfi->OSEntitlements_get_xml(osent, &xmlblob)) {
++		void* osent = blob ? csblob_os_entitlements_get(blob) : NULL;
++		if (osent && amfi != NULL && amfi->OSEntitlements_get_xml(osent, &xmlblob)) {
+ 			start = (void*)xmlblob;
+ 			length = (size_t)ntohl(xmlblob->length);
+-		} else {
+-			goto out;
+ 		}
+ 
++		/* FREEDOM: no entitlements reads as a zero header. */
+ 		error = csops_copy_token(start, length, usize, uaddr);
+-		kfree_data(start, length);
++		if (start != NULL) {
++			kfree_data(start, length);
++		}
+ 		goto out;
+ 	}
+ 	case CS_OPS_DER_ENTITLEMENTS_BLOB: {
+@@ -4006,86 +3962,33 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+ 			break;
+ 		}
+ 
+-		/* only allow setting a subset of all code sign flags */
+-		flags &=
+-		    CS_HARD | CS_EXEC_SET_HARD |
+-		    CS_KILL | CS_EXEC_SET_KILL |
+-		    CS_RESTRICT |
+-		    CS_REQUIRE_LV |
+-		    CS_ENFORCEMENT | CS_EXEC_SET_ENFORCEMENT;
+-
++		/* FREEDOM: only the non-killing flag takes effect. */
++		flags &= CS_RESTRICT;
+ 		proc_lock(pt);
+-		if (proc_getcsflags(pt) & CS_VALID) {
+-			if ((flags & CS_ENFORCEMENT) &&
+-			    !(proc_getcsflags(pt) & CS_ENFORCEMENT)) {
+-				vm_map_cs_enforcement_set(get_task_map(proc_task(pt)), TRUE);
+-			}
+-			proc_csflags_set(pt, flags);
+-		} else {
+-			error = EINVAL;
+-		}
++		proc_csflags_set(pt, flags);
+ 		proc_unlock(pt);
+ 
+ 		break;
+ 	}
+ 	case CS_OPS_CLEAR_LV: {
+-		/*
+-		 * This option is used to remove library validation from
+-		 * a running process. This is used in plugin architectures
+-		 * when a program needs to load untrusted libraries. This
+-		 * allows the process to maintain library validation as
+-		 * long as possible, then drop it only when required.
+-		 * Once a process has loaded the untrusted library,
+-		 * relying on library validation in the future will
+-		 * not be effective. An alternative is to re-exec
+-		 * your application without library validation, or
+-		 * fork an untrusted child.
+-		 */
+-#if !defined(XNU_TARGET_OS_OSX)
+-		// We only support dropping library validation on macOS
+-		error = ENOTSUP;
+-#else
+-		/*
+-		 * if we have the flag set, and the caller wants
+-		 * to remove it, and they're entitled to, then
+-		 * we remove it from the csflags
+-		 *
+-		 * NOTE: We are fine to poke into the task because
+-		 * we get a ref to pt when we do the proc_find
+-		 * at the beginning of this function.
+-		 *
+-		 * We also only allow altering ourselves.
+-		 */
+-		if (forself == 1 && IOTaskHasEntitlement(proc_task(pt), CLEAR_LV_ENTITLEMENT)) {
++		/* FREEDOM: a process may always drop its own library validation. */
++		if (forself == 1) {
+ 			proc_lock(pt);
+-			if (!(proc_getcsflags(pt) & CS_INSTALLER) && (pt->p_subsystem_root_path == NULL)) {
+-				proc_csflags_clear(pt, CS_REQUIRE_LV | CS_FORCED_LV);
+-				error = 0;
+-			} else {
+-				error = EPERM;
+-			}
++			proc_csflags_clear(pt, CS_REQUIRE_LV | CS_FORCED_LV);
+ 			proc_unlock(pt);
+ 		} else {
+ 			error = EPERM;
+ 		}
+-#endif
+ 		break;
+ 	}
+ 	case CS_OPS_BLOB: {
+-		void *start;
+-		size_t length;
++		void *start = NULL;
++		size_t length = 0;
+ 
+-		proc_lock(pt);
+-		if ((proc_getcsflags(pt) & (CS_VALID | CS_DEBUGGED)) == 0) {
+-			proc_unlock(pt);
+-			error = EINVAL;
+-			break;
+-		}
+-		proc_unlock(pt);
+-		// Don't need to lock here as not accessing CSFLAGS
+-		error = cs_blob_get(pt, &start, &length);
+-		if (error) {
+-			goto out;
++		/* FREEDOM: an unsigned binary has an empty blob. */
++		if (cs_blob_get(pt, &start, &length) != 0) {
++			start = NULL;
++			length = 0;
+ 		}
+ 
+ 		error = csops_copy_token(start, length, usize, uaddr);
+@@ -4110,12 +4013,10 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+ 		memset(fakeheader, 0, sizeof(fakeheader));
+ 
+ 		proc_lock(pt);
+-		if ((proc_getcsflags(pt) & (CS_VALID | CS_DEBUGGED)) == 0) {
+-			proc_unlock(pt);
+-			error = EINVAL;
+-			break;
+-		}
+ 		identity = ops == CS_OPS_TEAMID ? csproc_get_teamid(pt) : cs_identity_get(pt);
++		if (identity == NULL && ops == CS_OPS_IDENTITY) {
++			identity = pt->p_comm;
++		}
+ 		proc_unlock(pt);
+ 
+ 		if (identity == NULL) {

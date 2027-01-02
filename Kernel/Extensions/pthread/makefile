@@ -33,6 +33,8 @@ CFLAGS = -DXNU_KERNEL_PRIVATE -DMACH_KERNEL_PRIVATE \
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT}
 LDFLAGS += --target=aarch64-apple-darwin19
+.endif
+
 # 12377 kernel headers: pthread callbacks renamed the thread/port slots to
 # their pinned/immovable variants. XNU12377_HDRS holds just the headers
 # this kext shares with the kernel (sys/pthread_shims.h); prepend it so it
@@ -42,7 +44,6 @@ CFLAGS := -DPTHREAD_12377_SHIMS ${CFLAGS}
 .endif
 .if defined(XNU12377_HDRS)
 CFLAGS := -I${XNU12377_HDRS} ${CFLAGS}
-.endif
 .endif
 
 .include <rvn.kext.mk>

@@ -1,0 +1,90 @@
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+index 648cb70..ac4ed4d 100644
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1227,6 +1227,51 @@ gc_update_color(int color, boolean_t fore)
+ 	gc_ops.update_color(color, fore);
+ }
+ 
++#if defined(__x86_64__)
++/*
++ * Panic text for a screen that the text console does not own: the window
++ * server has it, or console output goes to a serial port that the machine
++ * does not have. Draws glyphs straight from iso_font into the framebuffer,
++ * with no allocation and no lock, and stops at the bottom so that the panic
++ * message stays visible.
++ */
++void
++vc_panic_putc(char c)
++{
++	static unsigned int col, row;
++	unsigned int cols = vinfo.v_width / ISO_CHAR_WIDTH;
++	unsigned int rows = vinfo.v_height / ISO_CHAR_HEIGHT;
++	unsigned int depth = vinfo.v_depth & 0xff;
++	const unsigned char *glyph;
++
++	if (!panic_active() || (gc_enabled && !console_is_serial()) ||
++	    !vinfo.v_baseaddr || (depth != 30 && depth != 32) || !cols) {
++		return;
++	}
++	if (c == '\n' || col >= cols) {
++		col = 0;
++		row++;
++		if (c == '\n') {
++			return;
++		}
++	}
++	if (c == '\r' || row >= rows) {
++		return;
++	}
++	glyph = iso_font + (unsigned char)c * ISO_CHAR_HEIGHT;
++	for (unsigned int y = 0; y < ISO_CHAR_HEIGHT; y++) {
++		volatile uint32_t *pixel = (volatile uint32_t *)(vinfo.v_baseaddr +
++		    (row * ISO_CHAR_HEIGHT + y) * vinfo.v_rowbytes) +
++		    col * ISO_CHAR_WIDTH;
++
++		for (unsigned int x = 0; x < ISO_CHAR_WIDTH; x++) {
++			pixel[x] = (glyph[y] & (1u << x)) ? 0xFFFFFFFF : 0;
++		}
++	}
++	col++;
++}
++#endif /* __x86_64__ */
++
+ void
+ vcputc_options(char c, __unused bool poll)
+ {
+diff --git a/osfmk/kern/printf.c b/osfmk/kern/printf.c
+index 01085b3..469ce76 100644
+--- a/osfmk/kern/printf.c
++++ b/osfmk/kern/printf.c
+@@ -976,12 +976,19 @@ ravyn_klog(int level, const char *fmt, ...)
+ #define sptm_serial_putc(c)
+ #endif
+ 
++#if defined(__x86_64__)
++extern void vc_panic_putc(char c);
++#endif
++
+ void
+ consdebug_putc(char c)
+ {
+ 	console_write_char(c);
+ 
+ 	debug_putc(c);
++#if defined(__x86_64__)
++	vc_panic_putc(c);
++#endif
+ 
+ 	/* Ignore `disable_serial_output` for early panic serial output from `sptm_serial_putc()`. */
+ 	if (!console_is_serial() && !disable_serial_output && (PE_kputc != NULL) && PE_kputc != console_write_unbuffered) {
+@@ -998,6 +1005,9 @@ consdebug_putc_unbuffered(char c)
+ 	console_write_unbuffered(c);
+ 
+ 	debug_putc(c);
++#if defined(__x86_64__)
++	vc_panic_putc(c);
++#endif
+ 
+ 	/* Ignore `disable_serial_output` for early panic serial output from `sptm_serial_putc()`. */
+ 	if (!console_is_serial() && !disable_serial_output && (PE_kputc != NULL) && PE_kputc != console_write_unbuffered) {
