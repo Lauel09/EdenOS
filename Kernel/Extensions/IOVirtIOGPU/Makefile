@@ -4,7 +4,7 @@ SUBDIR =
 KEXT = IOVirtIOGPU
 KERNEL_PRIVATE = yes
 INFO_PLIST = Info.plist
-BUNDLE_IDENTIFIER = org.puredarwin.driver.IOVirtIOGPU
+BUNDLE_IDENTIFIER = org.edenos.driver.IOVirtIOGPU
 BUNDLE_VERSION = 1.0.0
 
 CXXSTD = gnu++11
