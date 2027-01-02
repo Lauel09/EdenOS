@@ -30,7 +30,7 @@ ifeq ($(EDEN_ARCH),arm64)
   EDEN_TRIPLE      := aarch64-apple-darwin
   EDEN_CLANG_ARCH  := arm64
   EDEN_SYSROOT     := $(EDEN_BUILD_DIR)/sysroot-arm64
-  EDEN_SDKROOT     := $(or $(realpath $(EDEN_BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include/../..),$(EDEN_BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk)
+  EDEN_SDKROOT     := $(EDEN_BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk
   EDEN_CPU_FLAGS   :=
 else ifeq ($(filter $(EDEN_ARCH),amd64 x86_64),$(EDEN_ARCH))
   EDEN_ARCH        := amd64
@@ -69,6 +69,7 @@ EDEN_COMMON_CFLAGS := \
   $(EDEN_CPU_FLAGS) \
   -mmacosx-version-min=$(EDEN_MACOS_VERSION_MIN) \
   -isysroot $(EDEN_SDKROOT) \
+  -Wno-incompatible-sysroot \
   -I$(EDEN_ROOT)/include
 
 EDEN_COMMON_LDFLAGS := \

@@ -2,9 +2,11 @@
 SUBDIR =
 MK_WERROR = no
 LIB = corecrypto
-SRCS = impl.c
+.PATH: ${.CURDIR}/..
+SRCS = impl.c corecrypto_stubs.c
 
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-I${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS \
 	-Wno-nullability-completeness
 LDFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-current_version,1922.0.25 -Wl,-compatibility_version,1.0.0 \
