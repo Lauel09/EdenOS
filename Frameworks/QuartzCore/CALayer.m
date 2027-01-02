@@ -266,7 +266,12 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
    }
 
    _context=context;
-   [_sublayers makeObjectsPerformSelector:@selector(_setContext:) withObject:context];
+   NSArray *snapshot = nil;
+   @synchronized(self) {
+    snapshot = [_sublayers retain];
+   }
+   [snapshot makeObjectsPerformSelector:@selector(_setContext:) withObject:context];
+   [snapshot release];
 }
 
 -(CALayer *)superlayer {
@@ -274,18 +279,26 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(NSArray *)sublayers {
-   return _sublayers;
+   NSArray *snapshot = nil;
+   @synchronized(self) {
+    snapshot = [_sublayers retain];
+   }
+   return [snapshot autorelease];
 }
 
 -(void)setSublayers:(NSArray *)sublayers {
-   for (CALayer *old in _sublayers)
-    if ([sublayers indexOfObjectIdenticalTo:old] == NSNotFound)
+   NSArray *newSublayers = [sublayers copy];
+   NSArray *oldSublayers = nil;
+   @synchronized(self) {
+    oldSublayers = _sublayers;
+    _sublayers = newSublayers;
+   }
+   for (CALayer *old in oldSublayers)
+    if ([newSublayers indexOfObjectIdenticalTo:old] == NSNotFound)
      [old _setSuperLayer:nil];
-   sublayers=[sublayers copy];
-   [_sublayers release];
-   _sublayers=sublayers;
-   [_sublayers makeObjectsPerformSelector:@selector(_setSuperLayer:) withObject:self];
-   [_sublayers makeObjectsPerformSelector:@selector(_setContext:) withObject:_context];
+   [oldSublayers release];
+   [newSublayers makeObjectsPerformSelector:@selector(_setSuperLayer:) withObject:self];
+   [newSublayers makeObjectsPerformSelector:@selector(_setContext:) withObject:_context];
 }
 
 -(id)delegate {
@@ -419,14 +432,23 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(id)contents {
-   return _contents;
+   id c = nil;
+   @synchronized(self) {
+      c = [_contents retain];
+   }
+   return [c autorelease];
 }
 
 -(void)setContents:(id)value {
-   BOOL changed=(_contents!=value);
-   value=[value retain];
-   [_contents release];
-   _contents=value;
+   id oldContents = nil;
+   BOOL changed = NO;
+   value = [value retain];
+   @synchronized(self) {
+      changed = (_contents != value);
+      oldContents = _contents;
+      _contents = value;
+   }
+   [oldContents release];
    if(changed)
     eden_layer_request_host_redraw(self, _bounds);
 }
@@ -723,9 +745,14 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(void)_removeSublayer:(CALayer *)child {
-   if (_sublayers == nil)
+   NSArray *current = nil;
+   @synchronized(self) {
+      current = [_sublayers retain];
+   }
+   if (current == nil)
       return;
-   NSMutableArray *layers=[_sublayers mutableCopy];
+   NSMutableArray *layers=[current mutableCopy];
+   [current release];
    [layers removeObjectIdenticalTo:child];
    [self setSublayers:layers];
    [layers release];
@@ -738,10 +765,15 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
    if (oldParent != nil && oldParent != self)
       [oldParent _removeSublayer:layer];
    [oldParent release];
-   if (_sublayers == nil)
+   NSArray *current = nil;
+   @synchronized(self) {
+      current = [_sublayers retain];
+   }
+   if (current == nil)
       [self setSublayers:[NSArray arrayWithObject:layer]];
    else
-      [self setSublayers:[_sublayers arrayByAddingObject:layer]];
+      [self setSublayers:[current arrayByAddingObject:layer]];
+   [current release];
 }
 
 -(void)insertSublayer:(CALayer *)layer atIndex:(unsigned)index {
@@ -751,7 +783,12 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
    if (oldParent != nil && oldParent != self)
       [oldParent _removeSublayer:layer];
    [oldParent release];
-   NSMutableArray *layers=_sublayers ? [_sublayers mutableCopy] : [[NSMutableArray alloc] init];
+   NSArray *current = nil;
+   @synchronized(self) {
+      current = [_sublayers retain];
+   }
+   NSMutableArray *layers=current ? [current mutableCopy] : [[NSMutableArray alloc] init];
+   [current release];
 
    if(index>[layers count])
     index=(unsigned)[layers count];
@@ -761,7 +798,12 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(void)insertSublayer:(CALayer *)layer above:(CALayer *)sibling {
-   NSUInteger index=[_sublayers indexOfObjectIdenticalTo:sibling];
+   NSArray *current = nil;
+   @synchronized(self) {
+      current = [_sublayers retain];
+   }
+   NSUInteger index=[current indexOfObjectIdenticalTo:sibling];
+   [current release];
 
    if(index==NSNotFound)
     [self addSublayer:layer];
@@ -770,7 +812,12 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(void)insertSublayer:(CALayer *)layer below:(CALayer *)sibling {
-   NSUInteger index=[_sublayers indexOfObjectIdenticalTo:sibling];
+   NSArray *current = nil;
+   @synchronized(self) {
+      current = [_sublayers retain];
+   }
+   NSUInteger index=[current indexOfObjectIdenticalTo:sibling];
+   [current release];
 
    if(index==NSNotFound)
     [self addSublayer:layer];
@@ -779,12 +826,21 @@ static void eden_layer_schedule_display(CALayer *layer, CGRect rect) {
 }
 
 -(void)replaceSublayer:(CALayer *)layer with:(CALayer *)other {
-   if (_sublayers == nil || layer == nil || other == nil)
+   if (layer == nil || other == nil)
       return;
-   NSUInteger index=[_sublayers indexOfObjectIdenticalTo:layer];
-   if (index == NSNotFound)
+   NSArray *current = nil;
+   @synchronized(self) {
+      current = [_sublayers retain];
+   }
+   if (current == nil)
       return;
-   NSMutableArray *layers=[_sublayers mutableCopy];
+   NSUInteger index=[current indexOfObjectIdenticalTo:layer];
+   if (index == NSNotFound) {
+      [current release];
+      return;
+   }
+   NSMutableArray *layers=[current mutableCopy];
+   [current release];
    [layers replaceObjectAtIndex:index withObject:other];
 
    [self setSublayers:layers];
@@ -950,17 +1006,21 @@ static void eden_draw_image_for_layer(CALayer *self, CGContextRef context, CGRec
          CGContextFillRect(context, _bounds);
    }
 
-   if (_contents != nil) {
+   id contents = nil;
+   @synchronized(self) {
+      contents = [_contents retain];
+   }
+   if (contents != nil) {
       Class o2ImgCls = NSClassFromString(@"O2Image");
       CFTypeID (*cgImageTypeID)(void) =
          (CFTypeID (*)(void))dlsym(RTLD_DEFAULT, "CGImageGetTypeID");
-      if (o2ImgCls != Nil && [_contents isKindOfClass:o2ImgCls]) {
-         eden_draw_image_for_layer(self, context, _bounds, (CGImageRef)_contents);
+      if (o2ImgCls != Nil && [contents isKindOfClass:o2ImgCls]) {
+         eden_draw_image_for_layer(self, context, _bounds, (CGImageRef)contents);
       } else if (cgImageTypeID != NULL &&
-                 CFGetTypeID((CFTypeRef)_contents) == cgImageTypeID()) {
-         eden_draw_image_for_layer(self, context, _bounds, (CGImageRef)_contents);
-      } else if (CFGetTypeID((CFTypeRef)_contents) == IOSurfaceGetTypeID()) {
-         IOSurfaceRef surf = (IOSurfaceRef)_contents;
+                 CFGetTypeID((CFTypeRef)contents) == cgImageTypeID()) {
+         eden_draw_image_for_layer(self, context, _bounds, (CGImageRef)contents);
+      } else if (CFGetTypeID((CFTypeRef)contents) == IOSurfaceGetTypeID()) {
+         IOSurfaceRef surf = (IOSurfaceRef)contents;
          if (IOSurfaceLock(surf, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
             size_t sw = IOSurfaceGetWidth(surf);
             size_t sh = IOSurfaceGetHeight(surf);
@@ -1023,39 +1083,11 @@ static void eden_draw_image_for_layer(CALayer *self, CGContextRef context, CGRec
                            dst[x * 4 + 3] = 255;
                         }
                      }
-                     CFDataRef cfd = CFDataCreate(kCFAllocatorDefault, bgra, (CFIndex)totalBytes);
-                     free(bgra);
-                     if (cfd != NULL) {
-                        CGDataProviderRef prov = CGDataProviderCreateWithCFData(cfd);
-                        CFRelease(cfd);
-                        if (prov != NULL) {
-                           CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-                           CGImageRef img = CGImageCreate(
-                              sw, sh, 8, 32, bgraBpr, cs,
-                              kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
-                              prov, NULL, false, kCGRenderingIntentDefault);
-                           CGColorSpaceRelease(cs);
-                           CGDataProviderRelease(prov);
-                           if (img != NULL) {
-                              eden_draw_image_for_layer(self, context, _bounds, img);
-                              CGImageRelease(img);
-                           }
-                        }
-                     }
-                  }
-               }
-            } else {
-               void *base = IOSurfaceGetBaseAddress(surf);
-               size_t sbpr = IOSurfaceGetBytesPerRow(surf);
-               if (base != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4) {
-                  CFDataRef cfd = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)base, sbpr * sh);
-                  if (cfd != NULL) {
-                     CGDataProviderRef prov = CGDataProviderCreateWithCFData(cfd);
-                     CFRelease(cfd);
+                     CGDataProviderRef prov = CGDataProviderCreateWithData(NULL, bgra, totalBytes, NULL);
                      if (prov != NULL) {
                         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
                         CGImageRef img = CGImageCreate(
-                           sw, sh, 8, 32, sbpr, cs,
+                           sw, sh, 8, 32, bgraBpr, cs,
                            kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
                            prov, NULL, false, kCGRenderingIntentDefault);
                         CGColorSpaceRelease(cs);
@@ -1065,12 +1097,33 @@ static void eden_draw_image_for_layer(CALayer *self, CGContextRef context, CGRec
                            CGImageRelease(img);
                         }
                      }
+                     free(bgra);
+                  }
+               }
+            } else {
+               void *base = IOSurfaceGetBaseAddress(surf);
+               size_t sbpr = IOSurfaceGetBytesPerRow(surf);
+               if (base != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4) {
+                  CGDataProviderRef prov = CGDataProviderCreateWithData(NULL, base, sbpr * sh, NULL);
+                  if (prov != NULL) {
+                     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                     CGImageRef img = CGImageCreate(
+                        sw, sh, 8, 32, sbpr, cs,
+                        kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
+                        prov, NULL, false, kCGRenderingIntentDefault);
+                     CGColorSpaceRelease(cs);
+                     CGDataProviderRelease(prov);
+                     if (img != NULL) {
+                        eden_draw_image_for_layer(self, context, _bounds, img);
+                        CGImageRelease(img);
+                     }
                   }
                }
             }
             IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
          }
       }
+      [contents release];
    }
 
    [self _renderContentInContext:context];
@@ -1138,11 +1191,16 @@ static void eden_draw_image_for_layer(CALayer *self, CGContextRef context, CGRec
 }
 
 -(void)_renderSublayersInContext:(CGContextRef)context {
-   NSUInteger childCount=[_sublayers count];
+   NSArray *snapshot = nil;
+   @synchronized(self) {
+      snapshot = [_sublayers retain];
+   }
+   NSUInteger childCount=[snapshot count];
    for (NSUInteger i=0;i<childCount;i++) {
-      CALayer *child=[_sublayers objectAtIndex:i];
+      CALayer *child=[snapshot objectAtIndex:i];
       [self _renderSublayer:child inContext:context];
    }
+   [snapshot release];
 }
 
 -(BOOL)needsDisplay {

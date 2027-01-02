@@ -2436,6 +2436,114 @@ static inline O2AffineTransform createImageToSurfaceTransform(O2ImageRef image,O
    O2ImageRef softMask=O2ImageGetMask(image);
         
    O2AffineTransform imageToSurface=createImageToSurfaceTransform(image,rect,gState->_deviceSpaceTransform);
+
+   /* Fast path: axis-aligned 1:1 integer-translated (or pure Y-flipped) 32-bit
+      BGRA image onto a 32-bit BGRA surface with rect-only clip and full alpha.
+      Bypasses FreeType polygon rasterization for IOSurface/CALayer blits. */
+   if (softMask == NULL && _clipMask == nil && _clipContext == nil &&
+       gState->_alpha >= 0.9999f &&
+       (gState->_blendMode == kO2BlendModeNormal || gState->_blendMode == kO2BlendModeCopy) &&
+       fabsf(imageToSurface.b) < 1e-4f && fabsf(imageToSurface.c) < 1e-4f &&
+       fabsf(imageToSurface.a - 1.0f) < 1e-4f &&
+       (fabsf(imageToSurface.d - 1.0f) < 1e-4f || fabsf(imageToSurface.d + 1.0f) < 1e-4f)) {
+      long tx = lroundf(imageToSurface.tx);
+      long ty = lroundf(imageToSurface.ty);
+      if (fabsf(imageToSurface.tx - (O2Float)tx) < 1e-4f &&
+          fabsf(imageToSurface.ty - (O2Float)ty) < 1e-4f) {
+         O2Surface *targetSurface = ([self->_layerStack count] > 0)
+            ? O2LayerGetSurface([self->_layerStack lastObject])
+            : self->_surface;
+         O2BitmapInfo srcBI = O2ImageGetBitmapInfo(image);
+         O2BitmapInfo dstBI = targetSurface ? O2ImageGetBitmapInfo(targetSurface) : 0;
+         O2ImageAlphaInfo srcAlpha = (O2ImageAlphaInfo)(srcBI & kO2BitmapAlphaInfoMask);
+         O2ImageAlphaInfo dstAlpha = (O2ImageAlphaInfo)(dstBI & kO2BitmapAlphaInfoMask);
+         BOOL srcBGRA = (O2ImageGetBitsPerComponent(image) == 8 &&
+                         O2ImageGetBitsPerPixel(image) == 32 &&
+                         (srcBI & kO2BitmapByteOrderMask) == kO2BitmapByteOrder32Little &&
+                         (srcAlpha == kO2ImageAlphaPremultipliedFirst || srcAlpha == kO2ImageAlphaNoneSkipFirst));
+         uint8_t *dstBase = targetSurface ? (uint8_t *)[targetSurface pixelBytes] : NULL;
+         BOOL dstBGRA = (targetSurface != nil &&
+                         dstBase != NULL &&
+                         O2ImageGetBitsPerComponent(targetSurface) == 8 &&
+                         O2ImageGetBitsPerPixel(targetSurface) == 32 &&
+                         (dstBI & kO2BitmapByteOrderMask) == kO2BitmapByteOrder32Little &&
+                         (dstAlpha == kO2ImageAlphaPremultipliedFirst || dstAlpha == kO2ImageAlphaNoneSkipFirst));
+         O2DataProvider *prov = srcBGRA ? O2ImageGetDataProvider(image) : nil;
+         if (srcBGRA && dstBGRA && prov != nil && [prov isDirectAccess]) {
+            size_t imgW = O2ImageGetWidth(image);
+            size_t imgH = O2ImageGetHeight(image);
+            size_t srcBpr = O2ImageGetBytesPerRow(image);
+            const uint8_t *srcBase = (const uint8_t *)[prov bytes];
+            size_t srcLen = [prov length];
+            if (srcBase != NULL && imgW > 0 && imgH > 0 && srcBpr >= imgW * 4 &&
+                srcLen >= (imgH - 1) * srcBpr + imgW * 4) {
+               BOOL flipY = (imageToSurface.d < 0.0f);
+               long dstX0 = tx;
+               long dstX1 = tx + (long)imgW;
+               long dstY0 = flipY ? (ty - (long)imgH) : ty;
+               long dstY1 = flipY ? ty : (ty + (long)imgH);
+
+               long clipX0 = _vpx > 0 ? _vpx : 0;
+               long clipY0 = _vpy > 0 ? _vpy : 0;
+               long clipX1 = _vpx + _vpwidth;
+               long clipY1 = _vpy + _vpheight;
+               long dstW = (long)O2ImageGetWidth(targetSurface);
+               long dstH = (long)O2ImageGetHeight(targetSurface);
+               if (clipX1 > dstW) clipX1 = dstW;
+               if (clipY1 > dstH) clipY1 = dstH;
+
+               if (dstX0 < clipX0) dstX0 = clipX0;
+               if (dstY0 < clipY0) dstY0 = clipY0;
+               if (dstX1 > clipX1) dstX1 = clipX1;
+               if (dstY1 > clipY1) dstY1 = clipY1;
+
+               if (dstX0 < dstX1 && dstY0 < dstY1) {
+                  size_t copyW = (size_t)(dstX1 - dstX0);
+                  long srcX0 = dstX0 - tx;
+                  size_t dstBpr = O2ImageGetBytesPerRow(targetSurface);
+                  BOOL opaqueCopy = (gState->_blendMode == kO2BlendModeCopy ||
+                                     srcAlpha == kO2ImageAlphaNoneSkipFirst);
+
+                  O2SurfaceLock(targetSurface);
+                  for (long dy = dstY0; dy < dstY1; dy++) {
+                     long sy = flipY ? (ty - 1 - dy) : (dy - ty);
+                     const uint32_t *srcRow = (const uint32_t *)(srcBase + (size_t)sy * srcBpr) + srcX0;
+                     uint32_t *dstRow = (uint32_t *)(dstBase + (size_t)dy * dstBpr) + dstX0;
+                     if (opaqueCopy) {
+                        if (srcAlpha == kO2ImageAlphaNoneSkipFirst && dstAlpha == kO2ImageAlphaPremultipliedFirst) {
+                           for (size_t x = 0; x < copyW; x++)
+                              dstRow[x] = srcRow[x] | 0xFF000000u;
+                        } else {
+                           memcpy(dstRow, srcRow, copyW * 4);
+                        }
+                     } else {
+                        for (size_t x = 0; x < copyW; x++) {
+                           uint32_t s = srcRow[x];
+                           uint32_t sa = s >> 24;
+                           if (sa == 0xFFu) {
+                              dstRow[x] = s;
+                           } else if (sa != 0u) {
+                              uint32_t d = dstRow[x];
+                              uint32_t invA = 255u - sa;
+                              uint32_t rb = (s & 0x00FF00FFu) + ((((d & 0x00FF00FFu) * invA + 0x00800080u) >> 8) & 0x00FF00FFu);
+                              uint32_t ag = ((s >> 8) & 0x00FF00FFu) + (((((d >> 8) & 0x00FF00FFu) * invA + 0x00800080u) >> 8) & 0x00FF00FFu);
+                              if (rb & 0x01000000u) rb = (rb & 0x0000FFFFu) | 0x00FF0000u;
+                              if (rb & 0x00000100u) rb = (rb & 0xFFFF0000u) | 0x000000FFu;
+                              if (ag & 0x01000000u) ag = (ag & 0x0000FFFFu) | 0x00FF0000u;
+                              if (ag & 0x00000100u) ag = (ag & 0xFFFF0000u) | 0x000000FFu;
+                              dstRow[x] = (rb & 0x00FF00FFu) | ((ag & 0x00FF00FFu) << 8);
+                           }
+                        }
+                     }
+                  }
+                  O2SurfaceUnlock(targetSurface);
+               }
+               return;
+            }
+         }
+      }
+   }
+
    O2AffineTransform maskToSurface=(softMask==NULL)?O2AffineTransformIdentity:createImageToSurfaceTransform(softMask,rect,gState->_deviceSpaceTransform);
 
    O2Point p0=O2PointApplyAffineTransform(O2PointMake(0, 0),imageToSurface);
