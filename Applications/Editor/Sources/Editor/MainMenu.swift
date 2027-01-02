@@ -5,9 +5,7 @@
 
 import AppKit
 
-/// The Editor menu bar: Editor, File, Edit, Format, View, Window. Only
-/// commands that actually work are installed; later milestones add the
-/// ruler, page, property and encoding-editor panels.
+/// The Editor menu bar: Editor, File, Edit, Format, View, Window.
 enum MainMenu {
     static func build(delegate: EditorAppDelegate) -> NSMenu {
         let main = NSMenu()
@@ -20,6 +18,8 @@ enum MainMenu {
         editorMenu.addItem(withTitle: "About Editor",
                            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                            keyEquivalent: "")
+        editorMenu.addItem(.separator())
+        add(editorMenu, "Settings…", #selector(EditorAppDelegate.showPreferences(_:)), ",", target: delegate)
         editorMenu.addItem(.separator())
         editorMenu.addItem(withTitle: "Hide Editor", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = editorMenu.addItem(withTitle: "Hide Others",
@@ -49,6 +49,8 @@ enum MainMenu {
         add(fileMenu, "Duplicate", #selector(NSDocument.duplicate(_:)), "s", [.command, .shift])
         add(fileMenu, "Rename…", #selector(NSDocument.rename(_:)))
         fileMenu.addItem(.separator())
+        add(fileMenu, "Show Properties", #selector(EditorAppDelegate.toggleProperties(_:)), "p", [.command, .option], target: delegate)
+        fileMenu.addItem(.separator())
         add(fileMenu, "Print…", Selector(("printDocument:")), "p")
 
         // MARK: Edit
@@ -71,8 +73,11 @@ enum MainMenu {
         let insertMenu = NSMenu(title: "Insert")
         add(insertMenu, "Line Break", Selector(("insertLineBreak:")))
         add(insertMenu, "Paragraph Break", Selector(("insertNewline:")))
+        add(insertMenu, "Page Break", #selector(EditorWindowController.insertPageBreak(_:)))
         insertItem.submenu = insertMenu
         editMenu.addItem(insertItem)
+        add(editMenu, "Attach Files…", #selector(EditorWindowController.chooseAndAttachFiles(_:)), "a", [.command, .shift])
+        add(editMenu, "Add Link…", #selector(EditorWindowController.addLink(_:)), "k")
         editMenu.addItem(.separator())
 
         let findItem = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
@@ -91,6 +96,9 @@ enum MainMenu {
 
         let spellingItem = NSMenuItem(title: "Spelling and Grammar", action: nil, keyEquivalent: "")
         let spellingMenu = NSMenu(title: "Spelling and Grammar")
+        add(spellingMenu, "Show Spelling and Grammar", Selector(("showGuessPanel:")), ":")
+        add(spellingMenu, "Check Document Now", Selector(("checkSpelling:")), ";")
+        spellingMenu.addItem(.separator())
         add(spellingMenu, "Check Spelling While Typing", Selector(("toggleContinuousSpellChecking:")))
         add(spellingMenu, "Check Grammar With Spelling", Selector(("toggleGrammarChecking:")))
         add(spellingMenu, "Correct Spelling Automatically", #selector(EditorWindowController.toggleAutomaticSpellingCorrection(_:)))
@@ -99,6 +107,8 @@ enum MainMenu {
 
         let substitutionsItem = NSMenuItem(title: "Substitutions", action: nil, keyEquivalent: "")
         let substitutionsMenu = NSMenu(title: "Substitutions")
+        add(substitutionsMenu, "Show Substitutions", Selector(("orderFrontSubstitutionsPanel:")))
+        substitutionsMenu.addItem(.separator())
         add(substitutionsMenu, "Smart Copy/Paste", Selector(("toggleSmartInsertDelete:")))
         add(substitutionsMenu, "Smart Quotes", Selector(("toggleAutomaticQuoteSubstitution:")))
         add(substitutionsMenu, "Smart Dashes", Selector(("toggleAutomaticDashSubstitution:")))
@@ -129,9 +139,44 @@ enum MainMenu {
         add(fontMenu, "Bold", #selector(NSFontManager.addFontTrait(_:)), "b", tag: 2, target: NSFontManager.shared)
         add(fontMenu, "Italic", #selector(NSFontManager.addFontTrait(_:)), "i", tag: 1, target: NSFontManager.shared)
         add(fontMenu, "Underline", #selector(EditorWindowController.toggleUnderline(_:)), "u")
+        add(fontMenu, "Outline", Selector(("outline:")))
         fontMenu.addItem(.separator())
         add(fontMenu, "Bigger", #selector(EditorWindowController.biggerFont(_:)), "+")
         add(fontMenu, "Smaller", #selector(EditorWindowController.smallerFont(_:)), "-")
+        fontMenu.addItem(.separator())
+
+        let kernItem = NSMenuItem(title: "Kern", action: nil, keyEquivalent: "")
+        let kernMenu = NSMenu(title: "Kern")
+        add(kernMenu, "Use Default", Selector(("useStandardKerning:")))
+        add(kernMenu, "Use None", Selector(("turnOffKerning:")))
+        add(kernMenu, "Tighten", Selector(("tightenKerning:")))
+        add(kernMenu, "Loosen", Selector(("loosenKerning:")))
+        kernItem.submenu = kernMenu
+        fontMenu.addItem(kernItem)
+
+        let ligaturesItem = NSMenuItem(title: "Ligatures", action: nil, keyEquivalent: "")
+        let ligaturesMenu = NSMenu(title: "Ligatures")
+        add(ligaturesMenu, "Use Default", Selector(("useStandardLigatures:")))
+        add(ligaturesMenu, "Use None", Selector(("turnOffLigatures:")))
+        add(ligaturesMenu, "Use All", Selector(("useAllLigatures:")))
+        ligaturesItem.submenu = ligaturesMenu
+        fontMenu.addItem(ligaturesItem)
+
+        let baselineItem = NSMenuItem(title: "Baseline", action: nil, keyEquivalent: "")
+        let baselineMenu = NSMenu(title: "Baseline")
+        add(baselineMenu, "Use Default", Selector(("unscript:")))
+        add(baselineMenu, "Superscript", Selector(("superscript:")))
+        add(baselineMenu, "Subscript", Selector(("subscript:")))
+        add(baselineMenu, "Raise", Selector(("raiseBaseline:")))
+        add(baselineMenu, "Lower", Selector(("lowerBaseline:")))
+        baselineItem.submenu = baselineMenu
+        fontMenu.addItem(baselineItem)
+
+        fontMenu.addItem(.separator())
+        add(fontMenu, "Show Colors", #selector(NSApplication.orderFrontColorPanel(_:)), "c", [.command, .shift])
+        fontMenu.addItem(.separator())
+        add(fontMenu, "Copy Style", Selector(("copyFont:")), "c", [.command, .option])
+        add(fontMenu, "Paste Style", Selector(("pasteFont:")), "v", [.command, .option])
         fontItem.submenu = fontMenu
         formatMenu.addItem(fontItem)
 
@@ -141,6 +186,24 @@ enum MainMenu {
         add(textMenu, "Center", #selector(EditorWindowController.alignCenter(_:)), "|")
         add(textMenu, "Justify", #selector(EditorWindowController.alignJustifiedText(_:)))
         add(textMenu, "Align Right", #selector(EditorWindowController.alignRight(_:)), "}")
+        textMenu.addItem(.separator())
+
+        let dirItem = NSMenuItem(title: "Writing Direction", action: nil, keyEquivalent: "")
+        let dirMenu = NSMenu(title: "Writing Direction")
+        add(dirMenu, "Paragraph: Default", Selector(("makeBaseWritingDirectionNatural:")))
+        add(dirMenu, "Paragraph: Left to Right", Selector(("makeBaseWritingDirectionLeftToRight:")))
+        add(dirMenu, "Paragraph: Right to Left", Selector(("makeBaseWritingDirectionRightToLeft:")))
+        dirMenu.addItem(.separator())
+        add(dirMenu, "Selection: Default", Selector(("makeTextWritingDirectionNatural:")))
+        add(dirMenu, "Selection: Left to Right", Selector(("makeTextWritingDirectionLeftToRight:")))
+        add(dirMenu, "Selection: Right to Left", Selector(("makeTextWritingDirectionRightToLeft:")))
+        dirItem.submenu = dirMenu
+        textMenu.addItem(dirItem)
+
+        textMenu.addItem(.separator())
+        add(textMenu, "Show Ruler", #selector(EditorWindowController.toggleRulerVisible(_:)), "r")
+        add(textMenu, "Copy Ruler", Selector(("copyRuler:")), "c", [.command, .control])
+        add(textMenu, "Paste Ruler", Selector(("pasteRuler:")), "v", [.command, .control])
         textItem.submenu = textMenu
         formatMenu.addItem(textItem)
         formatMenu.addItem(.separator())
@@ -154,6 +217,10 @@ enum MainMenu {
         let viewMenu = NSMenu(title: "View")
         viewItem.submenu = viewMenu
         add(viewMenu, "Use Dark Background for Windows", #selector(EditorWindowController.toggleDarkBackground(_:)))
+        viewMenu.addItem(.separator())
+        add(viewMenu, "Actual Size", #selector(EditorWindowController.zoomToActualSize(_:)), "0")
+        add(viewMenu, "Zoom In", #selector(EditorWindowController.zoomIn(_:)), ".", [.command, .shift])
+        add(viewMenu, "Zoom Out", #selector(EditorWindowController.zoomOut(_:)), ",", [.command, .shift])
         viewMenu.addItem(.separator())
         add(viewMenu, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
 

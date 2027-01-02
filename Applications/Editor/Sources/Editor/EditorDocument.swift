@@ -4,6 +4,7 @@
 // Year: 2027
 
 import AppKit
+import UniformTypeIdentifiers
 
 struct EditorOpenOptions {
     var encoding: String.Encoding?
@@ -36,6 +37,8 @@ final class EditorDocument: NSDocument {
     static let plainType = "public.plain-text"
     static let textType = "public.text"
 
+    static let didChangePropertiesNotification = Notification.Name("EditorDocumentDidChangeProperties")
+
     /// The single backing store shared with every window's TextKit 2 stack.
     let textStorage = NSTextStorage()
 
@@ -43,14 +46,33 @@ final class EditorDocument: NSDocument {
     var encodingForSaving: String.Encoding = .utf8
     var isReadOnly = false
     private(set) var openedIgnoringRichText = false
+    var isTransient = false
+    var scaleFactor: CGFloat = 1.0
+    var documentProperties = EditorDocumentProperties()
     var saveAccessory: EditorSaveAccessory?
 
     override init() {
         super.init()
         let defaults = UserDefaults.standard
-        let rich = defaults.object(forKey: "RichText") == nil ? true : defaults.bool(forKey: "RichText")
+        let rich = defaults.object(forKey: EditorDefaults.Key.richText) == nil
+            ? true
+            : defaults.bool(forKey: EditorDefaults.Key.richText)
         fileType = rich ? Self.rtfType : Self.plainType
+        if let defaultWriteEncoding = EditorDefaults.saveEncoding(in: defaults) {
+            encodingForSaving = defaultWriteEncoding
+        }
         textStorage.setAttributedString(NSAttributedString(string: "", attributes: Self.defaultAttributes(rich: rich)))
+    }
+
+    var isTransientAndCanBeReplaced: Bool {
+        isTransient && !isDocumentEdited && fileURL == nil && textStorage.length == 0
+    }
+
+    override func updateChangeCount(_ change: NSDocument.ChangeType) {
+        if change != .changeCleared {
+            isTransient = false
+        }
+        super.updateChangeCount(change)
     }
 
     // MARK: Types
@@ -77,14 +99,33 @@ final class EditorDocument: NSDocument {
 
     var isRichText: Bool { Self.isRichType(fileType ?? Self.plainType) }
 
+    // MARK: Document properties
+
+    var hasDocumentProperties: Bool {
+        !documentProperties.isEmpty
+    }
+
+    func clearDocumentProperties() {
+        guard !documentProperties.isEmpty else { return }
+        documentProperties = EditorDocumentProperties()
+        NotificationCenter.default.post(name: Self.didChangePropertiesNotification, object: self)
+    }
+
+    func setValue(_ value: String, forDocumentProperty property: EditorDocumentProperty) {
+        guard documentProperties[property] != value else { return }
+        documentProperties[property] = value
+        updateChangeCount(.changeDone)
+        NotificationCenter.default.post(name: Self.didChangePropertiesNotification, object: self)
+    }
+
     // MARK: Fonts and attributes
 
     static func richFont() -> NSFont {
-        NSFont(name: "Helvetica", size: 12) ?? NSFont.systemFont(ofSize: 13)
+        EditorDefaults.richFont()
     }
 
     static func plainFont() -> NSFont {
-        NSFont(name: "Menlo", size: 12) ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        EditorDefaults.plainFont()
     }
 
     static func defaultAttributes(rich: Bool) -> [NSAttributedString.Key: Any] {
@@ -129,32 +170,55 @@ final class EditorDocument: NSDocument {
         case Self.rtfType: return "rtf"
         case Self.rtfdType: return "rtfd"
         case Self.htmlType: return "html"
-        default: return "txt"
+        default:
+            let addExt = saveAccessory?.shouldAppendTxtExtension
+                ?? UserDefaults.standard.bool(forKey: EditorDefaults.Key.addExtensionToNewPlainTextFiles)
+            return addExt ? "txt" : nil
         }
     }
 
     override func prepareSavePanel(_ savePanel: NSSavePanel) -> Bool {
         saveAccessory = nil
         if !isRichText {
-            let accessory = EditorSaveAccessory(preselecting: encodingForSaving)
+            let addExt = UserDefaults.standard.bool(forKey: EditorDefaults.Key.addExtensionToNewPlainTextFiles)
+            let accessory = EditorSaveAccessory(preselecting: encodingForSaving, appendTxtExtension: addExt)
+            accessory.onAppendTxtChanged = { [weak savePanel] shouldAppend in
+                guard let savePanel else { return }
+                savePanel.allowsOtherFileTypes = !shouldAppend
+                savePanel.allowedContentTypes = shouldAppend ? [.plainText] : []
+            }
+            savePanel.allowsOtherFileTypes = !addExt
             saveAccessory = accessory
             savePanel.accessoryView = accessory.view
         }
         return true
     }
 
+    /// Promotes an RTF document to RTFD when attachments are inserted.
+    func promoteToRTFDIfNeeded() {
+        if Self.normalize(fileType ?? "") == Self.rtfType {
+            fileType = Self.rtfdType
+        }
+    }
+
     // MARK: Reading
 
     override func read(from url: URL, ofType typeName: String) throws {
+        isTransient = false
+        let defaults = UserDefaults.standard
         let type = Self.normalize(typeName)
         fileType = Self.isRichType(type) ? type : Self.plainType
         let options = EditorOpenCoordinator.shared.take(for: url)
+        let preferredEncoding = options?.encoding ?? EditorDefaults.openEncoding(in: defaults)
+        let ignoreRTF = (options?.ignoreRichText ?? false) || defaults.bool(forKey: EditorDefaults.Key.ignoreRichText)
+        let ignoreHTML = (options?.ignoreRichText ?? false) || defaults.bool(forKey: EditorDefaults.Key.ignoreHTML)
 
-        if let options, options.ignoreRichText, type == Self.rtfType || type == Self.htmlType {
+        if (type == Self.rtfType && ignoreRTF) || (type == Self.htmlType && ignoreHTML) {
             let data = try Data(contentsOf: url)
-            let decoded = EditorEncodings.decode(data, preferred: options.encoding)
+            let decoded = EditorEncodings.decode(data, preferred: preferredEncoding)
             openedIgnoringRichText = true
             fileType = Self.plainType
+            clearDocumentProperties()
             loadPlainText(decoded.text, encoding: decoded.encoding)
             return
         }
@@ -168,6 +232,7 @@ final class EditorDocument: NSDocument {
                 documentAttributes: &attributes)
             documentEncoding = .utf8
             encodingForSaving = .utf8
+            documentProperties.load(from: attributes)
             textStorage.setAttributedString(attributed)
 
         case Self.rtfType:
@@ -181,6 +246,7 @@ final class EditorDocument: NSDocument {
                 // An explicit encoding turns the HTML file into editable plain source.
                 openedIgnoringRichText = true
                 fileType = Self.plainType
+                clearDocumentProperties()
                 loadPlainText(text, encoding: encoding)
             } else {
                 try loadRichText(data: data, documentType: .html)
@@ -188,12 +254,14 @@ final class EditorDocument: NSDocument {
 
         default:
             let data = try Data(contentsOf: url)
-            let decoded = EditorEncodings.decode(data, preferred: options?.encoding)
+            let decoded = EditorEncodings.decode(data, preferred: preferredEncoding)
+            clearDocumentProperties()
             loadPlainText(decoded.text, encoding: decoded.encoding)
         }
     }
 
     override func read(from data: Data, ofType typeName: String) throws {
+        isTransient = false
         let type = Self.normalize(typeName)
         fileType = Self.isRichType(type) ? type : Self.plainType
         switch type {
@@ -206,14 +274,15 @@ final class EditorDocument: NSDocument {
                 NSLocalizedDescriptionKey: "RTFD documents can only be read from a file package."
             ])
         default:
-            let decoded = EditorEncodings.decode(data, preferred: nil)
+            let decoded = EditorEncodings.decode(data, preferred: EditorDefaults.openEncoding())
+            clearDocumentProperties()
             loadPlainText(decoded.text, encoding: decoded.encoding)
         }
     }
 
     private func loadPlainText(_ text: String, encoding: String.Encoding) {
         documentEncoding = encoding
-        encodingForSaving = encoding
+        encodingForSaving = EditorDefaults.saveEncoding() ?? encoding
         textStorage.setAttributedString(NSAttributedString(string: text, attributes: Self.defaultAttributes(rich: false)))
     }
 
@@ -225,6 +294,7 @@ final class EditorDocument: NSDocument {
             documentAttributes: &attributes)
         documentEncoding = .utf8
         encodingForSaving = .utf8
+        documentProperties.load(from: attributes)
         textStorage.setAttributedString(attributed)
     }
 
@@ -235,14 +305,15 @@ final class EditorDocument: NSDocument {
         let range = NSRange(location: 0, length: textStorage.length)
         switch type {
         case Self.rtfType:
-            return try textStorage.data(from: range, documentAttributes: [
+            var attrs: [NSAttributedString.DocumentAttributeKey: Any] = [
                 .documentType: NSAttributedString.DocumentType.rtf
-            ])
+            ]
+            documentProperties.apply(to: &attrs)
+            return try textStorage.data(from: range, documentAttributes: attrs)
         case Self.htmlType:
-            return try textStorage.data(from: range, documentAttributes: [
-                .documentType: NSAttributedString.DocumentType.html,
-                .textEncodingName: "UTF-8"
-            ])
+            var attrs = EditorDefaults.htmlDocumentAttributes()
+            documentProperties.apply(to: &attrs)
+            return try textStorage.data(from: range, documentAttributes: attrs)
         case Self.plainType, Self.textType:
             let encoding = encodingForSaving
             if let data = textStorage.string.data(using: encoding, allowLossyConversion: false) {
@@ -263,9 +334,11 @@ final class EditorDocument: NSDocument {
         let type = Self.normalize(typeName)
         if type == Self.rtfdType {
             let range = NSRange(location: 0, length: textStorage.length)
-            return try textStorage.fileWrapper(from: range, documentAttributes: [
+            var attrs: [NSAttributedString.DocumentAttributeKey: Any] = [
                 .documentType: NSAttributedString.DocumentType.rtfd
-            ])
+            ]
+            documentProperties.apply(to: &attrs)
+            return try textStorage.fileWrapper(from: range, documentAttributes: attrs)
         }
         return FileWrapper(regularFileWithContents: try data(ofType: type))
     }
@@ -274,6 +347,7 @@ final class EditorDocument: NSDocument {
                         ofType typeName: String,
                         for saveOperation: NSDocument.SaveOperationType,
                         originalContentsURL absoluteOriginalContentsURL: URL?) throws {
+        isTransient = false
         let type = Self.normalize(typeName)
         if let accessory = saveAccessory, let chosen = accessory.selectedEncoding {
             encodingForSaving = chosen
@@ -295,7 +369,8 @@ final class EditorDocument: NSDocument {
         textStorage.setAttributedString(NSAttributedString(string: string, attributes: Self.defaultAttributes(rich: false)))
         fileType = Self.plainType
         openedIgnoringRichText = false
-        encodingForSaving = documentEncoding
+        encodingForSaving = EditorDefaults.saveEncoding() ?? documentEncoding
+        clearDocumentProperties()
         updateChangeCount(.changeDone)
     }
 
@@ -305,5 +380,6 @@ final class EditorDocument: NSDocument {
         fileType = Self.rtfType
         openedIgnoringRichText = false
         updateChangeCount(.changeDone)
+        NotificationCenter.default.post(name: Self.didChangePropertiesNotification, object: self)
     }
 }

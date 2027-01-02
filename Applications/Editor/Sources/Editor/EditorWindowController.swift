@@ -9,7 +9,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
     private(set) var textView: NSTextView!
     private var contentStorage: NSTextContentStorage!
     private var textLayoutManager: NSTextLayoutManager!
-    private var scrollView: NSScrollView!
+    private(set) var scrollView: ScalingScrollView!
     private var usesDarkBackground = false
     private var themeObserver: NSObjectProtocol?
 
@@ -17,7 +17,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
 
     init(editorDocument: EditorDocument) {
         self.editorDocument = editorDocument
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 720),
+        let initialSize = Self.defaultWindowSize(rich: editorDocument.isRichText)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: initialSize),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered,
                               defer: false)
@@ -42,6 +43,17 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         }
     }
 
+    static func defaultWindowSize(rich: Bool, defaults: UserDefaults = .standard) -> NSSize {
+        let chars = max(10, defaults.integer(forKey: EditorDefaults.Key.widthInChars))
+        let lines = max(4, defaults.integer(forKey: EditorDefaults.Key.heightInChars))
+        let font = rich ? EditorDefaults.richFont(in: defaults) : EditorDefaults.plainFont(in: defaults)
+        let charWidth = max(font.maximumAdvancement.width > 0 ? font.advancement(forGlyph: font.glyph(withName: "n")).width : 7.2, 6.0)
+        let lineHeight = max(font.ascender - font.descender + font.leading, font.pointSize * 1.3)
+        let width = min(max(CGFloat(chars) * charWidth + 44, 360), 1200)
+        let height = min(max(CGFloat(lines) * lineHeight + 60, 260), 900)
+        return NSSize(width: width.rounded(), height: height.rounded())
+    }
+
     // MARK: TextKit 2 stack
 
     private func buildTextSystem() {
@@ -51,12 +63,13 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         let layout = NSTextLayoutManager()
         content.addTextLayoutManager(layout)
 
-        let container = NSTextContainer(size: NSSize(width: 680, height: CGFloat.greatestFiniteMagnitude))
+        let initialSize = window?.contentLayoutRect.size ?? NSSize(width: 680, height: 720)
+        let container = NSTextContainer(size: NSSize(width: initialSize.width, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
         container.heightTracksTextView = false
         layout.textContainer = container
 
-        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 680, height: 720), textContainer: container)
+        let tv = NSTextView(frame: NSRect(origin: .zero, size: initialSize), textContainer: container)
         guard tv.textLayoutManager != nil else {
             fatalError("Editor requires TextKit 2: NSTextView did not adopt the NSTextLayoutManager")
         }
@@ -70,6 +83,8 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         tv.usesFindBar = true
         tv.isIncrementalSearchingEnabled = true
         tv.usesFontPanel = true
+        tv.usesRuler = true
+        tv.isRulerVisible = editorDocument.isRichText && defaults.bool(forKey: EditorDefaults.Key.showRuler)
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = false
         tv.autoresizingMask = [.width]
@@ -77,21 +92,21 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         tv.textContainerInset = NSSize(width: 14, height: 14)
         tv.drawsBackground = true
-        tv.isAutomaticQuoteSubstitutionEnabled = defaults.bool(forKey: "SmartQuotes")
-        tv.isAutomaticDashSubstitutionEnabled = defaults.bool(forKey: "SmartDashes")
-        tv.isAutomaticLinkDetectionEnabled = defaults.bool(forKey: "SmartLinks")
-        tv.isAutomaticDataDetectionEnabled = defaults.bool(forKey: "DataDetectors")
-        tv.isAutomaticTextReplacementEnabled = defaults.bool(forKey: "TextReplacement")
-        tv.smartInsertDeleteEnabled = defaults.bool(forKey: "SmartCopyPaste")
-        tv.isContinuousSpellCheckingEnabled = defaults.bool(forKey: "CheckSpellingWhileTyping")
-        tv.isGrammarCheckingEnabled = defaults.bool(forKey: "CheckGrammarWithSpelling")
-        tv.isAutomaticSpellingCorrectionEnabled = defaults.bool(forKey: "CorrectSpellingAutomatically")
+        tv.isAutomaticQuoteSubstitutionEnabled = defaults.bool(forKey: EditorDefaults.Key.smartQuotes)
+        tv.isAutomaticDashSubstitutionEnabled = defaults.bool(forKey: EditorDefaults.Key.smartDashes)
+        tv.isAutomaticLinkDetectionEnabled = defaults.bool(forKey: EditorDefaults.Key.smartLinks)
+        tv.isAutomaticDataDetectionEnabled = defaults.bool(forKey: EditorDefaults.Key.dataDetectors)
+        tv.isAutomaticTextReplacementEnabled = defaults.bool(forKey: EditorDefaults.Key.textReplacement)
+        tv.smartInsertDeleteEnabled = defaults.bool(forKey: EditorDefaults.Key.smartCopyPaste)
+        tv.isContinuousSpellCheckingEnabled = defaults.bool(forKey: EditorDefaults.Key.checkSpellingWhileTyping)
+        tv.isGrammarCheckingEnabled = defaults.bool(forKey: EditorDefaults.Key.checkGrammarWithSpelling)
+        tv.isAutomaticSpellingCorrectionEnabled = defaults.bool(forKey: EditorDefaults.Key.correctSpellingAutomatically)
         tv.delegate = self
         if editorDocument.textStorage.length == 0 {
             tv.typingAttributes = EditorDocument.defaultTypingAttributes(rich: editorDocument.isRichText)
         }
 
-        let scroll = NSScrollView(frame: NSRect(origin: .zero, size: window?.contentLayoutRect.size ?? NSSize(width: 680, height: 720)))
+        let scroll = ScalingScrollView(frame: NSRect(origin: .zero, size: initialSize))
         scroll.autoresizingMask = [.width, .height]
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
@@ -99,6 +114,9 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         scroll.borderType = .noBorder
         scroll.drawsBackground = true
         scroll.documentView = tv
+        scroll.onScaleChanged = { [weak self] factor in
+            self?.editorDocument.scaleFactor = factor
+        }
         window?.contentView = scroll
         tv.frame = NSRect(origin: .zero, size: scroll.contentSize)
 
@@ -125,7 +143,6 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         super.synchronizeWindowTitleWithDocumentName()
         window?.representedURL = editorDocument.fileURL
     }
-
 
     // MARK: Theme
 
@@ -180,6 +197,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         editorDocument.convertToPlainText()
         textView.isRichText = false
         textView.importsGraphics = false
+        textView.isRulerVisible = false
         textView.typingAttributes = EditorDocument.defaultTypingAttributes(rich: false)
         textView.undoManager?.removeAllActions()
         applyTheme()
@@ -193,6 +211,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         editorDocument.convertToRichText()
         textView.isRichText = true
         textView.importsGraphics = true
+        textView.isRulerVisible = UserDefaults.standard.bool(forKey: EditorDefaults.Key.showRuler)
         textView.typingAttributes = EditorDocument.defaultTypingAttributes(rich: true)
         textView.undoManager?.removeAllActions()
         applyTheme()
@@ -207,6 +226,7 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         if !editorDocument.isReadOnly {
             window?.makeFirstResponder(textView)
         }
+        DocumentPropertiesPanelController.shared.refreshFromActiveDocument()
     }
 
     @objc func toggleDarkBackground(_ sender: Any?) {
@@ -216,6 +236,118 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
 
     @objc func toggleAutomaticSpellingCorrection(_ sender: Any?) {
         textView.isAutomaticSpellingCorrectionEnabled.toggle()
+    }
+
+    // MARK: Zoom
+
+    @objc func zoomIn(_ sender: Any?) {
+        scrollView.zoomIn(sender)
+    }
+
+    @objc func zoomOut(_ sender: Any?) {
+        scrollView.zoomOut(sender)
+    }
+
+    @objc func zoomToActualSize(_ sender: Any?) {
+        scrollView.zoomToActualSize(sender)
+    }
+
+    // MARK: Ruler
+
+    @objc func toggleRulerVisible(_ sender: Any?) {
+        guard editorDocument.isRichText else { return }
+        textView.isRulerVisible.toggle()
+    }
+
+    // MARK: Insert breaks, attachments and links
+
+    @objc func insertPageBreak(_ sender: Any?) {
+        guard !editorDocument.isReadOnly else { return }
+        textView.insertText("\u{000C}", replacementRange: textView.selectedRange())
+    }
+
+    @objc func chooseAndAttachFiles(_ sender: Any?) {
+        guard editorDocument.isRichText, !editorDocument.isReadOnly else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Attach"
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        _ = attachFiles(at: panel.urls)
+    }
+
+    @discardableResult
+    func attachFiles(at urls: [URL]) -> Int {
+        guard editorDocument.isRichText, !editorDocument.isReadOnly else { return 0 }
+        var attached = 0
+        for url in urls {
+            guard let wrapper = try? FileWrapper(url: url, options: .immediate) else { continue }
+            let attachment = NSTextAttachment(fileWrapper: wrapper)
+            let attributed = NSAttributedString(attachment: attachment)
+            let range = textView.selectedRange()
+            if textView.shouldChangeText(in: range, replacementString: attributed.string) {
+                textView.textStorage?.replaceCharacters(in: range, with: attributed)
+                textView.didChangeText()
+                textView.setSelectedRange(NSRange(location: range.location + attributed.length, length: 0))
+                attached += 1
+            }
+        }
+        if attached > 0 {
+            editorDocument.promoteToRTFDIfNeeded()
+        }
+        return attached
+    }
+
+    @objc func addLink(_ sender: Any?) {
+        guard editorDocument.isRichText, !editorDocument.isReadOnly else { return }
+        let range = textView.selectedRange()
+        var existingURLString = ""
+        if let storage = textView.textStorage, range.location < storage.length {
+            if let url = storage.attribute(.link, at: range.location, effectiveRange: nil) as? URL {
+                existingURLString = url.absoluteString
+            } else if let str = storage.attribute(.link, at: range.location, effectiveRange: nil) as? String {
+                existingURLString = str
+            }
+        }
+
+        let alert = NSAlert()
+        alert.messageText = "Add Link"
+        alert.informativeText = "Enter the destination URL for the link."
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.placeholderString = "https://example.com"
+        field.stringValue = existingURLString
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let raw = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        let normalized = raw.contains("://") || raw.hasPrefix("mailto:") ? raw : "https://\(raw)"
+        guard let url = URL(string: normalized) else { return }
+        applyLink(url, to: range)
+    }
+
+    func applyLink(_ url: URL, to range: NSRange) {
+        guard editorDocument.isRichText, !editorDocument.isReadOnly, let storage = textView.textStorage else { return }
+        if range.length == 0 {
+            let linkText = NSMutableAttributedString(string: url.absoluteString, attributes: textView.typingAttributes)
+            linkText.addAttribute(.link, value: url, range: NSRange(location: 0, length: linkText.length))
+            if textView.shouldChangeText(in: range, replacementString: linkText.string) {
+                storage.replaceCharacters(in: range, with: linkText)
+                textView.didChangeText()
+                textView.setSelectedRange(NSRange(location: range.location + linkText.length, length: 0))
+            }
+        } else {
+            if textView.shouldChangeText(in: range, replacementString: nil) {
+                storage.beginEditing()
+                storage.addAttribute(.link, value: url, range: range)
+                storage.endEditing()
+                textView.didChangeText()
+            }
+        }
     }
 
     // MARK: Rich formatting
@@ -411,6 +543,19 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         case #selector(toggleAutomaticSpellingCorrection(_:)):
             menuItem.state = textView.isAutomaticSpellingCorrectionEnabled ? .on : .off
             return true
+        case #selector(toggleRulerVisible(_:)):
+            menuItem.title = textView.isRulerVisible ? "Hide Ruler" : "Show Ruler"
+            return editorDocument.isRichText
+        case #selector(zoomIn(_:)):
+            return scrollView.scaleFactor < ScalingScrollView.maxScale - 0.001
+        case #selector(zoomOut(_:)):
+            return scrollView.scaleFactor > ScalingScrollView.minScale + 0.001
+        case #selector(zoomToActualSize(_:)):
+            return abs(scrollView.scaleFactor - 1.0) > 0.001
+        case #selector(insertPageBreak(_:)):
+            return !editorDocument.isReadOnly
+        case #selector(chooseAndAttachFiles(_:)), #selector(addLink(_:)):
+            return editorDocument.isRichText && !editorDocument.isReadOnly
         case #selector(toggleUnderline(_:)), #selector(biggerFont(_:)), #selector(smallerFont(_:)),
              #selector(alignLeft(_:)), #selector(alignCenter(_:)), #selector(alignRight(_:)), #selector(alignJustifiedText(_:)):
             return editorDocument.isRichText
@@ -421,4 +566,3 @@ final class EditorWindowController: NSWindowController, NSTextViewDelegate, NSMe
         }
     }
 }
-

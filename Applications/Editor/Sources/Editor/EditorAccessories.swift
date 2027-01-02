@@ -5,27 +5,28 @@
 
 import AppKit
 
-/// Accessory shown in the open panel: plain text encoding popup and the
-/// "Ignore rich text commands" checkbox.
+/// Accessory shown in the open panel: plain text encoding popup (synced with
+/// `EncodingManager`) and the "Ignore rich text commands" checkbox.
 final class EditorOpenAccessory: NSObject {
     let view: NSView
-    private let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
+    let popUp: EncodingPopUpButton
     private let ignoreCheckbox: NSButton
 
     override init() {
-        view = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 60))
+        let defaults = UserDefaults.standard
+        let defaultEncoding = EditorDefaults.openEncoding(in: defaults)
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 390, height: 60))
+        popUp = EncodingPopUpButton(includeDefaultEntry: true, selectedEncoding: defaultEncoding)
         ignoreCheckbox = NSButton(checkboxWithTitle: "Ignore rich text commands", target: nil, action: nil)
         super.init()
 
         let label = NSTextField(labelWithString: "Plain Text Encoding:")
-        label.frame = NSRect(x: 12, y: 34, width: 150, height: 17)
-        popUp.frame = NSRect(x: 166, y: 30, width: 200, height: 25)
-        for item in EditorEncodings.available {
-            popUp.addItem(withTitle: item.title)
-        }
-        popUp.selectItem(at: 0)
+        label.frame = NSRect(x: 12, y: 34, width: 145, height: 17)
+        popUp.frame = NSRect(x: 162, y: 30, width: 214, height: 25)
         ignoreCheckbox.frame = NSRect(x: 14, y: 6, width: 300, height: 18)
-        ignoreCheckbox.state = .off
+        let ignoreDefault = defaults.bool(forKey: EditorDefaults.Key.ignoreRichText)
+            || defaults.bool(forKey: EditorDefaults.Key.ignoreHTML)
+        ignoreCheckbox.state = ignoreDefault ? .on : .off
 
         view.addSubview(label)
         view.addSubview(popUp)
@@ -33,40 +34,52 @@ final class EditorOpenAccessory: NSObject {
     }
 
     var options: EditorOpenOptions {
-        let index = max(popUp.indexOfSelectedItem, 0)
-        return EditorOpenOptions(
-            encoding: EditorEncodings.available[index].encoding,
+        EditorOpenOptions(
+            encoding: popUp.selectedEncoding,
             ignoreRichText: ignoreCheckbox.state == .on)
     }
 }
 
-/// Accessory shown when saving a plain text document: the encoding popup.
+/// Accessory shown when saving a plain text document: the encoding popup and
+/// the "If no extension is provided, use .txt" checkbox.
 final class EditorSaveAccessory: NSObject {
     let view: NSView
-    private let popUp = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let encodings = EditorEncodings.available.filter { $0.encoding != nil }
+    let popUp: EncodingPopUpButton
+    private let appendTxtCheckbox: NSButton
+    var onAppendTxtChanged: ((Bool) -> Void)?
 
-    init(preselecting encoding: String.Encoding) {
-        view = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 42))
+    init(preselecting encoding: String.Encoding, appendTxtExtension: Bool = true) {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 66))
+        popUp = EncodingPopUpButton(includeDefaultEntry: false, selectedEncoding: encoding)
+        appendTxtCheckbox = NSButton(
+            checkboxWithTitle: "If no extension is provided, use \".txt\".",
+            target: nil,
+            action: nil)
         super.init()
 
         let label = NSTextField(labelWithString: "Plain Text Encoding:")
-        label.frame = NSRect(x: 12, y: 13, width: 150, height: 17)
-        popUp.frame = NSRect(x: 166, y: 9, width: 182, height: 25)
-        for item in encodings {
-            popUp.addItem(withTitle: item.title)
-        }
-        if let index = encodings.firstIndex(where: { $0.encoding == encoding }) {
-            popUp.selectItem(at: index)
-        }
+        label.frame = NSRect(x: 12, y: 38, width: 145, height: 17)
+        popUp.frame = NSRect(x: 162, y: 34, width: 204, height: 25)
+
+        appendTxtCheckbox.frame = NSRect(x: 14, y: 8, width: 340, height: 18)
+        appendTxtCheckbox.state = appendTxtExtension ? .on : .off
+        appendTxtCheckbox.target = self
+        appendTxtCheckbox.action = #selector(appendTxtToggled(_:))
 
         view.addSubview(label)
         view.addSubview(popUp)
+        view.addSubview(appendTxtCheckbox)
     }
 
     var selectedEncoding: String.Encoding? {
-        let index = max(popUp.indexOfSelectedItem, 0)
-        guard index < encodings.count else { return nil }
-        return encodings[index].encoding
+        popUp.selectedEncoding
+    }
+
+    var shouldAppendTxtExtension: Bool {
+        appendTxtCheckbox.state == .on
+    }
+
+    @objc private func appendTxtToggled(_ sender: NSButton) {
+        onAppendTxtChanged?(sender.state == .on)
     }
 }

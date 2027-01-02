@@ -5,23 +5,12 @@
 
 import AppKit
 
-final class EditorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class EditorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var openAccessory: EditorOpenAccessory?
     private var pendingOpens = 0
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        UserDefaults.standard.register(defaults: [
-            "RichText": true,
-            "SmartCopyPaste": true,
-            "SmartQuotes": true,
-            "SmartDashes": true,
-            "SmartLinks": true,
-            "DataDetectors": false,
-            "TextReplacement": true,
-            "CheckSpellingWhileTyping": false,
-            "CheckGrammarWithSpelling": false,
-            "CorrectSpellingAutomatically": false
-        ])
+        EditorDefaults.register()
         HarmonyTheme.shared.startObserving()
         NSApp.mainMenu = MainMenu.build(delegate: self)
     }
@@ -29,14 +18,19 @@ final class EditorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate(ignoringOtherApps: true)
         // Give LaunchServices a moment to deliver an open-document event for
-        // files passed on the command line or through `open`, then open the
-        // usual untitled document only if no document was requested.
+        // files passed on the command line or through `open`, then open a
+        // transient untitled document only if no document was requested.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             guard let self else { return }
             if self.pendingOpens == 0 && NSDocumentController.shared.documents.isEmpty {
-                NSDocumentController.shared.newDocument(nil)
-                for document in NSDocumentController.shared.documents {
-                    document.showWindows()
+                if let controller = NSDocumentController.shared as? EditorDocumentController {
+                    let doc = controller.openTransientUntitledDocument()
+                    doc?.showWindows()
+                } else {
+                    NSDocumentController.shared.newDocument(nil)
+                    for document in NSDocumentController.shared.documents {
+                        document.showWindows()
+                    }
                 }
             }
         }
@@ -90,10 +84,30 @@ final class EditorAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         openAccessory = nil
 
         guard response == .OK, !urls.isEmpty else { return }
-        EditorOpenCoordinator.shared.remember(options, for: urls)
+        if let controller = NSDocumentController.shared as? EditorDocumentController {
+            controller.rememberOpenOptions(options, for: urls)
+        } else {
+            EditorOpenCoordinator.shared.remember(options, for: urls)
+        }
         for url in urls {
             open(url)
         }
+    }
+
+    @objc func showPreferences(_ sender: Any?) {
+        PreferencesWindowController.shared.show()
+    }
+
+    @objc func toggleProperties(_ sender: Any?) {
+        DocumentPropertiesPanelController.shared.toggleWindow(sender)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleProperties(_:)) {
+            menuItem.title = DocumentPropertiesPanelController.shared.isVisible ? "Hide Properties" : "Show Properties"
+            return true
+        }
+        return true
     }
 
     // MARK: Open Recent
