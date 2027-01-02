@@ -552,6 +552,7 @@ struct processor {
 
 	/* locked by processor_start_state_lock */
 	bool                    processor_instartup;     /* between dostartup and up */
+	bool                    processor_start_failed;  /* it will never come up */
 
 	/* Locked by the processor_updown_lock */
 	bool                    processor_booted;       /* Has gone through processor_boot */
@@ -683,6 +684,9 @@ extern void             pset_node_add_pset(
 	processor_set_t         pset);
 
 extern void             processor_bootstrap(void);
+
+/* The platform gave up on starting this processor. */
+extern void             processor_abandon_start(processor_t processor);
 
 extern void             processor_init(
 	processor_t             processor,

@@ -33,6 +33,7 @@
 
 #include <i386/cpu_threads.h>
 #include <i386/cpuid.h>
+#include <i386/x86_decode.h>
 #include <i386/machine_routines.h>
 
 int force_tecs_at_idle;
@@ -244,6 +245,39 @@ static i386_cpu_info_t  cpuid_cpu_info;
 static i386_cpu_info_t  *cpuid_cpu_infop = NULL;
 
 static void
+cpuid_read_subleaf(__unused void *ctx, uint32_t leaf, uint32_t subleaf,
+    uint32_t regs[4])
+{
+	regs[eax] = leaf;
+	regs[ebx] = 0;
+	regs[ecx] = subleaf;
+	regs[edx] = 0;
+	cpuid(regs);
+}
+
+/* Readable before the cached cpuid data exists. */
+static uint32_t
+cpuid_read_vendor(void)
+{
+	uint32_t        reg[4];
+	char            vendor[13];
+
+	do_cpuid(0, reg);
+	bcopy((char *)&reg[ebx], &vendor[0], 4);
+	bcopy((char *)&reg[edx], &vendor[4], 4);
+	bcopy((char *)&reg[ecx], &vendor[8], 4);
+	vendor[12] = 0;
+
+	if (strcmp(vendor, CPUID_VID_INTEL) == 0) {
+		return CPUID_VEN_INTEL;
+	}
+	if (strcmp(vendor, CPUID_VID_AMD) == 0) {
+		return CPUID_VEN_AMD;
+	}
+	return CPUID_VEN_UNKNOWN;
+}
+
+static void
 cpuid_fn(uint32_t selector, uint32_t *result)
 {
 	do_cpuid(selector, result);
@@ -260,6 +294,10 @@ do_cwas(i386_cpu_info_t *cpuinfo, boolean_t on_slave)
 {
 	extern int force_thread_policy_tecs;
 	cwa_classifier_e wa_reqd;
+
+	if (cpuid_read_vendor() != CPUID_VEN_INTEL) {
+		return;
+	}
 
 	/*
 	 * Workaround for reclaiming perf counter 3 due to TSX memory ordering erratum.
@@ -323,19 +361,6 @@ cpuid_do_was(void)
 	do_cwas(cpuid_info(), TRUE);
 }
 
-static void
-cpuid_determine_vendor( i386_cpu_info_t * info_p )
-{
-	DBG("cpuid_determine_ven(%p)\n", info_p);
-
-	if (!strncmp(CPUID_VID_INTEL, info_p->cpuid_vendor, strlen(CPUID_VID_INTEL))) {
-		info_p->cpuid_ven = CPUID_VEN_INTEL;
-	} else if (!strncmp(CPUID_VID_AMD, info_p->cpuid_vendor, strlen(CPUID_VID_AMD))) {
-		info_p->cpuid_ven = CPUID_VEN_AMD;
-	} else {
-		info_p->cpuid_ven = CPUID_VEN_UNKNOWN;
-	}
-}
 
 static void
 cpuid_set_cache_info( i386_cpu_info_t * info_p )
@@ -346,7 +371,7 @@ cpuid_set_cache_info( i386_cpu_info_t * info_p )
 	uint32_t        linesizes[LCACHE_MAX];
 	unsigned int    i;
 	unsigned int    j;
-	boolean_t       cpuid_deterministic_supported = FALSE;
+	uint32_t        cache_leaf = 0;
 	unsigned int    dcnt = 0;
 
 	DBG("cpuid_set_cache_info(%p)\n", info_p);
@@ -354,9 +379,12 @@ cpuid_set_cache_info( i386_cpu_info_t * info_p )
 	bzero( linesizes, sizeof(linesizes));
 
 	/* Get processor cache descriptor info using leaf 2.  We don't use
-	 * this internally, but must publish it for KEXTs.
+	 * this internally, but must publish it for KEXTs. Intel only: the
+	 * leaf is reserved elsewhere.
 	 */
-	for (i = 0; i < sizeof(info_p->cache_info) / 16; i++) {
+	for (i = 0; info_p->cpuid_ven == CPUID_VEN_INTEL &&
+	    info_p->cpuid_max_basic >= 2 &&
+	    i < sizeof(info_p->cache_info) / 16; i++) {
 		/* byte 0 gives number of cpuid calls to get all descriptors */
 		if (i > 0 && i >= info_p->cache_info[0]) {
 			break;
@@ -377,14 +405,18 @@ cpuid_set_cache_info( i386_cpu_info_t * info_p )
 	 * Most processors Mac OS X supports implement this flavor of CPUID.
 	 * Loop over each cache on the processor.
 	 */
-	cpuid_fn(0, cpuid_result);
-	if (cpuid_result[eax] >= 4) {
-		cpuid_deterministic_supported = TRUE;
+	if (info_p->cpuid_ven == CPUID_VEN_AMD) {
+		/* Same layout as leaf 4. */
+		if (info_p->cpuid_max_ext >= 0x8000001D &&
+		    (info_p->cpuid_extfeatures & CPUID_EXTFEATURE_TOPOEXT)) {
+			cache_leaf = 0x8000001D;
+		}
+	} else if (info_p->cpuid_max_basic >= 4) {
+		cache_leaf = 4;
 	}
 
-	/* Bounded: a part that does not terminate the enumeration with cache type 0
-	 * would otherwise hang the machine here, before any console exists. */
-	for (index = 0; cpuid_deterministic_supported && index < 16; index++) {
+	for (index = 0; cache_leaf != 0 && index < X86_CPUID_MAX_SUBLEAF;
+	    index++) {
 		cache_type_t    type = Lnone;
 		uint32_t        cache_type;
 		uint32_t        cache_level;
@@ -396,18 +428,15 @@ cpuid_set_cache_info( i386_cpu_info_t * info_p )
 		uint32_t        cache_partitions;
 		uint32_t        colors;
 
-		reg[eax] = info_p->cpuid_ven == CPUID_VEN_INTEL ? 4 : 0x8000001D;           /* cpuid request 4 or 8000001Dh */
-		reg[ecx] = index;       /* index starting at 0 */
-		cpuid(reg);
-		DBG("cpuid(4) index=%d eax=0x%x\n", index, reg[eax]);
+		cpuid_read_subleaf(NULL, cache_leaf, index, reg);
+		DBG("cpuid(0x%x) index=%d eax=0x%x\n", cache_leaf, index,
+		    reg[eax]);
 		cache_type = bitfield32(reg[eax], 4, 0);
 		if (cache_type == 0) {
 			break;          /* no more caches */
 		}
 		cache_level             = bitfield32(reg[eax], 7, 5);
 		cache_sharing           = bitfield32(reg[eax], 25, 14) + 1;
-		info_p->cpuid_cores_per_package
-		        = bitfield32(reg[eax], 31, 26) + 1;
 		cache_linesize          = bitfield32(reg[ebx], 11, 0) + 1;
 		cache_partitions        = bitfield32(reg[ebx], 21, 12) + 1;
 		cache_associativity     = bitfield32(reg[ebx], 31, 22) + 1;
@@ -462,7 +491,8 @@ cpuid_set_cache_info( i386_cpu_info_t * info_p )
 			 * Adjust #sets to account for the N CBos
 			 * This is because addresses are hashed across CBos
 			 */
-			if (type == L3U && info_p->core_count) {
+			if (type == L3U && info_p->core_count &&
+			    cache_sets >= info_p->core_count) {
 				cache_sets = cache_sets / info_p->core_count;
 			}
 
@@ -496,15 +526,33 @@ cpuid_set_cache_info( i386_cpu_info_t * info_p )
 	}
 	DBG(" vm_cache_geometry_colors: %d\n", vm_cache_geometry_colors);
 
-	/*
-	 * If deterministic cache parameters are not available, use
-	 * something else
-	 */
-	if (info_p->cpuid_cores_per_package == 0) {
-		info_p->cpuid_cores_per_package = 1;
+	/* AMD before topology extensions: Fn8000_0005 and Fn8000_0006. */
+	if (info_p->cpuid_ven == CPUID_VEN_AMD && cache_leaf == 0 &&
+	    info_p->cpuid_max_ext >= 0x80000006) {
+		cpuid_fn(0x80000005, cpuid_result);
+		info_p->cache_size[L1D] = (cpuid_result[ecx] >> 24) * 1024;
+		info_p->cache_size[L1I] = (cpuid_result[edx] >> 24) * 1024;
+		linesizes[L1D] = cpuid_result[ecx] & 0xff;
+		linesizes[L1I] = cpuid_result[edx] & 0xff;
+		cpuid_fn(0x80000006, cpuid_result);
+		info_p->cache_size[L2U] = (cpuid_result[ecx] >> 16) * 1024;
+		linesizes[L2U] = cpuid_result[ecx] & 0xff;
+		info_p->cache_size[L3U] = (cpuid_result[edx] >> 18) * 512 * 1024;
+		linesizes[L3U] = cpuid_result[edx] & 0xff;
+		for (i = L1I; i < LCACHE_MAX; i++) {
+			info_p->cache_sharing[i] = (i == L3U) ?
+			    info_p->cpuid_logical_per_package : 1;
+			info_p->cache_partitions[i] = 1;
+		}
+	}
 
-		/* cpuid define in 1024 quantities */
-		info_p->cache_size[L2U] = info_p->cpuid_cache_size * 1024;
+	/*
+	 * If no unified cache was described, publish one: the topology needs a
+	 * last level cache.
+	 */
+	if (info_p->cache_size[L2U] == 0 && info_p->cache_size[L3U] == 0) {
+		info_p->cache_size[L2U] = (info_p->cpuid_cache_size != 0 ?
+		    info_p->cpuid_cache_size : 256) * 1024;
 		info_p->cache_sharing[L2U] = 1;
 		info_p->cache_partitions[L2U] = 1;
 
@@ -527,7 +575,7 @@ cpuid_set_cache_info( i386_cpu_info_t * info_p )
 	} else if (linesizes[L1D]) {
 		info_p->cache_linesize = linesizes[L1D];
 	} else {
-		panic("no linesize");
+		info_p->cache_linesize = 64;
 	}
 	DBG(" cache_linesize    : %d\n", info_p->cache_linesize);
 
@@ -595,7 +643,7 @@ cpuid_set_generic_info(i386_cpu_info_t *info_p)
 	bcopy((char *)&reg[ecx], &info_p->cpuid_vendor[8], 4);
 	bcopy((char *)&reg[edx], &info_p->cpuid_vendor[4], 4);
 	info_p->cpuid_vendor[12] = 0;
-	cpuid_determine_vendor(info_p);
+	info_p->cpuid_ven = cpuid_read_vendor();
 
 	/* get extended cpuid results */
 	cpuid_fn(0x80000000, reg);
@@ -659,6 +707,9 @@ cpuid_set_generic_info(i386_cpu_info_t *info_p)
 		DBG(" cpuid_cache_size    : %dKiB\n",
 		    info_p->cpuid_cache_size);
 
+	}
+
+	if (info_p->cpuid_max_ext >= 0x80000008) {
 		cpuid_fn(0x80000008, reg);
 		info_p->cpuid_address_bits_physical =
 		    bitfield32(reg[eax], 7, 0);
@@ -671,15 +722,23 @@ cpuid_set_generic_info(i386_cpu_info_t *info_p)
 	 * and bracket this with the approved procedure for reading the
 	 * the microcode version number a.k.a. signature a.k.a. BIOS ID
 	 */
-
-	/* On AMD this MSR is the read-only PATCH_LEVEL, so the zeroing write raises
-	 * an unhandled #GP this early. It still reads back, so only gate the write. */
 	if (info_p->cpuid_ven == CPUID_VEN_INTEL) {
 		wrmsr64(MSR_IA32_BIOS_SIGN_ID, 0);
 	}
 	cpuid_fn(1, reg);
-	info_p->cpuid_microcode_version =
-	    (uint32_t) (rdmsr64(MSR_IA32_BIOS_SIGN_ID) >> 32);
+	if (info_p->cpuid_ven == CPUID_VEN_INTEL) {
+		info_p->cpuid_microcode_version =
+		    (uint32_t) (rdmsr64(MSR_IA32_BIOS_SIGN_ID) >> 32);
+	} else if (info_p->cpuid_ven == CPUID_VEN_AMD &&
+	    (reg[ecx] & (1U << 31)) == 0) {        /* no hypervisor */
+		/* The AMD patch level is the low half of the same MSR. */
+		uint64_t patch_level;
+
+		if (rdmsr64_carefully(MSR_IA32_BIOS_SIGN_ID,
+		    &patch_level) == 0) {
+			info_p->cpuid_microcode_version = (uint32_t)patch_level;
+		}
+	}
 	info_p->cpuid_signature = reg[eax];
 	info_p->cpuid_stepping  = bitfield32(reg[eax], 3, 0);
 	info_p->cpuid_model     = bitfield32(reg[eax], 7, 4);
@@ -691,10 +750,16 @@ cpuid_set_generic_info(i386_cpu_info_t *info_p)
 	info_p->cpuid_features  = quad(reg[ecx], reg[edx]);
 
 	/* Get "processor flag"; necessary for microcode update matching */
-	info_p->cpuid_processor_flag = info_p->cpuid_ven == CPUID_VEN_INTEL ? (rdmsr64(MSR_IA32_PLATFORM_ID) >> 50) & 0x7 : 1;
+	if (info_p->cpuid_ven == CPUID_VEN_INTEL) {
+		uint64_t platform_id;
+
+		if (rdmsr64_carefully(MSR_IA32_PLATFORM_ID, &platform_id) == 0) {
+			info_p->cpuid_processor_flag = (platform_id >> 50) & 0x7;
+		}
+	}
 
 	/* Fold extensions into family/model */
-	if (info_p->cpuid_family == 0x0f || info_p->cpuid_family == 0x06 || info_p->cpuid_ven == CPUID_VEN_AMD) {
+	if (info_p->cpuid_family == 0x0f || info_p->cpuid_family == 0x06) {
 		info_p->cpuid_model += (info_p->cpuid_extmodel << 4);
 		if (info_p->cpuid_family == 0x0f) {
 			info_p->cpuid_family += info_p->cpuid_extfamily;
@@ -704,43 +769,8 @@ cpuid_set_generic_info(i386_cpu_info_t *info_p)
 	if (info_p->cpuid_features & CPUID_FEATURE_HTT) {
 		info_p->cpuid_logical_per_package =
 		    bitfield32(reg[ebx], 23, 16);
-	} else if (info_p->cpuid_ven == CPUID_VEN_AMD) {
-		cpuid_fn(0x80000008, reg);
-		info_p->cpuid_logical_per_package = bitfield32(reg[ecx], 7, 0) + 1; /* ThreadCount and CoreCount on some AMD CPUs */
-		if (info_p->cpuid_family == 0x15 || info_p->cpuid_family == 0x16) {
-			info_p->cpuid_cores_per_package = info_p->cpuid_logical_per_package; /* WORKAROUND */
-		}
 	} else {
-		/* Does this mean that it assumes that the logical core per physical core is one? */
-		/* XNU defines a package as the whole CPU in cpu_topology */
 		info_p->cpuid_logical_per_package = 1;
-	}
-
-	/* Leaf 1 EBX[23:16] is only a power-of-two bound and lies on hybrid parts (a
-	 * Core Ultra 9 185H reports 128); leaf 0x1F/0xB gives the real width. */
-	if (info_p->cpuid_ven == CPUID_VEN_INTEL && info_p->cpuid_max_basic >= 0x0b) {
-		uint32_t topo[4];
-		uint32_t leaf = (info_p->cpuid_max_basic >= 0x1f) ? 0x1f : 0x0b;
-		uint32_t widest = 0;
-		uint32_t sub;
-
-		for (sub = 0; sub < 8; sub++) {
-			topo[eax] = leaf;
-			topo[ecx] = sub;
-			cpuid(topo);
-			if (bitfield32(topo[ecx], 15, 8) == 0) {
-				break;          /* invalid level: end of enumeration */
-			}
-			if (bitfield32(topo[ebx], 15, 0) > widest) {
-				widest = bitfield32(topo[ebx], 15, 0);
-			}
-		}
-		DBG("cpuid: topology leaf 0x%x levels=%u logical_per_package=%u"
-		    " (leaf1 said %u)\n", leaf, sub, widest,
-		    info_p->cpuid_logical_per_package);
-		if (widest != 0) {
-			info_p->cpuid_logical_per_package = widest;
-		}
 	}
 
 	if (info_p->cpuid_max_ext >= 0x80000001) {
@@ -931,203 +961,193 @@ cpuid_set_generic_info(i386_cpu_info_t *info_p)
 	}
 }
 
-/* Split out from cpuid_set_cpufamily() purely to keep the two vendors' model
- * tables readable; the Intel path below is unchanged. */
 static uint32_t
-cpuid_amd_cpufamily(i386_cpu_info_t *info_p)
+cpuid_intel_cpufamily(const i386_cpu_info_t *info_p)
 {
-	switch (info_p->cpuid_family) {
-	case 0x15:
-		switch (info_p->cpuid_model) {
-		case CPUID_MODEL_AMD_ZAMBEZI: /* ZURICH, VALENCIA, INTERLAGOS */
-			return CPUFAMILY_AMD_BULLDOZER;
-		case CPUID_MODEL_AMD_VISHERA: /* DELHI, SEOUL, WARSAW, ABU DHABI */
-		case CPUID_MODEL_AMD_TRINITY:
-		case CPUID_MODEL_AMD_RICHLAND:
-			return CPUFAMILY_AMD_PILEDRIVER;
-		case CPUID_MODEL_AMD_KAVERI: /* BALD EAGLE (?) */
-		case CPUID_MODEL_AMD_GODAVARI:
-			return CPUFAMILY_AMD_STEAMROLLER;
-		case CPUID_MODEL_AMD_CARRIZO:
-		case CPUID_MODEL_AMD_BRISTOL_RIDGE:
-		case CPUID_MODEL_AMD_STONEY_RIDGE:
-			return CPUFAMILY_AMD_EXCAVATOR;
-		default:
-			panic("Unsupported AMD Family 15h Model! 0x%x", info_p->cpuid_model);
-		}
-	case 0x16:
-		switch (info_p->cpuid_model) {
-		case CPUID_MODEL_AMD_KABINI: /* TEMASH, KYOTO */
-			return CPUFAMILY_AMD_JAGUAR;
-		case CPUID_MODEL_AMD_MULLINS: /* BEEMA, STEPPE EAGLE, CROWNED EAGLE */
-			return CPUFAMILY_AMD_PUMA;
-		default:
-			panic("Unsupported AMD Family 16h Model! 0x%x", info_p->cpuid_model);
-		}
-	case 0x17:
-		switch (info_p->cpuid_model) {
-		case CPUID_MODEL_AMD_NAPLES: /* WHITEHAVEN, SUMMIT RIDGE, SNOWY OWL */
-		case CPUID_MODEL_AMD_RAVEN_RIDGE: /* GREAT HORNED OWL */
-		case CPUID_MODEL_AMD_DALI:
-			return CPUFAMILY_AMD_ZEN;
-		case CPUID_MODEL_AMD_COLFAX: /* PINNACLE RIDGE */
-		case CPUID_MODEL_AMD_PICASSO: /* BANDED KESTREL */
-			return CPUFAMILY_AMD_ZENX; /* Zen+ */
-		case CPUID_MODEL_AMD_ROME: /* CASTLE PEAK */
-		case CPUID_MODEL_AMD_RENOIR: /* GREY HAWK */
-		case CPUID_MODEL_AMD_LUCIENNE:
-		case CPUID_MODEL_AMD_MATISSE:
-		case CPUID_MODEL_AMD_VAN_GOGH:
-		case CPUID_MODEL_AMD_MENDOCINO:
-			return CPUFAMILY_AMD_ZEN2;
-		default:
-			panic("Unsupported AMD Family 17h Model! 0x%x", info_p->cpuid_model);
-		}
-	case 0x19:
-		switch (info_p->cpuid_model) {
-		case CPUID_MODEL_AMD_CHAGALL:
-		case CPUID_MODEL_AMD_MILAN:
-		case CPUID_MODEL_AMD_VERMEER:
-		case CPUID_MODEL_AMD_REMBRANDT:
-		case CPUID_MODEL_AMD_CEZANNE:
-			return CPUFAMILY_AMD_ZEN3;
-		case CPUID_MODEL_AMD_RAPHAEL:
-		case CPUID_MODEL_AMD_PHOENIX:
-		case CPUID_MODEL_AMD_HAWKPOINT:
-		case CPUID_MODEL_AMD_PHOENIX2:
-			return CPUFAMILY_AMD_ZEN4;
-		default:
-			panic("Unsupported AMD Family 19h Model! 0x%x", info_p->cpuid_model);
-		}
-	case 0x1A:
-		switch (info_p->cpuid_model) {
-		case CPUID_MODEL_AMD_GRANITE_RIDGE:
-			return CPUFAMILY_AMD_ZEN5;
-		default:
-			panic("Unsupported AMD Family 1Ah Model! 0x%x", info_p->cpuid_model);
-		}
+	if (info_p->cpuid_family != 6) {
+		return CPUFAMILY_UNKNOWN;
+	}
+	switch (info_p->cpuid_model) {
+	case CPUID_MODEL_PENRYN:
+		return CPUFAMILY_INTEL_PENRYN;
+	case CPUID_MODEL_NEHALEM:
+	case CPUID_MODEL_FIELDS:
+	case CPUID_MODEL_DALES:
+	case CPUID_MODEL_NEHALEM_EX:
+		return CPUFAMILY_INTEL_NEHALEM;
+	case CPUID_MODEL_DALES_32NM:
+	case CPUID_MODEL_WESTMERE:
+	case CPUID_MODEL_WESTMERE_EX:
+		return CPUFAMILY_INTEL_WESTMERE;
+	case CPUID_MODEL_SANDYBRIDGE:
+	case CPUID_MODEL_JAKETOWN:
+		return CPUFAMILY_INTEL_SANDYBRIDGE;
+	case CPUID_MODEL_IVYBRIDGE:
+	case CPUID_MODEL_IVYBRIDGE_EP:
+		return CPUFAMILY_INTEL_IVYBRIDGE;
+	case CPUID_MODEL_HASWELL:
+	case CPUID_MODEL_HASWELL_EP:
+	case CPUID_MODEL_HASWELL_ULT:
+	case CPUID_MODEL_CRYSTALWELL:
+		return CPUFAMILY_INTEL_HASWELL;
+	case CPUID_MODEL_BROADWELL:
+	case CPUID_MODEL_BRYSTALWELL:
+		return CPUFAMILY_INTEL_BROADWELL;
+	case CPUID_MODEL_SKYLAKE:
+	case CPUID_MODEL_SKYLAKE_DT:
+	case CPUID_MODEL_SKYLAKE_W:
+		return CPUFAMILY_INTEL_SKYLAKE;
+	case CPUID_MODEL_KABYLAKE:
+	case CPUID_MODEL_KABYLAKE_DT:
+		return CPUFAMILY_INTEL_KABYLAKE;
+	case CPUID_MODEL_ICELAKE:
+	case CPUID_MODEL_ICELAKE_H:
+	case CPUID_MODEL_ICELAKE_DT:
+	case CPUID_MODEL_ICELAKE_NNPI:
+	case CPUID_MODEL_ICELAKE_X:
+	case CPUID_MODEL_ICELAKE_D:
+		return CPUFAMILY_INTEL_ICELAKE;
+	case CPUID_MODEL_COMETLAKE_DT:
+	case CPUID_MODEL_COMETLAKE_ULT:
+		return CPUFAMILY_INTEL_COMETLAKE;
+	case CPUID_MODEL_GOLDMONT:
+	case CPUID_MODEL_GOLDMONT_X:
+		return CPUFAMILY_INTEL_GOLDMONT;
+	case CPUID_MODEL_GOLDMONT_PLUS:
+		return CPUFAMILY_INTEL_GOLDMONTPLUS;
+	case CPUID_MODEL_TIGERLAKE_L:
+	case CPUID_MODEL_TIGERLAKE:
+		return CPUFAMILY_INTEL_TIGERLAKE;
+	case CPUID_MODEL_ROCKETLAKE:
+		return CPUFAMILY_INTEL_ROCKETLAKE;
+	case CPUID_MODEL_ALDERLAKE:
+	case CPUID_MODEL_ALDERLAKE_L:
+	case CPUID_MODEL_ALDERLAKE_N:
+		return CPUFAMILY_INTEL_ALDERLAKE;
+	case CPUID_MODEL_RAPTORLAKE:
+	case CPUID_MODEL_RAPTORLAKE_P:
+	case CPUID_MODEL_RAPTORLAKE_S:
+		return CPUFAMILY_INTEL_RAPTORLAKE;
+	case CPUID_MODEL_METEORLAKE:
+	case CPUID_MODEL_METEORLAKE_L:
+		return CPUFAMILY_INTEL_METEORLAKE;
+	case CPUID_MODEL_SAPPHIRERAPIDS:
+		return CPUFAMILY_INTEL_SAPPHIRERAPIDS;
+	case CPUID_MODEL_EMERALDRAPIDS:
+		return CPUFAMILY_INTEL_EMERALDRAPIDS;
 	default:
-		panic("Unsupported AMD Family! 0x%x", info_p->cpuid_family);
+		return CPUFAMILY_UNKNOWN;
 	}
 }
 
+/* Model ranges from the AMD Processor Programming References. */
 static uint32_t
+cpuid_amd_cpufamily(const i386_cpu_info_t *info_p)
+{
+	uint32_t model = info_p->cpuid_model;
+
+	switch (info_p->cpuid_family) {
+	case 0x15:
+		return CPUFAMILY_AMD_BULLDOZER;
+	case 0x16:
+		return CPUFAMILY_AMD_JAGUAR;
+	case 0x17:
+		return model < 0x30 ? CPUFAMILY_AMD_ZEN : CPUFAMILY_AMD_ZEN2;
+	case 0x19:
+		if ((model >= 0x10 && model <= 0x1f) ||
+		    (model >= 0x60 && model <= 0x7f) ||
+		    (model >= 0xa0 && model <= 0xaf)) {
+			return CPUFAMILY_AMD_ZEN4;
+		}
+		return CPUFAMILY_AMD_ZEN3;
+	case 0x1a:
+		return CPUFAMILY_AMD_ZEN5;
+	default:
+		return CPUFAMILY_UNKNOWN;
+	}
+}
+
+static void
 cpuid_set_cpufamily(i386_cpu_info_t *info_p)
 {
 	uint32_t cpufamily = CPUFAMILY_UNKNOWN;
 
-	if (info_p->cpuid_ven == CPUID_VEN_AMD) {
+	if (info_p->cpuid_ven == CPUID_VEN_INTEL) {
+		cpufamily = cpuid_intel_cpufamily(info_p);
+	} else if (info_p->cpuid_ven == CPUID_VEN_AMD) {
 		cpufamily = cpuid_amd_cpufamily(info_p);
-		goto out;
 	}
 
-	switch (info_p->cpuid_family) {
-	case 6:
-		switch (info_p->cpuid_model) {
-		case 23:
-			cpufamily = CPUFAMILY_INTEL_PENRYN;
-			break;
-		case CPUID_MODEL_NEHALEM:
-		case CPUID_MODEL_FIELDS:
-		case CPUID_MODEL_DALES:
-		case CPUID_MODEL_NEHALEM_EX:
-			cpufamily = CPUFAMILY_INTEL_NEHALEM;
-			break;
-		case CPUID_MODEL_DALES_32NM:
-		case CPUID_MODEL_WESTMERE:
-		case CPUID_MODEL_WESTMERE_EX:
-			cpufamily = CPUFAMILY_INTEL_WESTMERE;
-			break;
-		case CPUID_MODEL_SANDYBRIDGE:
-		case CPUID_MODEL_JAKETOWN:
-			cpufamily = CPUFAMILY_INTEL_SANDYBRIDGE;
-			break;
-		case CPUID_MODEL_IVYBRIDGE:
-		case CPUID_MODEL_IVYBRIDGE_EP:
-			cpufamily = CPUFAMILY_INTEL_IVYBRIDGE;
-			break;
-		case CPUID_MODEL_HASWELL:
-		case CPUID_MODEL_HASWELL_EP:
-		case CPUID_MODEL_HASWELL_ULT:
-		case CPUID_MODEL_CRYSTALWELL:
-			cpufamily = CPUFAMILY_INTEL_HASWELL;
-			break;
-		case CPUID_MODEL_BAYTRAIL:
-		case CPUID_MODEL_TANGIER:
-		case CPUID_MODEL_AVOTON:
-		case CPUID_MODEL_ANNIEDALE:
-		case CPUID_MODEL_SOFIA:
-			cpufamily = CPUFAMILY_INTEL_SILVERMONT;
-			break;
-		case CPUID_MODEL_BROADWELL:
-		case CPUID_MODEL_BRYSTALWELL:
-			cpufamily = CPUFAMILY_INTEL_BROADWELL;
-			break;
-		case CPUID_MODEL_BRASWELL: /* merge with Silvermont? */
-			cpufamily = CPUFAMILY_INTEL_AIRMONT;
-			break;
-		case CPUID_MODEL_SKYLAKE:
-		case CPUID_MODEL_SKYLAKE_DT:
-		case CPUID_MODEL_SKYLAKE_W:
-			cpufamily = CPUFAMILY_INTEL_SKYLAKE;
-			break;
-		case CPUID_MODEL_APOLLOLAKE:
-		case CPUID_MODEL_DENVERTON:
-			cpufamily = CPUFAMILY_INTEL_GOLDMONT;
-			break;
-		case CPUID_MODEL_KABYLAKE:
-		case CPUID_MODEL_KABYLAKE_DT:
-			cpufamily = CPUFAMILY_INTEL_KABYLAKE;
-			break;
-		case CPUID_MODEL_GEMINILAKE:
-			cpufamily = CPUFAMILY_INTEL_GOLDMONTPLUS;
-			break;
-		case CPUID_MODEL_ICELAKE:
-		case CPUID_MODEL_ICELAKE_H:
-		case CPUID_MODEL_ICELAKE_DT:
-		case CPUID_MODEL_ICELAKE_SP:
-		case CPUID_MODEL_ICELAKE_DE:
-			cpufamily = CPUFAMILY_INTEL_ICELAKE;
-			break;
-		case CPUID_MODEL_METEORLAKE:
-		case CPUID_MODEL_METEORLAKE_L:
-			cpufamily = CPUFAMILY_INTEL_METEORLAKE;
-			break;
-		case CPUID_MODEL_COMETLAKE_DT:
-			cpufamily = CPUFAMILY_INTEL_COMETLAKE;
-			break;
-		case CPUID_MODEL_TIGERLAKE_U:
-		case CPUID_MODEL_TIGERLAKE_H:
-			cpufamily = CPUFAMILY_INTEL_TIGERLAKE;
-			break;
-		case CPUID_MODEL_ROCKETLAKE:
-			cpufamily = CPUFAMILY_INTEL_ROCKETLAKE;
-			break;
-		/* For ADL+ the scheduler could stand to know these are big.LITTLE
-		 * rather than treating every core as equal. */
-		case CPUID_MODEL_ALDERLAKE:
-		case CPUID_MODEL_ALDERLAKE_P:
-			cpufamily = CPUFAMILY_INTEL_ALDERLAKE;
-			break;
-		case CPUID_MODEL_RAPTORLAKE:
-		case CPUID_MODEL_RAPTORLAKE_P:
-			cpufamily = CPUFAMILY_INTEL_RAPTORLAKE;
-			break;
-		case CPUID_MODEL_SAPPHIRERAPIDS:
-			cpufamily = CPUFAMILY_INTEL_SAPPHIRERAPIDS;
-			break;
-		case CPUID_MODEL_EMERALDRAPIDS:
-			cpufamily = CPUFAMILY_INTEL_EMERALDRAPIDS;
-			break;
-		}
-		break;
-	}
-
-out:
 	info_p->cpuid_cpufamily = cpufamily;
 	DBG("cpuid_set_cpufamily(%p) returning 0x%x\n", info_p, cpufamily);
-	return cpufamily;
 }
+
+/*
+ * Cores and logical processors of the boot processor's package, and the
+ * APIC ID shifts the topology is built from. No count is ever zero.
+ */
+static void
+cpuid_set_counts(i386_cpu_info_t *info_p)
+{
+	struct x86_topology     topo;
+	uint32_t                cores, nthreads;
+	uint64_t                msr;
+	int                     vendor = X86_DECODE_VEN_UNKNOWN;
+
+	if (info_p->cpuid_ven == CPUID_VEN_INTEL) {
+		vendor = X86_DECODE_VEN_INTEL;
+	} else if (info_p->cpuid_ven == CPUID_VEN_AMD) {
+		vendor = X86_DECODE_VEN_AMD;
+	}
+	x86_topology_decode(cpuid_read_subleaf, NULL, vendor,
+	    info_p->cpuid_family, &topo);
+
+	nthreads = topo.logical_per_package;
+	cores = nthreads / topo.threads_per_core;
+
+	/*
+	 * MSR_CORE_THREAD_COUNT is the exact count of enabled cores, which the
+	 * division above is not on hybrid processors. Intel since Nehalem, and
+	 * not to be trusted under a hypervisor.
+	 */
+	if (info_p->cpuid_ven == CPUID_VEN_INTEL &&
+	    (info_p->cpuid_features & CPUID_FEATURE_VMM) == 0 &&
+	    info_p->cpuid_family == 6 &&
+	    info_p->cpuid_model >= CPUID_MODEL_NEHALEM &&
+	    rdmsr64_carefully(MSR_CORE_THREAD_COUNT, &msr) == 0) {
+		uint32_t msr_threads = bitfield32((uint32_t)msr, 15, 0);
+		uint32_t msr_cores;
+
+		/*
+		 * Westmere A0 returns junk above bit 19 of the core count,
+		 * which cannot exceed 8 there.
+		 */
+		if (info_p->cpuid_cpufamily == CPUFAMILY_INTEL_WESTMERE) {
+			msr_cores = bitfield32((uint32_t)msr, 19, 16);
+		} else {
+			msr_cores = bitfield32((uint32_t)msr, 31, 16);
+		}
+		if (msr_cores != 0 && msr_cores <= msr_threads) {
+			cores = msr_cores;
+			nthreads = msr_threads;
+		}
+	}
+	if (cores == 0) {
+		cores = 1;
+	}
+	if (nthreads < cores) {
+		nthreads = cores;
+	}
+
+	info_p->core_count = cores;
+	info_p->thread_count = nthreads;
+	info_p->cpuid_cores_per_package = cores;
+	info_p->cpuid_logical_per_package = topo.logical_per_package;
+	info_p->cpuid_smt_shift = topo.smt_shift;
+	info_p->cpuid_die_shift = topo.die_shift;
+	info_p->cpuid_pkg_shift = topo.pkg_shift;
+}
+
 /*
  * Must be invoked either when executing single threaded, or with
  * independent synchronization.
@@ -1143,13 +1163,7 @@ cpuid_set_info(void)
 
 	cpuid_set_generic_info(info_p);
 
-	cpuid_determine_vendor(info_p);
-
-	/* Verify we are running on a supported CPU - now with less GenuineIntel:
-	 * the cpufamily lookup is the real check and it knows both vendors. */
-	if (cpuid_set_cpufamily(info_p) == CPUFAMILY_UNKNOWN) {
-		panic("Unsupported CPU");
-	}
+	cpuid_set_cpufamily(info_p);
 
 	info_p->cpuid_cpu_type = CPU_TYPE_X86;
 
@@ -1169,80 +1183,13 @@ cpuid_set_info(void)
 	} else {
 		info_p->cpuid_cpu_subtype = CPU_SUBTYPE_X86_ARCH1;
 	}
-	/* cpuid_set_cache_info must be invoked after set_generic_info */
-
 	/*
 	 * Find the number of enabled cores and threads
 	 * (which determines whether SMT/Hyperthreading is active).
+	 * Both of these must be invoked after set_generic_info.
 	 */
-
-	/*
-	 * Not all VMMs emulate MSR_CORE_THREAD_COUNT (0x35).
-	 */
-	if (0 != (info_p->cpuid_features & CPUID_FEATURE_VMM) &&
-	    PE_parse_boot_argn("-nomsr35h", NULL, 0)) {
-		info_p->core_count = 1;
-		info_p->thread_count = 1;
-		cpuid_set_cache_info(info_p);
-	} else {
-		switch (info_p->cpuid_cpufamily) {
-		case CPUFAMILY_INTEL_PENRYN:
-		case CPUFAMILY_AMD_BULLDOZER:
-		case CPUFAMILY_AMD_PILEDRIVER:
-		case CPUFAMILY_AMD_STEAMROLLER:
-		case CPUFAMILY_AMD_EXCAVATOR:
-		case CPUFAMILY_AMD_JAGUAR:
-		case CPUFAMILY_AMD_PUMA:
-			cpuid_set_cache_info(info_p);
-			info_p->core_count   = info_p->cpuid_cores_per_package;
-			info_p->thread_count = info_p->cpuid_logical_per_package;
-			break;
-		case CPUFAMILY_AMD_ZEN:
-		case CPUFAMILY_AMD_ZENX:
-		case CPUFAMILY_AMD_ZEN2:
-		case CPUFAMILY_AMD_ZEN3:
-		case CPUFAMILY_AMD_ZEN4:
-		case CPUFAMILY_AMD_ZEN5: {
-			uint32_t reg[4];
-			uint32_t threads_per_core;
-
-			cpuid_set_cache_info(info_p);
-			info_p->thread_count = info_p->cpuid_logical_per_package;
-			cpuid_fn(0x8000001E, reg);
-			threads_per_core = bitfield32(reg[ebx], 15, 8) + 1;
-			info_p->core_count = info_p->thread_count / threads_per_core;
-			info_p->cpuid_cores_per_package = info_p->core_count;
-			break;
-		}
-		case CPUFAMILY_INTEL_WESTMERE: {
-			/*
-			 * This should be the same as Nehalem but an A0 silicon bug returns
-			 * invalid data in the top 12 bits. Hence, we use only bits [19..16]
-			 * rather than [31..16] for core count - which actually can't exceed 8.
-			 */
-			uint64_t msr = rdmsr64(MSR_CORE_THREAD_COUNT);
-			if (0 == msr) {
-				/* Provide a non-zero default for some VMMs */
-				msr = (1 << 16) | 1;
-			}
-			info_p->core_count   = bitfield32((uint32_t)msr, 19, 16);
-			info_p->thread_count = bitfield32((uint32_t)msr, 15, 0);
-			cpuid_set_cache_info(info_p);
-			break;
-		}
-		default: {
-			uint64_t msr = rdmsr64(MSR_CORE_THREAD_COUNT);
-			if (0 == msr) {
-				/* Provide a non-zero default for some VMMs */
-				msr = (1 << 16) | 1;
-			}
-			info_p->core_count   = bitfield32((uint32_t)msr, 31, 16);
-			info_p->thread_count = bitfield32((uint32_t)msr, 15, 0);
-			cpuid_set_cache_info(info_p);
-			break;
-		}
-		}
-	}
+	cpuid_set_counts(info_p);
+	cpuid_set_cache_info(info_p);
 
 	DBG("cpuid_set_info():\n");
 	DBG("  core_count   : %d\n", info_p->core_count);
@@ -1659,9 +1606,6 @@ cpuid_init_vmm_info(i386_vmm_info_t *info_p)
 	} else if (0 == bcmp(info_p->cpuid_vmm_vendor, CPUID_VMM_ID_HVF, 12)) {
 		/* HVF identification string */
 		info_p->cpuid_vmm_family = CPUID_VMM_FAMILY_HVF;
-	} else if (0 == bcmp(info_p->cpuid_vmm_vendor, CPUID_VMM_ID_QEMU_TCG, 12)) {
-		/* QEMU TCG identification string */
-		info_p->cpuid_vmm_family = CPUID_VMM_FAMILY_QEMU_TCG;
 	} else if (0 == bcmp(info_p->cpuid_vmm_vendor, CPUID_VMM_ID_KVM, 12)) {
 		/* KVM identification string */
 		info_p->cpuid_vmm_family = CPUID_VMM_FAMILY_KVM;
@@ -1752,6 +1696,10 @@ cpuid_wa_required(cpu_wa_e wa)
 		return CWA_FORCE_OFF;
 	}
 
+	if (cpuid_read_vendor() != CPUID_VEN_INTEL) {
+		return CWA_OFF;
+	}
+
 	switch (wa) {
 	case CPU_INTEL_SEGCHK:
 		/* First, check to see if this CPU requires the workaround */
@@ -1797,6 +1745,10 @@ cpuid_wa_required(cpu_wa_e wa)
 		 * Since this workaround might be requested before cpuid_set_info() is complete,
 		 * we need to invoke cpuid directly when looking for the required bits.
 		 */
+		cpuid_fn(0x0, reg);
+		if (reg[eax] < 7) {
+			break;
+		}
 		cpuid_fn(0x7, reg);
 		if (reg[edx] & CPUID_LEAF7_EXTFEATURE_ACAPMSR) {
 			uint64_t archcap_msr = rdmsr64(MSR_IA32_ARCH_CAPABILITIES);

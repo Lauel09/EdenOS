@@ -40,6 +40,7 @@ osfmk/i386/fp_simd.s		standard
 osfmk/i386/i386_lock.s		standard
 osfmk/i386/i386_init.c		standard
 osfmk/i386/i386_vm_init.c	standard
+osfmk/i386/intel_stolen.c	standard
 osfmk/i386/io_map.c		standard
 osfmk/i386/ktss.c		standard
 osfmk/i386/ldt.c		standard
@@ -68,6 +69,8 @@ osfmk/i386/user_ldt.c		standard
 osfmk/i386/Diagnostics.c	standard
 osfmk/i386/pmCPU.c		standard
 osfmk/i386/tsc.c		standard
+osfmk/i386/tsc_pit.c		standard
+osfmk/i386/tsc_sync.c		standard
 
 osfmk/i386/commpage/commpage.c	standard
 osfmk/i386/commpage/commpage_asm.s	standard

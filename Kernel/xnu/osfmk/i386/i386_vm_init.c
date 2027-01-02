@@ -58,7 +58,6 @@
 #include <mach/i386/vm_param.h>
 
 #include <string.h>
-#include <architecture/i386/pio.h>
 #include <mach/vm_param.h>
 #include <mach/vm_prot.h>
 #include <mach/machine.h>
@@ -75,6 +74,8 @@
 #include <i386/pmap.h>
 #include <i386/misc_protos.h>
 #include <i386/cpuid.h>
+#include <i386/intel_stolen.h>
+#include <i386/x86_decode.h>
 #include <mach/thread_status.h>
 #include <pexpert/i386/efi.h>
 #include <pexpert/pexpert.h>
@@ -247,44 +248,6 @@ kprint_memmap(vm_offset_t maddr, unsigned int msize, unsigned int mcount)
 #define DPRINTF(x...)
 #endif /* DEBUG */
 
-static uint32_t
-igd_config_read(uint32_t off)
-{
-	outl(0xcf8, 0x80000000u | (2u << 11) | (off & 0xfc));
-	return inl(0xcfc);
-}
-
-static boolean_t
-igd_stolen_pages(ppnum_t *first, ppnum_t *last)
-{
-	uint32_t id = igd_config_read(0x00);
-	uint64_t bdsm, size;
-	uint32_t gms;
-
-	if ((id & 0xffff) != 0x8086 || (igd_config_read(0x08) >> 16) != 0x0300) {
-		return FALSE;
-	}
-	bdsm = igd_config_read(0x5c) & 0xfff00000u;
-	if (bdsm == 0) {
-		bdsm = ((uint64_t)igd_config_read(0xc4) << 32) |
-		    (igd_config_read(0xc0) & 0xfff00000u);
-	}
-	if ((id >> 16) < 0x1000) {
-		gms = (igd_config_read(0x50) >> 3) & 0x1f;
-		size = (uint64_t)gms << 25;
-	} else {
-		gms = (igd_config_read(0x50) >> 8) & 0xff;
-		size = gms < 0xf0 ? (uint64_t)gms << 25 : (uint64_t)(gms - 0xf0 + 1) << 22;
-	}
-	if (bdsm == 0 || size == 0) {
-		return FALSE;
-	}
-	*first = (ppnum_t)(bdsm >> I386_PGSHIFT);
-	*last = (ppnum_t)((bdsm + size - 1) >> I386_PGSHIFT);
-	kprintf("IGD stolen memory 0x%llx-0x%llx\n", bdsm, bdsm + size - 1);
-	return TRUE;
-}
-
 /*
  * Basic VM initialization.
  */
@@ -311,6 +274,9 @@ i386_vm_init(uint64_t   maxmem,
 	vm_kernel_base_page = i386_btop(args->kaddr);
 	vm_offset_t base_address;
 	vm_offset_t static_base_address;
+	/* Pages [stolen_start, stolen_end) are not to be used. */
+	uint64_t stolen_base, stolen_size;
+	uint64_t stolen_start = 0, stolen_end = 0;
 
 	PE_parse_boot_argn("memmap", &memmap, sizeof(memmap));
 
@@ -477,9 +443,6 @@ i386_vm_init(uint64_t   maxmem,
 	 * Compute the memory size.
 	 */
 
-	ppnum_t igd_first = 0, igd_last = 0;
-	boolean_t igd_stolen = igd_stolen_pages(&igd_first, &igd_last);
-
 	avail_remaining = 0;
 	avail_end = 0;
 	pmptr = pmap_memory_regions;
@@ -497,6 +460,13 @@ i386_vm_init(uint64_t   maxmem,
 
 #define FOURGIG 0x0000000100000000ULL
 #define ONEGIG  0x0000000040000000ULL
+
+	if (intel_stolen_memory(&stolen_base, &stolen_size)) {
+		stolen_start = stolen_base >> I386_PGSHIFT;
+		stolen_end = (stolen_base + stolen_size + I386_PGBYTES - 1) >> I386_PGSHIFT;
+		kprintf("Intel graphics stolen memory: 0x%llx, %llu MiB\n",
+		    stolen_base, stolen_size >> 20);
+	}
 
 	for (i = 0; i < mcount; i++, mptr = (EfiMemoryRange *)(((vm_offset_t)mptr) + msize)) {
 		ppnum_t base, top;
@@ -621,135 +591,141 @@ i386_vm_init(uint64_t   maxmem,
 			continue;
 		} else {
 			/*
-			 * Usable memory region
+			 * Usable memory region, less the graphics stolen memory
+			 * the firmware may have left in it.
 			 */
-			if (igd_stolen && base <= igd_last && top >= igd_first) {
-				kprintf("IGD stolen memory overlaps usable pages 0x%x-0x%x, clipped\n", base, top);
-				if (base >= igd_first && top <= igd_last) {
+			struct x86_page_range pieces[2];
+			int npieces = x86_clip_page_range(base, top,
+			    stolen_start, stolen_end, pieces);
+
+			if (npieces != 1 || pieces[0].base != base ||
+			    pieces[0].top != top) {
+				/* Do not join across the removed pages. */
+				prev_pmptr = 0;
+			}
+			for (int piece = 0; piece < npieces; piece++) {
+				if (pmap_memory_region_count >= PMAP_MEMORY_REGIONS_SIZE) {
+					break;
+				}
+				base = pieces[piece].base;
+				top = pieces[piece].top;
+
+				if (top < I386_LOWMEM_RESERVED ||
+				    !pal_is_usable_memory(base, top)) {
 					prev_pmptr = 0;
 					continue;
 				}
-				if (base < igd_first) {
-					top = igd_first - 1;
-				} else {
-					base = igd_last + 1;
-				}
-			}
-			if (top < I386_LOWMEM_RESERVED ||
-			    !pal_is_usable_memory(base, top)) {
-				prev_pmptr = 0;
-				continue;
-			}
-			/*
-			 * A range may be marked with with the
-			 * EFI_MEMORY_KERN_RESERVED attribute
-			 * on some systems, to indicate that the range
-			 * must not be made available to devices.
-			 */
-
-			if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
-				if (++pmap_reserved_ranges > PMAP_MAX_RESERVED_RANGES) {
-					panic("Too many reserved ranges %u", pmap_reserved_ranges);
-				}
-			}
-
-			if (top < fap) {
 				/*
-				 * entire range below first_avail
-				 * salvage some low memory pages
-				 * we use some very low memory at startup
-				 * mark as already allocated here
+				 * A range may be marked with with the
+				 * EFI_MEMORY_KERN_RESERVED attribute
+				 * on some systems, to indicate that the range
+				 * must not be made available to devices.
 				 */
-				if (base >= I386_LOWMEM_RESERVED) {
-					pmptr->base = base;
-				} else {
-					pmptr->base = I386_LOWMEM_RESERVED;
+
+				if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
+					if (++pmap_reserved_ranges > PMAP_MAX_RESERVED_RANGES) {
+						panic("Too many reserved ranges %u", pmap_reserved_ranges);
+					}
 				}
 
-				pmptr->end = top;
+				if (top < fap) {
+					/*
+					 * entire range below first_avail
+					 * salvage some low memory pages
+					 * we use some very low memory at startup
+					 * mark as already allocated here
+					 */
+					if (base >= I386_LOWMEM_RESERVED) {
+						pmptr->base = base;
+					} else {
+						pmptr->base = I386_LOWMEM_RESERVED;
+					}
+
+					pmptr->end = top;
 
 
-				if ((mptr->Attribute & EFI_MEMORY_KERN_RESERVED) &&
-				    (top < vm_kernel_base_page)) {
-					pmptr->alloc_up = pmptr->base;
+					if ((mptr->Attribute & EFI_MEMORY_KERN_RESERVED) &&
+					    (top < vm_kernel_base_page)) {
+						pmptr->alloc_up = pmptr->base;
+						pmptr->alloc_down = pmptr->end;
+						RESET_FRAG(pmptr);
+						pmap_reserved_range_indices[pmap_last_reserved_range_index++] = pmap_memory_region_count;
+					} else {
+						/*
+						 * mark as already mapped
+						 */
+						pmptr->alloc_up = top + 1;
+						pmptr->alloc_down = top;
+						RESET_FRAG(pmptr);
+					}
+					pmptr->type = pmap_type;
+					pmptr->attribute = mptr->Attribute;
+				} else if ((base < fap) && (top > fap)) {
+					/*
+					 * spans first_avail
+					 * put mem below first avail in table but
+					 * mark already allocated
+					 */
+					pmptr->base = base;
+					pmptr->end = (fap - 1);
+					pmptr->alloc_up = pmptr->end + 1;
 					pmptr->alloc_down = pmptr->end;
 					RESET_FRAG(pmptr);
-					pmap_reserved_range_indices[pmap_last_reserved_range_index++] = pmap_memory_region_count;
+					pmptr->type = pmap_type;
+					pmptr->attribute = mptr->Attribute;
+					/*
+					 * we bump these here inline so the accounting
+					 * below works correctly
+					 */
+					pmptr++;
+					pmap_memory_region_count++;
+
+					pmptr->alloc_up = pmptr->base = fap;
+					pmptr->type = pmap_type;
+					pmptr->attribute = mptr->Attribute;
+					pmptr->alloc_down = pmptr->end = top;
+					RESET_FRAG(pmptr);
+
+					if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
+						pmap_reserved_range_indices[pmap_last_reserved_range_index++] = pmap_memory_region_count;
+					}
 				} else {
 					/*
-					 * mark as already mapped
+					 * entire range useable
 					 */
-					pmptr->alloc_up = top + 1;
-					pmptr->alloc_down = top;
+					pmptr->alloc_up = pmptr->base = base;
+					pmptr->type = pmap_type;
+					pmptr->attribute = mptr->Attribute;
+					pmptr->alloc_down = pmptr->end = top;
 					RESET_FRAG(pmptr);
+					if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
+						pmap_reserved_range_indices[pmap_last_reserved_range_index++] = pmap_memory_region_count;
+					}
 				}
-				pmptr->type = pmap_type;
-				pmptr->attribute = mptr->Attribute;
-			} else if ((base < fap) && (top > fap)) {
-				/*
-				 * spans first_avail
-				 * put mem below first avail in table but
-				 * mark already allocated
-				 */
-				pmptr->base = base;
-				pmptr->end = (fap - 1);
-				pmptr->alloc_up = pmptr->end + 1;
-				pmptr->alloc_down = pmptr->end;
-				RESET_FRAG(pmptr);
-				pmptr->type = pmap_type;
-				pmptr->attribute = mptr->Attribute;
-				/*
-				 * we bump these here inline so the accounting
-				 * below works correctly
-				 */
-				pmptr++;
-				pmap_memory_region_count++;
 
-				pmptr->alloc_up = pmptr->base = fap;
-				pmptr->type = pmap_type;
-				pmptr->attribute = mptr->Attribute;
-				pmptr->alloc_down = pmptr->end = top;
-				RESET_FRAG(pmptr);
-
-				if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
-					pmap_reserved_range_indices[pmap_last_reserved_range_index++] = pmap_memory_region_count;
+				if (i386_ptob(pmptr->end) > avail_end) {
+					avail_end = i386_ptob(pmptr->end);
 				}
-			} else {
+
+				avail_remaining += (pmptr->end - pmptr->base);
+				coalescing_permitted = (prev_pmptr && (pmptr->attribute == prev_pmptr->attribute) && ((pmptr->attribute & EFI_MEMORY_KERN_RESERVED) == 0));
 				/*
-				 * entire range useable
+				 * Consolidate contiguous memory regions, if possible
 				 */
-				pmptr->alloc_up = pmptr->base = base;
-				pmptr->type = pmap_type;
-				pmptr->attribute = mptr->Attribute;
-				pmptr->alloc_down = pmptr->end = top;
-				RESET_FRAG(pmptr);
-				if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
-					pmap_reserved_range_indices[pmap_last_reserved_range_index++] = pmap_memory_region_count;
+				if (prev_pmptr &&
+				    (pmptr->type == prev_pmptr->type) &&
+				    (coalescing_permitted) &&
+				    (pmptr->base == pmptr->alloc_up) &&
+				    (prev_pmptr->end == prev_pmptr->alloc_down) &&
+				    (pmptr->base == (prev_pmptr->end + 1))) {
+					prev_pmptr->end = pmptr->end;
+					prev_pmptr->alloc_down = pmptr->alloc_down;
+					RESET_FRAG(pmptr);
+				} else {
+					pmap_memory_region_count++;
+					prev_pmptr = pmptr;
+					pmptr++;
 				}
-			}
-
-			if (i386_ptob(pmptr->end) > avail_end) {
-				avail_end = i386_ptob(pmptr->end);
-			}
-
-			avail_remaining += (pmptr->end - pmptr->base);
-			coalescing_permitted = (prev_pmptr && (pmptr->attribute == prev_pmptr->attribute) && ((pmptr->attribute & EFI_MEMORY_KERN_RESERVED) == 0));
-			/*
-			 * Consolidate contiguous memory regions, if possible
-			 */
-			if (prev_pmptr &&
-			    (pmptr->type == prev_pmptr->type) &&
-			    (coalescing_permitted) &&
-			    (pmptr->base == pmptr->alloc_up) &&
-			    (prev_pmptr->end == prev_pmptr->alloc_down) &&
-			    (pmptr->base == (prev_pmptr->end + 1))) {
-				prev_pmptr->end = pmptr->end;
-				prev_pmptr->alloc_down = pmptr->alloc_down;
-				RESET_FRAG(pmptr);
-			} else {
-				pmap_memory_region_count++;
-				prev_pmptr = pmptr;
-				pmptr++;
 			}
 		}
 	}

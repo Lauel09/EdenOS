@@ -68,7 +68,6 @@
  * Model Specific Registers
  */
 #define MSR_P5_TSC              0x10    /* Time Stamp Register */
-#define MSR_IA32_TSC_ADJUST     0x3b
 #define MSR_P5_CESR             0x11    /* Control and Event Select Register */
 #define MSR_P5_CTR0             0x12    /* Counter #0 */
 #define MSR_P5_CTR1             0x13    /* Counter #1 */
@@ -552,12 +551,10 @@ __END_DECLS
 
 #define MSR_IA32_P5_MC_ADDR                     0
 #define MSR_IA32_P5_MC_TYPE                     1
+#define MSR_IA32_TSC                            0x10
+#define MSR_IA32_TSC_ADJUST                     0x3b
 #define MSR_IA32_PLATFORM_ID                    0x17
 #define MSR_IA32_EBL_CR_POWERON                 0x2a
-
-#define MSR_AMD_HARDWARE_CFG                    0xC0010015 /* Declares TSC at P0 freq */
-#define     MSR_AMD_HARDWARE_CFG_TSC_LOCK_AT_P0 0x00080000 /* Bit 21 */
-#define MSR_AMD_PSTATE_P0                       0xC0010064 /* Other P-State MSRs are this until P0 + 0x7 (P-State 7) */
 
 #define MSR_IA32_APIC_BASE                      0x1b
 #define     MSR_IA32_APIC_BASE_BSP                  (1<<8)
@@ -663,6 +660,12 @@ __END_DECLS
 #define MSR_IA32_LASTINTTOIP                    0x1de
 
 #define MSR_IA32_CR_PAT                         0x277
+/* AMD, BKDGs and PPRs */
+#define MSR_AMD_PSTATE_DEF0                     0xc0010064
+#define MSR_AMD_NB_CFG                          0xc001001f
+#define     MSR_AMD_NB_CFG_CF8_EXT                  (1ULL << 46)
+/* Configuration address of D18F4x15C, Core Performance Boost Control. */
+#define AMD_CFG_BOOST_CONTROL                   0x8100c45cU
 
 #define MSR_IA32_MTRRCAP                        0xfe
 #define MSR_IA32_MTRR_DEF_TYPE                  0x2ff

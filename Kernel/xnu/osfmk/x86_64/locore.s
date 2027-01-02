@@ -145,7 +145,7 @@ rdmsr64_carefully_fail:
  * int wrmsr64_carefully(uint32_t msr, uint64_t val);
  */
 
-ENTRY(wrmsr_carefully)
+ENTRY(wrmsr64_carefully)
 	movl	%edi, %ecx
 	movl	%esi, %eax
 	shr	$32, %rsi

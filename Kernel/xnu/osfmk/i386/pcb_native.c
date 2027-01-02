@@ -273,7 +273,10 @@ i386_lbr_init(i386_cpu_info_t *info_p, bool is_master)
 			break;
 
 		default:
-			panic("Unknown CPU family");
+			/* The LBR layout of this processor is not known. */
+			last_branch_enabled_modes = LBR_ENABLED_NONE;
+			i386_lbr_disable();
+			return;
 		}
 		if (last_branch_enabled_modes == LBR_ENABLED_KERNELMODE) {
 			/* This depends on cpu_lbr_setp being setup first */

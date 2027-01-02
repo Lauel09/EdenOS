@@ -34,6 +34,7 @@
 #include <kern/misc_protos.h>
 #include <kern/lock_group.h>
 #include <kern/machine.h>
+#include <kern/processor.h>
 #include <mach/processor_info.h>
 #include <i386/pmap.h>
 #include <i386/machine_cpu.h>
@@ -140,7 +141,8 @@ cpu_start(
 	}
 
 	if (ret != KERN_SUCCESS) {
-		panic("cpu_start(%d) failed: %d\n", cpu, ret);
+		/* Already reported; the system runs without this CPU. */
+		processor_abandon_start(cpu_datap(cpu)->cpu_processor);
 	}
 }
 

@@ -1031,6 +1031,8 @@ do_init_slave(boolean_t fast_restart)
 	postcode(I386_INIT_SLAVE);
 
 	if (!fast_restart) {
+		mp_claim_start();
+
 		/* Ensure that caching and write-through are enabled */
 		set_cr0(get_cr0() & ~(CR0_NW | CR0_CD));
 

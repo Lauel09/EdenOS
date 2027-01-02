@@ -36,7 +36,6 @@
  */
 
 
-#include <string.h>
 #include <mach/mach_types.h>
 
 #include <kern/cpu_data.h>
@@ -47,7 +46,6 @@
 #include <kern/misc_protos.h>
 #include <kern/spl.h>
 #include <kern/assert.h>
-#include <kern/timer_call.h>
 #include <mach/vm_prot.h>
 #include <vm/pmap.h>
 #include <vm/vm_kern.h>         /* for kernel_map */
@@ -58,6 +56,7 @@
 #include <i386/machine_routines.h>
 #include <i386/proc_reg.h>
 #include <i386/tsc.h>
+#include <i386/x86_decode.h>
 #include <i386/misc_protos.h>
 #include <pexpert/pexpert.h>
 #include <machine/limits.h>
@@ -78,6 +77,13 @@ uint32_t        flex_ratio_min = 0;
 uint32_t        flex_ratio_max = 0;
 
 uint64_t        tsc_at_boot = 0;
+
+/* Set when busFreq is not the local APIC timer frequency. */
+boolean_t       tsc_apic_frequency_unknown = FALSE;
+
+/* Frequencies outside this range mean a register was misread. */
+#define TSC_FREQ_MIN    (400ULL * Mega)
+#define TSC_FREQ_MAX    (10ULL * Giga)
 
 #define bit(n)          (1ULL << (n))
 #define bitmask(h, l)    ((bit(h)|(bit(h)-1)) & ~(bit(l)-1))
@@ -134,131 +140,152 @@ EFI_get_frequency(const char *prop)
 }
 
 static void
-tsc_stamp(void *tscptr)
+tsc_set_bus_frequency(uint64_t frequency)
 {
-	wrmsr64(MSR_P5_TSC, *(uint64_t *)tscptr);
-}
-
-/* AMD's TSC drifts per core, which AMD themselves shipped a "Dual-Core
- * Optimiser" for. Resync it in-kernel so no external kext is needed. */
-uint64_t tsc_sync_interval_msecs = 5000; /* 5 seconds */
-uint64_t tsc_sync_interval_abs;
-uint64_t tsc_sync_next_deadline;
-static timer_call_data_t sync_tsc_timer;
-/* Set by tsc_init(), consumed by tsc_sync_init_deferred() once the timer
- * callout world exists. */
-static boolean_t tsc_sync_deferred = FALSE;
-
-static void
-tsc_sync(thread_call_param_t param0 __unused, thread_call_param_t param1 __unused)
-{
-	uint64_t tsc;
-
-	tsc = rdmsr64(MSR_P5_TSC);
-	/* Run on all cores */
-	mp_rendezvous_no_intrs(tsc_stamp, (void*)&tsc);
-
-	clock_deadline_for_periodic_event(tsc_sync_interval_abs, mach_absolute_time(), &tsc_sync_next_deadline);
-	timer_call_enter_with_leeway(&sync_tsc_timer, NULL, tsc_sync_next_deadline, 0, TIMER_CALL_SYS_NORMAL, FALSE);
-}
-
-static boolean_t
-amd_is_divisor_reserved_zen(uint64_t field)
-{
-	switch (field) {
-	case 0x1B:
-	case 0x1D:
-	case 0x1F:
-	case 0x21:
-	case 0x23:
-	case 0x25:
-	case 0x27:
-	case 0x29:
-	case 0x2B:
-	case 0x2D ... 0x3F:
-		return TRUE;
-	default:
-		return FALSE;
-	}
-}
-
-/* Returns the P-state divisor multiplied by 8. */
-static uint64_t
-amd_get_pstate_divisor_x8(uint64_t field)
-{
-	i386_cpu_info_t *infop = cpuid_info();
-
-	switch (field) {
-	case 0x00:
-		if (infop->cpuid_family >= 0x17) {
-			panic("Invalid TSC divisor field! 0x%llx", field);
-		} else {
-			return 8;
-		}
-	case 0x01:
-		if (infop->cpuid_family >= 0x17) {
-			panic("Invalid TSC divisor field! 0x%llx", field);
-		} else {
-			return 16;
-		}
-	case 0x02:
-		if (infop->cpuid_family >= 0x17) {
-			panic("Invalid TSC divisor field! 0x%llx", field);
-		} else {
-			return 32;
-		}
-	case 0x03:
-		if (infop->cpuid_family >= 0x17) {
-			panic("Invalid TSC divisor field! 0x%llx", field);
-		} else {
-			return 64;
-		}
-	case 0x04:
-		if (infop->cpuid_family >= 0x17) {
-			panic("Invalid TSC divisor field! 0x%llx", field);
-		} else {
-			return 128;
-		}
-	default:
-		if (infop->cpuid_family <= 0x16) {
-			panic("Invalid TSC divisor field! 0x%llx", field);
-		} else {
-			if (amd_is_divisor_reserved_zen(field)) {
-				panic("P0 divisor is reserved!");
-			}
-			return field;
-		}
-	}
+	busFreq = frequency;
+	busFCvtt2n = ((1 * Giga) << 32) / busFreq;
+	busFCvtn2t = 0xFFFFFFFFFFFFFFFFULL / busFCvtt2n;
+	tscGranularity = MAX(tscFreq / busFreq, 1);
+	bus2tsc = tmrCvt(busFCvtt2n, tscFCvtn2t);
 }
 
 /*
- * QEMU's emulator reports neither a TSC frequency nor the ratio MSRs, and its
- * TSC does not run at the bus clock: measure it against channel 2 of the 8254
- * timer.
+ * Set the conversion factors from a TSC frequency that is not derived from
+ * a bus clock and ratio. The APIC timer frequency is then not known: it is
+ * measured once the local APIC is mapped, see rtclock_init().
  */
-#define PIT_TICK_RATE   1193182UL
-#define PIT_CAL_MS      50UL
-#define PIT_CAL_LATCH   ((PIT_TICK_RATE * PIT_CAL_MS) / 1000UL)
-
-static uint64_t
-pit_measure_tsc_freq(void)
+static void
+tsc_set_frequency(uint64_t frequency, const char *source)
 {
-	uint8_t  saved_61 = inb(0x61);
-	uint16_t count = (uint16_t)PIT_CAL_LATCH;
-	uint64_t tsc_start, tsc_end;
+	uint64_t bus;
 
-	outb(0x61, (saved_61 & 0xFC) | 0x01);   /* gate on, speaker off */
-	outb(0x43, 0xB0);   /* channel 2, LSB/MSB, mode 0, binary */
-	outb(0x42, (uint8_t)(count & 0xFF));
-	outb(0x42, (uint8_t)(count >> 8));
-	tsc_start = rdtsc64();
-	/* Port 0x61 bit 5 (OUT2) goes high when the count reaches 0. */
-	while ((inb(0x61) & 0x20) == 0) {
-		continue;
+	/* Also picks up InitialTSC. */
+	bus = EFI_get_frequency("FSBFrequency");
+	if (bus == 0) {
+		bus = 100 * Mega;
 	}
-	tsc_end = rdtsc64();
-	outb(0x61, saved_61);
-	return (tsc_end - tsc_start) * 1000UL / PIT_CAL_MS;
+
+	tscFreq = frequency;
+	tscFCvtt2n = ((1 * Giga) << 32) / tscFreq;
+	tscFCvtn2t = 0xFFFFFFFFFFFFFFFFULL / tscFCvtt2n;
+	tsc_set_bus_frequency(bus);
+	tsc_apic_frequency_unknown = TRUE;
+
+	kprintf(" TSC: Frequency = %6d.%06dMHz from %s\n",
+	    (uint32_t)(tscFreq / Mega), (uint32_t)(tscFreq % Mega), source);
+}
+
+void
+tsc_set_apic_frequency(uint64_t frequency)
+{
+	tsc_set_bus_frequency(frequency);
+	tsc_apic_frequency_unknown = FALSE;
+}
+
+static void
+tsc_init_measured(void)
+{
+	uint64_t frequency = tsc_pit_frequency();
+
+	if (frequency < TSC_FREQ_MIN || frequency > TSC_FREQ_MAX) {
+		panic("tsc_init: cannot measure the TSC against the 8254 PIT (%llu Hz)",
+		    frequency);
+	}
+	tsc_set_frequency(frequency, "the 8254 PIT");
+}
+
+/*
+ * The TSC of families 15h and later runs at the frequency of software
+ * P-state P0 (AMD BKDGs and PPRs, MSRC001_0064 and MSRC001_0015
+ * [TscFreqSel]). Before family 17h the boost states are listed first: their
+ * number is D18F4x15C[NumBoostStates], reachable only if firmware enabled
+ * extended configuration space (MSRC001_001F[EnableCf8ExtCfg]). Returns
+ * zero if the frequency cannot be read.
+ */
+static uint64_t
+tsc_amd_p0_frequency(void)
+{
+	uint32_t        family = cpuid_family();
+	uint32_t        boost_states = 0;
+	uint64_t        value, frequency;
+
+	if (family < 0x15 || family > 0x1a || cpuid_vmm_present()) {
+		return 0;
+	}
+	if (family < 0x17) {
+		if (rdmsr64_carefully(MSR_AMD_NB_CFG, &value) != 0 ||
+		    (value & MSR_AMD_NB_CFG_CF8_EXT) == 0) {
+			return 0;
+		}
+		/* Bus 0, device 18h, function 4, register 15Ch. */
+		outl(cfgAdr, AMD_CFG_BOOST_CONTROL);
+		value = inl(cfgDat);
+		if (value == 0xffffffff) {
+			return 0;
+		}
+		boost_states = (value >> 2) & 0x7;
+	}
+	if (rdmsr64_carefully(MSR_AMD_PSTATE_DEF0 + boost_states, &value) != 0) {
+		return 0;
+	}
+	frequency = x86_amd_pstate_hz(family, value);
+	if (frequency < TSC_FREQ_MIN || frequency > TSC_FREQ_MAX) {
+		return 0;
+	}
+	return frequency;
+}
+
+/*
+ * Core crystal clock of the processors that enumerate CPUID leaf 15H, in
+ * Hz, or zero if it is not known.
+ */
+static uint64_t
+tsc_crystal_frequency(const i386_cpu_info_t *infop)
+{
+	uint64_t        frequency;
+	uint32_t        reg[4];
+
+	frequency = EFI_get_frequency("ARTFrequency");
+	if (frequency != 0) {
+		return frequency;
+	}
+	if (infop->cpuid_max_basic >= 0x15) {
+		do_cpuid(0x15, reg);
+		if (reg[ecx] != 0) {
+			return reg[ecx];
+		}
+	}
+	/* Intel SDM vol. 3B, "Determining the processor base frequency". */
+	switch (infop->cpuid_model) {
+	case CPUID_MODEL_SKYLAKE_W:
+		/*
+		 * Intel Scalable Processor (Xeon-SP) CPUs use a different
+		 * ART frequency.  Since Xeon-SP uses the same
+		 * DisplayModel / DisplayFamily as Xeon-W, we need to
+		 * use the platform ID (or, as XNU calls it, the "processor
+		 * flag") to differentiate the two.
+		 */
+		return is_xeon_sp(infop->cpuid_processor_flag) ?
+		       BASE_ART_CLOCK_SOURCE_SP : BASE_ART_CLOCK_SOURCE;
+	case CPUID_MODEL_SKYLAKE:
+	case CPUID_MODEL_SKYLAKE_DT:
+	case CPUID_MODEL_KABYLAKE:
+	case CPUID_MODEL_KABYLAKE_DT:
+	case CPUID_MODEL_COMETLAKE_DT:
+	case CPUID_MODEL_COMETLAKE_ULT:
+		return BASE_ART_CLOCK_SOURCE;
+	case CPUID_MODEL_ICELAKE_X:
+	case CPUID_MODEL_ICELAKE_D:
+	case CPUID_MODEL_SAPPHIRERAPIDS:
+	case CPUID_MODEL_EMERALDRAPIDS:
+	case CPUID_MODEL_GOLDMONT_X:
+		return BASE_ART_CLOCK_SOURCE_SP;
+	case CPUID_MODEL_GOLDMONT:
+	case CPUID_MODEL_GOLDMONT_PLUS:
+		return BASE_ART_CLOCK_SOURCE_ATOM;
+	default:
+		return 0;
+	}
 }
 
 /*
@@ -269,7 +296,6 @@ void
 tsc_init(void)
 {
 	boolean_t       N_by_2_bus_ratio = FALSE;
-	boolean_t       sync_amd_tsc = FALSE;
 
 	if (cpuid_vmm_present()) {
 		kprintf("VMM vendor %s TSC frequency %u KHz bus frequency %u KHz\n",
@@ -293,46 +319,42 @@ tsc_init(void)
 
 			return;
 		}
+		/* A hypervisor's MSRs are not the processor's: measure. */
+		if (cpuid_vmm_info()->cpuid_vmm_tsc_frequency) {
+			tsc_set_frequency((uint64_t)
+			    cpuid_vmm_info()->cpuid_vmm_tsc_frequency * kilo,
+			    "the hypervisor");
+		} else {
+			tsc_init_measured();
+		}
+		return;
 	}
 
-	if (cpuid_vmm_present() &&
-	    strcmp(cpuid_vmm_info()->cpuid_vmm_vendor, "TCGTCGTCGTCG") == 0) {
-		tscFreq = busFreq = pit_measure_tsc_freq();
-		if (tscFreq == 0) {
-			panic("tsc_init: no TSC frequency");
+	if (cpuid_info()->cpuid_ven == CPUID_VEN_AMD) {
+		uint64_t frequency = tsc_amd_p0_frequency();
+
+		if (frequency != 0) {
+			tsc_set_frequency(frequency, "the P0 P-state");
+		} else {
+			tsc_init_measured();
 		}
-		busFCvtt2n = ((1 * Giga) << 32) / busFreq;
-		busFCvtn2t = 0xFFFFFFFFFFFFFFFFULL / busFCvtt2n;
-		tscFCvtt2n = busFCvtt2n;
-		tscFCvtn2t = busFCvtn2t;
-		tscGranularity = 1;
-		bus2tsc = 1;
 		return;
 	}
 
 	switch (cpuid_cpufamily()) {
-	case CPUFAMILY_INTEL_GOLDMONTPLUS: {
-		busFreq = EFI_get_frequency("FSBFrequency");
-		if (busFreq == 0) {
-			busFreq = BASE_NHM_CLOCK_SOURCE;
-		}
-
-		tscFreq = EFI_get_frequency("TSCFrequency");
-		if (tscFreq == 0) {
-			tscFreq = busFreq;
-		}
-
-		tscGranularity = (uint32_t)(tscFreq / busFreq);
-		if (tscGranularity == 0) {
-			tscGranularity = 1;
-		}
-		break;
-	}
-	case CPUFAMILY_INTEL_METEORLAKE:
 	case CPUFAMILY_INTEL_KABYLAKE:
 	case CPUFAMILY_INTEL_ICELAKE:
 	case CPUFAMILY_INTEL_COMETLAKE:
-	case CPUFAMILY_INTEL_SKYLAKE: {
+	case CPUFAMILY_INTEL_SKYLAKE:
+	case CPUFAMILY_INTEL_GOLDMONT:
+	case CPUFAMILY_INTEL_GOLDMONTPLUS:
+	case CPUFAMILY_INTEL_TIGERLAKE:
+	case CPUFAMILY_INTEL_ROCKETLAKE:
+	case CPUFAMILY_INTEL_ALDERLAKE:
+	case CPUFAMILY_INTEL_RAPTORLAKE:
+	case CPUFAMILY_INTEL_METEORLAKE:
+	case CPUFAMILY_INTEL_SAPPHIRERAPIDS:
+	case CPUFAMILY_INTEL_EMERALDRAPIDS: {
 		/*
 		 * SkyLake and later has an Always Running Timer (ART) providing
 		 * the reference frequency. CPUID leaf 0x15 determines the
@@ -345,56 +367,15 @@ tsc_init(void)
 		cpuid_tsc_leaf_t *tsc_leafp = &infop->cpuid_tsc_leaf;
 		uint64_t         N = (uint64_t) tsc_leafp->numerator;
 		uint64_t         M = (uint64_t) tsc_leafp->denominator;
-		uint64_t         refFreq;
+		uint64_t         refFreq = tsc_crystal_frequency(infop);
 
-		refFreq = EFI_get_frequency("ARTFrequency");
-		if (refFreq == 0) {
-			/*
-			 * CPUID leaf 15H ECX is the nominal core crystal
-			 * clock in Hz, or 0 when not enumerated (Intel SDM
-			 * volume 2A). Ice Lake client parts enumerate it, and
-			 * it is not 24 MHz on them.
-			 */
-			uint32_t reg[4];
-
-			do_cpuid(0x15, reg);
-			refFreq = reg[ecx];
+		if (N == 0 || M == 0 || refFreq == 0) {
+			tsc_init_measured();
+			return;
 		}
-		if (refFreq == 0) {
-			/*
-			 * Intel Scalable Processor (Xeon-SP) CPUs use a different
-			 * ART frequency.  Use that default here if EFI didn't
-			 * specify the frequency.  Since Xeon-SP uses the same
-			 * DisplayModel / DisplayFamily as Xeon-W, we need to
-			 * use the platform ID (or, as XNU calls it, the "processor
-			 * flag") to differentiate the two.
-			 */
-			if (cpuid_family() == 0x06 &&
-			    infop->cpuid_model == CPUID_MODEL_SKYLAKE_W &&
-			    is_xeon_sp(infop->cpuid_processor_flag)) {
-				refFreq = BASE_ART_CLOCK_SOURCE_SP;
-			} else if (cpuid_cpufamily() == CPUFAMILY_INTEL_METEORLAKE) {
-				/* 38.4MHz crystal, not the 24MHz default. */
-				refFreq = BASE_ART_CLOCK_SOURCE_MTL;
-			} else {
-				refFreq = BASE_ART_CLOCK_SOURCE;
-			}
-		}
-
-		if (N != 0 && M != 0) {
-			tscFreq = refFreq * N / M;
-		} else if (infop->cpuid_max_basic >= 0x16) {
-			/*
-			 * No ratio enumerated: use the processor base
-			 * frequency in MHz from CPUID leaf 16H, as FreeBSD
-			 * tsc_freq_cpuid() does.
-			 */
-			uint32_t reg[4];
-
-			do_cpuid(0x16, reg);
-			tscFreq = (uint64_t)(reg[eax] & 0xffff) * Mega;
-		}
+		tscFreq = refFreq * N / M;
 		busFreq = tscFreq;              /* bus is APIC frequency */
+		tsc_apic_frequency_unknown = TRUE;
 
 		kprintf(" ART: Frequency = %6d.%06dMHz, N/M = %lld/%llu\n",
 		    (uint32_t)(refFreq / Mega),
@@ -403,67 +384,36 @@ tsc_init(void)
 
 		break;
 	}
-	case CPUFAMILY_AMD_BULLDOZER:
-	case CPUFAMILY_AMD_PILEDRIVER:
-	case CPUFAMILY_AMD_STEAMROLLER:
-	case CPUFAMILY_AMD_EXCAVATOR:
-	case CPUFAMILY_AMD_JAGUAR:
-	case CPUFAMILY_AMD_PUMA:
-	case CPUFAMILY_AMD_ZEN:
-	case CPUFAMILY_AMD_ZENX:
-	case CPUFAMILY_AMD_ZEN2:
-	case CPUFAMILY_AMD_ZEN3:
-	case CPUFAMILY_AMD_ZEN4:
-	case CPUFAMILY_AMD_ZEN5: {
-		uint64_t msr;
-		uint64_t did;
-		uint64_t fid;
-		i386_cpu_info_t *infop = cpuid_info();
+	case CPUFAMILY_INTEL_NEHALEM:
+	case CPUFAMILY_INTEL_WESTMERE:
+	case CPUFAMILY_INTEL_SANDYBRIDGE:
+	case CPUFAMILY_INTEL_IVYBRIDGE:
+	case CPUFAMILY_INTEL_HASWELL:
+	case CPUFAMILY_INTEL_BROADWELL: {
+		uint64_t msr_flex_ratio;
+		uint64_t msr_platform_info;
 
-		busFreq = EFI_get_frequency("FSBFrequency");
-		if (busFreq == 0) {
-			busFreq = BASE_NHM_CLOCK_SOURCE;
+		if (rdmsr64_carefully(MSR_PLATFORM_INFO, &msr_platform_info) != 0 ||
+		    bitfield(msr_platform_info, 15, 8) == 0) {
+			tsc_init_measured();
+			return;
 		}
-
-		tscFreq = EFI_get_frequency("TSCFrequency");
-		if (tscFreq == 0) {
-			msr = rdmsr64(MSR_AMD_PSTATE_P0);
-			if (infop->cpuid_family == 0x15 || infop->cpuid_family == 0x16) {
-				did = bitfield(msr, 8, 6);
-				fid = bitfield(msr, 5, 0);
-				tscFreq = (100 * Mega * (fid + 0x10) * 8) /
-				    amd_get_pstate_divisor_x8(did);
-			} else if (infop->cpuid_family == 0x17 || infop->cpuid_family == 0x19) {
-				did = bitfield(msr, 13, 8);
-				fid = bitfield(msr, 7, 0);
-				tscFreq = (200 * Mega * fid * 8) /
-				    amd_get_pstate_divisor_x8(did);
-			} else if (infop->cpuid_family >= 0x1A) {
-				fid = bitfield(msr, 11, 0);
-				if (fid == 0) {
-					panic("Invalid AMD P0 frequency ID");
-				}
-				tscFreq = (fid > 0xF) ? (fid * 5 * Mega) : (fid * Mega);
-			} else {
-				panic("Unsupported AMD CPU family 0x%x\n", infop->cpuid_family);
+		/* See if FLEX_RATIO is being used */
+		if (rdmsr64_carefully(MSR_FLEX_RATIO, &msr_flex_ratio) != 0) {
+			msr_flex_ratio = 0;
+		}
+		flex_ratio_min = (uint32_t)bitfield(msr_platform_info, 47, 40);
+		flex_ratio_max = (uint32_t)bitfield(msr_platform_info, 15, 8);
+		/* No BIOS-programed flex ratio. Use hardware max as default */
+		tscGranularity = flex_ratio_max;
+		if (msr_flex_ratio & bit(16)) {
+			/* Flex Enabled: Use this MSR if less than max */
+			flex_ratio = (uint32_t)bitfield(msr_flex_ratio, 15, 8);
+			if (flex_ratio != 0 && flex_ratio < flex_ratio_max) {
+				tscGranularity = flex_ratio;
 			}
 		}
 
-		if (infop->cpuid_family >= 0x17 && !cpuid_vmm_present()) {
-			msr = rdmsr64(MSR_AMD_HARDWARE_CFG);
-			msr |= MSR_AMD_HARDWARE_CFG_TSC_LOCK_AT_P0;
-			wrmsr64(MSR_AMD_HARDWARE_CFG, msr);
-		}
-
-		tscGranularity = tscFreq / busFreq;
-		if (tscGranularity == 0) {
-			tscGranularity = 1;
-		}
-
-		sync_amd_tsc = !cpuid_vmm_present();
-		break;
-	}
-	default: {
 		busFreq = EFI_get_frequency("FSBFrequency");
 		/* If EFI isn't configured correctly, use a constant
 		 * value. See 6036811.
@@ -472,58 +422,36 @@ tsc_init(void)
 			busFreq = BASE_NHM_CLOCK_SOURCE;
 		}
 
-		uint64_t tsc_freq = EFI_get_frequency("TSCFrequency");
-		if (tsc_freq != 0) {
-			/* Trust a bootloader-measured TSC before touching the ratio MSRs:
-			 * on Gemini Lake under KVM those reads #GP during early boot. */
-			tscGranularity = (uint32_t)(tsc_freq / busFreq);
-			if (tscGranularity == 0) {
-				tscGranularity = 1;
-			}
-		} else if (cpuid_vmm_family() == CPUID_VMM_FAMILY_QEMU_TCG) {
-			uint64_t measured = pit_measure_tsc_freq();
-			if (measured != 0) {
-				busFreq = measured;
-			}
-			tscGranularity = 1;
-		} else {
-			uint64_t msr_flex_ratio;
-			uint64_t msr_platform_info;
-
-			/* See if FLEX_RATIO is being used */
-			msr_flex_ratio = rdmsr64(MSR_FLEX_RATIO);
-			msr_platform_info = rdmsr64(MSR_PLATFORM_INFO);
-			flex_ratio_min = (uint32_t)bitfield(msr_platform_info, 47, 40);
-			flex_ratio_max = (uint32_t)bitfield(msr_platform_info, 15, 8);
-			/* No BIOS-programmed flex ratio. Use hardware max as default */
-			tscGranularity = flex_ratio_max;
-			if (msr_flex_ratio & bit(16)) {
-				/* Flex Enabled: Use this MSR if less than max */
-				flex_ratio = (uint32_t)bitfield(msr_flex_ratio, 15, 8);
-				if (flex_ratio < flex_ratio_max) {
-					tscGranularity = flex_ratio;
-				}
-			}
-		}
-
 		break;
 	}
 	case CPUFAMILY_INTEL_PENRYN: {
 		uint64_t        prfsts;
 
-		prfsts = rdmsr64(IA32_PERF_STS);
+		if (rdmsr64_carefully(IA32_PERF_STS, &prfsts) != 0 ||
+		    bitfield(prfsts, 44, 40) == 0) {
+			tsc_init_measured();
+			return;
+		}
 		tscGranularity = (uint32_t)bitfield(prfsts, 44, 40);
 		N_by_2_bus_ratio = (prfsts & bit(46)) != 0;
 
 		busFreq = EFI_get_frequency("FSBFrequency");
+		if (busFreq == 0) {
+			tsc_init_measured();
+			return;
+		}
+		break;
 	}
+	default:
+		tsc_init_measured();
+		return;
 	}
 
 	if (busFreq != 0) {
 		busFCvtt2n = ((1 * Giga) << 32) / busFreq;
 		busFCvtn2t = 0xFFFFFFFFFFFFFFFFULL / busFCvtt2n;
 	} else {
-		panic("tsc_init: EFI not supported!");
+		panic("tsc_init: no bus frequency");
 	}
 
 	kprintf(" BUS: Frequency = %6d.%06dMHz, "
@@ -570,24 +498,6 @@ tsc_init(void)
 	    (uint32_t)(tscFCvtt2n >> 32), (uint32_t)tscFCvtt2n,
 	    (uint32_t)(tscFCvtn2t >> 32), (uint32_t)tscFCvtn2t,
 	    tscGranularity, N_by_2_bus_ratio ? " (N/2)" : "");
-
-	tsc_sync_deferred = sync_amd_tsc;
-}
-
-void
-tsc_sync_init_deferred(void)
-{
-	if (!tsc_sync_deferred) {
-		return;
-	}
-	tsc_sync_deferred = FALSE;
-
-	clock_interval_to_absolutetime_interval(tsc_sync_interval_msecs,
-	    NSEC_PER_MSEC, &tsc_sync_interval_abs);
-	timer_call_setup(&sync_tsc_timer, tsc_sync, NULL);
-	tsc_sync_next_deadline = mach_absolute_time() + tsc_sync_interval_abs;
-	timer_call_enter_with_leeway(&sync_tsc_timer, NULL,
-	    tsc_sync_next_deadline, 0, TIMER_CALL_SYS_NORMAL, FALSE);
 }
 
 void

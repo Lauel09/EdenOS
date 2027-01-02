@@ -85,6 +85,7 @@
 __BEGIN_DECLS
 
 extern kern_return_t intel_startCPU(int slot_num);
+extern void mp_claim_start(void);
 extern kern_return_t intel_startCPU_fast(int slot_num);
 extern void i386_init_slave(void) __dead2;
 extern void i386_init_slave_fast(void) __dead2;

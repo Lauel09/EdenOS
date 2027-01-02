@@ -391,8 +391,12 @@ commpage_init_cpu_capabilities( void )
 	}
 
 	if (cpuid_leaf7_features() & CPUID_LEAF7_FEATURE_ERMS) {
-		uint64_t misc_enable = rdmsr64(MSR_IA32_MISC_ENABLE);
-		setif(bits, kHasENFSTRG, (misc_enable & 1ULL));
+		uint64_t misc_enable;
+
+		/* An Intel MSR: other processors report ERMS without it. */
+		if (rdmsr64_carefully(MSR_IA32_MISC_ENABLE, &misc_enable) == 0) {
+			setif(bits, kHasENFSTRG, (misc_enable & 1ULL));
+		}
 	}
 
 	_cpu_capabilities = bits;               // set kernel version for use by drivers etc

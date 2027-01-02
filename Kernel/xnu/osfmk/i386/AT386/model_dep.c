@@ -628,8 +628,6 @@ machine_init(void)
 	 */
 	pmap_lowmem_finalize();
 
-	/* Arm the periodic AMD TSC resync that tsc_init() deferred. */
-	tsc_sync_init_deferred();
 }
 
 /*

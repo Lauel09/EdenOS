@@ -40,6 +40,7 @@ void i386_cpu_IPI(int cpu);
 boolean_t i386_smp_init(int nmi_vector, i386_intr_func_t nmi_handler,
     int ipi_vector, i386_intr_func_t ipi_handler);
 void i386_start_cpu(int lapic_id, int cpu_num);
+void i386_stop_cpu(int lapic_id);
 void i386_send_NMI(int cpu);
 void handle_pending_TLB_flushes(void);
 void NMIPI_enable(boolean_t);
@@ -83,6 +84,17 @@ i386_start_cpu(int lapic_id, __unused int cpu_num )
 	delay(200);
 	LAPIC_WRITE_ICR(lapic_id,
 	    LAPIC_ICR_DM_STARTUP | (REAL_MODE_BOOTSTRAP_OFFSET >> 12));
+}
+
+void
+i386_stop_cpu(int lapic_id)
+{
+	/*
+	 * INIT returns a processor to waiting for a STARTUP (Intel SDM volume
+	 * 3A, "MP initialization protocol"), so one that did not come up in
+	 * time cannot run later.
+	 */
+	LAPIC_WRITE_ICR(lapic_id, LAPIC_ICR_DM_INIT);
 }
 
 static boolean_t NMIPIs_enabled = FALSE;

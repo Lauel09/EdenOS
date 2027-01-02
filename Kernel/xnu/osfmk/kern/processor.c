@@ -1040,6 +1040,22 @@ static const char *
 	[PROCESSOR_POWERED_CORES_CHANGE]        = "come online during dynamic cluster power state change",
 };
 
+/*
+ * The platform could not start this processor: nothing is to wait for it.
+ * It stays offline and no thread is dispatched to it.
+ */
+void
+processor_abandon_start(processor_t processor)
+{
+	spl_t s = splsched();
+	simple_lock(&processor_start_state_lock, LCK_GRP_NULL);
+	processor->processor_start_failed = true;
+	processor->processor_instartup = false;
+	simple_unlock(&processor_start_state_lock);
+	splx(s);
+	thread_wakeup((event_t)&processor->processor_instartup);
+}
+
 void
 processor_wait_for_start(processor_t processor, processor_start_kind_t start_kind)
 {
@@ -1052,6 +1068,11 @@ processor_wait_for_start(processor_t processor, processor_start_kind_t start_kin
 
 	spl_t s = splsched();
 	simple_lock(&processor_start_state_lock, LCK_GRP_NULL);
+	if (processor->processor_start_failed) {
+		simple_unlock(&processor_start_state_lock);
+		splx(s);
+		return;
+	}
 	while (processor->processor_instartup) {
 		assert_wait_timeout((event_t)&processor->processor_instartup,
 		    THREAD_UNINT, boot_timeout_extended, NSEC_PER_SEC);

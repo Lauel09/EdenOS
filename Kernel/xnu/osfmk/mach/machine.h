@@ -437,30 +437,23 @@ __END_DECLS
 #define CPUFAMILY_INTEL_KABYLAKE        0x0f817246
 #define CPUFAMILY_INTEL_ICELAKE         0x38435547
 #define CPUFAMILY_INTEL_COMETLAKE       0x1cf8a03e
-/* Families Apple never shipped hardware for; arbitrary values. */
-#define CPUFAMILY_INTEL_SILVERMONT      0x35e4dae6
-#define CPUFAMILY_INTEL_AIRMONT         0x65403882
-#define CPUFAMILY_INTEL_GOLDMONT        0x5aa3af84
-#define CPUFAMILY_INTEL_GOLDMONTPLUS    0x7579609d
-#define CPUFAMILY_INTEL_METEORLAKE      0x2d9c6c3a
-#define CPUFAMILY_INTEL_TIGERLAKE       0xfd59ea01
-#define CPUFAMILY_INTEL_ROCKETLAKE      0x42bf2585
-#define CPUFAMILY_INTEL_ALDERLAKE       0xd30ad9b9
-#define CPUFAMILY_INTEL_RAPTORLAKE      0x072b3824
-#define CPUFAMILY_INTEL_SAPPHIRERAPIDS  0xadbf08de
-#define CPUFAMILY_INTEL_EMERALDRAPIDS   0xb1812dab
-#define CPUFAMILY_AMD_BULLDOZER         0xa67cf51c
-#define CPUFAMILY_AMD_PILEDRIVER        0x26df7c2b
-#define CPUFAMILY_AMD_STEAMROLLER       0x94deb6cf
-#define CPUFAMILY_AMD_EXCAVATOR         0x016e0b7a
-#define CPUFAMILY_AMD_JAGUAR            0xa2809e27
-#define CPUFAMILY_AMD_PUMA              0x248fda86
-#define CPUFAMILY_AMD_ZEN               0xa0462bf0
-#define CPUFAMILY_AMD_ZENX              0x26af45f6 /* Zen+ */
-#define CPUFAMILY_AMD_ZEN2              0x7352772b
-#define CPUFAMILY_AMD_ZEN3              0x67f5ea5f
-#define CPUFAMILY_AMD_ZEN4              0x4cbfaf43
-#define CPUFAMILY_AMD_ZEN5              0x1b5515e1
+/* Processors Apple does not ship; values assigned by EdenOS. */
+#define CPUFAMILY_INTEL_GOLDMONT        0xcd3d6fa6
+#define CPUFAMILY_INTEL_GOLDMONTPLUS    0x20617b10
+#define CPUFAMILY_INTEL_TIGERLAKE       0x889788ac
+#define CPUFAMILY_INTEL_ROCKETLAKE      0xe127c72a
+#define CPUFAMILY_INTEL_ALDERLAKE       0xa34b3ddb
+#define CPUFAMILY_INTEL_RAPTORLAKE      0xe2e3a293
+#define CPUFAMILY_INTEL_METEORLAKE      0xa7ad7ab5
+#define CPUFAMILY_INTEL_SAPPHIRERAPIDS  0x867e984a
+#define CPUFAMILY_INTEL_EMERALDRAPIDS   0x8cefefa3
+#define CPUFAMILY_AMD_BULLDOZER         0xd9aa5944 /* family 15h */
+#define CPUFAMILY_AMD_JAGUAR            0xd368432c /* family 16h */
+#define CPUFAMILY_AMD_ZEN               0x9338016a /* family 17h, Zen and Zen+ */
+#define CPUFAMILY_AMD_ZEN2              0x8592b908
+#define CPUFAMILY_AMD_ZEN3              0x05ddeb0d /* family 19h */
+#define CPUFAMILY_AMD_ZEN4              0x8d9da7cd
+#define CPUFAMILY_AMD_ZEN5              0xe4b28321 /* family 1Ah */
 #define CPUFAMILY_ARM_9                 0xe73283ae
 #define CPUFAMILY_ARM_11                0x8ff620d8
 #define CPUFAMILY_ARM_XSCALE            0x53b005f5

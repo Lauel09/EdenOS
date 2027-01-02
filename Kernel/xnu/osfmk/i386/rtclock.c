@@ -69,11 +69,20 @@
 #include <sys/kdebug.h>
 #include <i386/tsc.h>
 #include <i386/rtclock_protos.h>
+#include <i386/lapic.h>
+#include <i386/tsc_sync.h>
 #define UI_CPUFREQ_ROUNDING_FACTOR      10000000
 
 int             rtclock_init(void);
 
 uint64_t        tsc_rebase_abs_time = 0;
+
+/*
+ * Set when the TSCs of the processors disagree, see tsc_sync.c: the latest
+ * time handed out, below which no later read may fall.
+ */
+static boolean_t        rtc_clamp_time = FALSE;
+static uint64_t         rtc_latest_time __attribute__((aligned(64)));
 
 volatile uint64_t gAcpiLastSleepTscBase = 0;
 volatile uint64_t gAcpiLastSleepNanoBase = 0;
@@ -186,24 +195,35 @@ rtc_nanotime_init_commpage(void)
  * Returns the current nanotime value, accessable from any
  * context.
  */
-boolean_t pd_monotonic_clamp;
-static _Atomic uint64_t pd_monotonic_last;
+static uint64_t
+rtc_clamp_nanotime(uint64_t now)
+{
+	uint64_t latest = os_atomic_load(&rtc_latest_time, relaxed);
+
+	while (now > latest) {
+		if (os_atomic_cmpxchgv(&rtc_latest_time, latest, now,
+		    &latest, relaxed)) {
+			return now;
+		}
+	}
+	return latest;
+}
+
+void
+rtc_keep_time_monotonic(void)
+{
+	os_atomic_store(&rtc_clamp_time, TRUE, release);
+}
 
 static inline uint64_t
 rtc_nanotime_read(void)
 {
 	uint64_t now = _rtc_nanotime_read(&pal_rtc_nanotime_info);
 
-	if (__probable(!pd_monotonic_clamp)) {
-		return now;
+	if (__improbable(os_atomic_load(&rtc_clamp_time, relaxed))) {
+		now = rtc_clamp_nanotime(now);
 	}
-	uint64_t last = os_atomic_load(&pd_monotonic_last, relaxed);
-	while (now > last) {
-		if (os_atomic_cmpxchgv(&pd_monotonic_last, last, now, &last, relaxed)) {
-			return now;
-		}
-	}
-	return last;
+	return now;
 }
 
 /*
@@ -294,6 +314,38 @@ rtclock_early_init(void)
 }
 
 /*
+ * Measure the local APIC timer against the TSC, for processors whose bus
+ * clock cannot be read. Called with interrupts disabled before the timer is
+ * first armed.
+ */
+static void
+rtc_measure_apic_timer(void)
+{
+	lapic_timer_count_t     before, after;
+	uint64_t                start, end;
+
+	lapic_config_timer(FALSE, one_shot, divide_by_1);
+	lapic_set_timer(FALSE, one_shot, divide_by_1, 0xffffffff);
+
+	lapic_get_timer(NULL, NULL, NULL, &before);
+	start = rdtsc64();
+	do {
+		cpu_pause();
+		end = rdtsc64();
+	} while (end - start < tscFreq / 100);
+	lapic_get_timer(NULL, NULL, NULL, &after);
+	lapic_set_timer(FALSE, one_shot, divide_by_1, 0);
+
+	if (before > after) {
+		tsc_set_apic_frequency((uint64_t)(before - after) * tscFreq /
+		    (end - start));
+		kprintf("[RTCLOCK] APIC timer frequency %llu\n", busFreq);
+	} else {
+		printf("APIC timer is not counting; assuming %llu Hz\n", busFreq);
+	}
+}
+
+/*
  * Initialize the real-time clock device.
  * In addition, various variables used to support the clock are initialized.
  */
@@ -319,6 +371,9 @@ rtclock_init(void)
 		gPEClockFrequencyInfo.cpu_frequency_min_hz = cycles;
 		gPEClockFrequencyInfo.cpu_frequency_max_hz = cycles;
 
+		if (tsc_apic_frequency_unknown) {
+			rtc_measure_apic_timer();
+		}
 		rtc_timer_init();
 		clock_timebase_init();
 		ml_init_delay_spin_threshold(10);
