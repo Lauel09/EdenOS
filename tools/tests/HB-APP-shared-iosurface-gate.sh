@@ -81,7 +81,7 @@ gate_info "Compiling host macOS differential oracle"
 HOST_BIN="$GATE_OUT/host-probe"
 mkdir -p "$GATE_OUT"
 xcrun clang -std=c11 -O2 -Wall -Wextra -Wno-deprecated-declarations -isysroot "$HOST_SDK" \
-    -framework CoreFoundation -framework IOSurface "$PROBE_SRC" -o "$HOST_BIN"
+    -framework CoreFoundation -framework IOSurface -lobjc "$PROBE_SRC" -o "$HOST_BIN"
 
 HOST_ORACLE_OK=0
 HOST_RC=0
@@ -260,7 +260,7 @@ run_arch() {
     fi
     xcrun clang -std=c11 -arch "$_slice_arch" -mmacosx-version-min=15.0 -isysroot "$HOST_SDK" \
         -O2 $_cc_extra -Wno-deprecated-declarations \
-        -framework CoreFoundation -framework IOSurface \
+        -framework CoreFoundation -framework IOSurface -lobjc \
         "$PROBE_SRC" -o "$_probe_bin"
     gate_verify_bin "$_arch" "$_probe_bin"
 
