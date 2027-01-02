@@ -8904,10 +8904,6 @@ job_mig_post_fork_ping(job_t j, task_t child_task, mach_port_t *asport)
 				// 5338127
 
 				desired_log_level = LOG_WARNING;
-
-				if (ms->special_port_num == TASK_SEATBELT_PORT) {
-					desired_log_level = LOG_DEBUG;
-				}
 			}
 
 			job_log(j, desired_log_level, "Could not setup Mach task special port %u: %s", ms->special_port_num, mach_error_string(errno));

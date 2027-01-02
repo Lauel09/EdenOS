@@ -258,7 +258,7 @@
 /* #undef TM_IN_SYS_TIME */
 
 /* Define if compat/endian_enc.h is required */
-#define USE_COMPAT_ENDIAN_ENC_H /**/
+/* #undef USE_COMPAT_ENDIAN_ENC_H */
 
 /* Define if compat/endian.h is required */
 /* #undef USE_COMPAT_ENDIAN_H */
@@ -276,7 +276,7 @@
 /* #undef USE_NATIVE_INCLUDES */
 
 /* Define if sys/endian.h should be included */
-/* #undef USE_SYS_ENDIAN_H */
+#define USE_SYS_ENDIAN_H /**/
 
 /* Version number of package */
 #define VERSION "1.2-alpha5"

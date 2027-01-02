@@ -43,7 +43,7 @@ COMMONFLAGS = -w --target=${CpuArch}-apple-darwin -dylib \
 	-Wno-nullability-completeness -Wno-incompatible-sysroot \
 	-Wno-availability -I${SDK_SOURCE_DIR}/usr/include/c++/v1 \
 	-I${.CURDIR}/src -I${.CURDIR}/dyld3/shared-cache \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd -I${.CURDIR}/dyld3 \
+	-DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd -I${.CURDIR}/dyld3 \
 	-I${.CURDIR}/../Libsystem/libsystem_c/include \
 	-I${.CURDIR}/../Libsystem/libsystem_c/locale \
 	-I${.CURDIR}/../Libsystem/libsystem_c/locale/FreeBSD \
@@ -51,18 +51,10 @@ COMMONFLAGS = -w --target=${CpuArch}-apple-darwin -dylib \
 	-I${.CURDIR}/../Libsystem/libsystem_c/stdtime/FreeBSD \
 	-I${.CURDIR}/../Libsystem/private \
 	-I${.CURDIR}/../Libsystem/liblaunch -I${.CURDIR}/../openbsm \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/libproc \
 	-I${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS
-
-# arm64 (lane A3): <sys/stat.h> resolves to Kernel/xnu/bsd/sys/stat.h
-# here (-I above), whose cdefs.h leaves __DARWIN_ONLY_64_BIT_INO_T
-# undefined -> $INODE64 symbols arm64 libSystem does not export (host
-# SDK sys/cdefs.h MacOSX block: non-x86 arches get 1). x86_64 unchanged.
-.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-COMMONFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
-.endif
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS
 
 C_INCS= \
 	-include${SDK_SOURCE_DIR}/usr/include/AvailabilityInternal.h \

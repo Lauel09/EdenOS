@@ -130,7 +130,7 @@ static const struct bit ifef_bits[] = {
 	{ IFEF_NOAUTOIPV6LL, "NOAUTOIPV6LL" },
 	{ IFEF_EXPENSIVE, "EXPENSIVE" },
 	{ IFEF_IPV4_ROUTER, "IPV4_ROUTER" },
-	{ IFEF_IPV6_ROUTER, "IPV6_ROUTER" },
+	{ IFEF_CLONE, "CLONE" },
 	{ IFEF_LOCALNET_PRIVATE, "LOCALNET_PRIVATE" },
 	{ IFEF_IPV6_ND6ALT, "ND6ALT" },
 	{ IFEF_RESTRICTED_RECV, "RESTRICTED_RECV" },
@@ -138,8 +138,6 @@ static const struct bit ifef_bits[] = {
 	{ IFEF_NOACKPRI, "NOACKPRI" },
 	{ IFEF_AWDL_RESTRICTED, "AWDL_RESTRICTED" },
 	{ IFEF_2KCL, "CL2K" },
-	{ IFEF_ECN_ENABLE, "ECN_ENABLE" },
-	{ IFEF_ECN_DISABLE, "ECN_DISABLE" },
 	{ IFEF_SKYWALK_NATIVE, "SKYWALK_NATIVE" },
 	{ IFEF_3CA, "3CA" },
 	{ IFEF_SENDLIST, "SENDLIST" },
@@ -150,7 +148,7 @@ static const struct bit ifef_bits[] = {
 };
 
 /* IFXF_* masks are XNU_KERNEL_PRIVATE in net/if.h, so the values are
- * repeated here (Kernel/xnu/bsd/net/if.h). */
+ * repeated here (Kernel/xnu/bsd/net/if_private.h). */
 static const struct bit ifxf_bits[] = {
 	{ 0x00000001, "WAKE_ON_MAGIC_PACKET" },
 	{ 0x00000002, "TIMESTAMP_ENABLED" },
@@ -163,8 +161,22 @@ static const struct bit ifxf_bits[] = {
 	{ 0x00000100, "MPK_LOG" },
 	{ 0x00000200, "CONSTRAINED" },
 	{ 0x00000400, "LOW_LATENCY" },
+	{ 0x00000800, "MARKWKPKT" },
+	{ 0x00001000, "FPD" },
 	{ 0x00002000, "NOSHAPING" },
+	{ 0x00004000, "MANAGEMENT" },
+	{ 0x00008000, "ULTRA_CONSTRAINED" },
+	{ 0x00010000, "IS_VPN" },
+	{ 0x00020000, "DELAYWAKEPKTEVENT" },
+	{ 0x00040000, "DISABLE_INPUT" },
+	{ 0x00080000, "CONGESTED_LINK" },
+	{ 0x00100000, "COMPANIONLINK" },
+	{ 0x00200000, "RXFLOWSTEERING" },
+	{ 0x00800000, "LINK_HEURISTICS" },
+	{ 0x01000000, "LHOF" },
+	{ 0x02000000, "POINTOPOINT_MDNS" },
 	{ 0x04000000, "INBAND_WAKE_PKT" },
+	{ 0x08000000, "LOW_POWER_WAKE" },
 	{ 0, NULL }
 };
 
@@ -617,6 +629,25 @@ print_linkquality(int lqm)
 	printf("\n");
 }
 
+/* Apple: network_cmds ifconfig.tproj af_inet6.c, in6_routermode(). */
+static void
+print_routermode6(const char *name)
+{
+	struct in6_ifreq ifr6;
+	int s6;
+
+	if ((s6 = socket(AF_INET6, SOCK_DGRAM, 0)) < 0)
+		return;
+	memset(&ifr6, 0, sizeof(ifr6));
+	strncpy(ifr6.ifr_name, name, IFNAMSIZ - 1);
+	if (ioctl(s6, SIOCGETROUTERMODE_IN6, &ifr6) != -1)
+		printf("\troutermode6: %s\n",
+		    ifr6.ifr_intval == IPV6_ROUTER_MODE_EXCLUSIVE ? "enabled" :
+		    ifr6.ifr_intval == IPV6_ROUTER_MODE_HYBRID ? "hybrid" :
+		    "disabled");
+	close(s6);
+}
+
 static void
 print_verbose_tail(int s, const char *name, int curcap, uint64_t eflags,
     int eflags_valid)
@@ -712,9 +743,8 @@ print_verbose_tail(int s, const char *name, int curcap, uint64_t eflags,
 	if (eflags_valid) {
 		printf("\troutermode4: %s\n",
 		    (eflags & IFEF_IPV4_ROUTER) ? "enabled" : "disabled");
-		printf("\troutermode6: %s\n",
-		    (eflags & IFEF_IPV6_ROUTER) ? "enabled" : "disabled");
 	}
+	print_routermode6(name);
 }
 
 static void

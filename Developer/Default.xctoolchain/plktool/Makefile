@@ -41,7 +41,7 @@ LDFLAGS = -L${TOOLCHAIN}/usr/lib \
 all: ${TOOLS}/plktool
 
 ${TOOLCHAIN}/usr/lib/libkxld.a: .PHONY
-	${MAKE} -C ${ROOT_SOURCE_DIR}/Kernel/xnu/libkern/kxld all
+	${MAKE} -C ${ROOT_SOURCE_DIR}/Kernel/libkxld all
 
 ${TOOLS}/plktool: ${TOOLCHAIN}/usr/lib/libkxld.a ${OBJS} ${.CURDIR}/Makefile
 	${HOST_CXX} -o ${.TARGET} ${OBJS} ${LDFLAGS}

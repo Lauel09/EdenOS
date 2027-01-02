@@ -120,16 +120,17 @@ CFLAGS = ${DEFS} -fblocks --sysroot=${EDEN_SDKROOT} \
 
 CFLAGS += \
 	-I${.CURDIR}/../xnu/osfmk \
-	-I${.CURDIR}/../xnu/libkern -I${.CURDIR}/../xnu/iokit \
+	-idirafter${.CURDIR}/../xnu/libkern -I${.CURDIR}/../xnu/iokit \
 	-I${.OBJDIR} \
 	-I${EDEN_SDKROOT}/usr/local/include \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/private \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libdispatch/private \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/liblaunch \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/san \
+	-idirafter${XNU_EXPORT_HDRS}/osfmk \
+	-idirafter${XNU_EXPORT_HDRS}/san \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS \
 	-I${EDEN_SDKROOT}${SLF}/System.framework/PrivateHeaders \
-	-I${EDEN_SDKROOT}${SLF}/Kernel.framework/Headers \
+	-idirafter${EDEN_SDKROOT}${SLF}/Kernel.framework/Headers \
 	${CFLAGS.${.TARGET:T}} \
 	-include${EDEN_SDKROOT}/usr/include/i386/endian.h \
 	-include${.CURDIR:H}/xnu/libkern/libkern/OSTypes.h \
@@ -164,7 +165,7 @@ CFLAGS.IOHIDConnectionObjc.o = -include${EDEN_SDKROOT}/usr/local/include/kernel/
 CFLAGS.HIDEventBase.o = -include${EDEN_SDKROOT}/usr/include/i386/endian.h \
 	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
 	-include${EDEN_SDKROOT}${SLF}/IOKit.framework/PrivateHeaders/hidobjc/hidobjcbase.h \
-	-Ddouble_t=double -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern
+	-Ddouble_t=double -idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libkern
 CFLAGS.HIDServiceBase.o = -include${EDEN_SDKROOT}/usr/include/i386/endian.h \
 	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
 	-include${EDEN_SDKROOT}${SLF}/IOKit.framework/PrivateHeaders/hidobjc/hidobjcbase.h
@@ -180,7 +181,7 @@ CFLAGS.HIDServiceClientBase.o = -include${EDEN_SDKROOT}/usr/include/i386/endian.
 CFLAGS.HIDDeviceBase.o = -include${EDEN_SDKROOT}/usr/include/i386/endian.h \
 	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
 	-include${EDEN_SDKROOT}${SLF}/IOKit.framework/PrivateHeaders/hidobjc/hidobjcbase.h \
-	-Ddouble_t=double -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern
+	-Ddouble_t=double -idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libkern
 CFLAGS.IOPMLib.o = -I${.CURDIR}
 CFLAGS.IOPMAutoWake.o = -I${.CURDIR} \
 	-I${EDEN_SDKROOT}${SLF}/IOKit.framework/Headers/pwr_mgt
@@ -191,7 +192,7 @@ CFLAGS.IOPMRepeatingPower.o = -I${.CURDIR} \
 CFLAGS.IOPMUPSPrefs.o = -I${.CURDIR}
 CFLAGS.IOGraphicsLib.o = -I${.CURDIR}
 CFLAGS.IOEventStatusAPI.o = -std=gnu++11 -I${.CURDIR} -I${.CURDIR}/hid.subproj \
-	-Wno-elaborated-enum-base -I${.CURDIR:H}/xnu/libkern \
+	-Wno-elaborated-enum-base -idirafter${.CURDIR:H}/xnu/libkern \
 	-include${EDEN_SDKROOT}/usr/include/i386/endian.h \
 	-include${EDEN_SDKROOT}/usr/include/math.h \
 	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
@@ -199,7 +200,7 @@ CFLAGS.IOEventStatusAPI.o = -std=gnu++11 -I${.CURDIR} -I${.CURDIR}/hid.subproj \
 	-include${EDEN_SDKROOT}${SLF}/IOKit.framework/Headers/hid/IOHIDEventSystemClientPrivate.h
 CFLAGS.AdjustForNewSegmentLocation.o = -Wno-elaborated-enum-base
 CFLAGS.IOHIDLib.o = -Ddouble_t=double -Wno-elaborated-enum-base \
-	-std=gnu++03 -I${.CURDIR:H}/xnu/libkern -I${.OBJDIR} \
+	-std=gnu++03 -idirafter${.CURDIR:H}/xnu/libkern -I${.OBJDIR} \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/liblaunch \
 	-I${.CURDIR}/hidsystem.subproj -I${.CURDIR}/hid.subproj \
 	-I${.CURDIR} \
@@ -212,30 +213,30 @@ CFLAGS.KextManager.o = -I${.OBJDIR}
 CFLAGS.IOPowerSources.o = -I${.CURDIR}
 CFLAGS.IOPowerSourcesPrivate.o = -I${.CURDIR}
 CFLAGS.IOPMLibPrivate.o = -I${.CURDIR}
-CFLAGS.IOHIDValue.o = -Wno-elaborated-enum-base -I${.CURDIR:H}/xnu/libkern \
+CFLAGS.IOHIDValue.o = -Wno-elaborated-enum-base -idirafter${.CURDIR:H}/xnu/libkern \
 	-include${EDEN_SDKROOT}/usr/include/i386/endian.h \
 	-include${EDEN_SDKROOT}/usr/include/math.h \
 	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
 	-include${EDEN_SDKROOT}${SLF}/IOKit.framework/PrivateHeaders/hidobjc/hidobjcbase.h
-CFLAGS.IOHIDElement.o = -Wno-elaborated-enum-base -I${.CURDIR:H}/xnu/libkern \
+CFLAGS.IOHIDElement.o = -Wno-elaborated-enum-base -idirafter${.CURDIR:H}/xnu/libkern \
 	-include${EDEN_SDKROOT}/usr/include/i386/endian.h \
 	-include${EDEN_SDKROOT}/usr/include/math.h \
 	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
 	-include${EDEN_SDKROOT}${SLF}/IOKit.framework/PrivateHeaders/hidobjc/hidobjcbase.h \
 	-include${.CURDIR}/CFIOKitShim.h
-CFLAGS.IOHIDEvent.o = -ObjC++ -Wno-elaborated-enum-base -I${.CURDIR:H}/xnu/libkern \
+CFLAGS.IOHIDEvent.o = -ObjC++ -Wno-elaborated-enum-base -idirafter${.CURDIR:H}/xnu/libkern \
 	-include${EDEN_SDKROOT}/usr/include/i386/endian.h \
 	-include${EDEN_SDKROOT}/usr/include/math.h \
 	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
 	-include${EDEN_SDKROOT}${SLF}/IOKit.framework/PrivateHeaders/hidobjc/hidobjcbase.h
-CFLAGS.IOHIDDevice.o = -Wno-elaborated-enum-base -I${.CURDIR:H}/xnu/libkern \
+CFLAGS.IOHIDDevice.o = -Wno-elaborated-enum-base -idirafter${.CURDIR:H}/xnu/libkern \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/private \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libdispatch/private \
 	-include${EDEN_SDKROOT}/usr/include/i386/endian.h \
 	-include${EDEN_SDKROOT}/usr/include/math.h \
 	-include${.CURDIR}/CFIOKitShim.h
-CFLAGS.IOHIDLibPrivate.o = -ObjC++ -Wno-elaborated-enum-base -I${.CURDIR:H}/xnu/libkern \
-	-I${.CURDIR:H}/xnu/libkern/libkern \
+CFLAGS.IOHIDLibPrivate.o = -ObjC++ -Wno-elaborated-enum-base -idirafter${.CURDIR:H}/xnu/libkern \
+	-idirafter${.CURDIR:H}/xnu/libkern/libkern \
 	-I${.CURDIR}/hid.subproj \
 	-I${.CURDIR:H}/Extensions/IOHIDFamily/IOHIDFamily \
 	-include${EDEN_SDKROOT}/usr/include/math.h \
@@ -243,20 +244,20 @@ CFLAGS.IOHIDLibPrivate.o = -ObjC++ -Wno-elaborated-enum-base -I${.CURDIR:H}/xnu/
 	-include${EDEN_SDKROOT}${SLF}/IOKit.framework/PrivateHeaders/hidobjc/hidobjcbase.h \
 	-include${.CURDIR:H}/Extensions/IOHIDFamily/IOHIDFamily/IOHIDEventTypes.h \
 	-include${.CURDIR:H}/Extensions/IOHIDFamily/IOHIDFamily/AppleHIDUsageTables.h
-CFLAGS.IOHIDManager.o = -ObjC++ -Wno-elaborated-enum-base -I${.CURDIR:H}/xnu/libkern \
-	-I${.CURDIR:H}/xnu/libkern/libkern \
+CFLAGS.IOHIDManager.o = -ObjC++ -Wno-elaborated-enum-base -idirafter${.CURDIR:H}/xnu/libkern \
+	-idirafter${.CURDIR:H}/xnu/libkern/libkern \
 	-I${.CURDIR}/hid.subproj \
 	-I${.CURDIR:H}/Extensions/IOHIDFamily/IOHIDFamily \
 	-include${EDEN_SDKROOT}/usr/include/math.h \
 	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
 	-include${EDEN_SDKROOT}${SLF}/IOKit.framework/PrivateHeaders/hidobjc/hidobjcbase.h \
 	-include${.CURDIR}/CFIOKitShim.h
-CFLAGS.IOHIDQueue.o = -ObjC++ -Wno-elaborated-enum-base -I${.CURDIR:H}/xnu/libkern \
+CFLAGS.IOHIDQueue.o = -ObjC++ -Wno-elaborated-enum-base -idirafter${.CURDIR:H}/xnu/libkern \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libdispatch/private \
 	-include${EDEN_SDKROOT}/usr/include/math.h \
 	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
 	-include${EDEN_SDKROOT}${SLF}/IOKit.framework/PrivateHeaders/hidobjc/hidobjcbase.h
-CFLAGS.IOHIDTransaction.o = -ObjC++ -Wno-elaborated-enum-base -I${.CURDIR:H}/xnu/libkern \
+CFLAGS.IOHIDTransaction.o = -ObjC++ -Wno-elaborated-enum-base -idirafter${.CURDIR:H}/xnu/libkern \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libdispatch/private \
 	-include${EDEN_SDKROOT}/usr/include/math.h \
 	-include${EDEN_SDKROOT}/usr/local/include/kernel/os/object.h \
@@ -264,10 +265,10 @@ CFLAGS.IOHIDTransaction.o = -ObjC++ -Wno-elaborated-enum-base -I${.CURDIR:H}/xnu
 CFLAGS.IOPMPowerNotifications.o = -I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libsystem_c \
         -I${.CURDIR}
 CFLAGS.OSKext.o = -I${.CURDIR}/kext.subproj -I${.CURDIR}/stubs \
-        -I${.CURDIR:H}/xnu/libkern/libkern
+        -idirafter${.CURDIR:H}/xnu/libkern/libkern
 CFLAGS.IOPMAssertions.o = -I${.CURDIR} -I${.CURDIR}/stubs
 CFLAGS.IOHIDUserDevice.o = -ObjC++ -Wno-elaborated-enum-base \
-        -Wno-c++11-narrowing -I${.CURDIR:H}/xnu/libkern \
+        -Wno-c++11-narrowing -idirafter${.CURDIR:H}/xnu/libkern \
 	-I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libdispatch/private \
         -I${.CURDIR}/hid.subproj \
 	-include${EDEN_SDKROOT}/usr/include/math.h \

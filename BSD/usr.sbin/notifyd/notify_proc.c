@@ -30,6 +30,7 @@
 #include <mach/mach.h>
 #include <mach/mach_error.h>
 #include <mach/mach_traps.h>
+#include <sys/fileport.h>
 #include <sys/sysctl.h>
 #include <pthread.h>
 #include <sys/fcntl.h>

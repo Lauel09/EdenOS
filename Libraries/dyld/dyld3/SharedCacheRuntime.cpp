@@ -52,7 +52,7 @@
 
 // should be in mach/shared_region.h
 extern "C" int __shared_region_check_np(uint64_t* startaddress);
-extern "C" int __shared_region_map_and_slide_np(int fd, uint32_t count, const shared_file_mapping_np mappings[], long slide, const dyld_cache_slide_info2* slideInfo, size_t slideInfoSize);
+extern "C" int __shared_region_map_and_slide_2_np(uint32_t files_count, const shared_file_np files[], uint32_t mappings_count, const shared_file_mapping_slide_np mappings[]);
 
 
 namespace dyld {
@@ -575,16 +575,42 @@ static bool mapCacheSystemWide(const SharedCacheOptions& options, SharedCacheLoa
     if ( !preflightCacheFile(options, results, &info) )
         return false;
 
-    const dyld_cache_slide_info2* slideInfo = nullptr;
+    // The kernel picks the slide, up to sf_slide, and adds it to every address.
+    shared_file_np file;
+    file.sf_fd             = info.fd;
+    file.sf_mappings_count = 3;
+    file.sf_slide          = 0;
+    // <rdar://problem/32031197> respect -disable_aslr boot-arg
+    if ( (info.slideInfoSize != 0) && !BootArgs::contains("-disable_aslr") )
+        file.sf_slide = (uint32_t)info.maxSlide;
+
+    shared_file_mapping_slide_np mappings[3];
+    for (int i=0; i < 3; ++i) {
+        mappings[i].sms_address     = info.mappings[i].sfm_address;
+        mappings[i].sms_size        = info.mappings[i].sfm_size;
+        mappings[i].sms_file_offset = info.mappings[i].sfm_file_offset;
+        mappings[i].sms_slide_size  = 0;
+        mappings[i].sms_slide_start = 0;
+        mappings[i].sms_max_prot    = info.mappings[i].sfm_max_prot & ~VM_PROT_SLIDE;
+        mappings[i].sms_init_prot   = info.mappings[i].sfm_init_prot & ~VM_PROT_SLIDE;
+    }
     if ( info.slideInfoSize != 0 ) {
-        results->slide = pickCacheASLR(info);
-        slideInfo = (dyld_cache_slide_info2*)(info.slideInfoAddressUnslid + results->slide);
+        mappings[1].sms_slide_size  = info.slideInfoSize;
+        mappings[1].sms_slide_start = info.slideInfoAddressUnslid;
+        mappings[1].sms_max_prot   |= VM_PROT_SLIDE;
+        mappings[1].sms_init_prot  |= VM_PROT_SLIDE;
     }
 
-    int result = __shared_region_map_and_slide_np(info.fd, 3, info.mappings, results->slide, slideInfo, info.slideInfoSize);
+    int result = __shared_region_map_and_slide_2_np(1, &file, 3, mappings);
     ::close(info.fd);
     if ( result == 0 ) {
-        results->loadAddress = (const DyldSharedCache*)(info.mappings[0].sfm_address);
+        // only the kernel knows the slide, so ask where the cache is now
+        if ( !reuseExistingCache(options, results) ) {
+            results->errorMessage = "shared cache mapped but not found in shared region";
+            return false;
+        }
+        for (int i=0; i < 3; ++i)
+            info.mappings[i].sfm_address += results->slide;
     }
     else {
         // could be another process beat us to it

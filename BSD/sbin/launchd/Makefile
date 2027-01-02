@@ -29,6 +29,7 @@ MIG_FLAGS= ${BASE_INCLUDE} -I${EDEN_SDKROOT}/usr/include ${DEFINES}
 # BSD/sbin/mount_hfs) yields x86_64 objects without the conflict.
 CFLAGS= ${MIG_FLAGS}  -D__MigTypeCheck -nostdinc --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -isystem ${EDEN_SDKROOT}/usr/include -include ${.CURDIR}/../../include/sys/mach/availability_stub.h
 CFLAGS+= -I${.CURDIR}/../../contrib/openbsm -I${.CURDIR}/../../lib/liblaunch -I${.CURDIR}/../../../BSD/old-launchd/liblaunch
+CFLAGS+= -idirafter${EDEN_SDKROOT}/usr/local/include
 CFLAGS+= -fPIC -DHAVE_INTTYPES_H
 # The SDK now ships sandbox.h/quarantine.h, but the declarations launchd uses
 # (SANDBOX_NAMED, qtn_proc_init_with_data) are not in this ABI yet.  The

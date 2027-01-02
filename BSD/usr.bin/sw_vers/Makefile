@@ -6,7 +6,7 @@ MK_WERROR = no
 
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness -I${ROOT_SOURCE_DIR}/Frameworks \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libkern
 
 LDFLAGS = -framework CoreFoundation -Wl,-platform_version -Wl,macos \
 	  -Wl,${MACOS_VERSION_MIN} -Wl,${MACOS_VERSION_MIN} \

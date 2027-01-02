@@ -69,7 +69,7 @@ COMMONFLAGS = --sysroot=${EDEN_SDKROOT} \
 		-fblocks \
 		-Wno-deprecated-declarations \
 		-I${.CURDIR}/runtime \
-		-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
+		-DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 		-I${.OBJDIR}/../Libsystem/libsystem_kernel/mig_hdr/include \
 		-I${.CURDIR}/../Libsystem/private \
 		-I${.CURDIR}/../Libsystem/libsystem_blocks \
@@ -78,14 +78,7 @@ COMMONFLAGS = --sysroot=${EDEN_SDKROOT} \
 		-I${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
 		-I${ROOT_BINARY_DIR}/${CpuArch} ${CFLAGS.${.TARGET:T}}
 
-# arm64 (lane A3): <sys/cdefs.h> resolves to Kernel/xnu/bsd/sys/cdefs.h
-# here (-I above), which leaves __DARWIN_ONLY_64_BIT_INO_T undefined in
-# these TUs; the suffix logic then emits $INODE64 symbols that arm64
-# libSystem does not export (host SDK sys/cdefs.h MacOSX block: non-x86
-# arches get 1). Define it for arm64 only; x86_64 unchanged.
-.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-COMMONFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
-.else
+.if "${TARGET_ARCH}" != "arm64" && "${TARGET_ARCH}" != "aarch64"
 COMMONFLAGS += -mno-avx -mno-avx2 -mno-fma
 .endif
 
