@@ -53,6 +53,7 @@ KNOWN_STYLE_VALUES = {
     "tooltip.style": {"modern", "classic"},
     "window.style": {"modern", "classic"},
     "window.controls": {"flat", "glossy"},
+    "loginScreen.style": {"modern", "classic"},
 }
 
 REQUIRED_COLOR_TOKENS = (

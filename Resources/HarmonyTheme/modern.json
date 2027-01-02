@@ -25,7 +25,8 @@
     "button.style": "modern",
     "tooltip.style": "modern",
     "window.style": "modern",
-    "window.controls": "flat"
+    "window.controls": "flat",
+    "loginScreen.style": "modern"
   },
   "metrics": {
     "windowCornerRadius": 10.0,
