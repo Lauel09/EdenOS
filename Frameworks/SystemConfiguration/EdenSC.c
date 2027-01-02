@@ -1970,6 +1970,7 @@ resolveBounded(const char *name, int timeoutMs, struct addrinfo **res, Boolean *
 		free(job);
 	} else {
 		job->abandoned = TRUE;
+		pthread_detach(thread);
 		pthread_mutex_unlock(&job->lock);
 		if (outTimedOut != NULL) *outTimedOut = TRUE;
 	}
