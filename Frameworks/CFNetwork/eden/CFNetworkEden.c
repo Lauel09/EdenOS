@@ -1874,7 +1874,11 @@ static Boolean _http_stream_setProperty(CFReadStreamRef stream, CFStringRef prop
             ? CFDictionaryCreateCopy(kCFAllocatorDefault, (CFDictionaryRef)propertyValue) : NULL;
         return true;
     }
-    return true;
+    /* Unsupported properties (including kCFStreamPropertyHTTPProxy,
+     * kCFStreamPropertySocketSecurityLevel, kCFStreamPropertyNetworkServiceType,
+     * kCFStreamPropertyHTTPAttemptPersistentConnection) must not report success
+     * when ignored. */
+    return false;
 }
 
 CFReadStreamRef CFReadStreamCreateForHTTPRequest(CFAllocatorRef alloc, CFHTTPMessageRef requestHeaders) {
