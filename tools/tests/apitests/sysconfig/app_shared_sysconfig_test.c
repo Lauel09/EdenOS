@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <unistd.h>
 
 static int g_checks = 0;
 static int g_fails = 0;
@@ -513,12 +514,78 @@ static void test_reachability(void) {
     check_int("reach_ctx_released_on_cfrelease", g_ctx_release_count, 2);
 }
 
+extern Boolean SCPreferencesSetHostName(SCPreferencesRef prefs, CFStringRef name);
+
+static void test_preferences_system_names(void) {
+    char pathbuf[128];
+    snprintf(pathbuf, sizeof(pathbuf), "/tmp/eden_sc_prefs_%d.plist", (int)getpid());
+    unlink(pathbuf);
+
+    CFStringRef prefsId = CFStringCreateWithCString(NULL, pathbuf, kCFStringEncodingUTF8);
+    SCPreferencesRef prefs = SCPreferencesCreate(NULL, CFSTR("sysconfig_test"), prefsId);
+    check_int("prefs_create_nonnull", prefs != NULL ? 1 : 0, 1);
+
+    if (prefs != NULL) {
+        /* Order 1: ComputerName then HostName -> both must survive */
+        check_int("prefs_set_comp1",
+                  SCPreferencesSetComputerName(prefs, CFSTR("EdenBox"), kCFStringEncodingUTF8) ? 1
+                                                                                               : 0,
+                  1);
+        check_int("prefs_set_host1", SCPreferencesSetHostName(prefs, CFSTR("edenbox.lan")) ? 1 : 0,
+                  1);
+        CFDictionaryRef sys1 = SCPreferencesPathGetValue(prefs, CFSTR("/System/System"));
+        check_int("prefs_sys1_nonnull", sys1 != NULL ? 1 : 0, 1);
+        check_cfstr("prefs_sys1_comp",
+                    sys1 != NULL ? (CFStringRef)CFDictionaryGetValue(sys1, CFSTR("ComputerName"))
+                                 : NULL,
+                    "EdenBox");
+        check_cfstr("prefs_sys1_host",
+                    sys1 != NULL ? (CFStringRef)CFDictionaryGetValue(sys1, CFSTR("HostName"))
+                                 : NULL,
+                    "edenbox.lan");
+
+        /* Order 2: HostName then ComputerName -> both must survive */
+        check_int("prefs_set_host2", SCPreferencesSetHostName(prefs, CFSTR("newhost.lan")) ? 1 : 0,
+                  1);
+        check_int(
+            "prefs_set_comp2",
+            SCPreferencesSetComputerName(prefs, CFSTR("NewBox"), kCFStringEncodingUTF8) ? 1 : 0, 1);
+        CFDictionaryRef sys2 = SCPreferencesPathGetValue(prefs, CFSTR("/System/System"));
+        check_int("prefs_sys2_nonnull", sys2 != NULL ? 1 : 0, 1);
+        check_cfstr("prefs_sys2_comp",
+                    sys2 != NULL ? (CFStringRef)CFDictionaryGetValue(sys2, CFSTR("ComputerName"))
+                                 : NULL,
+                    "NewBox");
+        check_cfstr("prefs_sys2_host",
+                    sys2 != NULL ? (CFStringRef)CFDictionaryGetValue(sys2, CFSTR("HostName"))
+                                 : NULL,
+                    "newhost.lan");
+
+        /* Clearing HostName via NULL must keep ComputerName intact */
+        check_int("prefs_clear_host", SCPreferencesSetHostName(prefs, NULL) ? 1 : 0, 1);
+        CFDictionaryRef sys3 = SCPreferencesPathGetValue(prefs, CFSTR("/System/System"));
+        check_cfstr("prefs_sys3_comp",
+                    sys3 != NULL ? (CFStringRef)CFDictionaryGetValue(sys3, CFSTR("ComputerName"))
+                                 : NULL,
+                    "NewBox");
+        check_int("prefs_sys3_host_gone",
+                  (sys3 != NULL && CFDictionaryGetValue(sys3, CFSTR("HostName")) == NULL) ? 1 : 0,
+                  1);
+
+        CFRelease(prefs);
+    }
+    if (prefsId != NULL)
+        CFRelease(prefsId);
+    unlink(pathbuf);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     test_type_ids_and_errors();
     test_proxy_constants_and_keys();
     test_dynamic_store();
     test_reachability();
+    test_preferences_system_names();
 
     printf("CHECKS=%d\n", g_checks);
     printf("FAILS=%d\n", g_fails);

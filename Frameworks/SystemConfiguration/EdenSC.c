@@ -3056,12 +3056,27 @@ SCPreferencesPathCreateUniqueChild(SCPreferencesRef prefs, CFStringRef prefix)
 	return full;
 }
 
+static CFMutableDictionaryRef
+prefsCopySectionMutable(SCPreferencesRef prefs, CFStringRef path)
+{
+	CFDictionaryRef existing = SCPreferencesPathGetValue(prefs, path);
+
+	if (existing != NULL) {
+		return CFDictionaryCreateMutableCopy(NULL, 0, existing);
+	}
+	return CFDictionaryCreateMutable(NULL, 0,
+					 &kCFTypeDictionaryKeyCallBacks,
+					 &kCFTypeDictionaryValueCallBacks);
+}
+
 Boolean
 SCPreferencesSetComputerName(SCPreferencesRef prefs, CFStringRef name, CFStringEncoding nameEncoding)
 {
-	CFMutableDictionaryRef sys = CFDictionaryCreateMutable(NULL, 0,
-							       &kCFTypeDictionaryKeyCallBacks,
-							       &kCFTypeDictionaryValueCallBacks);
+	CFMutableDictionaryRef sys = prefsCopySectionMutable(prefs, CFSTR("/System/System"));
+
+	if (sys == NULL) {
+		return FALSE;
+	}
 	if (name != NULL) {
 		CFDictionarySetValue(sys, CFSTR("ComputerName"), name);
 		int32_t enc = (int32_t)nameEncoding;
@@ -3070,6 +3085,9 @@ SCPreferencesSetComputerName(SCPreferencesRef prefs, CFStringRef name, CFStringE
 			CFDictionarySetValue(sys, CFSTR("ComputerNameEncoding"), num);
 			CFRelease(num);
 		}
+	} else {
+		CFDictionaryRemoveValue(sys, CFSTR("ComputerName"));
+		CFDictionaryRemoveValue(sys, CFSTR("ComputerNameEncoding"));
 	}
 	Boolean ok = SCPreferencesPathSetValue(prefs, CFSTR("/System/System"), sys);
 	CFRelease(sys);
@@ -3079,11 +3097,15 @@ SCPreferencesSetComputerName(SCPreferencesRef prefs, CFStringRef name, CFStringE
 Boolean
 SCPreferencesSetLocalHostName(SCPreferencesRef prefs, CFStringRef name)
 {
-	CFMutableDictionaryRef hn = CFDictionaryCreateMutable(NULL, 0,
-							      &kCFTypeDictionaryKeyCallBacks,
-							      &kCFTypeDictionaryValueCallBacks);
+	CFMutableDictionaryRef hn = prefsCopySectionMutable(prefs, CFSTR("/System/Network/HostNames"));
+
+	if (hn == NULL) {
+		return FALSE;
+	}
 	if (name != NULL) {
 		CFDictionarySetValue(hn, CFSTR("LocalHostName"), name);
+	} else {
+		CFDictionaryRemoveValue(hn, CFSTR("LocalHostName"));
 	}
 	Boolean ok = SCPreferencesPathSetValue(prefs, CFSTR("/System/Network/HostNames"), hn);
 	CFRelease(hn);
@@ -3093,11 +3115,15 @@ SCPreferencesSetLocalHostName(SCPreferencesRef prefs, CFStringRef name)
 Boolean
 SCPreferencesSetHostName(SCPreferencesRef prefs, CFStringRef name)
 {
-	CFMutableDictionaryRef sys = CFDictionaryCreateMutable(NULL, 0,
-							       &kCFTypeDictionaryKeyCallBacks,
-							       &kCFTypeDictionaryValueCallBacks);
+	CFMutableDictionaryRef sys = prefsCopySectionMutable(prefs, CFSTR("/System/System"));
+
+	if (sys == NULL) {
+		return FALSE;
+	}
 	if (name != NULL) {
 		CFDictionarySetValue(sys, CFSTR("HostName"), name);
+	} else {
+		CFDictionaryRemoveValue(sys, CFSTR("HostName"));
 	}
 	Boolean ok = SCPreferencesPathSetValue(prefs, CFSTR("/System/System"), sys);
 	CFRelease(sys);
