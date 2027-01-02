@@ -68,7 +68,7 @@ function(eden_add_framework_node NAME VERSION)
 
     set(_fw_deps "")
     foreach(_dep IN LISTS ARGN)
-        if(NOT EDEN_FORCE_REBUILD_STAGES AND NOT _dep MATCHES "^eden-")
+        if(NOT EDEN_FORCE_REBUILD_STAGES AND NOT _dep MATCHES "^eden-" AND NOT IS_ABSOLUTE "${_dep}")
             _eden_framework_bin_path("${_dep}" _dep_bin)
             if(EXISTS "${_dep_bin}")
                 list(APPEND _fw_deps "${_dep_bin}")
@@ -220,7 +220,6 @@ eden_add_framework_node(Carbon              A CoreFoundation CoreServices)
 eden_add_framework_node(QuickLook           A CoreFoundation)
 eden_add_framework_node(QuickLookUI         A CoreFoundation Foundation AppKit CoreGraphics QuickLook)
 eden_add_framework_node(Quartz              A QuickLookUI QuartzCore)
-eden_add_framework_node(WebKit              A CoreFoundation Foundation CFNetwork ImageIO CoreText CoreGraphics AppKit JavaScriptCore IOSurface)
 eden_add_framework_node(Cocoa               A AppKit CoreData Foundation ApplicationServices)
 
 # Standalone gmake-based frameworks (parameterized for both arm64 and amd64).
@@ -248,8 +247,6 @@ foreach(_gfw IN ITEMS ServiceManagement UserNotifications)
     add_custom_target(${_gfw} DEPENDS "${_gfw_stamp}" "${_gfw_bin}")
 endforeach()
 
-eden_add_framework_node(Metal               A CoreFoundation Foundation IOSurface QuartzCore)
-eden_add_framework_node(MetalKit            A CoreFoundation Foundation CoreGraphics ImageIO Metal)
 eden_add_framework_node(Accelerate          A)
 
 # Include optional frameworks whose out-of-tree prerequisites are staged in
@@ -257,21 +254,16 @@ eden_add_framework_node(Accelerate          A)
 # WebKit) only when those prerequisites exist so clean-clone cold builds
 # (`--target sysroot`) never fail on unbuilt layers.
 set(_eden_optional_frameworks "")
-if(EXISTS "${EDEN_SYSROOT}/usr/lib/libeden_vkmetal.dylib")
-    list(APPEND _eden_optional_frameworks Metal MetalKit)
-endif()
+# Metal, MetalKit, and WebKit depend on desktop-layer libraries (eden-vkmetal,
+# eden-wpewebkit built in 60-desktop-stack.cmake after sysroot), so they are
+# defined and built in 60-desktop-stack.cmake rather than eden-frameworks;
+# keeping them out of sysroot prevents stale-header races on warm sysroots.
 if(EXISTS "${EDEN_BUILD_DIR}/third_party/math-media-${_eden_gmake_fw_arch}/lib/libopenblas_lp64.a"
    AND EXISTS "${EDEN_BUILD_DIR}/third_party/accelerate-deps-${_eden_gmake_fw_arch}/lib/libsleef.a"
    AND EXISTS "${EDEN_BUILD_DIR}/third_party/vimage-deps-${_eden_gmake_fw_arch}/lib/libyuv.a")
     list(APPEND _eden_optional_frameworks Accelerate)
 else()
     message(STATUS "[EdenOS/${EDEN_TARGET_ARCH}] Skipping Accelerate in eden-frameworks (third_party math/vImage/Accelerate deps not yet staged)")
-endif()
-if(EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEWebKit-2.0.dylib"
-   AND EXISTS "${EDEN_SYSROOT}/usr/lib/libWPEPlatformEden.dylib")
-    list(APPEND _eden_optional_frameworks WebKit)
-else()
-    message(STATUS "[EdenOS/${EDEN_TARGET_ARCH}] Skipping WebKit in eden-frameworks (WPE WebKit not yet staged in sysroot)")
 endif()
 if(EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftCore.dylib"
    AND EXISTS "${EDEN_SYSROOT}/usr/lib/swift/libswiftFoundation.dylib"

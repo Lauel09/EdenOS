@@ -3,7 +3,7 @@
  * Clean-room implementation for ABI interoperability; no Apple code.
  *
  * Every symbol is resolved with dlsym, so the same source builds against the
- * Apple host SDK and the ravynOS SDK.  Paths contain the pid but are never
+ * Apple host SDK and the EdenOS SDK.  Paths contain the pid but are never
  * printed, and wall-clock timestamps are masked, so the output is
  * byte-identical on both sides.  Only behaviour that does not depend on
  * privilege is printed (the guest probe runs as root, the host as a user).
@@ -47,7 +47,7 @@ static const char *names[] = {
 	"qtn_spawnattrs_set_tracking_data",
 };
 
-/* posix_spawnattr_t is an opaque pointer on Darwin; the ravynOS SDK's
+/* posix_spawnattr_t is an opaque pointer on Darwin; the EdenOS SDK's
  * <spawn.h> is not self-contained yet, so it is not included. */
 typedef void *posix_spawnattr_t;
 int posix_spawnattr_init(posix_spawnattr_t *);
@@ -119,7 +119,7 @@ pfiledata(const char *label, obj q)
 }
 
 /* The kernel attaches its own tracking data to a live process (host: 11
- * bytes); ravynOS has none, so it is not compared for the self state. */
+ * bytes); EdenOS has none, so it is not compared for the self state. */
 static int hide_tracking;
 
 static void

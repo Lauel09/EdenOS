@@ -4,13 +4,13 @@
  * Licensed under this file's existing license terms.
  */
 
-/* ravynOS build compat: neutral os/log.h for building Apple open-source
+/* EdenOS build compat: neutral os/log.h for building Apple open-source
  * libxml2 2.9.13 in the private sysroot.  Apple's sources call os_log_fault /
- * os_log_error only for debug logging; the ravynOS SDK's os/log.h is an
+ * os_log_error only for debug logging; the EdenOS SDK's os/log.h is an
  * in-progress implementation that is not source-compatible with Apple's.
  * This header shadows it for this build only (SDK contents are untouched). */
-#ifndef RAVYN_C2_OS_LOG_COMPAT_H
-#define RAVYN_C2_OS_LOG_COMPAT_H
+#ifndef EDEN_C2_OS_LOG_COMPAT_H
+#define EDEN_C2_OS_LOG_COMPAT_H
 #include <stdbool.h>
 typedef void *os_log_t;
 typedef int os_log_type_t;

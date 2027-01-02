@@ -82,14 +82,14 @@ build_arch() {
         [ -n "$_ep" ] && [ -d "$_ep" ] && export PATH="$_ep:$PATH"
         export PATH="$TC/usr/bin:$PATH"
         export MAKEOBJDIRPREFIX="$_obj" MAKESYSPATH="$ROOT/BSD/share/mk"
-        export SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" RAVYN_SDKROOT="$_sdk" TARGET_ARCH="$_ta"
+        export SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" TARGET_ARCH="$_ta"
         export HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++
         unset MACOSX_DEPLOYMENT_TARGET
 
         bmake -C "$ROOT/Frameworks/Accelerate" \
             TOOLCHAIN="$TC" \
             TARGET_ARCH="$_ta" SYSROOT_DIR="$_sys" EDEN_SDKROOT="$_sdk" \
-            RAVYN_SDKROOT="$_sdk" MAKEOBJDIRPREFIX="$_obj" \
+            MAKEOBJDIRPREFIX="$_obj" \
             HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ \
             all
     )

@@ -10,7 +10,7 @@
  *   /var/folders/<hash[0:2]>/<hash>/{0,T,C}/
  *
  * where <hash> is the 20 hex chars of SHA1("ravyn-user-<uid>") (a stand-in
- * for Apple's user-GUID hash: ravynOS has no Directory Services GUID).  A5's
+ * for Apple's user-GUID hash: EdenOS has no Directory Services GUID).  A5's
  * /usr/libexec/eden-userdirs uses the very same seed, so confstr() and the
  * TMPDIR exported by the login profiles agree.
  */

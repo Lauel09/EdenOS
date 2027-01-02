@@ -106,7 +106,7 @@ LEAF(___vfork, 0)
 	cmpxchgl	%ecx, (%rdx)
 	jne		0b
 	popq		%rdi			// return address in %rdi
-	movq		$ SYSCALL_CONSTRUCT_UNIX(SYS_vfork), %rax	// code for vfork -> rax
+	movq		$ SYSCALL_CONSTRUCT_UNIX(SYS_fork), %rax	// xnu-12377 has no vfork: fork
 	UNIX_SYSCALL_TRAP			// do the system call
 	jnb		L1			// jump if CF==0
 	pushq		%rdi			// put return address back on stack for cerror
@@ -207,7 +207,7 @@ Ltry_set_vfork:
 	cbnz	w13, Ltry_set_vfork	// If store failed, retry
 	
 	// ARM sets r1 to 1 here.  I don't see why.
-	mov		w16, #SYS_vfork		// Set syscall code
+	mov		w16, #SYS_fork		// xnu-12377 has no vfork: fork
 	svc		#SWI_SYSCALL
 	b.cs 	Lbotch
 	cbz		w1, Lparent

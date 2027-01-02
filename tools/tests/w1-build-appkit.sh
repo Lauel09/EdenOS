@@ -23,20 +23,20 @@ IFLAGS="-I$ROOT/Frameworks -I$ROOT/Frameworks/AppKit/Headers -I$ROOT/Frameworks/
 WORLD_WARN_FLAGS=$(z8_world_warn_flags "$ROOT/Frameworks/AppKit")
 for src in NSApplication NSDisplay NSWindow NSThemeFrame NSBitmapImageRep NSView NSFont KTFont_FT; do
   echo "W1: compiling $src.m into private objdir"
-  "$TOOLS/clang" -c $WORLD_WARN_FLAGS -fobjc-exceptions -g -D__ravynos__ -D_BuildingFramework \
+  "$TOOLS/clang" -c $WORLD_WARN_FLAGS -fobjc-exceptions -g -D__edenos__ -D__ravynos__ -D_BuildingFramework \
     -DFREETYPE_PRESENT -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
     $IFLAGS -o "$OBJ/$src.o" "$ROOT/Frameworks/AppKit/$src.m"
 done
 
 # A1: menu-item key equivalents live in the NSMenu.subproj subdir.
 echo "W1: compiling NSMenu.subproj/NSMenuItem.m into private objdir"
-"$TOOLS/clang" -c $WORLD_WARN_FLAGS -fobjc-exceptions -g -D__ravynos__ -D_BuildingFramework \
+"$TOOLS/clang" -c $WORLD_WARN_FLAGS -fobjc-exceptions -g -D__edenos__ -D__ravynos__ -D_BuildingFramework \
     -DFREETYPE_PRESENT -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
     $IFLAGS -o "$OBJ/NSMenuItem.o" "$ROOT/Frameworks/AppKit/NSMenu.subproj/NSMenuItem.m"
 
 # A1: dragging manager is also owned by this lane and must be recompiled.
 echo "W1: compiling NSDraggingManager.m into private objdir"
-"$TOOLS/clang" -c $WORLD_WARN_FLAGS -fobjc-exceptions -g -D__ravynos__ -D_BuildingFramework \
+"$TOOLS/clang" -c $WORLD_WARN_FLAGS -fobjc-exceptions -g -D__edenos__ -D__ravynos__ -D_BuildingFramework \
     -DFREETYPE_PRESENT -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
     $IFLAGS -o "$OBJ/NSDraggingManager.o" "$ROOT/Frameworks/AppKit/NSDraggingManager.m"
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Z2 items 1+2 gate: compile Z2-draw-probe.c unchanged for the macOS host and
-# the ravynOS guest, require every sampled primitive pixel to match within a
+# the EdenOS guest, require every sampled primitive pixel to match within a
 # tolerance.  A per-primitive PASS/DIFF table is printed.  Uses a boot slot if
 # Z2_NO_SLOT != 1.
 set -u

@@ -142,7 +142,11 @@ fbdev_close(__unused dev_t dev, __unused int flags,
 {
 #if defined(__x86_64__)
 	if (OSCompareAndSwap(1, 0, &fbdev_owns_screen)) {
-		initialize_screen(NULL, kPETextScreen);
+		uint32_t _v = 0;
+		if (PE_parse_boot_argn("-v", &_v, sizeof(_v)) ||
+		    PE_parse_boot_argn("-s", &_v, sizeof(_v))) {
+			initialize_screen(NULL, kPETextScreen);
+		}
 	}
 #endif
 	return 0;

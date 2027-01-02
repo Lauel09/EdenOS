@@ -1,5 +1,5 @@
 # libsystem_sandbox: the sandbox check API (see sandbox.h for why every
-# check answers "allowed" on ravynOS).
+# check answers "allowed" on EdenOS).
 SUBDIR =
 MK_WERROR = no
 LIB = system_sandbox

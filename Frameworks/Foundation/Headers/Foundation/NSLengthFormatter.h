@@ -1,4 +1,4 @@
-/* ravynOS NSLengthFormatter: API per macOS SDK Foundation/NSLengthFormatter.h. */
+/* EdenOS NSLengthFormatter: API per macOS SDK Foundation/NSLengthFormatter.h. */
 #import <Foundation/NSFormatter.h>
 
 @class NSNumberFormatter;

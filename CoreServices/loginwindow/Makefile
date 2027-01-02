@@ -2,7 +2,7 @@ PROG = loginwindow
 MAN =
 MK_WERROR = no
 MK_PIE = no
-SRCS = loginwindow.c
+SRCS = loginwindow.c HLSCommon.c HLSStyleRegistry.c HLSStyleModern.c HLSStyleClassic.c
 CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${.CURDIR} -I${.CURDIR}/../SkyLightServer \
 	-I${ROOT_SOURCE_DIR}/include \

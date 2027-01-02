@@ -1,8 +1,8 @@
 /*
  * Clean-room implementation for ABI interoperability; no Apple code.
  *
- * libquarantine for ravynOS.  The host library talks to the Quarantine MAC
- * policy through __mac_syscall (spec 5); ravynOS has no such policy, so this
+ * libquarantine for EdenOS.  The host library talks to the Quarantine MAC
+ * policy through __mac_syscall (spec 5); EdenOS has no such policy, so this
  * library reads and writes the com.apple.quarantine xattr directly in the
  * on-disk format of spec 3.2 and keeps the calling process's quarantine state
  * in memory.  Where the host kernel rewrites a record on store, the rewrite
@@ -71,7 +71,7 @@ struct _qtn_proc {
 /*
  * The calling process's quarantine state (what the kernel holds on macOS).
  * An unquarantined process reads flags 0x0200 (spec 2.2).  Not inherited
- * across fork/exec: ravynOS has no policy module to carry it.
+ * across fork/exec: EdenOS has no policy module to carry it.
  */
 static pthread_mutex_t self_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct _qtn_proc self_state = { .flags = QTN_KERNEL_FLAG };
@@ -709,7 +709,7 @@ qtn_proc_get_path_exclusion_pattern(qtn_proc_t qp)
 }
 
 /*
- * Matching against the pattern needs libMatch (spec 4.2); ravynOS applies no
+ * Matching against the pattern needs libMatch (spec 4.2); EdenOS applies no
  * process quarantine, so the pattern is only stored and serialized.
  */
 QTN_EXPORT int

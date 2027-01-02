@@ -1,5 +1,5 @@
 #!/bin/sh
-# W1 helper: rebuild the ravynOS WindowServer + AppKit objlibs in the PRIVATE
+# W1 helper: rebuild the EdenOS WindowServer + AppKit objlibs in the PRIVATE
 # build dir only (never $RT/build).  Replicates the bmake windowserver rules
 # without dragging in the Developer/Frameworks rebuild.  Run from the worktree.
 set -eu
@@ -20,7 +20,7 @@ WS_LIBS=$BUILD$SRCKEY/CoreServices/WindowServer
 WS_MISC=$BUILD$SRCKEY/Libraries/MiscLibs
 MIN=10.15
 
-CFLAGS="-fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread \
+CFLAGS="-fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__edenos__ -D__ravynos__ -pthread \
  -mmacos-version-min=$MIN --sysroot=$SDK \
  -I$WS_SRC -I$WS_SRC/libinput/src -I$WS_SRC/libinput/include \
  -I$ROOT/Frameworks -I$WS_SRC/libxkbcommon/include \

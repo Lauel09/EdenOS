@@ -466,7 +466,7 @@ WS_SRC = ${ROOT_SOURCE_DIR}/CoreServices/WindowServer
 WS_OBJ = ${MAKEOBJDIRPREFIX}${ROOT_SOURCE_DIR}/CoreServices/WindowServer
 WS_MISC = ${MAKEOBJDIRPREFIX}${ROOT_SOURCE_DIR}/Libraries/MiscLibs
 WS_FILES = main WindowServer WSInput WSDisplay BSDFramebuffer WSAppRecord WSWindowRecord
-WS_CFLAGS = -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread \
+WS_CFLAGS = -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__edenos__ -D__ravynos__ -pthread \
 	-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 	-I${WS_SRC} -I${WS_SRC}/libinput/src -I${WS_SRC}/libinput/include \
 	-I${ROOT_SOURCE_DIR}/Frameworks -I${WS_SRC}/libxkbcommon/include \

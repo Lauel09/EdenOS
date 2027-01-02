@@ -4,12 +4,13 @@ SUBDIR =
 KEXT = IOVirtIOBlock
 KERNEL_PRIVATE = yes
 INFO_PLIST = Info.plist
-BUNDLE_IDENTIFIER = org.puredarwin.driver.IOVirtIOBlock
+BUNDLE_IDENTIFIER = org.edenos.driver.IOVirtIOBlock
 BUNDLE_VERSION = 1.0.0
 
 CXXSTD = gnu++11
 
-SRCS = IOVirtIOBlock.cpp IOVirtIOBlockDisk.cpp
+SRCS = IOVirtIOBlock.cpp IOVirtIOBlockDisk.cpp IOVirtIOBlockCompat.c \
+	freebsd/dev/virtio/block/virtio_blk.c
 
 CFLAGS = -DPRIVATE=1 -D__PRIVATE_SPI__ \
 	-Wno-implicit-int-conversion -Wno-sign-conversion \
@@ -20,6 +21,9 @@ CFLAGS = -DPRIVATE=1 -D__PRIVATE_SPI__ \
 	-I${.CURDIR:H}/IOPCIFamily \
 	-I${.CURDIR:H}/IOStorageFamily \
 	-I${.CURDIR:H}/IOVirtIOFamily \
+	-I${.CURDIR:H}/IOVirtIOFamily/compat \
+	-I${.CURDIR:H}/IOVirtIOFamily/freebsd \
+	-I${.CURDIR}/freebsd \
 	-I${.CURDIR}/../../xnu/iokit \
 	-I${.CURDIR}/../../xnu/osfmk \
 	-I${.CURDIR}/../../xnu/bsd \

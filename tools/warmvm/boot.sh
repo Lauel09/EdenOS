@@ -8,7 +8,7 @@ SR=${WARMVM_SYSROOT:-$ROOT/../build/sysroot-arm64}
 # A named sysroot is a complete root: stage its userland too, not only the
 # kernel below (xnu-boot defaults to the shared live sysroot).
 [ -z "${WARMVM_SYSROOT:-}" ] || export XNU_BOOT_ARM64_SYSROOT="$SR"
-# /usr/bin/curl in the current image needs _stat$INODE64, which ravyn
+# /usr/bin/curl in the current image needs _stat$INODE64, which Eden
 # libSystem does not export (it was built against the stale arm64 cdefs.h);
 # the warm VM does not use it, and the strict load-time audit is kept.
 export XNU_BOOT_STAGE_EXCLUDE="${XNU_BOOT_STAGE_EXCLUDE:-usr/bin/curl usr/bin/vim}"

@@ -1,5 +1,5 @@
 diff --git a/osfmk/kern/kalloc.c b/osfmk/kern/kalloc.c
-index 74b028f..1f9d32b 100644
+index 74b028f..33872ca 100644
 --- a/osfmk/kern/kalloc.c
 +++ b/osfmk/kern/kalloc.c
 @@ -1494,26 +1494,41 @@ kalloc_type_redistribute_budget(
@@ -64,7 +64,7 @@ index 74b028f..1f9d32b 100644
  static uint16_t
  kalloc_type_apply_policy(
  	uint16_t            freq_list[MAX_K_ZONE(kt_zone_cfg)],
-@@ -1552,6 +1574,30 @@ kalloc_type_apply_policy(
+@@ -1552,6 +1574,25 @@ kalloc_type_apply_policy(
  	    kt_zones_type, zbudget_type, 0);
  	kalloc_type_redistribute_budget(freq_total_list, kt_zones_type);
  
@@ -79,15 +79,10 @@ index 74b028f..1f9d32b 100644
 +		uint16_t max_type;
 +
 +		if (kt_zones_sig[i] > cap) {
-+			printf("[K5] budget clamp sz=%u sig=%u->%u\n",
-+			    kt_zone_cfg[i], kt_zones_sig[i], cap);
 +			kt_zones_sig[i] = cap;
 +		}
 +		max_type = cap - kt_zones_sig[i];
 +		if (kt_zones_type[i] > max_type) {
-+			printf("[K5] budget clamp sz=%u sig=%u type=%u->%u\n",
-+			    kt_zone_cfg[i], kt_zones_sig[i],
-+			    kt_zones_type[i], max_type);
 +			kt_zones_type[i] = max_type;
 +		}
 +	}
@@ -95,17 +90,7 @@ index 74b028f..1f9d32b 100644
  	/*
  	 * Print stats when KT_OPTIONS_DEBUG boot-arg present
  	 */
-@@ -1689,18 +1735,15 @@ kalloc_type_init_sig_eq(
- 	for (uint16_t i = 0; i < n_zones; i++) {
- 		zone_t z = zones[i];
- 
--		assert(!zone_get_sig_eq(z));
-+		if (__improbable(z == ZONE_NULL)) {
-+			panic("[K5] init_sig_eq NULL zone i=%u n=%u zones=%p sig=%p sig_eq=%u",
-+			    i, n_zones, (void *)zones, (void *)sig_zone,
-+			    zone_index(sig_zone));
-+		}
- 		zone_set_sig_eq(z, zone_index(sig_zone));
+@@ -1694,13 +1735,6 @@ kalloc_type_init_sig_eq(
  	}
  }
  
@@ -120,7 +105,7 @@ index 74b028f..1f9d32b 100644
  static uint16_t
  kalloc_type_distribute_zone_for_type(
 diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
-index 9edf8c5..3ed59bb 100644
+index 9edf8c5..365c1e4 100644
 --- a/osfmk/kern/zalloc.c
 +++ b/osfmk/kern/zalloc.c
 @@ -404,6 +404,7 @@ __security_const_late struct {
@@ -131,39 +116,7 @@ index 9edf8c5..3ed59bb 100644
  __startup_data static vm_map_size_t         zone_bits_size;
  __startup_data static vm_map_size_t         zone_xtra_size;
  #if HAS_MTE
-@@ -711,7 +712,9 @@ __abortlike
- void
- zone_invalid_panic(zone_t zone)
- {
--	panic("zone %p isn't in the zone_array", zone);
-+	panic("zone %p isn't in the zone_array [K5 lr %p num_zones %u zone_array %p]",
-+	    zone, __builtin_return_address(0),
-+	    os_atomic_load(&num_zones, relaxed), (void *)zone_array);
- }
- 
- __abortlike
-@@ -9321,12 +9324,20 @@ zone_create_ext(
- void
- zone_set_sig_eq(zone_t zone, zone_id_t sig_eq)
- {
-+	if (__improbable(zone == ZONE_NULL)) {
-+		panic("[K5] zone_set_sig_eq(NULL) lr %p sig_eq %u",
-+		    __builtin_return_address(0), sig_eq);
-+	}
- 	zone_security_array[zone_index(zone)].z_sig_eq = sig_eq;
- }
- 
- zone_id_t
- zone_get_sig_eq(zone_t zone)
- {
-+	if (__improbable(zone == ZONE_NULL)) {
-+		panic("[K5] zone_get_sig_eq(NULL) lr %p",
-+		    __builtin_return_address(0));
-+	}
- 	return zone_security_array[zone_index(zone)].z_sig_eq;
- }
- 
-@@ -10083,6 +10094,27 @@ zone_set_map_sizes(void)
+@@ -10083,6 +10084,27 @@ zone_set_map_sizes(void)
  		zsize = ZONE_MAP_MAX;
  	}
  
@@ -191,7 +144,7 @@ index 9edf8c5..3ed59bb 100644
  	zone_pages_wired_max = (uint32_t)atop(trunc_page(zsize));
  
  
-@@ -10090,7 +10122,7 @@ zone_set_map_sizes(void)
+@@ -10090,7 +10112,7 @@ zone_set_map_sizes(void)
  	 * Declare restrictions on zone max
  	 */
  	vm_offset_t vm_submap_size = round_page(
@@ -200,7 +153,7 @@ index 9edf8c5..3ed59bb 100644
  		zone_submap_ratios_denom()) +
  	    zone_submap_left_guard_size(Z_SUBMAP_IDX_VM) +
  	    zone_submap_right_guard_size(Z_SUBMAP_IDX_VM);
-@@ -10104,7 +10136,7 @@ zone_set_map_sizes(void)
+@@ -10104,7 +10126,7 @@ zone_set_map_sizes(void)
  	vm_submap_restriction_size_debug = vm_submap_size;
  #endif /* MACH_ASSERT */
  
@@ -209,18 +162,7 @@ index 9edf8c5..3ed59bb 100644
  	    sizeof(struct zone_page_metadata)) + ZONE_GUARD_SIZE * 2;
  
  	static_assert(ZONE_MAP_MAX / (CHAR_BIT * KALLOC_MINSIZE) <=
-@@ -10128,6 +10160,10 @@ zone_set_map_sizes(void)
- 		zone_xtra_size = round_page(zone_bits_size * CHAR_BIT << zba_xtra_shift);
- 	}
- #endif /* VM_TAG_SIZECLASSES */
-+	printf("[K5] zone sizes hole=%#llx va=%#llx zsize=%#llx wired_max=%u meta=%#llx bits=%#llx xtra=%#llx\n",
-+	    (uint64_t)kmem_largest_free_hole(), (uint64_t)zone_map_va_size,
-+	    (uint64_t)zsize, zone_pages_wired_max, (uint64_t)zone_meta_size,
-+	    (uint64_t)zone_bits_size, (uint64_t)zone_xtra_size);
- }
- STARTUP(KMEM, STARTUP_RANK_FIRST, zone_set_map_sizes);
- 
-@@ -10136,7 +10172,9 @@ STARTUP(KMEM, STARTUP_RANK_FIRST, zone_set_map_sizes);
+@@ -10136,7 +10158,9 @@ STARTUP(KMEM, STARTUP_RANK_FIRST, zone_set_map_sizes);
   * store the range of early pmap memory that was stolen to bootstrap the
   * necessary VM zones.
   */
@@ -231,7 +173,7 @@ index 9edf8c5..3ed59bb 100644
  KMEM_RANGE_REGISTER_DYNAMIC(zone_meta, &zone_info.zi_meta_range, ^{
  	return zone_meta_size + zone_bits_size + zone_xtra_size;
  });
-@@ -10149,7 +10187,7 @@ __startup_func
+@@ -10149,7 +10173,7 @@ __startup_func
  static void
  zone_init(void)
  {

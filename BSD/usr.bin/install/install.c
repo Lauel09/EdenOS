@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: MPL-2.0
  *
- * install(1) for ravynOS: copy files into place with an explicit mode,
+ * install(1) for EdenOS: copy files into place with an explicit mode,
  * owner and group, or create directories.  The option set and the exit
  * codes follow the macOS host install (probed; see Docs/compat/B63.md).
  */

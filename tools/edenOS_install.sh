@@ -4,7 +4,7 @@
 # Licensed under this file's existing license terms.
 
 if [[ $EUID -ne 0 ]]; then
-   echo -e "\033[0;31mravynOS Installer must be run with sudo.\033[0m"
+   echo -e "\033[0;31mEdenOS Installer must be run with sudo.\033[0m"
    exit 1
 fi
 
@@ -19,7 +19,7 @@ RESET='\033[0m'
 # Beautiful welcome message
 echo -e "${CYAN}"
 echo -e "=========================================="
-echo -e "  ${GREEN}Welcome to${CYAN} ravynOS ${GREEN}Setup for Developers${RESET}"
+echo -e "  ${GREEN}Welcome to${CYAN} EdenOS ${GREEN}Setup for Developers${RESET}"
 echo -e "=========================================="
 echo -e "${YELLOW}Preparing your environment...${RESET}"
 echo -e "${CYAN}------------------------------------------${RESET}"
@@ -79,8 +79,8 @@ cat >> /tmp/excludes <<EOF
 /tmp
 EOF
 
-echo "Installing ravynOS... This process may take several minutes, please wait."
-echo "Relax and have a coffee while ravynOS is installing on your computer."
+echo "Installing EdenOS... This process may take several minutes, please wait."
+echo "Relax and have a coffee while EdenOS is installing on your computer."
 cd /sysroot
 cpdup -uIof -X /tmp/excludes . /mnt
 
@@ -106,12 +106,12 @@ USER_PASS
 mv /etc/rc.conf.local /etc/rc.conf
 
 # Configure /etc/rc.conf using sysrc
-echo "Configuring ravynOS..."
+echo "Configuring EdenOS..."
 sysrc zfs_enable=YES
 sysrc zfsd_enable=YES
 
 # Configure /boot/loader.conf
-echo "Configuring ravynOS bootloader..."
+echo "Configuring EdenOS bootloader..."
 cat <<'LOADER_CONF' >> /boot/loader.conf
 cryptodev_load="YES"
 zfs_load="YES"

@@ -36,7 +36,7 @@
  *
  * HISTORY
  * 11-Jan-26  Zoe Knox (zoe@pixin.net)
- *  Adapted to x86_64 and ravynOS
+ *  Adapted to x86_64 and EdenOS
  * 10-Mar-92  Bruce Martin (bmartin@next.com)
  *	Adapted to i386
  * 23-Jan-91  Mike DeMoney (mike@next.com)

@@ -10,7 +10,7 @@ Use this map to jump directly to files and single-component builds. **Never scan
 ## Subsystem Directory Map
 | Subsystem | Paths | Notes |
 |---|---|---|
-| **Kernel (XNU) & Kexts** | `Kernel/xnu/`, `Kernel/Extensions/{IOVirtIOGPU,IOVirtIOBlock,IOVirtIOFS,IOVirtIOSound,EdenVirtIOHID,EdenFUSE,EdenXHCIPort,EdenIntelHDA,IOSurface,IOAudioFamily}/` | `MASTER.arm64.qemu_virt` + `MASTER.x86_64`; swap/crypto in `Kernel/xnu/osfmk/vm/` & `bsd/vm/` |
+| **Kernel (XNU) & Kexts** | `Kernel/xnu/`, `Kernel/Extensions/{IOVirtIOGPU,IOVirtIOBlock,IOVirtIOFS,IOVirtIOSound,EdenVirtIOHID,EdenFUSE,IOUSBFamily,EdenIntelHDA,IOSurface,IOAudioFamily}/` | `MASTER.arm64.qemu_virt` + `MASTER.x86_64`; swap/crypto in `Kernel/xnu/osfmk/vm/` & `bsd/vm/` |
 | **Compositor & WM** | `CoreServices/SkyLightServer/`, `Frameworks/SkyLight/` | Window management, drag/focus grabs, Vulkan/CPU compositor, cursor plane |
 | **Desktop Shell (Harmony)** | `CoreServices/{SystemUIServer,Dock,Filer,SystemSettings,loginwindow,Installer,DiskImageMounter}/` | `Filer` = **Atlas**, `SystemUIServer` = menu bar/popovers, `Dock` = dock & tooltips |
 | **Fonts & 2D Graphics** | `Frameworks/{Onyx2D,CoreGraphics,CoreText,QuartzCore,ColorSync,ImageIO,PDFKit}/`, `Libraries/{HarfBuzz,PlutoSVG}/`, `SystemLibrary/Fonts/` | `O2Font`/`O2Context_builtin` + FreeType + HarfBuzz + ICU |

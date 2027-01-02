@@ -10,7 +10,7 @@ SRCKEY=$ROOT
 LI=$BUILD$SRCKEY/CoreServices/WindowServer/libinput
 SRC=$ROOT/CoreServices/WindowServer/libinput
 
-"$TOOLS/clang" --sysroot=$SDK -D__ravynos__ \
+"$TOOLS/clang" --sysroot=$SDK -D__edenos__ -D__ravynos__ \
   -I$SRC -I$SRC/src -I$SRC/include -I$LI -I$ROOT/CoreServices/WindowServer/libevdev \
   -mmacos-version-min=10.15 -Wno-everything \
   -DHTTP_DOC_LINK='"https://wayland.freedesktop.org/libinput/doc/1.25.0"' \

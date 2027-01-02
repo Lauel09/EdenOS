@@ -1,4 +1,4 @@
-/* ravynOS NSByteCountFormatter: API per macOS SDK Foundation/NSByteCountFormatter.h. */
+/* EdenOS NSByteCountFormatter: API per macOS SDK Foundation/NSByteCountFormatter.h. */
 #import <Foundation/NSFormatter.h>
 #import <Foundation/NSString.h>
 

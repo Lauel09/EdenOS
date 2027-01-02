@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The ravynOS SDK os/log.h does not declare os_log_t (it lacks
+/* The EdenOS SDK os/log.h does not declare os_log_t (it lacks
  * OS_OBJECT_DECL(os_log)); use the documented ABI type directly. */
 #if defined(__OS_LOG_H__)
 typedef os_log_t b73_os_log_t;

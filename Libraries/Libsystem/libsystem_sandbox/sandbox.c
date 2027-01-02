@@ -1,5 +1,5 @@
 /*
- * libsystem_sandbox: see sandbox.h.  No sandbox is enforced on ravynOS, so a
+ * libsystem_sandbox: see sandbox.h.  No sandbox is enforced on EdenOS, so a
  * check reports that the operation is allowed (0) for every process.
  * Host probe (C60): unknown operations fail EINVAL, dead pids return 1.
  */

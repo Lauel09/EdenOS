@@ -41,7 +41,6 @@
 #include <IOKit/usb/IOUSBNub.h>
 #include <IOKit/usb/IOUSBLog.h>
 
-#include "IOUSBInterfaceUserClient.h"
 
 #include "USBTracepoints.h"
 
@@ -113,7 +112,6 @@ IOUSBPipe::InitToEndpoint(const IOUSBEndpointDescriptor *ed, UInt8 speed, USBDev
     
 	USBTrace_Start( kUSBTPipe, kTPPipeInitToEndpoint, (uintptr_t)this, (uintptr_t)ed, speed, address);
 	
-    USBLog(1, "IOUSBPipe::ToEndpoint, obsolete method called");
     if ( !super::init() || ed == 0)
         return (false);
 	
@@ -235,7 +233,6 @@ IOUSBPipe::ToEndpoint(const IOUSBEndpointDescriptor *ed, IOUSBDevice * device, I
 {
 	IOUSBPipe *	me = new IOUSBPipe;
    
-    USBLog(1, "IOUSBPipe::ToEndpoint, obsolete method 3 called");
 	USBLog(6, "IOUSBPipe[%p]::ToEndpoint device %p(%s), interface %p, ep: 0x%x,0x%x,%d,%d", me, device, device->getName(), interface, ed->bEndpointAddress, ed->bmAttributes, ed->wMaxPacketSize, ed->bInterval);
 	
 	if ( me && interface)

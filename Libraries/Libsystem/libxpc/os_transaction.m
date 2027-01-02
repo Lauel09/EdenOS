@@ -96,5 +96,5 @@ bool
 os_transaction_needs_more_time(os_transaction_t transaction)
 {
 	(void)transaction;
-	return false;	/* launchd never asks a ravynOS job for more time */
+	return false;	/* launchd never asks an EdenOS job for more time */
 }

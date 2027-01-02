@@ -1,13 +1,13 @@
 /*
  * Y2 item 1 gate: region data structures.  Compiled unchanged for the macOS
- * host and the ravynOS guest.  Every line is a deterministic observation of
+ * host and the EdenOS guest.  Every line is a deterministic observation of
  * Apple's exported CGS region API, which is a pure data structure and needs
  * no WindowServer connection.  Signatures/results were discovered by calling
  * the host frameworks (Y2-region-explore*.c); no closed binary was inspected.
  */
 #include <stdio.h>
 /* The umbrella CoreGraphics.h pulls in Objective-C-only declarations in the
- * ravyn SDK; only the public geometry types are needed here. */
+ * Eden SDK; only the public geometry types are needed here. */
 #include <CoreGraphics/CGGeometry.h>
 
 typedef const void *CGSRegionRef;

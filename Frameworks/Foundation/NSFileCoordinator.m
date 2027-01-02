@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0
- * ravynOS NSFileCoordinator / NSFileAccessIntent.
+ * EdenOS NSFileCoordinator / NSFileAccessIntent.
  *
  * Single-process coordination: accessors are serialized on one recursive
  * lock and registered NSFilePresenters are notified on their own operation

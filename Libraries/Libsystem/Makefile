@@ -1,7 +1,7 @@
 MK_WERROR = no
 
 LIB = System.B
-SRCS = init.c CompatibilityHacks.c stubs.c corecrypto_stubs.c
+SRCS = init.c CompatibilityHacks.c stubs.c
 
 CFLAGS = --sysroot=${EDEN_SDKROOT} -w \
 	-mmacos-version-min=${MACOS_VERSION_MIN} \
@@ -70,13 +70,13 @@ SUBDIR = copyfile removefile liblaunch libdispatch libsystem_blocks libsystem_ke
 	libsystem_platform libsystem_malloc libsystem_pthread libsystem_notify \
 	libsystem_dnssd libsystem_info libmacho libsystem_m libsystem_trace libsystem_c libsystem_asl \
 	libxpc libsystem_darwin libcache \
-	libsystem_coreservices libsystem_sandbox libquarantine libsystem_featureflags CommonCrypto \
+	libsystem_coreservices libsystem_sandbox libquarantine libsystem_featureflags libcorecrypto CommonCrypto \
 	libsystem_containermanager libsystem_collections libsystem_configuration \
 	libsystem_networkextension libsystem_eligibility libsystem_symptoms libsystem_secinit \
 	libsystem_extension libsystem_kmod libsystem_mach libresolv libsystem_network \
 	libsystem_telemetry libsystem_oslog libsystem_sysctl libsystem_trust \
 	libsystem_util libsystem_voucher \
-	libunc libkeymgr libkxld libcorecrypto libcorecrypto_noasm \
+	libunc libkeymgr libkxld libcorecrypto_noasm \
 	libcorecrypto_trace libsystem_darwindirectory libsystem_sanitizers \
 	libsystem_trial \
 	libcompiler_rt
@@ -110,6 +110,8 @@ lib${LIB}.dylib: ${SUBDIR_DEPS}
 ${.OBJDIR}/lib${LIB}.dylib: ${SUBDIR_DEPS}
 # c-ares, linked by libsystem_network, needs libresolv in the sysroot.
 all_subdir_${DIRPRFX}libsystem_network: all_subdir_${DIRPRFX}libresolv
+# CommonCrypto links against libcorecrypto (via libSystem.tbd re-exports) for ccdigest_init/update.
+all_subdir_${DIRPRFX}CommonCrypto: all_subdir_${DIRPRFX}libcorecrypto
 .endif
 
 .for s in ${SRCS}

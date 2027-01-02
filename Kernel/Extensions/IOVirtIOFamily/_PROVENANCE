@@ -1,0 +1,20 @@
+FreeBSD VirtIO split queue and modern PCI transport import.
+
+Source: freebsd/freebsd-src sys/dev/virtio at commit
+        23ad750008374f8906f1afb68acc1d2a2a24a5c5
+License: BSD-2-Clause (copyright and license notices kept in each file)
+
+Copied under freebsd/dev/virtio/ and freebsd/dev/virtio/pci/:
+  virtqueue.c, virtqueue.h, virtio.c, virtio.h, virtio_ring.h,
+  virtio_config.h, virtio_endian.h, virtio_ids.h, virtio_if.m,
+  virtio_bus_if.m, pci/virtio_pci.c, pci/virtio_pci.h,
+  pci/virtio_pci_var.h, pci/virtio_pci_modern.c,
+  pci/virtio_pci_modern_var.h, pci/virtio_pci_if.m
+
+Changes from upstream: each ported .c file includes IOVirtIOCompat.h
+before system headers; no algorithm or data structure is changed.
+Left out: legacy PCI, MMIO, and other VirtIO device drivers.
+
+The files in compat/, IOVirtIOCompat.c, IOVirtIOBridge.*,
+IOVirtIOFreeBSD.h, IOVirtIOPlatform.h and IOVirtIOTransport.* are
+Eden-original MPL-2.0 glue written for this port.

@@ -163,7 +163,7 @@ build_probe() {
         -Wall -Wextra -Wno-deprecated-declarations -Wno-nullability-completeness \
         -Wno-missing-method-return-type -Wno-ignored-pragmas \
         -fblocks --sysroot="$_sdk" -mmacos-version-min=10.15 \
-        -D__RAVYNOS__ -include os/availability.h \
+        -D__EDENOS__ -D__RAVYNOS__ -include os/availability.h \
         -I"$_sys/usr/include" \
         -F"$_sys/System/Library/Frameworks" \
         --ld-path="$TC/usr/bin/ld64" \

@@ -1,0 +1,222 @@
+diff --git a/bsd/kern/kern_cs.c b/bsd/kern/kern_cs.c
+index c66a1d7..6d71c64 100644
+--- a/bsd/kern/kern_cs.c
++++ b/bsd/kern/kern_cs.c
+@@ -783,14 +783,24 @@ csblob_get_code_directory(struct cs_blob *csblob)
+ 	return csblob->csb_cd;
+ }
+ 
++extern void *IOParseEntitlementsXML(const void *data, size_t len);
++
+ void *
+ csblob_entitlements_dictionary_copy(struct cs_blob *csblob)
+ {
+-	if (!csblob->csb_entitlements) {
+-		return NULL;
+-	}
+ 	if (!amfi) {
+-		/* No AMFI bridge: no entitlement dictionary (FREEDOM). */
++		/* No AMFI: parse the XML entitlements of the signature. */
++		void *start = NULL;
++		size_t length = 0;
++
++		if (csblob_get_entitlements(csblob, &start, &length) != 0 ||
++		    length <= offsetof(CS_GenericBlob, data)) {
++			return NULL;
++		}
++		return IOParseEntitlementsXML(((CS_GenericBlob *)start)->data,
++		           length - offsetof(CS_GenericBlob, data));
++	}
++	if (!csblob->csb_entitlements) {
+ 		return NULL;
+ 	}
+ 	return amfi->OSEntitlements_asdict(csblob->csb_entitlements);
+diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
+index 4dcba77..e43c161 100644
+--- a/bsd/kern/kern_proc.c
++++ b/bsd/kern/kern_proc.c
+@@ -3885,9 +3885,18 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+ 			length = (size_t)ntohl(xmlblob->length);
+ 		}
+ 
++		bool allocated = start != NULL;
++		if (amfi == NULL) {
++			/* No AMFI: the signature's own XML blob is the answer. */
++			if (cs_entitlements_blob_get(pt, &start, &length) != 0) {
++				start = NULL;
++				length = 0;
++			}
++		}
++
+ 		/* FREEDOM: no entitlements reads as a zero header. */
+ 		error = csops_copy_token(start, length, usize, uaddr);
+-		if (start != NULL) {
++		if (allocated) {
+ 			kfree_data(start, length);
+ 		}
+ 		goto out;
+diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
+index 2104c3f..e43216b 100644
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -4890,6 +4890,11 @@ ubc_cs_blob_add(
+ 		OS_PTRAUTH_DISCRIMINATOR("cs_blob.csb_entitlements")));
+ #endif
+ 
++	/* No AMFI: nothing else marks an accepted signature as signed. */
++	if (amfi == NULL) {
++		cs_flags |= CS_SIGNED;
++	}
++
+ 	tmp_blob.csb_flags = cs_flags;
+ 	tmp_blob.csb_signer_type = signer_type;
+ 
+@@ -5716,6 +5721,10 @@ ubc_cs_blob_revalidate(
+ 	(void)signer_type;
+ #endif
+ 
++	if (amfi == NULL) {
++		cs_flags |= CS_SIGNED;
++	}
++
+ 	/* update generation number if success */
+ 	vnode_lock_spin(vp);
+ 	struct cs_signer_info signer_info = {
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+index 4944a47..c79fd9b 100644
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -1537,6 +1537,33 @@ IOUserClient::clientHasPrivilege( void * securityToken,
+ 	return kr;
+ }
+ 
++/* The XML entitlements of a signature as an OSDictionary, or NULL. */
++extern "C" void *
++IOParseEntitlementsXML(const void *data, size_t len)
++{
++	char *xml;
++	OSObject *object;
++	OSDictionary *dictionary;
++
++	if (len == 0 || len > 128 * 1024) {
++		return NULL;
++	}
++	xml = (char *)IOMallocData(len + 1);
++	if (xml == NULL) {
++		return NULL;
++	}
++	memcpy(xml, data, len);
++	xml[len] = '\0';
++	object = OSUnserializeXML(xml, len + 1);
++	IOFreeData(xml, len + 1);
++
++	dictionary = OSDynamicCast(OSDictionary, object);
++	if (dictionary == NULL) {
++		OSSafeReleaseNULL(object);
++	}
++	return dictionary;
++}
++
+ OSDictionary *
+ IOUserClient::copyClientEntitlements(task_t task)
+ {
+@@ -1592,8 +1619,17 @@ IOUserClient::copyClientEntitlement( task_t task,
+ 	}
+ 
+ 	if (amfi == NULL) {
+-		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
+-		return NULL;
++		OSDictionary *entitlements = copyClientEntitlements(task);
++		OSObject *value = NULL;
++
++		if (entitlements != NULL) {
++			value = entitlements->getObject(entitlement);
++			if (value != NULL) {
++				value->retain();
++			}
++			entitlements->release();
++		}
++		return value;
+ 	}
+ 
+ 	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
+diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
+index 2c415c2..368fd7a 100644
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -1589,8 +1589,12 @@ IOTaskHasStringEntitlement(task_t task, const char *entitlement, const char *val
+ 	}
+ 
+ 	if (amfi == NULL) {
+-		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
+-		return false;
++		OSObject *object = IOUserClient::copyClientEntitlement(task, entitlement);
++		OSString *string = OSDynamicCast(OSString, object);
++		boolean_t match = string != NULL && string->isEqualTo(value);
++
++		OSSafeReleaseNULL(object);
++		return match;
+ 	}
+ 
+ 	kern_return_t ret = amfi->OSEntitlements.queryEntitlementStringWithProc(
+@@ -1637,8 +1641,11 @@ IOTaskHasEntitlement(task_t task, const char *entitlement)
+ 	}
+ 
+ 	if (amfi == NULL) {
+-		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
+-		return false;
++		OSObject *object = IOUserClient::copyClientEntitlement(task, entitlement);
++		boolean_t set = object == kOSBooleanTrue;
++
++		OSSafeReleaseNULL(object);
++		return set;
+ 	}
+ 
+ 	kern_return_t ret = amfi->OSEntitlements.queryEntitlementBooleanWithProc(
+@@ -1672,8 +1679,15 @@ IOTaskGetIntegerEntitlement(task_t task, const char *entitlement, uint64_t *valu
+ 	}
+ 
+ 	if (amfi == NULL) {
+-		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
+-		return false;
++		OSObject *object = IOUserClient::copyClientEntitlement(task, entitlement);
++		OSNumber *number = OSDynamicCast(OSNumber, object);
++		boolean_t found = number != NULL;
++
++		if (found) {
++			*value = number->unsigned64BitValue();
++		}
++		OSSafeReleaseNULL(object);
++		return found;
+ 	}
+ 
+ 	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
+@@ -1727,8 +1741,12 @@ IOTaskGetEntitlement(task_t task, const char *entitlement)
+ 	}
+ 
+ 	if (amfi == NULL) {
+-		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
+-		return NULL;
++		OSObject *object = IOUserClient::copyClientEntitlement(task, entitlement);
++		OSString *string = OSDynamicCast(OSString, object);
++		char *copy = string != NULL ? copyOSStringAsCString(string) : NULL;
++
++		OSSafeReleaseNULL(object);
++		return copy;
+ 	}
+ 
+ 	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
+@@ -1771,8 +1789,11 @@ IOTaskHasEntitlementAsBooleanOrObject(task_t task, const char *entitlement)
+ 	}
+ 
+ 	if (amfi == NULL) {
+-		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
+-		return false;
++		OSObject *object = IOUserClient::copyClientEntitlement(task, entitlement);
++		boolean_t present = object != NULL && object != kOSBooleanFalse;
++
++		OSSafeReleaseNULL(object);
++		return present;
+ 	}
+ 
+ 	kern_return_t ret = amfi->OSEntitlements.queryEntitlementBooleanWithProc(

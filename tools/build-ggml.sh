@@ -257,7 +257,7 @@ build_arch() {
 
     sysroot="${SYSROOT_OVERRIDE:-$BUILD_ROOT/sysroot-$arch}"
     if [ "$arch" = "arm64" ]; then
-        sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        sdk="$( (CDPATH= cd -P -- "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")"
         triple="arm64-apple-darwin21"
         cmake_proc="arm64"
         osx_arch="arm64"

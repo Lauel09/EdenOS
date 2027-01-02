@@ -39,7 +39,7 @@ ifeq ($(TARGET_ARCH),arm64)
 TRIPLE       := aarch64-apple-darwin19
 LIPO_ARCH    := arm64
 SYSROOT_DIR  ?= $(BUILD)/sysroot-arm64
-_DEFAULT_SDK := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+_DEFAULT_SDK := $(or $(realpath $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include/../..),$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk)
 SDK_DIR      ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEFAULT_SDK))
 ARCH_CFLAGS  :=
 else ifeq ($(TARGET_ARCH),amd64)

@@ -870,7 +870,7 @@ mDNSexport void FreeEtcHosts(mDNS *const m, AuthRecord *const rr, mStatus result
 // The POSIX port never reads /etc/hosts, so LocalOnly questions such as
 // "localhost" have nothing to answer them. Register the file's entries as
 // LocalOnly auth records, which is what the macOS platform layer does.
-mDNSlocal mDNSBool RavynDomainNameFromString(const char *name, domainname *d)
+mDNSlocal mDNSBool EdenDomainNameFromString(const char *name, domainname *d)
 {
     mDNSu8 *p = d->c;
 
@@ -914,7 +914,7 @@ mDNSexport void mDNSPlatformRegisterEtcHosts(mDNS *const m)
             domainname d;
             AuthRecord *rr;
 
-            if (!RavynDomainNameFromString(name, &d)) continue;
+            if (!EdenDomainNameFromString(name, &d)) continue;
             rr = (AuthRecord *)calloc(1, sizeof(*rr));
             if (!rr) continue;
             mDNS_SetupResourceRecord(rr, mDNSNULL, mDNSInterface_LocalOnly, is4 ? kDNSType_A : kDNSType_AAAA,
@@ -990,7 +990,7 @@ mDNSlocal void GetUserSpecifiedFriendlyComputerName(domainlabel *const namelabel
 // publishes no resolvers while the network is down, so a question there
 // produces a timely negative answer; without this check the send keeps
 // failing (ENETUNREACH) and the client waits for its full timeout.
-mDNSlocal mDNSBool RavynDNSServerRoutable(const struct in_addr *addr)
+mDNSlocal mDNSBool EdenDNSServerRoutable(const struct in_addr *addr)
 {
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in sin;
@@ -1026,7 +1026,7 @@ mDNSexport int ParseDNSServers(mDNS *m, const char *filePath)
         {
             mDNSAddr DNSAddr;
 #if defined(__RAVYNOS__)
-            if (!RavynDNSServerRoutable(&ina)) continue;
+            if (!EdenDNSServerRoutable(&ina)) continue;
 #endif
             DNSAddr.type = mDNSAddrType_IPv4;
             DNSAddr.ip.v4.NotAnInteger = ina.s_addr;

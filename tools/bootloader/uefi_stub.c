@@ -2394,6 +2394,7 @@ static EFI_GUID gGopProtocolGuid = {
 };
 static EFI_GUID gEdidActiveGuid = EDENBOOT_EDID_ACTIVE_GUID_INIT;
 static EFI_GUID gEdidDiscoveredGuid = EDENBOOT_EDID_DISCOVERED_GUID_INIT;
+static EFI_GRAPHICS_OUTPUT_PROTOCOL *gGopProto = 0;
 
 /* Fill boot_args.Video from EFI GOP with UEFI 2.10 QueryMode/SetMode and
  * optional EDID 1.x preferred resolution selection.  Populates gDisplayInfo
@@ -2552,6 +2553,7 @@ static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
     gFbPitchPx = pitch;
     gFbWidth = width;
     gFbHeight = height;
+    gGopProto = gop;
 
     loader_log(LOG_INFO, "GOP framebuffer base=0x%016llx size=%llu geometry=%ux%u pitch=%u fmt=%u",
                (UINT64)base, (UINT64)fb_size, (unsigned)width, (unsigned)height,
@@ -3381,12 +3383,14 @@ static void init_boot_splash_and_menu(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *s
     int step;
 
     if (!bs || !st || is_ci) {
+        if (!gSerial) gMirrorConOut = 1;
         return;
     }
 
     bs->SetMem(&early_video, sizeof(early_video), 0);
     fill_video_from_gop(bs, &early_video);
     if (!gFbBase || gFbWidth < 320 || gFbHeight < 240) {
+        if (!gSerial) gMirrorConOut = 1;
         return;
     }
 
@@ -3394,24 +3398,26 @@ static void init_boot_splash_and_menu(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *s
     gMirrorConOut = 0;
     gBootSplashEnabled = 1;
     gBootDebugMode = 0;
+    eden_splash_set_gop(&gBootSplash, gGopProto,
+                        gGopProto ? (EDEN_GOP_BLT_FN)gGopProto->Blt : 0);
     eden_splash_begin(&gBootSplash, gFbBase, gFbPitchPx, gFbWidth, gFbHeight, 1);
 
-    /* Drain any stale buffered keystrokes before starting the 2-second window. */
+    /* Drain any stale buffered keystrokes before starting the 1-second window. */
     if (st->ConIn && st->ConIn->ReadKeyStroke) {
         while (!EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
             opened = 1;
         }
     }
 
-    /* 2-second non-blocking boot options window (80 x 25 ms). */
-    for (step = 0; !opened && step < 80; step++) {
+    /* 1-second non-blocking boot options window (40 x 25 ms). */
+    for (step = 0; !opened && step < 40; step++) {
         if (st->ConIn && st->ConIn->ReadKeyStroke &&
             !EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
             opened = 1;
             break;
         }
-        if ((step % 8) == 0) {
-            eden_splash_progress(&gBootSplash, (UINT32)(4 + (step * 14) / 80));
+        if ((step % 5) == 0) {
+            eden_splash_progress(&gBootSplash, (UINT32)(4 + (step * 14) / 40));
         }
         if (bs->Stall) {
             bs->Stall(25000);
@@ -3762,8 +3768,19 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     }
 
     /* D14: hand the EFI GOP linear framebuffer to the kernel via boot_args.
-     * Leaving Video zeroed when GOP is absent preserves the old behavior. */
-    fill_video_from_gop(bs, &ba->Video);
+     * Reuse the already-probed GOP state from the splash screen to avoid a
+     * redundant LocateHandleBuffer/QueryMode scan. */
+    if (gDisplayInfo.valid && gDisplayInfo.fb_base) {
+        ba->Video.v_display  = GRAPHICS_MODE;
+        ba->Video.v_baseAddr = gDisplayInfo.fb_base;
+        ba->Video.v_rowBytes = gDisplayInfo.row_bytes;
+        ba->Video.v_width    = gDisplayInfo.width;
+        ba->Video.v_height   = gDisplayInfo.height;
+        ba->Video.v_depth    = 32;
+        ba->Video.v_rotate   = 0;
+    } else {
+        fill_video_from_gop(bs, &ba->Video);
+    }
 
     /* E6 boot probe: pexpert/i386/pe_init.c:201-227 reads the extended
      * Boot_Video when Video.v_baseAddr != 0 and only then falls back to the
@@ -4224,6 +4241,9 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     serial_puts("EDENOS-ENTRY\n");
 
     find_console(st);
+    /* Suppress ConOut text mirroring until splash discovery finishes so no
+     * raw UEFI text flashes over the display before the boot logo appears. */
+    gMirrorConOut = 0;
 
     /* From here on the UART is driven directly, so these lines appear even
      * when the firmware installs no Serial I/O protocol. */

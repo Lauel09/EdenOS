@@ -5,7 +5,7 @@
  */
 
 /*
- * edendesk - minimal desktop shell for ravynOS (lane A13).
+ * edendesk - minimal desktop shell for EdenOS (lane A13).
  *
  * Draws directly to /dev/fb (FBIOGTYPE/FBIO_GETLINEWIDTH + mmap, the
  * same interface WindowServer's BSDFramebuffer uses on x86_64):
@@ -21,8 +21,8 @@
  * No geometry, address or device is hardcoded: the framebuffer size
  * and stride come from ioctls at runtime on any machine.
  *
- * Host probe: RAVYNDESK_FB_DEV=<file> RAVYNDESK_FB_W/H=<n>
- * RAVYNDESK_ONCE=1 draws one frame into the file and exits 0.
+ * Host probe: EDENDESK_FB_DEV=<file> EDENDESK_FB_W/H=<n>
+ * EDENDESK_ONCE=1 draws one frame into the file and exits 0.
  *
  * Markers on /dev/console (and stderr): DESK-READY, DESK-CLICK <n>,
  * TERM-OPEN, TERM>> <line> (pty output mirrored for gate checks).
@@ -49,10 +49,10 @@
 #if defined(__has_include)
 # if __has_include(<sys/fbio.h>)
 #  include <sys/fbio.h>
-#  define RAVYNDESK_HAVE_FBIO_H 1
+#  define EDENDESK_HAVE_FBIO_H 1
 # endif
 #endif
-#ifndef RAVYNDESK_HAVE_FBIO_H
+#ifndef EDENDESK_HAVE_FBIO_H
 struct fbtype {
 	int32_t fb_type, fb_width, fb_height, fb_depth, fb_cmsize, fb_size,
 	    fb_widthbytes;
@@ -62,13 +62,13 @@ struct fbtype {
 #endif
 
 /* evdev ABI (Kernel/xnu/bsd/sys/evdev.h; no SDK header ships it). */
-struct ravyn_evdev_event {
+struct eden_evdev_event {
 	struct timeval time;
 	uint16_t type;
 	uint16_t code;
 	int32_t value;
 };
-_Static_assert(sizeof(struct ravyn_evdev_event) == 24,
+_Static_assert(sizeof(struct eden_evdev_event) == 24,
     "evdev_event is 24 bytes on 64-bit (timeval 16 + type/code/value)");
 #define REV_SYN 0x00
 #define REV_KEY 0x01
@@ -565,7 +565,7 @@ render(void)
 	/* Menu bar */
 	mh = menu_h();
 	fill_rect(0, 0, fb_w, mh, COL_MENUBAR);
-	draw_text(8, (mh - 16) / 2, "Ravyn", scale, COL_TEXT_DARK);
+	draw_text(8, (mh - 16) / 2, "Eden", scale, COL_TEXT_DARK);
 	draw_text(term_menu_x0() + 4, (mh - 16) / 2, "Terminal", scale,
 	    COL_TEXT_DARK);
 	draw_text(term_menu_x1() + 16, (mh - 16) / 2, "Desktop", scale,
@@ -731,7 +731,7 @@ handle_click(int x, int y)
 }
 
 static void
-handle_evdev(const struct ravyn_evdev_event *ev)
+handle_evdev(const struct eden_evdev_event *ev)
 {
 	char bytes[4];
 	int n, shift;
@@ -786,15 +786,15 @@ handle_evdev(const struct ravyn_evdev_event *ev)
 static int
 setup_fb(void)
 {
-	const char *path = getenv("RAVYNDESK_FB_DEV");
+	const char *path = getenv("EDENDESK_FB_DEV");
 	struct fbtype fb;
 	int stride = 0;
 
 	if (path == NULL)
 		path = "/dev/fb";
 	if (strcmp(path, "/dev/fb") != 0) {
-		const char *ws = getenv("RAVYNDESK_FB_W");
-		const char *hs = getenv("RAVYNDESK_FB_H");
+		const char *ws = getenv("EDENDESK_FB_W");
+		const char *hs = getenv("EDENDESK_FB_H");
 
 		fb_w = ws ? atoi(ws) : 1280;
 		fb_h = hs ? atoi(hs) : 800;
@@ -949,9 +949,9 @@ open_terminal(void)
 int
 main(void)
 {
-	static struct ravyn_evdev_event evbuf[64];
+	static struct eden_evdev_event evbuf[64];
 	int ev0 = -1, ev1 = -1;
-	int once = getenv("RAVYNDESK_ONCE") != NULL;
+	int once = getenv("EDENDESK_ONCE") != NULL;
 	int ready_logged = 0;
 
 	signal(SIGPIPE, SIG_IGN);

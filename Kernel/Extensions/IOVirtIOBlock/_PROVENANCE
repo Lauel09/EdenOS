@@ -1,0 +1,19 @@
+FreeBSD VirtIO block driver import.
+
+Source: freebsd/freebsd-src sys/dev/virtio/block at commit
+        23ad750008374f8906f1afb68acc1d2a2a24a5c5
+License: BSD-2-Clause (copyright and license notices kept in each file)
+
+Copied under freebsd/dev/virtio/block/:
+  virtio_blk.c, virtio_blk.h
+
+Changes from upstream: virtio_blk.c includes IOVirtIOCompat.h before
+system headers and adds vtblk_get_disk(), vtblk_poll_device(),
+vtblk_reset_device(), vtblk_get_queue_size() and vtblk_get_slot_count()
+hooks used by the EdenOS IOKit bridge. vtblk_enable_intr() keeps
+interrupts off while the device is polled.
+Left out: other VirtIO drivers.
+
+IOVirtIOBlock*.{h,cpp}, IOVirtIOBlockCompat.{h,c} and
+IOVirtIOBlockDisk.h are Eden-original MPL-2.0 glue written for this
+port.

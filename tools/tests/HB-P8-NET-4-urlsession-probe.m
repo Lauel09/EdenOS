@@ -39,7 +39,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
 #include <curl/curl.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -315,7 +315,7 @@ static void ws_accept_key(const char *client_key, char *out_b64, size_t out_sz) 
     strlcpy(out_b64, [b64 UTF8String], out_sz);
 }
 
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
 static SSL_CTX *g_tls_ctx = NULL;
 static EVP_PKEY *g_tls_pkey = NULL;
 static X509 *g_tls_cert = NULL;
@@ -345,7 +345,7 @@ static BOOL init_ephemeral_tls_cert(void) {
 #endif
 
 static ssize_t ws_io_read(int fd, void *ssl_ptr, void *buf, size_t len) {
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
     if (ssl_ptr) return SSL_read((SSL *)ssl_ptr, buf, (int)len);
 #else
     (void)ssl_ptr;
@@ -354,7 +354,7 @@ static ssize_t ws_io_read(int fd, void *ssl_ptr, void *buf, size_t len) {
 }
 
 static ssize_t ws_io_write(int fd, void *ssl_ptr, const void *buf, size_t len) {
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
     if (ssl_ptr) return SSL_write((SSL *)ssl_ptr, buf, (int)len);
 #else
     (void)ssl_ptr;
@@ -380,7 +380,7 @@ static void *ws_server_thread(void *arg) {
         int cfd = accept(g_ws_listen_fd, NULL, NULL);
         if (cfd < 0) continue;
         void *ssl_ptr = NULL;
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
         SSL *ssl = SSL_new(g_tls_ctx);
         SSL_set_fd(ssl, cfd);
         if (SSL_accept(ssl) != 1) {
@@ -460,7 +460,7 @@ static void *ws_server_thread(void *arg) {
                 free(payload);
             }
         }
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
         SSL_shutdown(ssl);
         SSL_free(ssl);
 #endif
@@ -473,7 +473,7 @@ static void *ws_server_thread(void *arg) {
  * Server 4 & 5 (EdenOS): In-Process TLS 1.3 + HTTP/2 (nghttp2) & HTTP/3 (ngtcp2+nghttp3)
  * ============================================================================ */
 
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
 
 static volatile int g_h2_stop = 0;
 static int g_h2_listen_fd = -1;
@@ -1042,7 +1042,7 @@ static int run_child_cred(const char *host, int port, const char *url_str) {
     return (kcOK && httpOK) ? 0 : 1;
 }
 
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
 static int spawn_self(const char *argv0, const char *flag, const char *a1, const char *a2, const char *a3) {
     pid_t pid = fork();
     if (pid == 0) {
@@ -1074,7 +1074,7 @@ int main(int argc, char **argv) {
         printf("=== HB-P8-NET-4-urlsession-probe ===\n");
         fflush(stdout);
 
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
         /* 1. libcurl feature flags */
         curl_version_info_data *cvi = curl_version_info(CURLVERSION_NOW);
         BOOL curlOK = (cvi != NULL &&
@@ -1103,7 +1103,7 @@ int main(int argc, char **argv) {
         pthread_create(&th_proxy, NULL, proxy_server_thread, NULL);
         pthread_create(&th_ws, NULL, ws_server_thread, NULL);
 
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
         g_h2_listen_fd = bind_loopback_tcp(&g_h2_port);
         pthread_t th_h2, th_h3;
         pthread_create(&th_h2, NULL, h2_server_thread, NULL);
@@ -1170,7 +1170,7 @@ int main(int argc, char **argv) {
             check("cfnetwork.http_stream_headers_redirect", ok, [body UTF8String]);
         }
 
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
         /* 4. TLS 1.3 + HTTP/2 (h2) concurrent multiplexed requests */
         {
             P8TrustDelegate *del = [[[P8TrustDelegate alloc] init] autorelease];
@@ -1260,7 +1260,7 @@ int main(int argc, char **argv) {
             NSError *err = nil;
             sync_request(sess, [NSURLRequest requestWithURL:[NSURL URLWithString:setURL]], &resp, &err);
             NSString *chkURL = loopback_url(@"http", g_http_port, @"/check-cookie");
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
             int crc = spawn_self(argv[0], "--child-cookie", [chkURL UTF8String], NULL, NULL);
             check("cookies.sqlite_persist_restart", crc == 0, crc == 0 ? "child sent persisted cookie" : "child missed cookie");
 #else
@@ -1278,7 +1278,7 @@ int main(int argc, char **argv) {
                                                                             protocol:@"http"
                                                                                realm:@"EdenTest"
                                                                 authenticationMethod:NSURLAuthenticationMethodHTTPBasic] autorelease];
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
             NSURLCredential *cred = [NSURLCredential credentialWithUser:@"alice"
                                                                password:@"s3cr3t"
                                                             persistence:NSURLCredentialPersistencePermanent];
@@ -1343,7 +1343,7 @@ int main(int argc, char **argv) {
             NSURLSession *sess = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration]
                                                                delegate:del
                                                           delegateQueue:nil];
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
             NSString *wsURL = loopback_url(@"wss", g_ws_port, @"/ws");
 #else
             NSString *wsURL = loopback_url(@"ws", g_ws_port, @"/ws");
@@ -1393,7 +1393,7 @@ int main(int argc, char **argv) {
 
         /* 10. Proxy / PAC & NSURLSession HTTP Proxy Routing */
         {
-#ifndef __RAVYNOS__
+#if !defined(__EDENOS__) && !defined(__RAVYNOS__)
             NSDictionary *proxyDict = [NSDictionary dictionaryWithObjectsAndKeys:
                 [NSNumber numberWithInt:1], @"HTTPEnable",
                 @"127.0.0.1", @"HTTPProxy",
@@ -1429,7 +1429,7 @@ int main(int argc, char **argv) {
             if (urlProxies) CFRelease(urlProxies);
             check("proxy.copy_proxies_for_url", urlProxyOK, urlProxyOK ? "127.0.0.1 proxy matched" : "mismatch");
 
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
             NSString *pac = [NSString stringWithFormat:@"function FindProxyForURL(url, host) { return \"PROXY 127.0.0.1:%u; DIRECT\"; }", g_proxy_port];
             CFStringRef pacCF = CFStringCreateWithCString(kCFAllocatorDefault, [pac UTF8String], kCFStringEncodingUTF8);
             CFErrorRef pacErr = NULL;
@@ -1450,7 +1450,7 @@ int main(int argc, char **argv) {
             check("proxy.pac_evaluation", pacOK, [pacDesc UTF8String]);
 #endif
             if (targetURL) CFRelease(targetURL);
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
             SCDynamicStoreRef store = SCDynamicStoreCreate(kCFAllocatorDefault, CFSTR("p8net4"), NULL, NULL);
             if (store) {
                 SCDynamicStoreSetValue(store, CFSTR("State:/Network/Global/Proxies"), cfProxyDict);
@@ -1474,7 +1474,7 @@ int main(int argc, char **argv) {
             NSString *pbody = pd ? [[[NSString alloc] initWithData:pd encoding:NSUTF8StringEncoding] autorelease] : @"";
             check("proxy.urlsession_http_routing", perr == nil && [phr statusCode] == 200 && [pbody isEqualToString:@"PROXIED_OK"] && g_proxy_hits >= 1, [pbody UTF8String]);
             [psess finishTasksAndInvalidate];
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
             if (store) {
                 SCDynamicStoreRemoveValue(store, CFSTR("State:/Network/Global/Proxies"));
                 CFRelease(store);
@@ -1502,7 +1502,7 @@ int main(int argc, char **argv) {
         pthread_join(th_http, NULL); close(g_http_listen_fd);
         pthread_join(th_proxy, NULL); close(g_proxy_listen_fd);
         pthread_join(th_ws, NULL); close(g_ws_listen_fd);
-#ifdef __RAVYNOS__
+#if defined(__EDENOS__) || defined(__RAVYNOS__)
         g_h2_stop = 1; g_h3_stop = 1;
         pthread_join(th_h2, NULL); close(g_h2_listen_fd);
         pthread_join(th_h3, NULL); close(g_h3_udp_fd);

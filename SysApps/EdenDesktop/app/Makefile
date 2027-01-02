@@ -4,7 +4,7 @@
 
 # EdenDesktopApp — AppKit desktop shell (guest arm64 + host validation).
 #
-#   make            ravynOS arm64 SDK (needs staged AppKit: A14 build)
+#   make            EdenOS arm64 SDK (needs staged AppKit: A14 build)
 #   make host       host Mac AppKit, output host-build/EdenDesktopApp
 #   make install    stage EdenDesktop.app into $(SYSROOT)/Applications
 
@@ -17,7 +17,7 @@ TRIPLE = aarch64-apple-darwin
 else
 TRIPLE = x86_64-apple-darwin
 endif
-SDK     = $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-$(TARGET_ARCH).sdk
+SDK     = $(or $(realpath $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-$(TARGET_ARCH).sdk/usr/include/../..),$(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-$(TARGET_ARCH).sdk)
 SYSROOT = $(BUILD)/sysroot-$(TARGET_ARCH)
 TC      = $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain
 CC      = $(TC)/usr/bin/clang

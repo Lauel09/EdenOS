@@ -25,7 +25,7 @@ MSLC     ?= $(ROOT)/contrib/mslc
 
 ifeq ($(_SYS_ARCH),arm64)
   TRIPLE    ?= aarch64-apple-darwin19
-  _DEF_SDK  := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+  _DEF_SDK  := $(BUILD)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk
   SDK       ?= $(if $(EDEN_SDKROOT),$(EDEN_SDKROOT),$(_DEF_SDK))
   SYSROOT   ?= $(if $(SYSROOT_DIR),$(SYSROOT_DIR),$(BUILD)/sysroot-arm64)
   ARCH_CAPS :=
@@ -120,7 +120,7 @@ BRIDGE_OBJS  := $(OBJ_DIR)/indium_bridge.o $(OBJ_DIR)/msl_library.o
 ALL_OBJS     := $(IRIDIUM_OBJS) $(INDIUM_OBJS) $(MSLC_OBJS) $(BRIDGE_OBJS)
 
 COMMON_CXXFLAGS := --target=$(TRIPLE) -mmacos-version-min=10.15 -isysroot $(SDK) \
-                   $(ARCH_CAPS) -std=c++17 -O2 -fPIC -fvisibility=hidden \
+                   -Wno-incompatible-sysroot $(ARCH_CAPS) -std=c++17 -O2 -fPIC -fvisibility=hidden \
                    -DINDIUM_STATIC_LLVM -DHOST_LLVM_LIBNAME=\"\" \
                    -I$(CURDIR) \
                    -I$(INDIUM)/include \

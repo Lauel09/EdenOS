@@ -4,12 +4,16 @@ SUBDIR =
 KEXT = IOVirtIOFamily
 KERNEL_PRIVATE = yes
 INFO_PLIST = Info.plist
-BUNDLE_IDENTIFIER = org.puredarwin.iokit.IOVirtIOFamily
+BUNDLE_IDENTIFIER = org.edenos.iokit.IOVirtIOFamily
 BUNDLE_VERSION = 1.0.0
 
 CXXSTD = gnu++11
 
-SRCS = IOVirtIOTransport.cpp
+SRCS = IOVirtIOTransport.cpp IOVirtIOBridge.cpp IOVirtIOCompat.c \
+	freebsd/dev/virtio/virtqueue.c \
+	freebsd/dev/virtio/virtio.c \
+	freebsd/dev/virtio/pci/virtio_pci.c \
+	freebsd/dev/virtio/pci/virtio_pci_modern.c
 
 CFLAGS = -DPRIVATE=1 -D__PRIVATE_SPI__ \
 	-Wno-implicit-int-conversion -Wno-sign-conversion \
@@ -17,6 +21,8 @@ CFLAGS = -DPRIVATE=1 -D__PRIVATE_SPI__ \
 	-Wno-undef-prefix -Wno-shorten-64-to-32 -Wno-unused-variable \
 	-Wno-unused-function -Wno-cast-qual \
 	-I${.CURDIR} \
+	-I${.CURDIR}/compat \
+	-I${.CURDIR}/freebsd \
 	-I${.CURDIR:H}/IOPCIFamily \
 	-I${.CURDIR}/../../xnu/iokit \
 	-I${.CURDIR}/../../xnu/osfmk \

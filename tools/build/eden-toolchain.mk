@@ -11,7 +11,7 @@
 #   EDEN_BUILD_DIR     (../build)
 #   EDEN_TC            (Default.xctoolchain)
 #   EDEN_SYSROOT       (../build/sysroot-arm64 | ../build/sysroot-amd64)
-#   EDEN_SDKROOT       (ravynOS-arm64.sdk | EdenOS-amd64.sdk)
+#   EDEN_SDKROOT       (EdenOS-<arch>.sdk; arm64 also as ravynOS-arm64.sdk)
 #   EDEN_CC, EDEN_CXX, EDEN_AR, EDEN_LIBTOOL, EDEN_LD, EDEN_STRIP
 #   EDEN_COMMON_CFLAGS (includes -march=penryn -mno-avx -mno-avx2 -mno-fma on amd64)
 #   EDEN_COMMON_LDFLAGS
@@ -30,7 +30,7 @@ ifeq ($(EDEN_ARCH),arm64)
   EDEN_TRIPLE      := aarch64-apple-darwin
   EDEN_CLANG_ARCH  := arm64
   EDEN_SYSROOT     := $(EDEN_BUILD_DIR)/sysroot-arm64
-  EDEN_SDKROOT     := $(EDEN_BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+  EDEN_SDKROOT     := $(EDEN_BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk
   EDEN_CPU_FLAGS   :=
 else ifeq ($(filter $(EDEN_ARCH),amd64 x86_64),$(EDEN_ARCH))
   EDEN_ARCH        := amd64
@@ -69,6 +69,7 @@ EDEN_COMMON_CFLAGS := \
   $(EDEN_CPU_FLAGS) \
   -mmacosx-version-min=$(EDEN_MACOS_VERSION_MIN) \
   -isysroot $(EDEN_SDKROOT) \
+  -Wno-incompatible-sysroot \
   -I$(EDEN_ROOT)/include
 
 EDEN_COMMON_LDFLAGS := \

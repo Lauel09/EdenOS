@@ -64,7 +64,7 @@ done
 case "$ARCH" in
     arm64)
         CMAKE_PRESET="arm64"
-        SDK_DIR="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        SDK_DIR="$( (CDPATH= cd -P -- "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")"
         EXTRA_NINJA_DIR=""
         ;;
     amd64)

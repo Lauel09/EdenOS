@@ -9,7 +9,7 @@
  *   (no verification of cpu type values; n=4 -> used=4, n>4 still returns 0)
  * Apple: xnu libsyscall / mach_init.h (APSL 2.0).
  *
- * This source deliberately avoids <spawn.h>: the private ravynOS SDK does not
+ * This source deliberately avoids <spawn.h>: the private EdenOS SDK does not
  * stage sys/_sigset.h, and the only observable half of this SPI (return and
  * *used) needs no spawnattr internals — libSystem exports no getter that
  * reads the stored architecture preferences back.

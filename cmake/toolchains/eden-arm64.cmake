@@ -15,8 +15,10 @@ endif()
 
 set(EDEN_TOOLCHAIN "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
     CACHE PATH "Path to Default.xctoolchain")
-set(EDEN_SDKROOT "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-    CACHE PATH "Path to arm64 ravynOS SDK")
+# Use EdenOS-arm64.sdk directly (never resolve through a legacy symlink).
+set(_eden_sdks "${EDEN_BUILD_DIR}/Developer/Platforms/EdenOS.platform/Developer/SDKs")
+set(_eden_arm64_sdk "${_eden_sdks}/EdenOS-arm64.sdk")
+set(EDEN_SDKROOT "${_eden_arm64_sdk}" CACHE PATH "Path to arm64 EdenOS SDK")
 set(EDEN_SYSROOT "${EDEN_BUILD_DIR}/sysroot-arm64"
     CACHE PATH "Path to arm64 sysroot")
 # CMake needs the compiler to exist at configure time.
@@ -32,6 +34,11 @@ set(CMAKE_CXX_COMPILER "${EDEN_TOOLCHAIN}/usr/bin/clang++")
 set(CMAKE_OBJC_COMPILER "${EDEN_TOOLCHAIN}/usr/bin/clang")
 set(CMAKE_OBJCXX_COMPILER "${EDEN_TOOLCHAIN}/usr/bin/clang++")
 set(CMAKE_ASM_COMPILER "${EDEN_TOOLCHAIN}/usr/bin/clang")
+
+set(CMAKE_C_FLAGS_INIT "-Wno-incompatible-sysroot")
+set(CMAKE_CXX_FLAGS_INIT "-Wno-incompatible-sysroot")
+set(CMAKE_OBJC_FLAGS_INIT "-Wno-incompatible-sysroot")
+set(CMAKE_OBJCXX_FLAGS_INIT "-Wno-incompatible-sysroot")
 
 set(CMAKE_C_COMPILER_TARGET "aarch64-apple-darwin")
 set(CMAKE_CXX_COMPILER_TARGET "aarch64-apple-darwin")

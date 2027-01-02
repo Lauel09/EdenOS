@@ -8,7 +8,7 @@ ROOT_BINARY_DIR ?= $(abspath $(ROOT_SOURCE_DIR)/../build)
 TOOLCHAIN_BIN ?= $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 EDEN_CC = $(TOOLCHAIN_BIN)/clang
 EDEN_AR = $(TOOLCHAIN_BIN)/llvm-ar
-ARM64_SDK = $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+ARM64_SDK = $(or $(realpath $(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include/../..),$(ROOT_BINARY_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk)
 
 ifeq ($(TARGET_ARCH),arm64)
   OBJ_ARCH = arm64

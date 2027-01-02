@@ -3,7 +3,7 @@
  *
  * Compiled for host and guest.  We declare the four libproc entry points
  * ourselves so the same source builds against the host SDK (<libproc.h>) and
- * the ravynOS SDK (which exposes them under <apple/libproc.h>); the public
+ * the EdenOS SDK (which exposes them under <apple/libproc.h>); the public
  * structures/constants come from <sys/proc_info.h> on both.
  *
  * Apple: xnu libsyscall/wrappers/libproc/libproc.c; SDK: <sys/proc_info.h>,

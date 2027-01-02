@@ -211,7 +211,7 @@ xpc_date_is_int64_range(xpc_object_t object)
 	struct xpc_object *xo = object;
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_DATE)
 		return false;
-	return true; /* all ravyn date objects store int64 ns by construction */
+	return true; /* all Eden date objects store int64 ns by construction */
 }
 
 /* ---- data ---- */
@@ -571,7 +571,7 @@ extern void xpc_connection_resume(xpc_connection_t xconn);
 void
 xpc_connection_activate(xpc_connection_t connection)
 {
-	/* Host activate() starts receiving (resume semantics). Ravyn
+	/* Host activate() starts receiving (resume semantics). Eden
 	 * create() leaves the recv queue suspended with no source, so a
 	 * no-op activate silently drops all traffic (guest xpcecho FAIL).
 	 * Host probe C221: activate on an active connection is a no-op
@@ -903,7 +903,7 @@ c3_activity_of(xpc_object_t act)
 
 
 /* CHECK_IN handler delivery on a detached thread: host delivers on a
- * dispatch queue, but ravyn CLI processes may have no global-queue
+ * dispatch queue, but Eden CLI processes may have no global-queue
  * worker running (guest probe hung there, BULKTEST c436). */
 struct c3_deliver_ctx { void *handler; xpc_object_t act; };
 static void *
@@ -974,7 +974,7 @@ xpc_activity_register(const char *identifier, xpc_object_t criteria,
 		a->state = 0;
 		c3_deliver((void *)handler, c3_act_objs[c3_nacts - 1]);
 	}
-	/* otherwise: no scheduler in ravynOS yet; handler not invoked
+	/* otherwise: no scheduler in EdenOS yet; handler not invoked
 	 * (host also does not run future-interval criteria immediately) */
 }
 
@@ -1198,7 +1198,7 @@ xpc_object_t
 xpc_coalition_copy_info(uint64_t cid, uint64_t flags)
 {
 	(void)cid; (void)flags;
-	/* Host probe11: cid 0 -> null object. Ravyn has no coalition
+	/* Host probe11: cid 0 -> null object. Eden has no coalition
 	 * manager, so valid cids also yield the null object (documented). */
 	return xpc_null_create();
 }

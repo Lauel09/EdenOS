@@ -1,4 +1,4 @@
-/* ravynOS NSAppleEventManager: API per macOS SDK Foundation/NSAppleEventManager.h. */
+/* EdenOS NSAppleEventManager: API per macOS SDK Foundation/NSAppleEventManager.h. */
 #import <Foundation/NSObject.h>
 #import <CoreServices/CoreServices.h>
 #import <Foundation/NSNotification.h>

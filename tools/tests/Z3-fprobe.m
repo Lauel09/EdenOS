@@ -1,7 +1,7 @@
 /* Z3-fprobe.m -- Foundation parity probe for sprint 5 Z3.
  *
  * Same source compiled against the host SDK (Apple Foundation == spec) and the
- * ravyn SDK.  Output is ASCII-escaped because the QEMU serial line is 7-bit.
+ * Eden SDK.  Output is ASCII-escaped because the QEMU serial line is 7-bit.
  * Sections: positional formatting, full Unicode case mapping, and ICU
  * date/number patterns for en_US_POSIX, en_US and de_DE.
  */
@@ -23,7 +23,7 @@
 #import <Foundation/NSException.h>
 #endif
 
-/* The ravyn NSDateFormatter header omits these; on the host they exist. */
+/* The Eden NSDateFormatter header omits these; on the host they exist. */
 @interface NSDateFormatter (Z3Styles)
 - (void)setDateStyle:(NSInteger)style;
 - (void)setTimeStyle:(NSInteger)style;

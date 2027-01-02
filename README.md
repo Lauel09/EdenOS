@@ -10,24 +10,9 @@
 
 <div align="center">
 
-# EdenOS
 ### An open-source desktop operating system
 
 **Built on Apple's XNU kernel. Made to run unmodified Mac apps, on arm64 and x86_64.**
-
-[![Image pipeline](https://img.shields.io/github/actions/workflow/status/Lauel09/EdenOS/real-image.yml?branch=main&label=Image%20pipeline&style=for-the-badge&logo=githubactions&logoColor=white)](https://github.com/Lauel09/EdenOS/actions/workflows/real-image.yml)
-[![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-0161B6?style=for-the-badge&logo=mozilla&logoColor=white)](#license)
-[![Platform: arm64 and x86_64](https://img.shields.io/badge/Platform-arm64_%7C_x86__64-1F7A63?style=for-the-badge)](#supported-platforms)
-
-<img src="https://img.shields.io/github/repo-size/Lauel09/EdenOS?style=flat-square&color=blue" alt="Repo Size">
-<img src="https://img.shields.io/github/stars/Lauel09/EdenOS?style=flat-square&color=yellow" alt="Stars">
-<img src="https://img.shields.io/github/forks/Lauel09/EdenOS?style=flat-square&color=lightgrey" alt="Forks">
-<img src="https://img.shields.io/github/last-commit/Lauel09/EdenOS/main?style=flat-square&color=green" alt="Last Commit">
-<img src="https://img.shields.io/github/issues/Lauel09/EdenOS?style=flat-square&color=orange" alt="Issues">
-
-<br>
-
-[![Download the arm64 development build](https://img.shields.io/badge/Download-arm64_development_build-0161B6?style=for-the-badge&logoColor=white)](https://github.com/Lauel09/EdenOS/releases/tag/desktop-fleet-20261224)
 
 </div>
 
@@ -67,6 +52,7 @@ Real apps decide the work. An API is built when a real app needs it. Its behavio
 - [Project Structure](#project-structure)
 - [Contributing](#contributing)
 - [Use of AI](#use-of-ai)
+- [FAQ](#faq)
 - [License](#license)
 - [About](#about)
 
@@ -310,6 +296,14 @@ AI agents work on the EdenOS code. They follow the same rules as everyone else, 
 
 > [!TIP]
 > If an AI tool wrote or reviewed part of your change, you may say so in the pull request description. Do not add AI `Co-Authored-By` lines to commits.
+
+---
+
+## FAQ
+
+### How is EdenOS different from ravynOS?
+
+EdenOS started from [ravynOS](https://github.com/ravynsoft/ravynos), which provided an initial XNU/Darwin and LLVM base. Since then, EdenOS has added over 4.3 million lines of code — including ~1.5M+ lines of original engineering across the Harmony desktop shell (`SkyLightServer`, `Dock`, `SystemUIServer`, `Atlas`), native apps, macOS frameworks, kernel drivers, and a ~507K-line macOS-parity test suite. See [Beyond ravynOS](Docs/BEYOND-RAVYNOS.md) for the full breakdown.
 
 ---
 

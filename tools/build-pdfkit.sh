@@ -92,7 +92,7 @@ build_one_arch() {
     if [ "$_arch" = "arm64" ]; then
         _ta="arm64"
         _tr="aarch64-apple-darwin"
-        _sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+        _sdk="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk"
         _arch_cflags=""
     else
         _ta="x86_64"
@@ -151,12 +151,13 @@ build_one_arch() {
     unset MACOSX_DEPLOYMENT_TARGET
     "$CLANG" -dynamiclib \
         -arch "$_ta" --target="$_tr" $_arch_cflags \
-        --sysroot="$_sdk" -mmacos-version-min=11.0 \
+        --sysroot="$_sdk" -Wno-incompatible-sysroot -mmacos-version-min=11.0 \
         --ld-path="$LD64" \
+        -Wl,-syslibroot,"$_sys" \
         -install_name /System/Library/Frameworks/PDFKit.framework/Versions/A/PDFKit \
         -compatibility_version 1.0.0 -current_version 1.0.0 \
-        -L"$_sdk/usr/lib/system" -L"$_sys/usr/lib" \
-        -F"$_sys/System/Library/Frameworks" \
+        -L"$_sdk/usr/lib/system" -L"$_sys/usr/lib" -L"$_sys/usr/lib/swift" \
+        -F"$_sys/System/Library/Frameworks" -F"$_sys/System/Library/PrivateFrameworks" \
         $_objs \
         -lpdfium \
         -framework AppKit -framework CoreGraphics -framework Foundation -framework CoreFoundation \
