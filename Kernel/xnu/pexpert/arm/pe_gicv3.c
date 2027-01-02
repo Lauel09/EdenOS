@@ -282,14 +282,14 @@ pe_gicv3_map_from_dt(void)
 	uint32_t prop_size;
 	char *compat;
 
-	if (DTFindEntry("interrupt-controller", "master", &entryP) != kSuccess) {
+	if (SecureDTFindEntry("interrupt-controller", "master", &entryP) != kSuccess) {
 		return FALSE;
 	}
-	if (DTGetProperty(entryP, "compatible", (void **)&compat, &prop_size) != kSuccess ||
+	if (SecureDTGetProperty(entryP, "compatible", (void **)&compat, &prop_size) != kSuccess ||
 	    strncmp(compat, "arm,gic-v3", 10) != 0) {
 		return FALSE;
 	}
-	if (DTGetProperty(entryP, "reg", (void **)&reg_prop, &prop_size) != kSuccess ||
+	if (SecureDTGetProperty(entryP, "reg", (void **)&reg_prop, &prop_size) != kSuccess ||
 	    prop_size < 4 * sizeof(uintptr_t)) {
 		kprintf("pe_gicv3: interrupt-controller reg missing/short (%u bytes)\n", prop_size);
 		return FALSE;
@@ -307,8 +307,8 @@ pe_gicv3_map_from_dt(void)
 	}
 
 	/* EL1 physical timer PPI from the DT timer node (interrupts[0]). */
-	if (DTFindEntry("device_type", "timer", &entryP) == kSuccess &&
-	    DTGetProperty(entryP, "interrupts", (void **)&reg_prop, &prop_size) == kSuccess &&
+	if (SecureDTFindEntry("device_type", "timer", &entryP) == kSuccess &&
+	    SecureDTGetProperty(entryP, "interrupts", (void **)&reg_prop, &prop_size) == kSuccess &&
 	    prop_size >= sizeof(uint32_t)) {
 		gGicTimerPpi = *(uint32_t *)reg_prop;
 	}

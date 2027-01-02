@@ -133,7 +133,7 @@ evdev_init(__unused int the_cnt)
 
 	evdev_major = cdevsw_add(-1, &evdev_cdevsw);
 	if (evdev_major < 0) {
-		ravyn_klog(KLOG_ERROR, "evdev: cdevsw_add() failed");
+		printf("evdev: cdevsw_add() failed");
 		return evdev_major;
 	}
 	/*
@@ -144,17 +144,17 @@ evdev_init(__unused int the_cnt)
 	 * selwakeup().  Apple: xnu bsd/kern/bsd_stubs.c cdevsw_setkqueueok.
 	 */
 	if (cdevsw_setkqueueok(evdev_major, &evdev_cdevsw, 0) != 0)
-		ravyn_klog(KLOG_ERROR, "evdev: cdevsw_setkqueueok() failed");
+		printf("evdev: cdevsw_setkqueueok() failed");
 
 	for (int i = 0; i < EVDEV_NODES; i++) {
 		evdev_nodes[i] = devfs_make_node(makedev(evdev_major, i),
 		    DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0666, "%s", names[i]);
 		if (evdev_nodes[i] == NULL)
-			ravyn_klog(KLOG_ERROR, "evdev: devfs_make_node(/dev/%s) failed",
+			printf("evdev: devfs_make_node(/dev/%s) failed",
 			    names[i]);
 	}
 
-	ravyn_klog(KLOG_INFO, "evdev: /dev/input/event0-1 registered (major %d)",
+	printf("evdev: /dev/input/event0-1 registered (major %d)",
 	    evdev_major);
 	ps2_init();
 	virtio_input_init();

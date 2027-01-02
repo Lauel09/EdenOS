@@ -7,26 +7,27 @@ include $(MakeInc_cmd)
 include $(MakeInc_def)
 
 DATAFILES = \
-	endian.h _endian.h fasttrap_isa.h param.h \
+	endian.h fasttrap_isa.h param.h \
 	profile.h signal.h limits.h _limits.h \
 	types.h vmparam.h _types.h _param.h \
-	_mcontext.h
+	_mcontext.h _endian.h
 
 DRIVERKIT_DATAFILES = \
-	limits.h types.h _types.h
+	limits.h _limits.h types.h _types.h endian.h _endian.h
 
 PRIVATE_DATAFILES = \
 	disklabel.h
 
 KERNELFILES = \
-	endian.h _endian.h param.h \
+	endian.h param.h \
 	profile.h signal.h limits.h _limits.h \
 	types.h vmparam.h _types.h _param.h \
-	_mcontext.h
+	_mcontext.h _endian.h
 
+# These are covered by ../machine/machine.modulemap.
 INSTALL_MD_LIST = ${DATAFILES}
 INSTALL_DRIVERKIT_MD_LIST = ${DRIVERKIT_DATAFILES}
-INSTALL_MD_LCL_LIST = ${PRIVATE_DATAFILES}
+INSTALL_SF_MD_LCL_LIST = ${DATAFILES} ${PRIVATE_DATAFILES}
 
 INSTALL_MD_DIR = i386
 

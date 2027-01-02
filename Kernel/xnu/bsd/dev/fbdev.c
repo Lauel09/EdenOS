@@ -31,8 +31,8 @@
 #include <vm/pmap.h>              /* ppnum_t, PAGE_SHIFT */
 #include <mach/vm_param.h>        /* PAGE_SIZE, round_page, trunc_page */
 #include <device/device_port.h>   /* DEVICE_PAGER_CONTIGUOUS */
-#include <vm/vm_protos.h>         /* device_pager_setup/populate; include
-                                   * last: needs kernel-private types */
+#include <vm/vm_kern_xnu.h>    /* device_pager_setup/populate */
+#include <vm/vm_iokit.h>       /* vm_map_enter_mem_object_prefault */
 
 int fbdev_major = -1;
 static void *fbdev_node = NULL;
@@ -100,7 +100,7 @@ fbdev_init(__unused int the_cnt)
 {
 	fbdev_major = cdevsw_add(-1, &fbdev_cdevsw);
 	if (fbdev_major < 0) {
-		ravyn_klog(KLOG_ERROR, "fbdev: cdevsw_add() failed");
+		printf("fbdev: cdevsw_add() failed");
 		return fbdev_major;
 	}
 
@@ -108,13 +108,13 @@ fbdev_init(__unused int the_cnt)
 	fbdev_node = devfs_make_node(makedev(fbdev_major, 0), DEVFS_CHAR,
 	    UID_ROOT, GID_WHEEL, 0600, "fb");
 	if (fbdev_node == NULL) {
-		ravyn_klog(KLOG_ERROR, "fbdev: devfs_make_node(/dev/fb) failed");
+		printf("fbdev: devfs_make_node(/dev/fb) failed");
 		cdevsw_remove(fbdev_major, &fbdev_cdevsw);
 		fbdev_major = -1;
 		return ENODEV;
 	}
 
-	ravyn_klog(KLOG_INFO, "fbdev: /dev/fb registered (major %d)", fbdev_major);
+	printf("fbdev: /dev/fb registered (major %d)", fbdev_major);
 	return 0;
 }
 
@@ -142,9 +142,11 @@ fbdev_close(__unused dev_t dev, __unused int flags,
 {
 #if defined(__x86_64__)
 	if (OSCompareAndSwap(1, 0, &fbdev_owns_screen)) {
-		uint32_t _v = 0;
-		if (PE_parse_boot_argn("-v", &_v, sizeof(_v)) ||
-		    PE_parse_boot_argn("-s", &_v, sizeof(_v))) {
+		uint32_t v = 0;
+
+		/* The boot picture stays unless the boot is verbose. */
+		if (PE_parse_boot_argn("-v", &v, sizeof(v)) ||
+		    PE_parse_boot_argn("-s", &v, sizeof(v))) {
 			initialize_screen(NULL, kPETextScreen);
 		}
 	}
@@ -252,10 +254,14 @@ fbdev_mmap(dev_t dev, vm_map_t map, vm_map_offset_t addr,
 	}
 
 	/* A NULL hint means the caller has no fixed address preference. */
-	kr = vm_map_enter_mem_object(map, &map_addr, map_size, 0,
-	    addr ? VM_FLAGS_FIXED : VM_FLAGS_ANYWHERE,
-	    VM_MAP_KERNEL_FLAGS_NONE, VM_KERN_MEMORY_NONE,
-	    (ipc_port_t)pager, 0, FALSE, prot, prot, VM_INHERIT_SHARE);
+	vm_map_kernel_flags_t vmk_flags = VM_MAP_KERNEL_FLAGS_NONE;
+
+	if (addr) {
+		vmk_flags.vmf_fixed = true;
+		vmk_flags.vmf_overwrite = true;
+	}
+	kr = vm_map_enter_mem_object_prefault(map, &map_addr, map_size, 0,
+	    vmk_flags, (ipc_port_t)pager, 0, prot, prot, NULL, 0);
 	if (kr != KERN_SUCCESS) {
 		error = EIO;
 	}
@@ -272,12 +278,12 @@ out:
 			initialize_screen(NULL, kPEDisableScreen);
 		}
 #endif
-		ravyn_klog(KLOG_INFO, "fbdev: mapped fb base=0x%llx size=%lu at 0x%llx wc=1",
+		printf("fbdev: mapped fb base=0x%llx size=%lu at 0x%llx wc=1",
 		    (unsigned long long)video.v_baseAddr,
 		    (unsigned long)map_size,
 		    (unsigned long long)map_addr);
 	} else {
-		ravyn_klog(KLOG_ERROR, "fbdev: mmap failed base=0x%llx size=%lu error=%d",
+		printf("fbdev: mmap failed base=0x%llx size=%lu error=%d",
 		    (unsigned long long)video.v_baseAddr,
 		    (unsigned long)map_size, error);
 	}

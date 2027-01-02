@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2003-2012 Apple Inc. All rights reserved.
+ * Copyright (c) 2003-2019 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -58,6 +58,7 @@
 #include <mach/i386/vm_param.h>
 
 #include <string.h>
+#include <architecture/i386/pio.h>
 #include <mach/vm_param.h>
 #include <mach/vm_prot.h>
 #include <mach/machine.h>
@@ -76,20 +77,24 @@
 #include <i386/cpuid.h>
 #include <mach/thread_status.h>
 #include <pexpert/i386/efi.h>
+#include <pexpert/pexpert.h>
 #include <i386/i386_lowmem.h>
-#include <architecture/i386/pio.h>
 #include <i386/misc_protos.h>
 #include <x86_64/lowglobals.h>
 #include <i386/pal_routines.h>
+#include <vm/vm_page_internal.h>
 
 #include <mach-o/loader.h>
 #include <libkern/kernel_mach_header.h>
 
+#define P2ROUNDUP(x, align)             (-(-(x) & -(align)))
 
 vm_size_t       mem_size = 0;
 pmap_paddr_t    first_avail = 0;/* first after page tables */
 
-uint64_t        max_mem;        /* Size of physical memory (bytes), adjusted by maxmem */
+uint64_t        max_mem;        /* Size of physical memory minus carveouts (bytes), adjusted by maxmem */
+uint64_t        max_mem_actual; /* Actual size of physical memory (bytes) adjusted by
+                                 * the maxmem boot-arg */
 uint64_t        mem_actual;
 uint64_t        sane_size = 0;  /* Memory size for defaults calculations */
 
@@ -243,32 +248,32 @@ kprint_memmap(vm_offset_t maddr, unsigned int msize, unsigned int mcount)
 #endif /* DEBUG */
 
 static uint32_t
-pd_igd_config_read(uint32_t off)
+igd_config_read(uint32_t off)
 {
 	outl(0xcf8, 0x80000000u | (2u << 11) | (off & 0xfc));
 	return inl(0xcfc);
 }
 
 static boolean_t
-pd_igd_stolen_pages(ppnum_t *first, ppnum_t *last)
+igd_stolen_pages(ppnum_t *first, ppnum_t *last)
 {
-	uint32_t id = pd_igd_config_read(0x00);
+	uint32_t id = igd_config_read(0x00);
 	uint64_t bdsm, size;
 	uint32_t gms;
 
-	if ((id & 0xffff) != 0x8086 || (pd_igd_config_read(0x08) >> 16) != 0x0300) {
+	if ((id & 0xffff) != 0x8086 || (igd_config_read(0x08) >> 16) != 0x0300) {
 		return FALSE;
 	}
-	bdsm = pd_igd_config_read(0x5c) & 0xfff00000u;
+	bdsm = igd_config_read(0x5c) & 0xfff00000u;
 	if (bdsm == 0) {
-		bdsm = ((uint64_t)pd_igd_config_read(0xc4) << 32) |
-		    (pd_igd_config_read(0xc0) & 0xfff00000u);
+		bdsm = ((uint64_t)igd_config_read(0xc4) << 32) |
+		    (igd_config_read(0xc0) & 0xfff00000u);
 	}
 	if ((id >> 16) < 0x1000) {
-		gms = (pd_igd_config_read(0x50) >> 3) & 0x1f;
+		gms = (igd_config_read(0x50) >> 3) & 0x1f;
 		size = (uint64_t)gms << 25;
 	} else {
-		gms = (pd_igd_config_read(0x50) >> 8) & 0xff;
+		gms = (igd_config_read(0x50) >> 8) & 0xff;
 		size = gms < 0xf0 ? (uint64_t)gms << 25 : (uint64_t)(gms - 0xf0 + 1) << 22;
 	}
 	if (bdsm == 0 || size == 0) {
@@ -395,7 +400,17 @@ i386_vm_init(uint64_t   maxmem,
 	segSizeConst = segCONST->vmsize;
 	econst = sconst + segSizeConst;
 
-	assert(((sconst | econst) & PAGE_MASK) == 0);
+	kc_format_t kc_format = KCFormatUnknown;
+
+	/* XXX: FIXME_IN_dyld: For new-style kernel caches, the ending address of __DATA_CONST may not be page-aligned */
+	if (PE_get_primary_kc_format(&kc_format) && kc_format == KCFormatFileset) {
+		/* Round up the end */
+		econst = P2ROUNDUP(econst, PAGE_SIZE);
+		edata = P2ROUNDUP(edata, PAGE_SIZE);
+	} else {
+		assert(((sconst | econst) & PAGE_MASK) == 0);
+		assert(((sdata | edata) & PAGE_MASK) == 0);
+	}
 
 	DPRINTF("segTEXTB    = %p\n", (void *) segTEXTB);
 	DPRINTF("segDATAB    = %p\n", (void *) segDATAB);
@@ -423,14 +438,47 @@ i386_vm_init(uint64_t   maxmem,
 	vm_prelink_einfo = segPRELINKINFOB + segSizePRELINKINFO;
 	vm_slinkedit = segLINKB;
 	vm_elinkedit = segLINKB + segSizeLINK;
+
+	/*
+	 * In the fileset world, we want to be able to (un)slide addresses from
+	 * the kernel or any of the kexts (e.g., for kernel logging metadata
+	 * passed between the kernel and logd in userspace). VM_KERNEL_UNSLIDE
+	 * (via VM_KERNEL_IS_SLID) should apply to the addresses in the range
+	 * from the first basement address to the last boot kc address.
+	 *
+	 *                     ^
+	 *                     :
+	 *                     |
+	 *  vm_kernel_slid_top - ---------------------------------------------
+	 *                     |
+	 *                     :
+	 *                     : Boot kc (kexts in the boot kc here)
+	 *                     : - - - - - - - - - - - - - - - - - - - - - - -
+	 *                     :
+	 *                     :
+	 *                     | Boot kc (kernel here)
+	 *                     - ---------------------------------------------
+	 *                     |
+	 *                     :
+	 *                     | Basement (kexts in pageable and aux kcs here)
+	 * vm_kernel_slid_base - ---------------------------------------------
+	 *                     0
+	 */
+
 	vm_kernel_slid_base = vm_kext_base + vm_kernel_slide;
-	vm_kernel_slid_top = vm_prelink_einfo;
+	vm_kernel_slid_top = (kc_format == KCFormatFileset) ?
+	    vm_slinkedit : vm_prelink_einfo;
+
+	vm_page_kernelcache_count = (unsigned int) (atop_64(vm_kernel_top - vm_kernel_base));
 
 	vm_set_page_size();
 
 	/*
 	 * Compute the memory size.
 	 */
+
+	ppnum_t igd_first = 0, igd_last = 0;
+	boolean_t igd_stolen = igd_stolen_pages(&igd_first, &igd_last);
 
 	avail_remaining = 0;
 	avail_end = 0;
@@ -449,9 +497,6 @@ i386_vm_init(uint64_t   maxmem,
 
 #define FOURGIG 0x0000000100000000ULL
 #define ONEGIG  0x0000000040000000ULL
-
-	ppnum_t igd_first = 0, igd_last = 0;
-	boolean_t igd_stolen = pd_igd_stolen_pages(&igd_first, &igd_last);
 
 	for (i = 0; i < mcount; i++, mptr = (EfiMemoryRange *)(((vm_offset_t)mptr) + msize)) {
 		ppnum_t base, top;
@@ -604,7 +649,7 @@ i386_vm_init(uint64_t   maxmem,
 
 			if (mptr->Attribute & EFI_MEMORY_KERN_RESERVED) {
 				if (++pmap_reserved_ranges > PMAP_MAX_RESERVED_RANGES) {
-					panic("Too many reserved ranges %u\n", pmap_reserved_ranges);
+					panic("Too many reserved ranges %u", pmap_reserved_ranges);
 				}
 			}
 
@@ -730,7 +775,7 @@ i386_vm_init(uint64_t   maxmem,
 	sane_size = mem_actual;
 
 	/*
-	 * We cap at KERNEL_MAXMEM bytes (currently 32GB for K32, 96GB for K64).
+	 * We cap at KERNEL_MAXMEM bytes (see vm_param.h).
 	 * Unless overriden by the maxmem= boot-arg
 	 * -- which is a non-zero maxmem argument to this function.
 	 */
@@ -792,6 +837,7 @@ i386_vm_init(uint64_t   maxmem,
 		mem_size = (vm_size_t)sane_size;
 	}
 	max_mem = sane_size;
+	max_mem_actual = sane_size;
 
 	kprintf("Physical memory %llu MB\n", sane_size / MB);
 
@@ -833,8 +879,8 @@ i386_vm_init(uint64_t   maxmem,
 				vm_lopage_lowater = vm_lopage_free_limit / 16;
 			}
 
-			vm_lopage_refill = TRUE;
-			vm_lopage_needed = TRUE;
+			vm_lopage_refill = true;
+			vm_lopage_needed = true;
 		}
 	}
 
@@ -1087,4 +1133,13 @@ pmap_valid_page(
 		}
 	}
 	return FALSE;
+}
+
+/*
+ * Returns true if the address lies in the kernel __TEXT segment range.
+ */
+bool
+kernel_text_contains(vm_offset_t addr)
+{
+	return vm_kernel_stext <= addr && addr < vm_kernel_etext;
 }

@@ -26,19 +26,16 @@
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
 #include <vm/vm_kern.h>
-#include <kern/kalloc.h>
+#include <kern/zalloc.h>
 #include <kern/lock_group.h>
 #include <kern/timer_queue.h>
+#include <kern/monotonic.h>
 #include <mach/machine.h>
 #include <i386/cpu_threads.h>
 #include <i386/cpuid.h>
 #include <i386/machine_cpu.h>
 #include <i386/pmCPU.h>
 #include <i386/bit_routines.h>
-
-#if MONOTONIC
-#include <kern/monotonic.h>
-#endif /* MONOTONIC */
 
 #define DIVISOR_GUARD(denom)                            \
 	if ((denom) == 0) {                             \
@@ -179,7 +176,9 @@ x86_cache_alloc(void)
 	int                 i;
 
 	if (x86_caches == NULL) {
-		cache = kalloc(sizeof(x86_cpu_cache_t) + (MAX_CPUS * sizeof(x86_lcpu_t *)));
+		cache = zalloc_permanent_tag(sizeof(x86_cpu_cache_t) +
+		    (MAX_CPUS * sizeof(x86_lcpu_t *)),
+		    ZALIGN(x86_cpu_cache_t), VM_KERN_MEMORY_CPU);
 		if (cache == NULL) {
 			return NULL;
 		}
@@ -189,7 +188,6 @@ x86_cache_alloc(void)
 		cache->next = NULL;
 	}
 
-	bzero(cache, sizeof(x86_cpu_cache_t));
 	cache->next = NULL;
 	cache->maxcpus = MAX_CPUS;
 	for (i = 0; i < cache->maxcpus; i += 1) {
@@ -489,9 +487,9 @@ x86_core_alloc(int cpu)
 		simple_unlock(&x86_topo_lock);
 	} else {
 		simple_unlock(&x86_topo_lock);
-		core = kalloc(sizeof(x86_core_t));
+		core = zalloc_permanent_type(x86_core_t);
 		if (core == NULL) {
-			panic("x86_core_alloc() kalloc of x86_core_t failed!\n");
+			panic("x86_core_alloc() alloc of x86_core_t failed!");
 		}
 	}
 
@@ -606,7 +604,7 @@ x86_set_logical_topology(x86_lcpu_t *lcpu, int pnum, int lnum)
 
 	lcpu->cpu_num = lnum;
 	lcpu->pnum = pnum;
-	lcpu->master = (lnum == master_cpu);
+	lcpu->master = (lnum == boot_cpu_id);
 	lcpu->primary = (lnum % topoParms.nLThreadsPerPackage) == 0;
 
 	lcpu->lnum = lnum % topoParms.nLThreadsPerCore;
@@ -637,9 +635,9 @@ x86_die_alloc(int cpu)
 		simple_unlock(&x86_topo_lock);
 	} else {
 		simple_unlock(&x86_topo_lock);
-		die = kalloc(sizeof(x86_die_t));
+		die = zalloc_permanent_type(x86_die_t);
 		if (die == NULL) {
-			panic("x86_die_alloc() kalloc of x86_die_t failed!\n");
+			panic("x86_die_alloc() alloc of x86_die_t failed!");
 		}
 	}
 
@@ -680,9 +678,9 @@ x86_package_alloc(int cpu)
 		simple_unlock(&x86_topo_lock);
 	} else {
 		simple_unlock(&x86_topo_lock);
-		pkg = kalloc(sizeof(x86_pkg_t));
+		pkg = zalloc_permanent_type(x86_pkg_t);
 		if (pkg == NULL) {
-			panic("x86_package_alloc() kalloc of x86_pkg_t failed!\n");
+			panic("x86_package_alloc() alloc of x86_pkg_t failed!");
 		}
 	}
 
@@ -1071,7 +1069,7 @@ cpu_thread_init(void)
 	 * If we're the boot processor, we do all of the initialization of
 	 * the CPU topology infrastructure.
 	 */
-	if (my_cpu == master_cpu && !initialized) {
+	if (my_cpu == boot_cpu_id && !initialized) {
 		x86_topo_lock_init();
 
 		/*

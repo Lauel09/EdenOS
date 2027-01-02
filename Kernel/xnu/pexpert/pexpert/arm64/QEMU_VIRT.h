@@ -15,12 +15,32 @@
 #ifndef _PEXPERT_ARM64_QEMU_VIRT_H
 #define _PEXPERT_ARM64_QEMU_VIRT_H
 
-#ifdef QEMU_VIRT
-#include "arm64_common.h"
-#endif
+/* MPIDR/MIDR bit layouts used by pexpert/arm64/apple_arm64_cpu.h. */
+#include <pexpert/arm64/apple_arm64_regs.h>
+
+#define QEMU_VIRT 1
+
+/*
+ * ARMv8-A architectural facts. Every 12377 board header must provide these:
+ * Apple boards get them from apple_arm64_common.h, which also selects
+ * Apple-specific asm paths that must not run on QEMU virt.
+ */
+#define __ARM_ARCH__                 8
+#define __ARM_VMSA__                 8
+#define __ARM_VFP__                  4
+#define __ARM_COHERENT_CACHE__       1
+#define __ARM_COHERENT_IO__          1
+#define __ARM_IC_NOALIAS_ICACHE__     1
+#define __ARM_DEBUG__                7
+#define __ARM_ENABLE_SWAP__          1
+/* FEAT_PAN present on -cpu host (BOOT-CONTRACT); enables the pristine
+ * PAN paths in copyio/arm_init/pcb, as on every 12377 board header. */
+#define __ARM_PAN_AVAILABLE__      1
 
 #define NO_MONITOR 1
 #define NO_ECORE 1
+
+#define PL011_UART 1
 
 #ifndef ASSEMBLER
 
@@ -29,6 +49,12 @@
  * a header invites hardcoding. Discover from the loader DT instead;
  * virt values live in Docs/arm64/BOOT-CONTRACT.md §6 and the probe
  * tools/tests/x12-virt-audit.sh re-proves zero consumers. */
+
+/* Bring-up fallback: cpc.c sizes fixed arrays with this; the PMU's real
+ * counter count is PMCR_EL0.N at runtime (Apple H chips use 10).
+ * QEMU virt has no Apple CPMU (the S3_2_C15_C*_0 MSRs trap), so this only
+ * sizes arrays: cpc_arm64.c skips all CPMU programming on QEMU_VIRT. */
+#define CPMU_PMC_COUNT 10
 
 /* ARM generic timer PPIs: EL1 physical, EL1 virtual, EL2 physical, EL2 virtual. */
 #define QEMU_VIRT_TIMER_EL1_PHYS_IRQ 30

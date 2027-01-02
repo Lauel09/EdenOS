@@ -78,6 +78,8 @@ typedef void (*ps2_intr_handler_t)(void *, void *, void *, int);
 extern void PE_install_pervector_handler(int, void *, void *,
     ps2_intr_handler_t, void *);
 extern void cons_cinput(char);
+#define KLOG_INFO       1
+extern void ravyn_klog(int level, const char *fmt, ...) __printflike(2, 3);
 struct thread;
 extern int kernel_thread_start_priority(void *, void *, int, struct thread **);
 
@@ -362,8 +364,7 @@ ps2_key(uint8_t set1, int extended)
 	ps2_events++;
 	if (!ps2_first_logged) {
 		ps2_first_logged = 1;
-		ravyn_klog(KLOG_INFO,
-		    "ps2: first key decoded (set1 0x%02x ext %d) -> evdev key 0x%02x",
+		printf("ps2: first key decoded (set1 0x%02x ext %d) -> evdev key 0x%02x",
 		    set1, extended, code);
 	}
 	{
@@ -487,7 +488,7 @@ ps2_intr(__unused void *target, __unused void *refCon,
 {
 	if (!ps2_intr_seen) {
 		ps2_intr_seen = 1;
-		ravyn_klog(KLOG_INFO, "ps2: first IRQ (vector 0x%02x)", vector & 0xff);
+		printf("ps2: first IRQ (vector 0x%02x)", vector & 0xff);
 	}
 	ps2_poll();
 }
@@ -572,8 +573,7 @@ ps2_init(void)
 	(void)kernel_thread_start_priority(ps2_cons_thread_main, NULL,
 	    95, &ps2_cons_thread);
 
-	ravyn_klog(KLOG_INFO,
-	    "ps2: i8042 keyboard/mouse polling enabled (translate=%d mouse=%d-byte)",
+	printf("ps2: i8042 keyboard/mouse polling enabled (translate=%d mouse=%d-byte)",
 	    ps2_translate, mouse_pkt_len);
 }
 

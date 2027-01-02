@@ -36,6 +36,7 @@
  */
 
 
+#include <string.h>
 #include <mach/mach_types.h>
 
 #include <kern/cpu_data.h>
@@ -90,6 +91,47 @@ uint64_t        tsc_at_boot = 0;
 #define Peta (kilo * Tera)
 
 #define CPU_FAMILY_PENTIUM_M    (0x6)
+
+/*
+ * This routine extracts a frequency property in Hz from the device tree.
+ * Also reads any initial TSC value at boot from the device tree.
+ */
+static uint64_t
+EFI_get_frequency(const char *prop)
+{
+	uint64_t        frequency = 0;
+	DTEntry         entry;
+	void const      *value;
+	unsigned int    size;
+
+	if (SecureDTLookupEntry(0, "/efi/platform", &entry) != kSuccess) {
+		kprintf("EFI_get_frequency: didn't find /efi/platform\n");
+		return 0;
+	}
+
+	/*
+	 * While we're here, see if EFI published an initial TSC value.
+	 */
+	if (SecureDTGetProperty(entry, "InitialTSC", &value, &size) == kSuccess) {
+		if (size == sizeof(uint64_t)) {
+			tsc_at_boot = *(uint64_t const *) value;
+			kprintf("EFI_get_frequency: read InitialTSC: %llu\n",
+			    tsc_at_boot);
+		}
+	}
+
+	if (SecureDTGetProperty(entry, prop, &value, &size) != kSuccess) {
+		kprintf("EFI_get_frequency: property %s not found\n", prop);
+		return 0;
+	}
+	if (size == sizeof(uint64_t)) {
+		frequency = *(uint64_t const *) value;
+		kprintf("EFI_get_frequency: read %s value: %llu\n",
+		    prop, frequency);
+	}
+
+	return frequency;
+}
 
 static void
 tsc_stamp(void *tscptr)
@@ -190,52 +232,9 @@ amd_get_pstate_divisor_x8(uint64_t field)
 }
 
 /*
- * This routine extracts a frequency property in Hz from the device tree.
- * Also reads any initial TSC value at boot from the device tree.
- */
-static uint64_t
-EFI_get_frequency(const char *prop)
-{
-	uint64_t        frequency = 0;
-	DTEntry         entry;
-	void            *value;
-	unsigned int    size;
-
-	if (DTLookupEntry(0, "/efi/platform", &entry) != kSuccess) {
-		kprintf("EFI_get_frequency: didn't find /efi/platform\n");
-		return 0;
-	}
-
-	/*
-	 * While we're here, see if EFI published an initial TSC value.
-	 */
-	if (DTGetProperty(entry, "InitialTSC", &value, &size) == kSuccess) {
-		if (size == sizeof(uint64_t)) {
-			tsc_at_boot = *(uint64_t *) value;
-			kprintf("EFI_get_frequency: read InitialTSC: %llu\n",
-			    tsc_at_boot);
-		}
-	}
-
-	if (DTGetProperty(entry, prop, &value, &size) != kSuccess) {
-		kprintf("EFI_get_frequency: property %s not found\n", prop);
-		return 0;
-	}
-	if (size == sizeof(uint64_t)) {
-		frequency = *(uint64_t *) value;
-		kprintf("EFI_get_frequency: read %s value: %llu\n",
-		    prop, frequency);
-	}
-
-	return frequency;
-}
-
-/*
- * QEMU TCG exposes neither the VMM CPUID frequency leaf nor a real leaf 0x15,
- * and there is no EFI device tree, so every path below falls back to
- * BASE_NHM_CLOCK_SOURCE (~133MHz) while TCG's TSC actually free-runs at GHz
- * rates - making every mach_absolute_time() conversion off by 20-30x. Measure
- * it against the 8254 PIT, whose 1.193182MHz rate QEMU emulates faithfully.
+ * QEMU's emulator reports neither a TSC frequency nor the ratio MSRs, and its
+ * TSC does not run at the bus clock: measure it against channel 2 of the 8254
+ * timer.
  */
 #define PIT_TICK_RATE   1193182UL
 #define PIT_CAL_MS      50UL
@@ -244,32 +243,21 @@ EFI_get_frequency(const char *prop)
 static uint64_t
 pit_measure_tsc_freq(void)
 {
-	uint8_t  saved_61;
-	uint64_t tsc_start, tsc_end;
+	uint8_t  saved_61 = inb(0x61);
 	uint16_t count = (uint16_t)PIT_CAL_LATCH;
+	uint64_t tsc_start, tsc_end;
 
-	saved_61 = inb(0x61);
 	outb(0x61, (saved_61 & 0xFC) | 0x01);   /* gate on, speaker off */
-
 	outb(0x43, 0xB0);   /* channel 2, LSB/MSB, mode 0, binary */
 	outb(0x42, (uint8_t)(count & 0xFF));
 	outb(0x42, (uint8_t)(count >> 8));
-
 	tsc_start = rdtsc64();
-
-	/* Port 0x61 bit 5 (OUT2 status) goes high once the count reaches 0. */
+	/* Port 0x61 bit 5 (OUT2) goes high when the count reaches 0. */
 	while ((inb(0x61) & 0x20) == 0) {
 		continue;
 	}
-
 	tsc_end = rdtsc64();
-
 	outb(0x61, saved_61);
-
-	if (tsc_end <= tsc_start) {
-		return 0;
-	}
-
 	return (tsc_end - tsc_start) * 1000UL / PIT_CAL_MS;
 }
 
@@ -284,8 +272,8 @@ tsc_init(void)
 	boolean_t       sync_amd_tsc = FALSE;
 
 	if (cpuid_vmm_present()) {
-		kprintf("VMM vendor %u TSC frequency %u KHz bus frequency %u KHz\n",
-		    cpuid_vmm_info()->cpuid_vmm_family,
+		kprintf("VMM vendor %s TSC frequency %u KHz bus frequency %u KHz\n",
+		    cpuid_vmm_family_string(),
 		    cpuid_vmm_info()->cpuid_vmm_tsc_frequency,
 		    cpuid_vmm_info()->cpuid_vmm_bus_frequency);
 
@@ -305,6 +293,21 @@ tsc_init(void)
 
 			return;
 		}
+	}
+
+	if (cpuid_vmm_present() &&
+	    strcmp(cpuid_vmm_info()->cpuid_vmm_vendor, "TCGTCGTCGTCG") == 0) {
+		tscFreq = busFreq = pit_measure_tsc_freq();
+		if (tscFreq == 0) {
+			panic("tsc_init: no TSC frequency");
+		}
+		busFCvtt2n = ((1 * Giga) << 32) / busFreq;
+		busFCvtn2t = 0xFFFFFFFFFFFFFFFFULL / busFCvtt2n;
+		tscFCvtt2n = busFCvtt2n;
+		tscFCvtn2t = busFCvtn2t;
+		tscGranularity = 1;
+		bus2tsc = 1;
+		return;
 	}
 
 	switch (cpuid_cpufamily()) {
@@ -328,6 +331,7 @@ tsc_init(void)
 	case CPUFAMILY_INTEL_METEORLAKE:
 	case CPUFAMILY_INTEL_KABYLAKE:
 	case CPUFAMILY_INTEL_ICELAKE:
+	case CPUFAMILY_INTEL_COMETLAKE:
 	case CPUFAMILY_INTEL_SKYLAKE: {
 		/*
 		 * SkyLake and later has an Always Running Timer (ART) providing
@@ -344,8 +348,15 @@ tsc_init(void)
 		uint64_t         refFreq;
 
 		refFreq = EFI_get_frequency("ARTFrequency");
-		if (refFreq == 0 && N != 0 && M != 0 && infop->cpuid_max_basic >= 0x15) {
+		if (refFreq == 0) {
+			/*
+			 * CPUID leaf 15H ECX is the nominal core crystal
+			 * clock in Hz, or 0 when not enumerated (Intel SDM
+			 * volume 2A). Ice Lake client parts enumerate it, and
+			 * it is not 24 MHz on them.
+			 */
 			uint32_t reg[4];
+
 			do_cpuid(0x15, reg);
 			refFreq = reg[ecx];
 		}
@@ -370,22 +381,18 @@ tsc_init(void)
 			}
 		}
 
-		/* Leaf 0x15 is not populated under QEMU TCG, so N and M come back 0 and
-		 * the divide below traps regardless of whether assert() is compiled in. */
-		if (N == 0 || M == 0) {
-			N = 1;
-			M = 1;
-		}
-		tscFreq = refFreq * N / M;
-		if (tsc_leafp->numerator == 0 || tsc_leafp->denominator == 0) {
-			uint64_t measured = EFI_get_frequency("TSCFrequency");
+		if (N != 0 && M != 0) {
+			tscFreq = refFreq * N / M;
+		} else if (infop->cpuid_max_basic >= 0x16) {
+			/*
+			 * No ratio enumerated: use the processor base
+			 * frequency in MHz from CPUID leaf 16H, as FreeBSD
+			 * tsc_freq_cpuid() does.
+			 */
+			uint32_t reg[4];
 
-			if (measured == 0) {
-				measured = pit_measure_tsc_freq();
-			}
-			if (measured != 0) {
-				tscFreq = measured;
-			}
+			do_cpuid(0x16, reg);
+			tscFreq = (uint64_t)(reg[eax] & 0xffff) * Mega;
 		}
 		busFreq = tscFreq;              /* bus is APIC frequency */
 
@@ -516,7 +523,7 @@ tsc_init(void)
 		busFCvtt2n = ((1 * Giga) << 32) / busFreq;
 		busFCvtn2t = 0xFFFFFFFFFFFFFFFFULL / busFCvtt2n;
 	} else {
-		panic("tsc_init: EFI not supported!\n");
+		panic("tsc_init: EFI not supported!");
 	}
 
 	kprintf(" BUS: Frequency = %6d.%06dMHz, "
@@ -598,3 +605,31 @@ tsc_get_info(tscInfo_t *info)
 	info->flex_ratio_min = flex_ratio_min;
 	info->flex_ratio_max = flex_ratio_max;
 }
+
+#if DEVELOPMENT || DEBUG
+void
+cpu_data_tsc_sync_deltas_string(char *buf, uint32_t buflen,
+    uint32_t start_cpu, uint32_t end_cpu)
+{
+	int cnt;
+	uint32_t offset = 0;
+
+	if (start_cpu >= real_ncpus || end_cpu >= real_ncpus) {
+		if (buflen >= 1) {
+			buf[0] = 0;
+		}
+		return;
+	}
+
+	for (uint32_t curcpu = start_cpu; curcpu <= end_cpu; curcpu++) {
+		cnt = snprintf(buf + offset, buflen - offset, "0x%llx ", cpu_datap(curcpu)->tsc_sync_delta);
+		if (cnt < 0 || (offset + (unsigned) cnt >= buflen)) {
+			break;
+		}
+		offset += cnt;
+	}
+	if (offset >= 1) {
+		buf[offset - 1] = 0;    /* Clip the final, trailing space */
+	}
+}
+#endif /* DEVELOPMENT || DEBUG */

@@ -46,11 +46,11 @@ psci_check_dt(void)
 		return;
 	}
 	psci_checked = TRUE;
-	if (DTFindEntry("name", "psci", &entryP) != kSuccess) {
+	if (SecureDTFindEntry("name", "psci", &entryP) != kSuccess) {
 		return;
 	}
 	psci_present = TRUE;
-	if (DTGetProperty(entryP, "method", (void **)&method, &mlen) == kSuccess &&
+	if (SecureDTGetProperty(entryP, "method", (void **)&method, &mlen) == kSuccess &&
 	    method != NULL && strncmp(method, "smc", 3) == 0) {
 		psci_use_smc = TRUE;
 	}

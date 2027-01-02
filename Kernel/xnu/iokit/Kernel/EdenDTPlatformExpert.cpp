@@ -41,7 +41,6 @@ extern char LowResetVectorBase;	/* start.s reset-vector entry */
 #include <mach/mach_time.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSUnserialize.h>
-#include <pexpert/arm64/eden_early_trace.h>
 #include <IOKit/IOKitKeys.h>
 #include <libkern/crypto/sha1.h>
 #include <uuid/uuid.h>
@@ -54,14 +53,12 @@ OSDefineMetaClassAndStructors(EdenDTPlatformExpert, IODTPlatformExpert)
 IOService *
 EdenDTPlatformExpert::probe(IOService *provider, SInt32 *score)
 {
-	RAVYN_LATE_PUTC(0x37);	/* '7': expert probe entered */
 	if (!super::probe(provider, score)) {
 		return NULL;
 	}
 	/* Personality already carries 20000:32; restate it so the match
 	 * order does not depend on the personality parse. */
 	*score = 20000;
-	RAVYN_LATE_PUTC(0x38);	/* '8': DT name matched */
 	IOLog("EdenDTPlatformExpert: probing %s\n",
 	    provider ? provider->getName() : "(null)");
 	return this;
@@ -149,9 +146,7 @@ EdenDTPlatformExpert::start(IOService *provider)
 	bool ok;
 
 	IOLog("EdenDTPlatformExpert: start\n");
-	RAVYN_LATE_PUTC(0x39);	/* '9': super start entered */
 	ok = super::start(provider);
-	RAVYN_LATE_PUTC(0x6e);	/* 'n': super start returned */
 	IOLog("EdenDTPlatformExpert: start returned %d\n", ok);
 	if (ok) {
 		/* Mirror ACPIPlatformExpert::start (IOACPIFamily): the
@@ -159,7 +154,6 @@ EdenDTPlatformExpert::start(IOService *provider)
 		 * the matched state, or serviceMatching("IOPlatformExpert")
 		 * never finds it (IOSecureBSDRoot waits the full 30s). */
 		registerService();
-		ravynPublishPlatformUUID(this, provider);	/* lane F16 */
 		startSMPs();	/* lane A2g: PSCI-start secondary CPUs */
 	}
 	return ok;
@@ -174,7 +168,7 @@ EdenDTPlatformExpert::processTopLevel(IORegistryEntry *rootEntry)
 
 	/* Apple's platform expert registers every CPU before
 	 * vm_commpage_init() reads the count: commpage_cpus() blocks in
-	 * ml_get_max_cpus() until ml_init_max_cpus() (normally called by
+	 * ml_wait_max_cpus() until ml_set_max_cpus() (normally called by
 	 * IOCPUInterruptController init; no such personality exists in
 	 * the plain kernel). Count the same cpu entries the superclass
 	 * is about to publish and supply the count before publishing. */
@@ -192,10 +186,8 @@ EdenDTPlatformExpert::processTopLevel(IORegistryEntry *rootEntry)
 	if (cpus == 0) {
 		cpus = 1;
 	}
-	RAVYN_LATE_PUTC(0x75);	/* 'u': before ml_init_max_cpus */
-	ml_init_max_cpus(cpus);
-	RAVYN_LATE_PUTC(0x76);	/* 'v': after ml_init_max_cpus */
-	IOLog("EdenDTPlatformExpert: ml_init_max_cpus(%u)\n", cpus);
+	ml_set_max_cpus(cpus);
+	IOLog("EdenDTPlatformExpert: ml_set_max_cpus(%u)\n", cpus);
 
 	super::processTopLevel(rootEntry);
 }
@@ -342,10 +334,6 @@ EdenDTPlatformExpert::haltRestart(unsigned int type)
 	return super::haltRestart(type);
 }
 
-/* processor_start has no header declaration in kern/ (IOCPU.cpp
- * reaches it the same way); declare it here (lane A2g). */
-extern "C" kern_return_t processor_start(processor_t processor);
-
 #undef super
 #define super IOCPU
 
@@ -383,6 +371,10 @@ void
 RavynDTIOCPU::initCPU(bool __unused boot)
 {
 	setCPUState(kIOCPUStateRunning);
+	/* cpu_signal() stays disabled until this CPU takes its first IPI.
+	 * Send one to ourselves; it is delivered when interrupts are
+	 * enabled. No printing here: interrupts may be disabled. */
+	signalCPU(this);
 }
 
 void
@@ -615,16 +607,11 @@ EdenDTPlatformExpert::startSMPs(void)
 	IOService          *attachTo = provider;
 	IORegistryEntry    *cpusNode = NULL;
 	RavynDTIOCPU       *objs[16];
-	unsigned int       i, nobj = 0;
-	boolean_t          istate;
+	unsigned int       i, nobj = 0, started = 0;
 
 	IOLog("EdenDTPlatformExpert: SMP cpus=%u boot=%d psci=%d hw.ncpu=%u\n",
 	    count, boot, (int)pe_psci_present(),
-	    (unsigned)ml_get_max_cpus());
-	if (count <= 1 || !pe_psci_present()) {
-		ravyn_smp_boot_evidence(boot);
-		return;	/* -smp 1 / no PSCI: no secondaries to start */
-	}
+	    (unsigned)ml_wait_max_cpus());
 	if (gGicPresent) {
 		/* Round-4 SGI-encoding evidence: TYPER affinity per frame
 		 * (probe serials: frame1 = 0x01000001; winner SGI was 0x2).
@@ -676,43 +663,32 @@ EdenDTPlatformExpert::startSMPs(void)
 		obj->registerService();
 		objs[nobj++] = obj;
 	}
-	/* Register secondaries with Mach. ACPICPU's x86 note applies:
-	 * processor_init() inside ml_processor_register publishes the
-	 * processor slot last, so keep interrupts off across the loop
-	 * (no allocation of pageable memory happens here). */
-	istate = ml_set_interrupts_enabled(FALSE);
+	/* ml_processor_register() also boots the CPU (processor_boot), so
+	 * it is called with interrupts enabled, for the boot CPU first. It
+	 * takes mutexes and, for a secondary, ends in PSCI CPU_ON through
+	 * startCPU(). Secondaries start one at a time so their lines do
+	 * not interleave. */
 	for (i = 0; i < nobj; i++) {
-		if (static_cast<int>(objs[i]->getCPUNumber()) == boot) {
-			continue;	/* boot CPU pre-registered by arm_init */
+		if (static_cast<int>(objs[i]->getCPUNumber()) == boot &&
+		    objs[i]->registerWithMach() == KERN_SUCCESS) {
+			started++;
 		}
-		(void)objs[i]->registerWithMach();
 	}
-	ml_set_interrupts_enabled(istate);
-	/* Start each secondary in turn: processor_start -> cpu_start
-	 * -> PE_cpu_start -> RavynDTIOCPU::startCPU (PSCI CPU_ON).
-	 * The secondary runs arm_init_cpu -> slave_main on its own;
-	 * wait for its online flag (and SGI echo) before starting the
-	 * next, so at most one CPU prints at a time and each evidence
-	 * line below is read back, not raced. Bounded waits: a CPU
-	 * that never comes online logs online=0 and boot continues. */
 	for (i = 0; i < nobj; i++) {
-		kern_return_t kr;
 		unsigned int  logId;
 		boolean_t     online;
 		int           sgi = 0, var = 9;
 		unsigned int  tim = 0, bootDelta = 0;
 		uint64_t      allDelta = 0;
 
-		if (static_cast<int>(objs[i]->getCPUNumber()) == boot) {
+		logId = (unsigned)objs[i]->getCPUNumber();
+		if (static_cast<int>(logId) == boot || !pe_psci_present()) {
 			continue;
 		}
-		logId = (unsigned)objs[i]->getCPUNumber();
-		kr = processor_start(objs[i]->getMachProcessor());
-		IOLog("EdenDTPlatformExpert: cpu %u processor_start rc=%d\n",
-		    logId, (int)kr);
-		online = (kr == KERN_SUCCESS) &&
+		online = objs[i]->registerWithMach() == KERN_SUCCESS &&
 		    ravyn_smp_wait_online(logId, 5ULL * NSEC_PER_SEC);
 		if (online) {
+			started++;
 			sgi = ravyn_smp_probe_sgi(logId,
 			    ml_get_cpu_phys_id(logId), boot,
 			    &tim, &allDelta, &bootDelta, &var);
@@ -720,6 +696,14 @@ EdenDTPlatformExpert::startSMPs(void)
 		IOLog("EdenDTPlatformExpert: cpu %u online=%d sgi=%d var=%d tim=%u all=%llu boot=%u\n",
 		    logId, (int)online, sgi, var, tim,
 		    (unsigned long long)allDelta, bootDelta);
+	}
+	/* Lets the scheduler finish its setup. It waits for every
+	 * processor, so it is skipped if one did not come up. */
+	if (started == ml_get_cpu_count()) {
+		ml_cpu_init_completed();
+	} else {
+		IOLog("EdenDTPlatformExpert: only %u of %u cpus started\n",
+		    started, ml_get_cpu_count());
 	}
 	ravyn_smp_boot_evidence(boot);
 	if (cpusNode != NULL) {

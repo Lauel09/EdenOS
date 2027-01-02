@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2008 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2021 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -77,7 +77,6 @@
 /* Machine type dependent parameters. */
 #include <machine/types.h>
 #include <sys/_types.h>
-#include <stdint.h>
 
 #include <machine/endian.h>
 
@@ -90,7 +89,10 @@ typedef unsigned long           u_long;
 #define _U_LONG
 #endif
 typedef unsigned short          ushort;         /* Sys V compatibility */
+#ifndef __DARWIN_UINT
 typedef unsigned int            uint;           /* Sys V compatibility */
+#define __DARWIN_UINT
+#endif
 #endif
 
 typedef u_int64_t               u_quad_t;       /* quads */

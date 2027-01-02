@@ -4,16 +4,22 @@ export MakeInc_rule=${SRCROOT}/makedefs/MakeInc.rule
 export MakeInc_dir=${SRCROOT}/makedefs/MakeInc.dir
 
 IIG_INCFLAGS = -I$(SRCROOT)/iokit -I$(SRCROOT)/osfmk -I$(SRCROOT)/bsd -I$(OBJROOT)/bsd $(INCFLAGS_EXTERN)
-OTHER_IIG_CFLAGS = $(IIG_INCFLAGS) -isysroot $(SDKROOT) -x c++ -std=gnu++1z -D__IIG=1 -DDRIVERKIT_PRIVATE=1 $(DEPLOYMENT_TARGET_DEFINES)
+OTHER_IIG_CFLAGS = $(IIG_INCFLAGS) -isysroot $(SDKROOT) -x c++ -std=gnu++2b -D__IIG=1 -DDRIVERKIT_PRIVATE=1 -DPRIVATE_WIFI_ONLY=1 $(DEPLOYMENT_TARGET_DEFINES)
 
 INCDIR = $(FRAMEDIR)/$(DKIT_INCDIR)
 DRIVERKITINCDIR = $(DRIVERKITFRAMEDIR)/$(DRIVERKIT_DKIT_INCDIR)
 LCLDIR = $(FRAMEDIR)/$(DKIT_PINCDIR)
+DRIVERKITLCLDIR = $(DRIVERKITFRAMEDIR)/$(DRIVERKIT_DKIT_PINCDIR)
 
 include $(MakeInc_cmd)
 include $(MakeInc_def)
 
+INSTINC_SUBDIRS = crypto
+
+PRIVATE_DEFS = IOEventLink.iig IOWorkGroup.iig IOExtensiblePaniclog.iig
+
 ALL_DEFS = $(notdir $(wildcard $(SOURCE)*.iig))
+PUBLIC_DEFS = $(filter-out $(PRIVATE_DEFS), $(ALL_DEFS))
 ALL_HDRS = $(notdir $(wildcard $(SOURCE)*.h))
 
 EXPINC_SUBDIRS = ${INSTINC_SUBDIRS}
@@ -23,48 +29,42 @@ INSTALL_MI_DIR = .
 EXPORT_MI_DIR = DriverKit
 
 GENERATED_HEADERS = $(patsubst %.iig,%.h,$(ALL_DEFS))
+PUBLIC_GENERATED_HEADERS = $(patsubst %.iig,%.h,$(PUBLIC_DEFS))
+PRIVATE_GENERATED_HEADERS = $(patsubst %.iig,%.h,$(PRIVATE_DEFS))
 
 GENERATED_IMPL = $(patsubst %.iig,%.iig.cpp,$(ALL_DEFS))
 
 INSTALL_MI_LIST = $(ALL_DEFS)
-INSTALL_DRIVERKIT_MI_LIST = $(ALL_DEFS)
+INSTALL_MI_LCL_LIST = $(ALL_DEFS)
+INSTALL_DRIVERKIT_MI_LIST = $(PUBLIC_DEFS)
+INSTALL_DRIVERKIT_MI_LCL_LIST = $(PRIVATE_DEFS)
 
-OTHER_HEADERS = IOTypes.h IOReturn.h IORPC.h IOKitKeys.h
+OTHER_HEADERS = IOTypes.h IOReturn.h IORPC.h IOKitKeys.h \
+				IOKernelReportStructs.h IOReportTypes.h \
+				queue_implementation.h macro_help.h \
+				bounded_ptr.h bounded_array.h bounded_array_ref.h bounded_ptr_fwd.h \
+				OSBoundedArray.h OSBoundedArrayRef.h OSBoundedPtr.h OSBoundedPtrFwd.h \
+				safe_allocation.h
 
 EXPORT_MI_GEN_LIST = $(GENERATED_HEADERS)  $(OTHER_HEADERS)
 INSTALL_MI_GEN_LIST = $(GENERATED_HEADERS)  $(OTHER_HEADERS)
-INSTALL_DRIVERKIT_MI_GEN_LIST = $(GENERATED_HEADERS)  $(OTHER_HEADERS)
+INSTALL_MI_LCL_GEN_LIST = $(GENERATED_HEADERS)  $(OTHER_HEADERS)
+INSTALL_DRIVERKIT_MI_GEN_LIST = $(PUBLIC_GENERATED_HEADERS) $(OTHER_HEADERS)
+INSTALL_DRIVERKIT_MI_LCL_GEN_LIST = $(PRIVATE_GENERATED_HEADERS)
 INSTALL_KF_MI_GEN_LIST = $(GENERATED_HEADERS)  $(OTHER_HEADERS)
 
 COMP_FILES = ${GENERATED_HEADERS} $(GENERATED_IMPL)
 
-# ${IIG} must be a prerequisite: the header is a pure function of the tool and
-# the .iig, but without it a rebuilt iig leaves the previous output in place.
-# That is not theoretical.  The checked-in headers here are Apple's
-# "iig(DriverKit-254)" output and carry eleven "class NATIVE KERNEL X" lines; on
-# a fresh checkout they are as new as their .iig sources, so anything that
-# copies source over object shortens the gap to seconds.  An iig-linux fix that
-# is correct and still has no effect is the symptom to look for here.
+ifeq ($(filter 1,$(EXCLAVEKIT) $(EXCLAVECORE)),)
 $(GENERATED_HEADERS) : \
-	%.h : %.iig ${IIG}
-	$(IIG) --def $< --header $@ --impl $(patsubst %.h,%.iig.cpp,$@) --framework-name DriverKit ${OTHER_IIG_FLAGS} -- ${OTHER_IIG_CFLAGS}
+	%.h : %.iig
+	@$(LOG_IIG) "$@"
+	$(_v)$(IIG) --def $< --header /dev/null --impl $(patsubst %.h,%.iig.cpp,$@) --framework-name DriverKit ${OTHER_IIG_FLAGS} -- ${OTHER_IIG_CFLAGS} $(_vstdout)
+	$(_v)cp $(SDKROOT)/System/Library/Frameworks/Kernel.framework/Headers/DriverKit/$@ $@
 
 $(GENERATED_IMPL) : $(GENERATED_HEADERS)
 
-ifeq ($(REBUILD_IIG_CPP),1)
 do_build_all:: $(COMP_FILES)
-else
-# The compile rules look for ./DriverKit/*.iig.cpp under
-# <objdir>/iokit/$(CURRENT_KERNEL_CONFIG)/, where <objdir> is the build
-# config's objdir (e.g. RELEASE_ARM64_T7000, RELEASE_X86_64). Deriving it
-# from ${KERNEL_CONFIGS}_$(MACHINE) only matches when MACHINE happens to
-# name the objdir (x86_64/NONE); on arm64 MACHINE=aarch64 lands in
-# RELEASE_aarch64/, where nothing looks.
-DK_DESTDIR = $(OBJROOT)/$(if $(CURRENT_BUILD_CONFIG),$(call function_convert_build_config_to_objdir,$(CURRENT_BUILD_CONFIG)),${KERNEL_CONFIGS}_$(MACHINE))/iokit/$(if $(CURRENT_KERNEL_CONFIG),$(CURRENT_KERNEL_CONFIG),${KERNEL_CONFIGS})/DriverKit
-do_build_all::
-	mkdir -pv $(DK_DESTDIR)
-	cp -fv $(SRCROOT)/iokit/DriverKit/*.iig.cpp \
-		$(DK_DESTDIR)/
 endif
 
 include $(MakeInc_rule)
