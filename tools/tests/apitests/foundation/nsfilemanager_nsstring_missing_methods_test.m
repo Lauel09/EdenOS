@@ -402,6 +402,45 @@ int main(void) {
         NSArray *dispRoot = [fileManager componentsToDisplayForPath:@"/"];
         check("display_components_root_one", dispRoot != nil && [dispRoot count] == 1);
 
+        /* #327: contentsOfDirectoryAtURL: options (SkipsHiddenFiles with UF_HIDDEN,
+         * ProducesRelativePathURLs) and includingPropertiesForKeys:. */
+        NSString *listDir = [root stringByAppendingPathComponent:@"list-opts"];
+        [fileManager createDirectoryAtPath:listDir
+               withIntermediateDirectories:YES
+                                attributes:nil
+                                     error:NULL];
+        write_string(@"vis", [listDir stringByAppendingPathComponent:@"visible.txt"]);
+        write_string(@"dot", [listDir stringByAppendingPathComponent:@".dotfile"]);
+        NSString *ufHiddenPath = [listDir stringByAppendingPathComponent:@"uf-hidden.txt"];
+        write_string(@"hid", ufHiddenPath);
+#ifdef UF_HIDDEN
+        chflags([ufHiddenPath fileSystemRepresentation], UF_HIDDEN);
+#endif
+        NSURL *listURL = [NSURL fileURLWithPath:listDir isDirectory:YES];
+        NSArray *allURLs = [fileManager contentsOfDirectoryAtURL:listURL
+                                      includingPropertiesForKeys:@[ NSURLIsHiddenKey ]
+                                                         options:0
+                                                           error:NULL];
+        check("dir_url_all_count_3", allURLs != nil && [allURLs count] == 3);
+        NSArray *visURLs =
+            [fileManager contentsOfDirectoryAtURL:listURL
+                       includingPropertiesForKeys:@[ NSURLIsHiddenKey ]
+                                          options:NSDirectoryEnumerationSkipsHiddenFiles
+                                            error:NULL];
+        check("dir_url_skips_dot_and_uf_hidden",
+              visURLs != nil && [visURLs count] == 1 &&
+                  [[[visURLs objectAtIndex:0] lastPathComponent] isEqualToString:@"visible.txt"]);
+        NSArray *relURLs =
+            [fileManager contentsOfDirectoryAtURL:listURL
+                       includingPropertiesForKeys:nil
+                                          options:NSDirectoryEnumerationSkipsHiddenFiles |
+                                                  NSDirectoryEnumerationProducesRelativePathURLs
+                                            error:NULL];
+        check("dir_url_produces_relative_url",
+              relURLs != nil && [relURLs count] == 1 &&
+                  [[relURLs objectAtIndex:0] baseURL] != nil &&
+                  [[[relURLs objectAtIndex:0] relativeString] isEqualToString:@"visible.txt"]);
+
         [fileManager removeItemAtPath:root error:NULL];
 
         printf("CHECKS=%d\nFAILS=%d\nNSFILEMANAGER-NSSTRING-MISSING-METHODS-DONE\n", g_checks,

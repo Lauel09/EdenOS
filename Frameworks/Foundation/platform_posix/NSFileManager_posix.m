@@ -160,6 +160,17 @@ static void NSFileManagerCollectSubpaths(NSFileManager *manager, NSString *path,
 }
 
 -(NSArray *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error {
+    if (url == nil) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoSuchFileError userInfo:nil];
+        return nil;
+    }
+    if (![url isFileURL]) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnsupportedSchemeError userInfo:nil];
+        return nil;
+    }
+
     NSString *path = [url path];
     NSArray *names = [self contentsOfDirectoryAtPath:path error:error];
     NSMutableArray *result;
@@ -168,18 +179,55 @@ static void NSFileManagerCollectSubpaths(NSFileManager *manager, NSString *path,
     if (names == nil)
         return nil;
 
+    NSURL *baseDirURL = nil;
+    if (mask & NSDirectoryEnumerationProducesRelativePathURLs)
+        baseDirURL = [NSURL fileURLWithPath:path isDirectory:YES];
+
     result = [NSMutableArray array];
     count = [names count];
     for (i = 0; i < count; i++) {
         NSString *name = [names objectAtIndex:i];
-        NSString *fullPath;
+        NSString *fullPath = [path stringByAppendingPathComponent:name];
+        const char *cpath = [fullPath fileSystemRepresentation];
+        struct stat lst;
+        BOOL hasStat = (cpath != NULL && lstat(cpath, &lst) == 0);
         BOOL isDirectory = NO;
 
-        if ((mask & NSDirectoryEnumerationSkipsHiddenFiles) && [name hasPrefix:@"."])
-            continue;
-        fullPath = [path stringByAppendingPathComponent:name];
-        [self fileExistsAtPath:fullPath isDirectory:&isDirectory];
-        [result addObject:[NSURL fileURLWithPath:fullPath isDirectory:isDirectory]];
+        if (mask & NSDirectoryEnumerationSkipsHiddenFiles) {
+            if ([name hasPrefix:@"."])
+                continue;
+#ifdef UF_HIDDEN
+            if (hasStat && (lst.st_flags & UF_HIDDEN))
+                continue;
+#endif
+        }
+
+        if (hasStat) {
+            if (S_ISDIR(lst.st_mode)) {
+                isDirectory = YES;
+            } else if (S_ISLNK(lst.st_mode)) {
+                struct stat st;
+                if (stat(cpath, &st) == 0 && S_ISDIR(st.st_mode))
+                    isDirectory = YES;
+            }
+        }
+
+        NSURL *entryURL = nil;
+        if (baseDirURL != nil) {
+            NSString *encoded = [name stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+            if (encoded == nil)
+                encoded = name;
+            if (isDirectory)
+                encoded = [encoded stringByAppendingString:@"/"];
+            entryURL = [NSURL URLWithString:encoded relativeToURL:baseDirURL];
+        }
+        if (entryURL == nil)
+            entryURL = [NSURL fileURLWithPath:fullPath isDirectory:isDirectory];
+
+        if ([keys count] > 0)
+            [entryURL resourceValuesForKeys:keys error:NULL];
+
+        [result addObject:entryURL];
     }
     return result;
 }
