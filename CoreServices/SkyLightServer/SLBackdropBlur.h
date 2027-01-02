@@ -66,10 +66,12 @@ typedef struct sl_shadow_params {
 /* Query canonical material preset parameters (Harmony Modern or Classic). */
 void sl_backdrop_get_preset(int32_t material, sl_backdrop_preset_t *out);
 
-/* Opt-in / theme-owned backdrop blur policy. */
+/* Opt-in / theme-owned backdrop blur and 3-stop glass level (0=Clear, 1=Frosted, 2=Tinted). */
 int sl_backdrop_blur_is_enabled(void);
 int sl_backdrop_theme_supports_blur(void);
 void sl_backdrop_set_blur_enabled(int enabled);
+int sl_backdrop_get_glass_level(void);
+void sl_backdrop_set_glass_level(int level);
 void sl_backdrop_set_display_size(uint32_t width_px, uint32_t height_px);
 size_t sl_backdrop_cache_max_bytes(void);
 size_t sl_backdrop_blur_buffer_bytes(void);
@@ -87,8 +89,9 @@ typedef struct sl_harmony_theme_data {
     float hud_corner_radius_pt;
     float hud_sel_radius_pt;
     float rim_contrast_boost;
+    float glass_tinted_lift;
     float no_blur_tint_alpha[2]; /* [0]=light, [1]=dark */
-    sl_backdrop_preset_t materials[8];
+    sl_backdrop_preset_t materials[9];
     uint8_t titlebar_top_focused[2][3];
     uint8_t titlebar_bot_focused[2][3];
     uint8_t titlebar_top_unfocused[2][3];
@@ -100,6 +103,18 @@ typedef struct sl_harmony_theme_data {
     uint8_t titlebar_sep[2][3];
     uint8_t control_fill[4][3][3];   /* [app: 0=L,1=D,2=HCL,3=HCD][0=close,1=min,2=zoom] */
     uint8_t control_stroke[4][3][3]; /* [app: 0=L,1=D,2=HCL,3=HCD][0=close,1=min,2=zoom] */
+    int menu_bar_classic;
+    float menu_bar_height_pt;
+    float menu_bar_selection_radius_pt;
+    float menu_bar_selection_inset_y_pt;
+    float menu_bar_shadow_height_pt;
+    uint8_t menu_bar_top[4][4];       /* [app: 0=L,1=D,2=HCL,3=HCD] */
+    uint8_t menu_bar_bottom[4][4];    /* [app: 0=L,1=D,2=HCL,3=HCD] */
+    uint8_t menu_bar_separator[4][4]; /* [app: 0=L,1=D,2=HCL,3=HCD] */
+    uint8_t menu_bar_crown[4][4];     /* [app: 0=L,1=D,2=HCL,3=HCD] */
+    uint8_t menu_bar_shadow[4][4];    /* [app: 0=L,1=D,2=HCL,3=HCD] */
+    uint8_t menu_bar_selection_top[4][4];
+    uint8_t menu_bar_selection_bottom[4][4];
 } sl_harmony_theme_data_t;
 
 /* Load theme materials and window colors from CoreUI once per theme change. */

@@ -15,6 +15,7 @@
 #include <SystemConfiguration/SCNetworkReachability.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach.h>
+#include <math.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -39,7 +40,8 @@ extern "C" {
 #define SUI_ACT_ACTIVATE_MENU_ROW 12u
 #endif
 
-#define SUI_STRIP_H CA_MENUBAR_HEIGHT
+double sui_menubar_height_pt(void);
+#define SUI_STRIP_H ((int)llround(sui_menubar_height_pt()))
 #define SUI_MENU_W 228
 #define SUI_MENU_H 320
 #define SUI_SUBMENU_W 196
@@ -133,6 +135,8 @@ typedef struct SUIAppState {
     uint32_t harmony_accent;
     uint32_t harmony_blur;
     int harmony_notify_tok;
+    int wallpaper_top_notify_tok;
+    int8_t wallpaper_top_dark; /* 0=unset, 1=light wallpaper, 2=dark wallpaper */
     int display_geom_notify_tok;
     int menubar_state_notify_tok;
     int window_list_notify_tok;

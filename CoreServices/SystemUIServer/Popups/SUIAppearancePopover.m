@@ -165,9 +165,9 @@ static void sui_appear_compute_layout(const HSUITheme *theme, SUIAppearanceLayou
     uint32_t rows = (tCount + 1u) / 2u;
     y += (double)rows * styleCardH + (double)(rows > 1 ? rows - 1 : 0) * HM_SPACING_XS_PT + gapS;
 
-    /* Divider before opt-in Backdrop Blur switch (shown if active theme supports it) */
-    const char *activeId = theme->themeId[0] ? theme->themeId : "modern";
-    out->showBlurOption = CUIHarmonyThemeSupportsOptionForId(activeId, "backdropBlur");
+    /* Opt-in Backdrop Blur lives exclusively in System Settings -> Appearance
+     * (never in the top-right bar popover). */
+    out->showBlurOption = false;
     if (out->showBlurOption) {
         out->blurSepYPt = y;
         y += 1.0 + HM_SPACING_XS_PT;
@@ -419,8 +419,7 @@ static void sui_appear_draw_card(HSUICanvas *canvas, const HSUITheme *theme, HSU
         fill = HSUIColorWithAlpha(theme->palette.selectedContentBackground, 0.28);
     HSUICanvasFillRoundedRectPt(canvas, rect, rad, fill);
 
-    HSUIStyleResolve(theme->styles.buttonStyle)
-        ->drawButtonAccent(canvas, theme, rect, rad, active);
+    HSUIStyleResolve(theme->styles.buttonStyle)->drawButtonAccent(canvas, theme, rect, rad, active);
 
     HSUIColor border = active ? theme->palette.accent : theme->palette.separator;
     HSUICanvasStrokeRoundedRectPt(canvas, rect, rad, active ? 1.5 : 1.0, border);
@@ -479,9 +478,15 @@ static void sui_appear_draw(void *ctx, HSUICanvas *canvas, const HSUITheme *them
     HSUIRectPt bounds = HSUIRectMake(0.0, 0.0, layout.widthPt, layout.totalHeightPt);
     HSUICanvasClear(canvas, HSUIColorFromRGBA8(0, 0, 0, 0));
 
+    bool opaqueFill = theme->highContrast || (theme->metrics.bevelStrength > 0.0) ||
+                      (strcmp(theme->styles.popoverStyle, "classic") == 0);
     HSUIColor bg = theme->palette.menuBackground;
-    if (!theme->backdropBlurEnabled && bg.a < 0.96)
-        bg = HSUIColorWithAlpha(bg, 0.96);
+    if (opaqueFill) {
+        if (bg.a < 0.96)
+            bg = HSUIColorWithAlpha(bg, 1.0);
+    } else {
+        bg = HSUIColorWithAlpha(bg, 0.22);
+    }
     HSUICanvasFillRoundedRectPt(canvas, bounds, layout.cornerRadiusPt, bg);
 
     HSUIStyleResolve(theme->styles.popoverStyle)
@@ -527,7 +532,7 @@ static void sui_appear_draw(void *ctx, HSUICanvas *canvas, const HSUITheme *them
                                ? theme->themeId
                                : CUIHarmonyThemeIdFromLegacyFamily((CUIHarmonyThemeFamily)family);
     for (uint32_t ti = 0; ti < layout.themeCount; ++ti) {
-        int tidTarget = (ti == 0) ? SUI_APPEAR_TARGET_MODERN
+        int tidTarget = (ti == 0)   ? SUI_APPEAR_TARGET_MODERN
                         : (ti == 1) ? SUI_APPEAR_TARGET_CLASSIC
                                     : (SUI_APPEAR_TARGET_THEME_BASE + (int)ti);
         bool activeCard = (strcmp(layout.themeIds[ti], activeId) == 0);
@@ -658,12 +663,14 @@ static bool sui_appear_key_down(void *ctx, uint32_t hidUsage, uint32_t modifiers
     if (hidUsage == 0x29)
         return false;
 
-    /* Left/Right/Up/Down/Tab cycle focus across the 6 interactive controls. */
+    /* Left/Right/Up/Down/Tab cycle focus across visible interactive controls. */
     if (hidUsage == 0x4F || hidUsage == 0x51 || hidUsage == 0x2B) {
         pthread_mutex_lock(&pop->lock);
         if (pop->focusedTarget < 0)
             pop->focusedTarget = SUI_APPEAR_TARGET_LIGHT;
         else
+            pop->focusedTarget = (pop->focusedTarget + 1) % SUI_APPEAR_TARGET_COUNT;
+        if (pop->focusedTarget == SUI_APPEAR_TARGET_BLUR && !pop->lastLayout.showBlurOption)
             pop->focusedTarget = (pop->focusedTarget + 1) % SUI_APPEAR_TARGET_COUNT;
         pthread_mutex_unlock(&pop->lock);
         return true;
@@ -674,6 +681,9 @@ static bool sui_appear_key_down(void *ctx, uint32_t hidUsage, uint32_t modifiers
             pop->focusedTarget = SUI_APPEAR_TARGET_COUNT - 1;
         else
             pop->focusedTarget -= 1;
+        if (pop->focusedTarget == SUI_APPEAR_TARGET_BLUR && !pop->lastLayout.showBlurOption)
+            pop->focusedTarget = (pop->focusedTarget <= 0) ? (SUI_APPEAR_TARGET_COUNT - 1)
+                                                           : (pop->focusedTarget - 1);
         pthread_mutex_unlock(&pop->lock);
         return true;
     }

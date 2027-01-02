@@ -66,10 +66,10 @@ static void test_content_sized_pill_and_scales(void) {
                 int seps = dock_layout_count_separators(groups, n);
 
                 dock_layout_metrics_t m;
-                dock_style_layout_metrics_t shelf_sm = {
-                0.0, 0.0, 0.0, 8.0, 9.0, 9.0, 4.5, 6.0, 1.0 / 6.0};
-            dock_layout_compute_metrics(disp_w, disp_h, sc, classic ? &shelf_sm : NULL, n, seps,
-                                        &m);
+                dock_style_layout_metrics_t shelf_sm = {0.0, 0.0, 0.0, 8.0,       9.0,
+                                                        9.0, 4.5, 6.0, 1.0 / 6.0, 0.0};
+                dock_layout_compute_metrics(disp_w, disp_h, sc, classic ? &shelf_sm : NULL, n, seps,
+                                            &m);
 
                 dock_layout_tile_t tiles[16];
                 dock_layout_rect_t pill, rest_pill;
@@ -259,8 +259,8 @@ static void test_popup_clears_magnified_icons(void) {
             int min_gap_px = hm_pt_to_px(DOCK_LAYOUT_POPUP_GAP_PT, sc);
 
             dock_layout_metrics_t m;
-            dock_style_layout_metrics_t shelf_sm = {
-                0.0, 0.0, 0.0, 8.0, 9.0, 9.0, 4.5, 6.0, 1.0 / 6.0};
+            dock_style_layout_metrics_t shelf_sm = {0.0, 0.0, 0.0, 8.0,       9.0,
+                                                    9.0, 4.5, 6.0, 1.0 / 6.0, 0.0};
             dock_layout_compute_metrics(disp_w, disp_h, sc, classic ? &shelf_sm : NULL, n, seps,
                                         &m);
 

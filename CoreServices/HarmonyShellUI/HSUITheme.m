@@ -548,10 +548,21 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
     HSUI_LOAD_OPT_COL("menuBarBottomColor", tmp.palette.titlebarBottom, &tmp.palette.menuBarBottom);
     HSUI_LOAD_OPT_COL("menuBarSeparatorColor", tmp.palette.separator,
                       &tmp.palette.menuBarSeparator);
+    HSUI_LOAD_OPT_COL("menuBarCrownColor", hsui_make_color(0, 0, 0, 0), &tmp.palette.menuBarCrown);
+    HSUI_LOAD_OPT_COL("menuBarShadowColor", hsui_make_color(0, 0, 0, 0),
+                      &tmp.palette.menuBarShadow);
     HSUI_LOAD_OPT_COL("menuBarSelectionTopColor", tmp.palette.menuSelectionTop,
                       &tmp.palette.menuBarSelectionTop);
     HSUI_LOAD_OPT_COL("menuBarSelectionBottomColor", tmp.palette.menuSelectionBottom,
                       &tmp.palette.menuBarSelectionBottom);
+    HSUI_LOAD_OPT_COL("menuBarSelectionTextColor", hsui_make_color(255, 255, 255, 255),
+                      &tmp.palette.menuBarSelectionText);
+    HSUI_LOAD_OPT_COL("menuBarSelectionBorderTopColor", hsui_make_color(0, 0, 0, 0),
+                      &tmp.palette.menuBarSelectionBorderTop);
+    HSUI_LOAD_OPT_COL("menuBarSelectionBorderBottomColor", hsui_make_color(0, 0, 0, 0),
+                      &tmp.palette.menuBarSelectionBorderBottom);
+    HSUI_LOAD_OPT_COL("menuBarTextEmbossColor", hsui_make_color(0, 0, 0, 0),
+                      &tmp.palette.menuBarTextEmboss);
     HSUI_LOAD_OPT_COL("controlSwitchOffTrackTopColor", tmp.palette.separator,
                       &tmp.palette.controlSwitchOffTrackTop);
     HSUI_LOAD_OPT_COL("controlSwitchThumbTopColor", tmp.palette.controlBackground,
@@ -610,6 +621,10 @@ bool HSUIThemeLoadWithProvider(const HSUIThemePreferences *prefs,
                          &tmp.metrics.titlebarHeight);
     hsui_load_opt_metric(resolvedId, p, customProvider, fam, "menuBarHeight", 30.0,
                          &tmp.metrics.menuBarHeight);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "menuBarSelectionRadius", 12.0,
+                         &tmp.metrics.menuBarSelectionRadius);
+    hsui_load_opt_metric(resolvedId, p, customProvider, fam, "menuBarSelectionInsetY", 3.0,
+                         &tmp.metrics.menuBarSelectionInsetY);
     hsui_load_opt_metric(resolvedId, p, customProvider, fam, "dockEdgeMargin", 6.0,
                          &tmp.metrics.dockEdgeMargin);
     hsui_load_opt_metric(resolvedId, p, customProvider, fam, "dockOuterPad", 4.0,

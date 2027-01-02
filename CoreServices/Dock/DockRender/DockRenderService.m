@@ -59,6 +59,10 @@
     DockSize _pixelSize;      /* backing pixels */
     double _scale;
     CGSWindowID _wid;
+    CGSWindowID _backdropWid;
+    CGRect _lastBackdropPx;
+    uint64_t _backdropThemeGen;
+    BOOL _backdropVisible;
     CAContext *_context;
     CALayer *_rootLayer;
 
@@ -121,8 +125,100 @@
 
 /* ---- Rasterization helpers ----------------------------------------------- */
 
+/* Classic OS X 10.9 Mavericks 3D perspective metallic glass shelf:
+ * sloped trapezoid top deck, crisp front specular lip, and front vertical
+ * metallic thickness face touching the bottom edge. */
+static void dock_draw_mavericks_shelf(CGContextRef ctx, CGRect rect, const DockTheme *t,
+                                      CGFloat scale) {
+    CGFloat w = rect.size.width;
+    CGFloat h = rect.size.height;
+    if (w < 2.0 || h < 4.0)
+        return;
+    BOOL dark = (t->dark != 0);
+    CGFloat sc = (scale >= 1.0) ? scale : 1.0;
+    CGFloat faceH = MAX(3.0, 5.5 * sc);
+    CGFloat lipH = MAX(1.0, 1.5 * sc);
+    CGFloat deckH = MAX(2.0, h - faceH - lipH);
+    CGFloat topInset = MIN(20.0 * sc, deckH * 0.42);
+    CGFloat x0 = rect.origin.x;
+    CGFloat y0 = rect.origin.y; /* CG bottom-up: y0 = bottom, y0 + h = top */
+
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    if (cs == NULL)
+        return;
+
+    /* 1. Front vertical metallic thickness face (bottom strip [y0 .. y0 + faceH]) */
+    {
+        CGFloat c[8] = {
+            dark ? 26.0 / 255.0 : 134.0 / 255.0, dark ? 30.0 / 255.0 : 146.0 / 255.0,
+            dark ? 38.0 / 255.0 : 157.0 / 255.0, dark ? 216.0 / 255.0 : 210.0 / 255.0,
+            dark ? 40.0 / 255.0 : 150.0 / 255.0, dark ? 44.0 / 255.0 : 162.0 / 255.0,
+            dark ? 52.0 / 255.0 : 173.0 / 255.0, dark ? 216.0 / 255.0 : 210.0 / 255.0,
+        };
+        CGFloat locs[2] = {0.0, 1.0};
+        CGGradientRef g = CGGradientCreateWithColorComponents(cs, c, locs, 2);
+        if (g != NULL) {
+            CGContextSaveGState(ctx);
+            CGContextClipToRect(ctx, CGRectMake(x0, y0, w, faceH));
+            CGContextDrawLinearGradient(ctx, g, CGPointMake(x0, y0), CGPointMake(x0, y0 + faceH),
+                                        0);
+            CGContextRestoreGState(ctx);
+            CGGradientRelease(g);
+        }
+    }
+
+    /* 2. Crisp bright front specular lip ([y0 + faceH .. y0 + faceH + lipH]) */
+    CGContextSetRGBFillColor(ctx, dark ? 190.0 / 255.0 : 1.0, dark ? 204.0 / 255.0 : 1.0,
+                             dark ? 222.0 / 255.0 : 1.0, dark ? 160.0 / 255.0 : 248.0 / 255.0);
+    CGContextFillRect(ctx, CGRectMake(x0, y0 + faceH, w, lipH));
+
+    /* 3. Sloped perspective metallic glass top deck ([y0 + faceH + lipH .. y0 + h]) */
+    CGFloat deckY0 = y0 + faceH + lipH;
+    CGFloat deckY1 = y0 + h;
+    CGMutablePathRef trap = CGPathCreateMutable();
+    if (trap != NULL) {
+        CGPathMoveToPoint(trap, NULL, x0, deckY0);
+        CGPathAddLineToPoint(trap, NULL, x0 + w, deckY0);
+        CGPathAddLineToPoint(trap, NULL, x0 + w - topInset, deckY1);
+        CGPathAddLineToPoint(trap, NULL, x0 + topInset, deckY1);
+        CGPathCloseSubpath(trap);
+
+        CGFloat c[8] = {
+            dark ? 58.0 / 255.0 : 230.0 / 255.0, dark ? 66.0 / 255.0 : 238.0 / 255.0,
+            dark ? 78.0 / 255.0 : 246.0 / 255.0, 0.84,
+            dark ? 40.0 / 255.0 : 210.0 / 255.0, dark ? 46.0 / 255.0 : 224.0 / 255.0,
+            dark ? 56.0 / 255.0 : 238.0 / 255.0, dark ? 0.60 : 0.52,
+        };
+        CGFloat locs[2] = {0.0, 1.0};
+        CGGradientRef g = CGGradientCreateWithColorComponents(cs, c, locs, 2);
+        if (g != NULL) {
+            CGContextSaveGState(ctx);
+            CGContextAddPath(ctx, trap);
+            CGContextClip(ctx);
+            CGContextDrawLinearGradient(ctx, g, CGPointMake(x0, deckY0), CGPointMake(x0, deckY1),
+                                        0);
+            CGContextRestoreGState(ctx);
+            CGGradientRelease(g);
+        }
+
+        /* Crisp luminous top back edge and sloped side edges */
+        CGContextSaveGState(ctx);
+        CGContextAddPath(ctx, trap);
+        CGContextSetRGBStrokeColor(ctx, 1.0, 1.0, 1.0, dark ? 0.28 : 0.62);
+        CGContextSetLineWidth(ctx, MAX(1.0, sc));
+        CGContextStrokePath(ctx);
+        CGContextRestoreGState(ctx);
+        CGPathRelease(trap);
+    }
+    CGColorSpaceRelease(cs);
+}
+
 static void dock_draw_shelf_shape(CGContextRef ctx, CGRect rect, CGFloat radius, const DockTheme *t,
                                   CGFloat borderPx) {
+    if (t->classic) {
+        dock_draw_mavericks_shelf(ctx, rect, t, borderPx);
+        return;
+    }
     CGFloat maxR = MIN(rect.size.width, rect.size.height) * 0.5;
     CGFloat r = radius;
     if (r > maxR) r = maxR;
@@ -399,10 +495,14 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
     if (radius < 2.0) radius = 2.0;
     if (radius > H * 0.5) radius = H * 0.5;
     CGFloat capW = ceil(radius);
+    if (_theme.classic) {
+        CGFloat mavCap = ceil(22.0 * (CGFloat)_scale);
+        if (capW < mavCap) capW = mavCap;
+    }
     if (capW < 2.0) capW = 2.0;
     size_t hpx = (size_t)llround(H);
     size_t cw = (size_t)capW;
-    CGFloat borderPx = MAX(1.0, (CGFloat)_theme.borderWidth * (CGFloat)_scale * 0.75);
+    CGFloat borderPx = MAX(1.0, (CGFloat)_theme.borderWidth * (CGFloat)_scale);
     CGFloat fx = (CGFloat)hpx;
 
     /* Start cap: left half of a rounded shelf. */
@@ -559,6 +659,14 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
     _context.layer = _rootLayer;
     _started = YES;
 
+    __weak DockRenderService *weakSelf = self;
+    [DockIconCache sharedCache].onReady = ^{
+        DockRenderService *strongSelf = weakSelf;
+        if (strongSelf != nil && strongSelf.onIconReady != nil) {
+            strongSelf.onIconReady();
+        }
+    };
+
     /* First commit registers the tree with the compositor. */
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -584,6 +692,7 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
         return;
     }
     _started = NO;
+    [DockIconCache sharedCache].onReady = nil;
     [_context invalidate];
     _context = nil;
     _rootLayer = nil;
@@ -606,6 +715,12 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
     [self clearStackPanelTexture];
     [self clearBadgeCache];
     [self clearPlaceholderCache];
+    if (_backdropWid != 0) {
+        [DockSkyLight releaseWindow:_backdropWid];
+        _backdropWid = 0;
+        _backdropVisible = NO;
+        _lastBackdropPx = CGRectZero;
+    }
     if (_wid != 0) {
         [DockSkyLight releaseWindow:_wid];
         _wid = 0;
@@ -958,6 +1073,41 @@ static void dock_fill_linear_gradient(CGContextRef ctx, CGRect rect, DockColor c
     /* ---- Shelf (3-slice) ---- */
     BOOL shelfOn = frame->bar.visible != 0 && frame->bar.shelfOpacity > 0.004 &&
                    frame->bar.shelfW >= 2.0 && frame->bar.shelfH >= 2.0;
+    BOOL wantBackdrop = (shelfOn && _treeVisible && !_theme.classic && !_theme.highContrast);
+    if (wantBackdrop) {
+        CGRect bdRect = CGRectMake(floor(frame->bar.shelfX), floor(frame->bar.shelfY),
+                                   ceil(frame->bar.shelfW), ceil(frame->bar.shelfH));
+        if (_backdropWid == 0) {
+            _backdropWid = [DockSkyLight createFixedWindowWithFramePx:bdRect
+                                                                level:(DOCK_WINDOW_LEVEL - 1)
+                                                                title:@"DockBackdrop"];
+            _lastBackdropPx = bdRect;
+            _backdropThemeGen = 0;
+            _backdropVisible = NO;
+        } else if (!CGRectEqualToRect(bdRect, _lastBackdropPx)) {
+            [DockSkyLight setWindowFramePx:bdRect forWindow:_backdropWid];
+            _lastBackdropPx = bdRect;
+        }
+        if (_backdropWid != 0 && _backdropThemeGen != _themeGeneration) {
+            float cr = (float)(_theme.dockCornerRadius * _scale);
+            if (cr > (float)(bdRect.size.height * 0.5))
+                cr = (float)(bdRect.size.height * 0.5);
+            [DockSkyLight setWindowBackdrop:_backdropWid
+                                   material:SL_BACKDROP_MATERIAL_DOCK
+                                 appearance:(_theme.dark ? 2 : 1)
+                                 blurRadius:-1.0f
+                               cornerRadius:cr
+                                tintOpacity:-1.0f];
+            _backdropThemeGen = _themeGeneration;
+        }
+        if (_backdropWid != 0 && !_backdropVisible) {
+            [DockSkyLight orderWindow:_backdropWid front:YES];
+            _backdropVisible = YES;
+        }
+    } else if (_backdropWid != 0 && _backdropVisible) {
+        [DockSkyLight orderWindow:_backdropWid front:NO];
+        _backdropVisible = NO;
+    }
     if (shelfOn) {
         CGFloat H = (CGFloat)frame->bar.shelfH;
         if (_shelfStartSurf == NULL || fabs(H - _shelfTexH) > 0.5 ||

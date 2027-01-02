@@ -55,6 +55,7 @@ typedef struct SUIStatusStripSnapshot {
     uint32_t hoverItemId;   /* Client item_id or 0 */
     const SUIStatusStripClientItem *clientItems;
     size_t clientItemCount;
+    int8_t wallpaperTopDark; /* 0=unset, 1=light wallpaper, 2=dark wallpaper */
 } SUIStatusStripSnapshot;
 
 /*

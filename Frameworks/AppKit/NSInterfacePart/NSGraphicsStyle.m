@@ -233,7 +233,7 @@ static NSFont *sMenuFont = nil;
 
 -(float)menuBarHeight
 {
-    return 30.0;
+    return (float)[NSAppearance _harmonyMenuBarHeight];
 }
 
 -(float)menuItemGutterGap

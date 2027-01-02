@@ -147,10 +147,12 @@ void SUIHudStateHide(SUIHudState *state) {
     state->dismissCount++;
 }
 
-void SUIHudComputeRectPt(int displayWidthPt, int displayHeightPt, double widthPt, double heightPt,
-                         double *outXPt, double *outYPt) {
+void SUIHudComputeRectForMenuBarPt(int displayWidthPt, int displayHeightPt, double widthPt,
+                                   double heightPt, double menuBarHeightPt, double *outXPt,
+                                   double *outYPt) {
     double dw = (displayWidthPt > 0) ? (double)displayWidthPt : 1280.0;
     double dh = (displayHeightPt > 0) ? (double)displayHeightPt : 800.0;
+    double mbPt = (menuBarHeightPt > 0.0) ? menuBarHeightPt : HM_MENUBAR_HEIGHT_PT;
     double x = floor((dw - widthPt) * 0.5);
     /* Lower-third centered placement (~78% height). */
     double y = floor(dh * 0.78 - heightPt * 0.5);
@@ -161,12 +163,18 @@ void SUIHudComputeRectPt(int displayWidthPt, int displayHeightPt, double widthPt
         x = margin;
     if (y + heightPt > dh - margin)
         y = dh - heightPt - margin;
-    if (y < HM_MENUBAR_HEIGHT_PT + margin)
-        y = HM_MENUBAR_HEIGHT_PT + margin;
+    if (y < mbPt + margin)
+        y = mbPt + margin;
     if (outXPt)
         *outXPt = x;
     if (outYPt)
         *outYPt = y;
+}
+
+void SUIHudComputeRectPt(int displayWidthPt, int displayHeightPt, double widthPt, double heightPt,
+                         double *outXPt, double *outYPt) {
+    SUIHudComputeRectForMenuBarPt(displayWidthPt, displayHeightPt, widthPt, heightPt,
+                                  HM_MENUBAR_HEIGHT_PT, outXPt, outYPt);
 }
 
 void SUIHudComputeLayout(const HSUITheme *theme, SUIHudLayout *outLayout) {
@@ -344,8 +352,11 @@ static bool sui_hud_ensure_window_locked(SUIHudOSD *osd) {
     if (osd->window)
         return true;
     double ox = 0.0, oy = 0.0;
-    SUIHudComputeRectPt(osd->displayWidthPt, osd->displayHeightPt, SUI_HUD_WIDTH_PT,
-                        SUI_HUD_HEIGHT_PT, &ox, &oy);
+    double mbPt = (osd->hasTheme && osd->theme.metrics.menuBarHeight > 0.0)
+                      ? osd->theme.metrics.menuBarHeight
+                      : HM_MENUBAR_HEIGHT_PT;
+    SUIHudComputeRectForMenuBarPt(osd->displayWidthPt, osd->displayHeightPt, SUI_HUD_WIDTH_PT,
+                                  SUI_HUD_HEIGHT_PT, mbPt, &ox, &oy);
     HSUISurfaceWindowDesc desc;
     memset(&desc, 0, sizeof(desc));
     desc.surfaceKind = HM_SHELL_SURFACE_POPOVER;
@@ -417,8 +428,11 @@ void SUIHudOSDSetDisplayMetrics(SUIHudOSD *osd, int displayWidthPt, int displayH
         osd->backingScale = hm_clamp_scale(backingScale);
     HSUISurfaceWindow *win = osd->window;
     double ox = 0.0, oy = 0.0;
-    SUIHudComputeRectPt(osd->displayWidthPt, osd->displayHeightPt, SUI_HUD_WIDTH_PT,
-                        SUI_HUD_HEIGHT_PT, &ox, &oy);
+    double mbPt = (osd->hasTheme && osd->theme.metrics.menuBarHeight > 0.0)
+                      ? osd->theme.metrics.menuBarHeight
+                      : HM_MENUBAR_HEIGHT_PT;
+    SUIHudComputeRectForMenuBarPt(osd->displayWidthPt, osd->displayHeightPt, SUI_HUD_WIDTH_PT,
+                                  SUI_HUD_HEIGHT_PT, mbPt, &ox, &oy);
     double sc = osd->backingScale;
     pthread_mutex_unlock(&osd->lock);
     if (win)
@@ -476,8 +490,11 @@ void SUIHudOSDShow(SUIHudOSD *osd, SUIHudKind kind, float level, bool muted) {
     SUIHudStateShow(&osd->state, kind, level, muted, now);
     SUIHudComputeLayout(&osd->theme, &osd->layout);
     double ox = 0.0, oy = 0.0;
-    SUIHudComputeRectPt(osd->displayWidthPt, osd->displayHeightPt, SUI_HUD_WIDTH_PT,
-                        SUI_HUD_HEIGHT_PT, &ox, &oy);
+    double mbPt = (osd->hasTheme && osd->theme.metrics.menuBarHeight > 0.0)
+                      ? osd->theme.metrics.menuBarHeight
+                      : HM_MENUBAR_HEIGHT_PT;
+    SUIHudComputeRectForMenuBarPt(osd->displayWidthPt, osd->displayHeightPt, SUI_HUD_WIDTH_PT,
+                                  SUI_HUD_HEIGHT_PT, mbPt, &ox, &oy);
     double sc = osd->backingScale;
     HSUISurfaceWindow *win = osd->window;
     SUIHudDrawCtx dc = {osd->theme, osd->state, osd->layout};

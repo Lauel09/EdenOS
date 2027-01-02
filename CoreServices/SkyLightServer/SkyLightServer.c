@@ -248,7 +248,7 @@ struct sconn {
     sl_notify_interests_t conn_notify;
     sl_notify_interests_t proc_notify;
     int dead;
-    int refcnt; /* protected by g_wlock */
+    int refcnt;            /* protected by g_wlock */
     int cursor_hide_count; /* per-client hides; cleared when the client exits */
     int cursor_obscured;
 };
@@ -1421,7 +1421,7 @@ static void sconn_release(struct sconn *c) {
 
 static int resolve_win_shadow_locked(const struct swin *s, int focused, sl_shadow_params_t *out) {
     int has_backdrop = s->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                       s->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
+                       s->backdrop_material <= SL_BACKDROP_MATERIAL_MAX;
     return sl_shadow_resolve_window(focused, s->titled, s->opaque, has_backdrop, s->shadow_custom,
                                     s->shadow_std_dev, s->shadow_density, s->shadow_offset_x,
                                     s->shadow_offset_y, s->shadow_flags, out);
@@ -1539,7 +1539,7 @@ static void mark_win_content_dirty_locked(const struct swin *s) {
 
 static int win_uses_content_alpha_shape_locked(const struct swin *s) {
     int has_backdrop = s->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                       s->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI;
+                       s->backdrop_material <= SL_BACKDROP_MATERIAL_MAX;
     /* Match the compositor's resolved corner radius: normal CSD windows with
      * no explicit override (< 0) inherit HarmonyMetrics' rounded corners and
      * therefore use the cached rounded shadow path, not the content-alpha
@@ -1814,9 +1814,8 @@ static void wm_apply_order_focus_locked(struct swin *s, uint32_t old_fwid) {
 
 /* System UI owns the lock shield, menu bar and Dock; no client may hide it. */
 static int wm_pid_is_system_ui(pid_t pid) {
-    static const char *const protected_names[] = {
-        "loginwindow", "SkyLightServer", "WindowServer", "Dock", "SystemUIServer"
-    };
+    static const char *const protected_names[] = {"loginwindow", "SkyLightServer", "WindowServer",
+                                                  "Dock", "SystemUIServer"};
     char name[CA_TITLE_MAX];
     memset(name, 0, sizeof(name));
     if (pid <= 0 || proc_name(pid, name, (uint32_t)sizeof(name)) <= 0 || name[0] == '\0')
@@ -2608,8 +2607,8 @@ static int sl_post_event_record_valid(const uint8_t *p, uint32_t len) {
         return 1001;
     if (len < 4)
         return 1000;
-    uint32_t lead = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) |
-                    (uint32_t)p[3];
+    uint32_t lead =
+        ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
     if (lead < 1u || lead > 3u)
         return 1000;
     uint32_t pos = 4;
@@ -4073,8 +4072,7 @@ static void handle_30014(mach_port_t reply_port, mach_msg_header_t *h) {
     struct swin *s = NULL;
     for (int i = 0; i < MAX_WIN; i++) {
         struct swin *w = &g_wins[i];
-        if (!w->used || !w->onscreen || w->minimized || w->closed_by_wm ||
-            w->ignores_mouse_events)
+        if (!w->used || !w->onscreen || w->minimized || w->closed_by_wm || w->ignores_mouse_events)
             continue;
         if (!sls_window_input_rect_contains(px, py, w->x, w->y, w->has_input_rect, w->input_x,
                                             w->input_y, w->input_w, w->input_h))
@@ -4092,8 +4090,7 @@ static void handle_30014(mach_port_t reply_port, mach_msg_header_t *h) {
                 continue;
             }
         }
-        if (s == NULL || w->level > s->level ||
-            (w->level == s->level && w->z_order > s->z_order))
+        if (s == NULL || w->level > s->level || (w->level == s->level && w->z_order > s->z_order))
             s = w;
     }
     if (s != NULL) {
@@ -4352,8 +4349,8 @@ static void handle_30097(mach_port_t reply_port, mach_msg_header_t *h, struct sc
         int region_ok = 1;
         if (reg_size != 0u) {
             int32_t bounds[4];
-            if (addr == 0 || !sl_region_wire_parse((const void *)(uintptr_t)addr, reg_size, NULL,
-                                                   NULL, bounds))
+            if (addr == 0 ||
+                !sl_region_wire_parse((const void *)(uintptr_t)addr, reg_size, NULL, NULL, bounds))
                 region_ok = 0;
         }
         if (!region_ok) {
@@ -4441,8 +4438,7 @@ static void handle_30136(mach_port_t reply_port, mach_msg_header_t *h, struct sc
     int release = msg[0x20] == 1u;
     pthread_mutex_lock(&g_wlock);
     struct sconn *c = msg_conn_locked(h, conn);
-    int32_t ret =
-        release ? kf_release_locked(c, 0) : kf_steal_locked(c, options, NULL);
+    int32_t ret = release ? kf_release_locked(c, 0) : kf_steal_locked(c, options, NULL);
     pthread_mutex_unlock(&g_wlock);
     reply_retcode(reply_port, 30136, ret);
 }
@@ -4530,8 +4526,7 @@ static void handle_32000(mach_port_t reply_port, mach_msg_header_t *h) {
     uint32_t size = h->msgh_size;
     const uint8_t *msg = (const uint8_t *)h;
     int32_t err = 0;
-    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || w[6] != 2u || size < 0x54u ||
-        size > 0x454u)
+    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX) || w[6] != 2u || size < 0x54u || size > 0x454u)
         err = SL_WIRE_ERR_BAD_ARGS;
     if (err == 0) {
         uint16_t d1 = 0, d2 = 0;
@@ -5099,8 +5094,8 @@ static void handle_win_set_surface(mach_port_t reply_port, mach_msg_header_t *h)
             old_fwid == g_focused_wid) {
             if (same_size && !win_uses_content_alpha_shape_locked(s) &&
                 h->msgh_size >= sizeof(ca_msg_win_set_surface_req_t) &&
-                (req->flags & CA_WIN_SET_SURFACE_FLAG_DIRTY_RECT) != 0u &&
-                req->dirty_w > 0 && req->dirty_h > 0) {
+                (req->flags & CA_WIN_SET_SURFACE_FLAG_DIRTY_RECT) != 0u && req->dirty_w > 0 &&
+                req->dirty_h > 0) {
                 int32_t dx0 = s->x + req->dirty_x;
                 int32_t dy0 = s->y + req->dirty_y;
                 int32_t dx1 = dx0 + req->dirty_w;
@@ -5313,16 +5308,29 @@ static void sls_load_harmony_prefs_startup(void) {
         CFRelease(v);
     }
 
-    v = CFPreferencesCopyAppValue(CFSTR("EnableBackdropBlur"), domain);
+    v = CFPreferencesCopyAppValue(CFSTR("GlassStyle"), domain);
     if (v != NULL) {
-        if (CFGetTypeID(v) == CFBooleanGetTypeID())
-            blur = CFBooleanGetValue((CFBooleanRef)v) ? 1u : 0u;
+        if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+            int32_t lvl = 0;
+            if (CFNumberGetValue((CFNumberRef)v, kCFNumberSInt32Type, &lvl)) {
+                blur = (lvl <= 0) ? 0u : ((lvl >= 2) ? 2u : 1u);
+            }
+        }
         CFRelease(v);
+    } else {
+        v = CFPreferencesCopyAppValue(CFSTR("EnableBackdropBlur"), domain);
+        if (v != NULL) {
+            if (CFGetTypeID(v) == CFBooleanGetTypeID())
+                blur = CFBooleanGetValue((CFBooleanRef)v) ? 1u : 0u;
+            CFRelease(v);
+        }
     }
     /* Optional env override for debugging/testing */
     const char *env_blur = getenv("EDEN_BACKDROP_BLUR");
     if (env_blur != NULL) {
-        if (strcmp(env_blur, "1") == 0 || strcmp(env_blur, "true") == 0)
+        if (strcmp(env_blur, "2") == 0)
+            blur = 2u;
+        else if (strcmp(env_blur, "1") == 0 || strcmp(env_blur, "true") == 0)
             blur = 1u;
         else if (strcmp(env_blur, "0") == 0 || strcmp(env_blur, "false") == 0)
             blur = 0u;
@@ -5358,9 +5366,9 @@ static void sls_persist_harmony_prefs(const char *theme_id, uint32_t theme, uint
                                       uint32_t blur, uint32_t reduce_motion,
                                       uint32_t high_contrast) {
     CFStringRef domain = CFSTR("org.edenos.Harmony");
-    CFStringRef theme_id_str =
-        CFStringCreateWithCString(kCFAllocatorDefault, (theme_id && theme_id[0]) ? theme_id : "modern",
-                                  kCFStringEncodingUTF8);
+    CFStringRef theme_id_str = CFStringCreateWithCString(
+        kCFAllocatorDefault, (theme_id && theme_id[0]) ? theme_id : "modern",
+        kCFStringEncodingUTF8);
     CFStringRef theme_str =
         (theme == SL_HARMONY_THEME_CLASSIC) ? CFSTR("Classic") : CFSTR("Modern");
     CFStringRef accent_str = CFSTR("Teal");
@@ -5391,13 +5399,63 @@ static void sls_persist_harmony_prefs(const char *theme_id, uint32_t theme, uint
     }
     CFPreferencesSetAppValue(CFSTR("ThemeFamily"), theme_str, domain);
     CFPreferencesSetAppValue(CFSTR("AccentColor"), accent_str, domain);
-    CFPreferencesSetAppValue(CFSTR("EnableBackdropBlur"), blur ? kCFBooleanTrue : kCFBooleanFalse,
-                             domain);
+    CFPreferencesSetAppValue(CFSTR("EnableBackdropBlur"),
+                             (blur > 0u) ? kCFBooleanTrue : kCFBooleanFalse, domain);
+    int32_t glass_lvl = (blur > 2u) ? 2 : (int32_t)blur;
+    CFNumberRef glass_num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &glass_lvl);
+    if (glass_num) {
+        CFPreferencesSetAppValue(CFSTR("GlassStyle"), glass_num, domain);
+        CFRelease(glass_num);
+    }
     CFPreferencesSetAppValue(CFSTR("ReduceMotion"),
                              reduce_motion ? kCFBooleanTrue : kCFBooleanFalse, domain);
     CFPreferencesSetAppValue(CFSTR("IncreaseContrast"),
                              high_contrast ? kCFBooleanTrue : kCFBooleanFalse, domain);
     (void)CFPreferencesAppSynchronize(domain);
+}
+
+typedef struct sls_persist_prefs_args {
+    char theme_id[SL_HARMONY_THEME_ID_MAX];
+    uint32_t theme;
+    uint32_t accent;
+    uint32_t blur;
+    uint32_t reduce_motion;
+    uint32_t high_contrast;
+} sls_persist_prefs_args_t;
+
+static void *sls_persist_harmony_prefs_thread(void *arg) {
+    sls_persist_prefs_args_t *p = (sls_persist_prefs_args_t *)arg;
+    if (p != NULL) {
+        sls_persist_harmony_prefs(p->theme_id, p->theme, p->accent, p->blur, p->reduce_motion,
+                                  p->high_contrast);
+        free(p);
+    }
+    return NULL;
+}
+
+static void sls_persist_harmony_prefs_async(const char *theme_id, uint32_t theme, uint32_t accent,
+                                            uint32_t blur, uint32_t reduce_motion,
+                                            uint32_t high_contrast) {
+    sls_persist_prefs_args_t *p = (sls_persist_prefs_args_t *)calloc(1, sizeof(*p));
+    if (p == NULL) {
+        sls_persist_harmony_prefs(theme_id, theme, accent, blur, reduce_motion, high_contrast);
+        return;
+    }
+    snprintf(p->theme_id, sizeof(p->theme_id), "%s",
+             (theme_id && theme_id[0]) ? theme_id : "modern");
+    p->theme = theme;
+    p->accent = accent;
+    p->blur = blur;
+    p->reduce_motion = reduce_motion;
+    p->high_contrast = high_contrast;
+    pthread_t th;
+    if (pthread_create(&th, NULL, sls_persist_harmony_prefs_thread, p) == 0) {
+        pthread_detach(th);
+    } else {
+        sls_persist_harmony_prefs(p->theme_id, p->theme, p->accent, p->blur, p->reduce_motion,
+                                  p->high_contrast);
+        free(p);
+    }
 }
 
 static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -5412,6 +5470,8 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     ca_render_server_get_display_size(&disp_w, &disp_h);
 
     pthread_mutex_lock(&g_wlock);
+    int32_t old_menubar_h =
+        ca_render_server_get_menubar_height() + ca_render_server_get_menubar_shadow_height();
     char old_theme_id[SL_HARMONY_THEME_ID_MAX];
     snprintf(old_theme_id, sizeof(old_theme_id), "%s", g_harmony_theme_id);
     uint32_t old_accent = g_harmony_accent_color;
@@ -5440,7 +5500,7 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
                                      : SL_HARMONY_ACCENT_TEAL;
     }
     if (mask & SL_HARMONY_PREF_BACKDROP_BLUR) {
-        g_harmony_backdrop_blur = req->backdrop_blur ? 1u : 0u;
+        g_harmony_backdrop_blur = (req->backdrop_blur > 2u) ? 2u : req->backdrop_blur;
     }
     if (mask & SL_HARMONY_PREF_REDUCE_MOTION) {
         g_harmony_reduce_motion = req->reduce_motion ? 1u : 0u;
@@ -5463,21 +5523,25 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
                       high_contrast != old_high_contrast);
     blur_changed = (blur != old_blur);
     (void)blur_changed;
+    pthread_mutex_unlock(&g_wlock);
+
+    ca_render_server_sync_blur_policy((int)blur, theme_id, high_contrast);
+
     if (visual_changed) {
-        /* Theme/accent/blur change only repaints shell chrome and the parts of
-         * onscreen windows the server draws; the wallpaper is appearance-
-         * invariant.  CSD opaque clients repaint their own content on the
-         * theme notification.  Server-drawn chrome/backdrop needs only the
-         * window frame, and a corner-radius change needs only the four shadow
-         * corners instead of the whole visual bounds (#149). */
+        pthread_mutex_lock(&g_wlock);
+        int32_t new_menubar_h =
+            ca_render_server_get_menubar_height() + ca_render_server_get_menubar_shadow_height();
+        int32_t repaint_h = new_menubar_h > old_menubar_h ? new_menubar_h : old_menubar_h;
         if (disp_w > 0)
-            ca_damage_mark_rect(0, 0, (int32_t)disp_w, ca_render_server_get_menubar_height());
+            ca_damage_mark_rect(0, 0, (int32_t)disp_w, repaint_h);
         for (int i = 0; i < MAX_WIN; i++) {
             struct swin *w = &g_wins[i];
-            if (!w->used || !w->onscreen || w->surface == NULL || w->menubar_extra)
+            if (!w->used || !w->onscreen || w->menubar_extra)
                 continue;
             int has_backdrop = (w->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                                w->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+                                w->backdrop_material <= SL_BACKDROP_MATERIAL_MAX);
+            if (w->surface == NULL && !has_backdrop)
+                continue;
             if (w->titled || has_backdrop)
                 mark_win_frame_dirty_locked(w);
             if (family_changed)
@@ -5485,14 +5549,11 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
         }
         if (g_switcher.active)
             wm_mark_switcher_dirty_locked();
-    }
-    pthread_mutex_unlock(&g_wlock);
-
-    ca_render_server_sync_blur_policy((int)blur, theme_id, high_contrast);
-    sls_persist_harmony_prefs(theme_id, theme, accent, blur, reduce_motion, high_contrast);
-
-    if (visual_changed)
+        pthread_mutex_unlock(&g_wlock);
+        /* Wake the compositor immediately before replying or persisting prefs
+         * so Glass/theme changes appear on the very next frame. */
         ca_damage_notify();
+    }
 
     rep.status = 0;
     rep.theme_family = theme;
@@ -5511,6 +5572,8 @@ static void handle_set_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *
     rep.header.msgh_local_port = MACH_PORT_NULL;
     rep.header.msgh_id = CA_MSG_SET_HARMONY_PREFS + 100;
     (void)ca_send_mach_reply(&rep.header, sizeof(rep), "W6SKY");
+
+    sls_persist_harmony_prefs_async(theme_id, theme, accent, blur, reduce_motion, high_contrast);
 }
 
 static void handle_get_harmony_prefs(mach_port_t reply_port, mach_msg_header_t *h) {
@@ -6722,7 +6785,7 @@ static void handle_win_wm_action(mach_port_t reply_port, mach_msg_header_t *h, s
                 if (!w->used || !w->onscreen || w->surface == NULL || w->menubar_extra)
                     continue;
                 int has_backdrop = (w->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                                    w->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+                                    w->backdrop_material <= SL_BACKDROP_MATERIAL_MAX);
                 if (w->titled || has_backdrop)
                     mark_win_frame_dirty_locked(w);
             }
@@ -8166,8 +8229,7 @@ static int sls_pointer_update_hover_shape_locked(int32_t nx, int32_t ny, int *di
             } else if (hpart == WM_PART_RESIZE_TR || hpart == WM_PART_RESIZE_BL) {
                 desired_shape = CA_CURSOR_RESIZE_NESW;
             } else if (hpart == WM_PART_TITLEBAR ||
-                       (g_app_cursor_owner_conn != NULL &&
-                        hhit->conn != g_app_cursor_owner_conn)) {
+                       (g_app_cursor_owner_conn != NULL && hhit->conn != g_app_cursor_owner_conn)) {
                 g_app_cursor_shape = CA_CURSOR_ARROW;
                 g_app_cursor_owner_conn = NULL;
                 g_cursor_bw = 0;

@@ -79,6 +79,7 @@ final class DockBar {
     var dropGapIndex: Int? = nil
     var stackPressedEntry: Int? = nil
     var menuOpen = false
+    var activeMenuRect: CGRect? = nil
     var rtl = false
 
     // Shared hover label (one per display).
