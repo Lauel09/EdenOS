@@ -739,6 +739,15 @@ build_arch() {
     verify_dylib "$objdir/libswiftFoundation.dylib" "$slice_arch" "/usr/lib/swift/libswiftFoundation.dylib"
 
     # 5. Stage dylib + swiftmodule/swiftinterface into target sysroot under buildlock
+    #    and stage libswiftFoundationPayload.a into the EdenOS SDK so later
+    #    Foundation.framework rebuilds (including in CMake or worktrees) find it
+    #    even when obj-$arch/swift-foundation is absent.
+    local eden_sdk_swift
+    if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SDKROOT:-}" ]; then
+        eden_sdk_swift="$EDEN_SDKROOT/usr/lib/swift"
+    else
+        eden_sdk_swift="$BUILD/EdenOS-$arch.sdk/usr/lib/swift"
+    fi
     echo "==> [build-swift-foundation-overlay][$arch] Staging into $swift_sys"
     acquire_lock
     trap release_lock EXIT
@@ -747,6 +756,8 @@ build_arch() {
     cp -f "$objdir/FoundationEssentials.swiftmodule" "$swift_sys/FoundationEssentials.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
     cp -f "$objdir/FoundationEssentials.swiftinterface" "$swift_sys/FoundationEssentials.swiftmodule/${slice_arch}-apple-macos.swiftinterface"
     cp -f "$objdir/FoundationEssentials.private.swiftinterface" "$swift_sys/FoundationEssentials.swiftmodule/${slice_arch}-apple-macos.private.swiftinterface"
+    mkdir -p "$eden_sdk_swift"
+    cp -f "$payload_archive" "$eden_sdk_swift/libswiftFoundationPayload.a"
     release_lock
     trap - EXIT
 

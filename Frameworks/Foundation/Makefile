@@ -459,7 +459,9 @@ _SWIFT_FDN_SYSROOT_PARENT := ${SYSROOT_DIR:H:tA}
 _SWIFT_FDN_SYSROOT_PARENT = ${ROOT_BINARY_DIR}
 .endif
 .if !defined(SWIFT_FDN_PAYLOAD) || empty(SWIFT_FDN_PAYLOAD)
-.if exists(${ROOT_BINARY_DIR}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a)
+.if defined(EDEN_SDKROOT) && !empty(EDEN_SDKROOT) && exists(${EDEN_SDKROOT}/usr/lib/swift/libswiftFoundationPayload.a)
+SWIFT_FDN_PAYLOAD = ${EDEN_SDKROOT}/usr/lib/swift/libswiftFoundationPayload.a
+.elif exists(${ROOT_BINARY_DIR}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a)
 SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a
 .elif exists(${_SWIFT_FDN_SYSROOT_PARENT}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a)
 SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_SYSROOT_PARENT}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a
@@ -469,8 +471,19 @@ SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-swift-foundation-${SWIFT_FDN_ARCH}/li
 SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-foundation-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
 .elif exists(${ROOT_BINARY_DIR}/obj-swift-overlays-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
 SWIFT_FDN_PAYLOAD = ${ROOT_BINARY_DIR}/obj-swift-overlays-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
+.elif exists(${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-overlays-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a)
+SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-overlays-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
+.else
+# In a git worktree whose ../build/ was cloned without obj-*/swift-foundation,
+# fall back to the main checkout's ../build/ before failing.
+_SWIFT_FDN_COMMON_BUILD != _gd=$$(git -C "${ROOT_SOURCE_DIR}" rev-parse --git-common-dir 2>/dev/null); if [ -n "$$_gd" ]; then _p=$$(cd "${ROOT_SOURCE_DIR}" && cd "$$_gd/../.." 2>/dev/null && pwd -P); [ -n "$$_p" ] && printf '%s/build' "$$_p"; fi || true
+.if !empty(_SWIFT_FDN_COMMON_BUILD) && exists(${_SWIFT_FDN_COMMON_BUILD}/EdenOS-${SWIFT_FDN_ARCH}.sdk/usr/lib/swift/libswiftFoundationPayload.a)
+SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_COMMON_BUILD}/EdenOS-${SWIFT_FDN_ARCH}.sdk/usr/lib/swift/libswiftFoundationPayload.a
+.elif !empty(_SWIFT_FDN_COMMON_BUILD) && exists(${_SWIFT_FDN_COMMON_BUILD}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a)
+SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_COMMON_BUILD}/obj-${SWIFT_FDN_ARCH}/swift-foundation/libswiftFoundationPayload.a
 .else
 SWIFT_FDN_PAYLOAD = ${_SWIFT_FDN_SYSROOT_PARENT}/obj-swift-overlays-${SWIFT_FDN_ARCH}/libswiftFoundationPayload.a
+.endif
 .endif
 .endif
 SWIFT_FDN_ALIAS_LIST ?= ${ROOT_SOURCE_DIR}/Libraries/SwiftOverlays/Foundation/swift-foundation-aliases.txt
