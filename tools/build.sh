@@ -128,16 +128,6 @@ systempkg() {
     if [ $? -ne 0 ]; then exit $?; fi
 }
 
-isoalt() {
-    cp -fv version.txt ISO/overlays/ramdisk/version
-    mkdir -p /usr/local/furybsd/$(uname -m)/cache/$(head -1 version.txt)/base
-    cp -fv /usr/obj/${SRCROOT}/${PLATFORM}/release/base.txz \
-      /usr/obj/${SRCROOT}/${PLATFORM}/release/kernel.txz \
-      ${SRCROOT}/dist/ravynOS.txz \
-      /usr/local/furybsd/$(uname -m)/cache/$(head -1 version.txt)/base/
-    cd ISO; RAVYNOS=${SRCROOT} ./build.sh
-}
-
 cleandir() {
     logdate "Cleaning object dir"
     rm -rf "${BUILDROOT}"
@@ -174,7 +164,7 @@ usage() {
     echo ""
     echo "Targets:"
     echo "    base kernel kext kernelcache system extras systempkg"
-    echo "    iso isoalt install all"
+    echo "    iso install all"
     echo ""
 }
 
@@ -222,7 +212,6 @@ while ! [ "z$1" = "z" ]; do
         extras) extras_build ;;
         iso) iso_build ;;
         systempkg) systempkg ;;
-        isoalt) isoalt ;;
 	      install) install ;;
         all) kernel_build; base_build; \
              system_build; extras_build; iso_build ;;

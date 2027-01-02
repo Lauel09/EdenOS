@@ -168,8 +168,7 @@ Darwin-specific changes.
 
 ## Portable image pipeline
 
-The FreeBSD-only `ISO/build.sh` is not used on macOS or Linux. The replacement
-pipeline is root-free, mount-free and host-neutral:
+The image pipeline is root-free, mount-free and host-neutral:
 
 ```sh
 tools/mkimage.sh --stub -o stub.iso        # loader-only smoke-test image

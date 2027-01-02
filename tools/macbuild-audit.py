@@ -62,7 +62,6 @@ SKIP_PATTERNS = (
     "/unit-tests/", "/RegressionTests/", "/tests/", "/test/", "/test-cases/",
     "/testsuite/", "/Plugins/",
     # Overlay scripts run inside the installed system, not on the build host.
-    "/ISO/overlays/",
     # Vendored third-party CI / release / QA scaffolding (never invoked by EdenOS builds).
     "/.gitlab-ci/", "/libinput/", "/libpng/ci/", "/BATS Scripts/",
     "/old-launchd/", "/utils/ci/", "/utils/release/",

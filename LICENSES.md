@@ -31,7 +31,6 @@ original names and attribution.
 | unifdef 2.12 (`developer_cmds-89`, commit `e8d73a44a7539cfa8fdc5aa4f5634aaea020661a`) | BSD-2-Clause | `Developer/Default.xctoolchain/_PROVENANCE`; `Developer/Default.xctoolchain/unifdef/unifdef.c` |
 | xar (`apple-oss-distributions/xar`, tag `xar-503`, commit 3efbc308e3699a4ab8258fd769f5853bae91a2dc) | BSD-3-Clause | `Developer/Default.xctoolchain/_PROVENANCE` |
 | ravynOS.sdk headers (copyfile, CarbonHeaders, availability.h) | APSL-2.0 / Apache-2.0 | `Developer/ravynOS.sdk/_PROVENANCE` |
-| ISO loader / image assembly (`ISO/`) | BSD-3-Clause | `ISO/LICENSE` |
 | BSD userland & libraries (`BSD/`) | BSD-2-Clause (FreeBSD lineage, per-file headers govern) | `SPDX-License-Identifier` comments in sources |
 | `GNU/bin/bash` (+ readline) | GPL-3.0 | `GNU/bin/bash/COPYING` |
 | `GNU/bin/dmidecode` | GPL-2.0 | `GNU/bin/dmidecode/LICENSE` |

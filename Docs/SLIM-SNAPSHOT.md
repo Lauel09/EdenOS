@@ -31,6 +31,6 @@ accident. They are not source and are not needed; do **not** restore them.
 ## What is included
 
 Everything else — `Kernel/`, `Frameworks/`, `Libraries/`, `BSD/`, `Developer/`
-(minus LLVM), `CoreServices/`, `SysApps/`, `SystemLibrary/`, `tools/`, `Docs/`,
-`ISO/` — is present. Entry points: `Docs/BUILDING.md`; macOS driver
+(minus LLVM), `CoreServices/`, `SysApps/`, `SystemLibrary/`, `tools/`, `Docs/`
+— is present. Entry points: `Docs/BUILDING.md`; macOS driver
 `Docs/macOS-Host.md`; portable image pipeline `Docs/Pipeline.md`.
