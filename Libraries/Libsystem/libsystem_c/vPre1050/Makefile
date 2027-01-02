@@ -6,9 +6,9 @@ SRCS = gen/FreeBSD/daemon.c
 
 CFLAGS += -U__DARWIN_VERS_1050 -D__DARWIN_VERS_1050=0 -DPRIVATE \
 	-DBUILDING_VARIANT -DVARIANT_PRE1050 -I${.CURDIR:H}/fbsdcompat \
-	-I${.CURDIR:H}/include -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
+	-I${.CURDIR:H}/include -DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	-I${.CURDIR:H}/../private \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/spawn \
 	-I${ROOT_BINARY_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
 	-include${.CURDIR:H}/fbsdcompat/_fbsd_compat_.h

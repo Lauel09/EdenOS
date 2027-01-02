@@ -110,11 +110,7 @@ __BEGIN_DECLS
  * This is defined here (instead of <poll.h>) because this is where
  * traditional SVR4 code will look to find it.
  */
-#ifndef LIBC_ALIAS_POLL
 extern int poll(struct pollfd *, nfds_t, int) __DARWIN_ALIAS_C(poll);
-#else /* LIBC_ALIAS_POLL */
-extern int poll(struct pollfd *, nfds_t, int) LIBC_ALIAS_C(poll);
-#endif /* !LIBC_ALIAS_POLL */
 
 __END_DECLS
 

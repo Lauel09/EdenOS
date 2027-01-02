@@ -47,6 +47,10 @@
 /* option for f/getxattr() and f/listxattr() to expose the HFS Compression extended attributes */
 #define XATTR_SHOWCOMPRESSION 0x0020
 
+/* Options for pathname based xattr calls */
+#define XATTR_NOFOLLOW_ANY     0x0040  /* Don't follow any symbolic links in the path */
+#define XATTR_RESOLVE_BENEATH  0x0080  /* path must reside in the hierarchy beneath the starting directory */
+
 #define XATTR_MAXNAMELEN   127
 
 /* See the ATTR_CMN_FNDRINFO section of getattrlist(2) for details on FinderInfo */
@@ -55,34 +59,7 @@
 #define XATTR_RESOURCEFORK_NAME   "com.apple.ResourceFork"
 
 
-#ifdef KERNEL
 
-#ifdef KERNEL_PRIVATE
-#define XATTR_VNODE_SUPPORTED(vp) \
-	((vp)->v_type == VREG || (vp)->v_type == VDIR || (vp)->v_type == VLNK || (vp)->v_type == VSOCK || (vp)->v_type == VFIFO)
-#endif
-
-__BEGIN_DECLS
-int  xattr_protected(const char *);
-int  xattr_validatename(const char *);
-
-/* Maximum extended attribute size supported by VFS */
-#define XATTR_MAXSIZE           INT32_MAX
-
-#ifdef PRIVATE
-/* Maximum extended attribute size in an Apple Double file */
-#define AD_XATTR_MAXSIZE        XATTR_MAXSIZE
-
-/* Number of bits used to represent the maximum size of
- * extended attribute stored in an Apple Double file.
- */
-#define AD_XATTR_SIZE_BITS      31
-#endif /* PRIVATE */
-
-__END_DECLS
-#endif /* KERNEL */
-
-#ifndef KERNEL
 __BEGIN_DECLS
 
 ssize_t getxattr(const char *path, const char *name, void *value, size_t size, u_int32_t position, int options);
@@ -102,6 +79,5 @@ ssize_t listxattr(const char *path, char *namebuff, size_t size, int options);
 ssize_t flistxattr(int fd, char *namebuff, size_t size, int options);
 
 __END_DECLS
-#endif /* KERNEL */
 
 #endif /* _SYS_XATTR_H_ */

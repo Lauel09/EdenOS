@@ -63,4 +63,6 @@ struct pfkeystat {
 #define KEY_SENDUP_REGISTERED   2
 
 
+#include <netkey/keysock_private.h>
+
 #endif /*_NETKEY_KEYSOCK_H_*/

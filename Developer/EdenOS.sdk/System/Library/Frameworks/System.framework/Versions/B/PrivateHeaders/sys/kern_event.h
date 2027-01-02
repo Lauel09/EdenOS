@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2014 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2025 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -100,6 +100,31 @@
 #define KEV_IEEE80211_CLASS     6
 
 /*!
+ *       @defined KEV_NKE_CLASS
+ *       @discussion NKE kernel event class.
+ */
+#define KEV_NKE_CLASS           7
+
+#define KEV_NKE_ALF_SUBCLASS            1
+#define KEV_NKE_ALF_STATE_CHANGED       1
+
+/*
+ * The following struct is KPI, but it was originally defined with a trailing
+ * array member of size one, intended to be used as a Variable-Length Array.
+ * That's problematic because the compiler doesn't know that the array is
+ * accessed out-of-bounds and can assume it isn't. This makes
+ * -Warray-bounds-pointer-arithmetic sad. We can't just change the code because
+ * it requires users to also change their uses of the class, at a minimum
+ * because kern_event_msg's size changes when making the last member a VLA. This
+ * macro allows users of this KPI to opt-in to the new behavior.
+ */
+#if defined(XNU_KERN_EVENT_DATA_IS_VLA)
+#define XNU_KERN_EVENT_DATA_SIZE /* nothing, it's a VLA */
+#else
+#define XNU_KERN_EVENT_DATA_SIZE 1
+#endif
+
+/*!
  *       @struct kern_event_msg
  *       @discussion This structure is prepended to all kernel events. This
  *               structure is used to determine the format of the remainder of
@@ -129,7 +154,7 @@ struct kern_event_msg {
 	u_int32_t       kev_subclass;   /* Component within layer */
 	u_int32_t       id;             /* Monotonically increasing value */
 	u_int32_t       event_code;     /* unique code */
-	u_int32_t       event_data[1];  /* One or more data words */
+	u_int32_t       event_data[XNU_KERN_EVENT_DATA_SIZE];   /* One or more data words */
 };
 
 /*!
@@ -218,23 +243,5 @@ struct kev_vendor_code {
  */
 #define SIOCGKEVVENDOR  _IOWR('e', 4, struct kev_vendor_code)
 
-struct xkevtpcb {
-	u_int32_t       kep_len;
-	u_int32_t       kep_kind;
-	u_int64_t       kep_evtpcb;
-	u_int32_t       kep_vendor_code_filter;
-	u_int32_t       kep_class_filter;
-	u_int32_t       kep_subclass_filter;
-};
-
-struct kevtstat {
-	u_int64_t       kes_pcbcount __attribute__((aligned(8)));
-	u_int64_t       kes_gencnt __attribute__((aligned(8)));
-	u_int64_t       kes_badvendor __attribute__((aligned(8)));
-	u_int64_t       kes_toobig __attribute__((aligned(8)));
-	u_int64_t       kes_nomem __attribute__((aligned(8)));
-	u_int64_t       kes_fullsock __attribute__((aligned(8)));
-	u_int64_t       kes_posted __attribute__((aligned(8)));
-};
-
+#include <sys/kern_event_private.h>
 #endif /* SYS_KERN_EVENT_H */

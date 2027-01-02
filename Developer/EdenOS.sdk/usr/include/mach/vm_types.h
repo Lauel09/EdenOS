@@ -34,11 +34,20 @@
 
 #include <mach/port.h>
 #include <mach/machine/vm_types.h>
+#include <mach/error.h>
 
 #include <stdint.h>
+#include <sys/cdefs.h>
 
-typedef vm_offset_t             pointer_t;
-typedef vm_offset_t             vm_address_t;
+__BEGIN_DECLS
+
+/* (err_vm | err_sub(0)) reserved: vm_sanitize */
+#define err_vm_reclaim(e) (err_vm | err_sub(1) | e)
+/* (err_vm | err_sub(2)) reserved: vm_map_lock */
+
+
+typedef vm_offset_t             pointer_t __kernel_ptr_semantics;
+typedef vm_offset_t             vm_address_t __kernel_ptr_semantics;
 
 /*
  * We use addr64_t for 64-bit addresses that are used on both
@@ -65,50 +74,28 @@ typedef uint32_t        reg64_t;
  * addresses (that are page aligned) as 32-bit page numbers.
  * This limits the physical address space to 16TB of RAM.
  */
-typedef uint32_t ppnum_t;               /* Physical page number */
+typedef uint32_t ppnum_t __kernel_ptr_semantics; /* Physical page number */
 #define PPNUM_MAX UINT32_MAX
 
-
-#ifdef  KERNEL_PRIVATE
-
-#include <sys/cdefs.h>
-
-#ifndef MACH_KERNEL_PRIVATE
 /*
- * Use specifically typed null structures for these in
- * other parts of the kernel to enable compiler warnings
- * about type mismatches, etc...  Otherwise, these would
- * be void*.
+ * For use with mach_vm_update_pointers_with_remote_tags.
+ * This definition must be kept in sync with the definition in mach_types.defs.
  */
-__BEGIN_DECLS
+#define VM_OFFSET_LIST_MAX  1024
 
-struct pmap;
-struct _vm_map;
-struct vm_object;
 
-__END_DECLS
+typedef mach_port_t             vm_map_t, vm_map_read_t, vm_map_inspect_t;
+typedef mach_port_t             upl_t;
+typedef mach_port_t             vm_named_entry_t;
 
-#endif  /* MACH_KERNEL_PRIVATE */
 
-typedef struct pmap             *pmap_t;
-typedef struct _vm_map          *vm_map_t;
-typedef struct vm_object        *vm_object_t;
-typedef struct vm_object_fault_info     *vm_object_fault_info_t;
+typedef mach_vm_offset_t                *mach_vm_offset_list_t;
 
-#define PMAP_NULL               ((pmap_t) NULL)
-#define VM_OBJECT_NULL  ((vm_object_t) NULL)
-
-#else   /* KERNEL_PRIVATE */
-
-typedef mach_port_t             vm_map_t;
-
-#endif  /* KERNEL_PRIVATE */
-
-#ifdef KERNEL
-#define VM_MAP_NULL             ((vm_map_t) NULL)
-#else
 #define VM_MAP_NULL             ((vm_map_t) 0)
-#endif
+#define VM_MAP_INSPECT_NULL     ((vm_map_inspect_t) 0)
+#define VM_MAP_READ_NULL        ((vm_map_read_t) 0)
+#define UPL_NULL                ((upl_t) 0)
+#define VM_NAMED_ENTRY_NULL     ((vm_named_entry_t) 0)
 
 /*
  * Evolving definitions, likely to change.
@@ -117,116 +104,92 @@ typedef mach_port_t             vm_map_t;
 typedef uint64_t                vm_object_offset_t;
 typedef uint64_t                vm_object_size_t;
 
+/*!
+ * @typedef mach_vm_range_t
+ *
+ * @brief
+ * Pair of a min/max address used to denote a memory region.
+ *
+ * @discussion
+ * @c min_address must be smaller or equal to @c max_address.
+ */
+typedef struct mach_vm_range {
+	mach_vm_offset_t        min_address;
+	mach_vm_offset_t        max_address;
+} *mach_vm_range_t;
 
-#ifdef XNU_KERNEL_PRIVATE
-
-#define VM_TAG_ACTIVE_UPDATE    1
-
-typedef uint16_t vm_tag_t;
-
-#define VM_TAG_NAME_LEN_MAX     0x7F
-#define VM_TAG_NAME_LEN_SHIFT   0
-#define VM_TAG_BT               0x0080
-#define VM_TAG_UNLOAD           0x0100
-#define VM_TAG_KMOD             0x0200
-
-#if DEBUG || DEVELOPMENT
-#define VM_MAX_TAG_ZONES        28
-#else
-#define VM_MAX_TAG_ZONES        0
-#endif
-
-#if VM_MAX_TAG_ZONES
-// must be multiple of 64
-#define VM_MAX_TAG_VALUE        1536
-#else
-#define VM_MAX_TAG_VALUE        256
-#endif
+/*!
+ * @enum mach_vm_range_flavor_t
+ *
+ * @brief
+ * A flavor for the mach_vm_range_create() call.
+ *
+ * @const MACH_VM_RANGE_FLAVOR_V1
+ * The recipe is an array of @c mach_vm_range_recipe_v1_t.
+ */
+__enum_decl(mach_vm_range_flavor_t, uint32_t, {
+	MACH_VM_RANGE_FLAVOR_INVALID,
+	MACH_VM_RANGE_FLAVOR_V1,
+});
 
 
-#define ARRAY_COUNT(a)  (sizeof((a)) / sizeof((a)[0]))
+/*!
+ * @enum mach_vm_range_flags_t
+ *
+ * @brief
+ * Flags used to alter the behavior of a Mach VM Range.
+ */
+__options_decl(mach_vm_range_flags_t, uint64_t, {
+	MACH_VM_RANGE_NONE      = 0x000000000000,
+});
 
-struct vm_allocation_total {
-	vm_tag_t tag;
-	uint64_t total;
-};
 
-struct vm_allocation_zone_total {
-	uint64_t  total;
-	uint64_t  peak;
-	uint32_t  waste;
-	uint32_t  wastediv;
-};
-typedef struct vm_allocation_zone_total vm_allocation_zone_total_t;
+/*!
+ * @enum mach_vm_range_tag_t
+ *
+ * @brief
+ * A tag to denote the semantics of a given Mach VM Range.
+ *
+ * @const MACH_VM_RANGE_DEFAULT
+ * The tag associated with the general VA space usable
+ * before the shared cache.
+ * Such a range can't be made by userspace.
+ *
+ * @const MACH_VM_RANGE_DATA
+ * The tag associated with the anonymous randomly slid
+ * range of data heap optionally made when a process is created.
+ * Such a range can't be made by userspace.
+ *
+ * @const MACH_VM_RANGE_FIXED
+ * The tag associated with ranges that are made available
+ * for @c VM_FLAGS_FIXED allocations, but that the VM will never
+ * autonomously serve from a @c VM_FLAGS_ANYWHERE kind of request.
+ * This really create a delegated piece of VA that can be carved out
+ * in the way userspace sees fit.
+ */
+__enum_decl(mach_vm_range_tag_t, uint16_t, {
+	MACH_VM_RANGE_DEFAULT,
+	MACH_VM_RANGE_DATA,
+	MACH_VM_RANGE_FIXED,
+});
 
-struct vm_allocation_site {
-	uint64_t  total;
-#if DEBUG || DEVELOPMENT
-	uint64_t  peak;
-#endif /* DEBUG || DEVELOPMENT */
-	uint64_t  mapped;
-	int16_t   refcount;
-	vm_tag_t  tag;
-	uint16_t  flags;
-	uint16_t  subtotalscount;
-	struct vm_allocation_total subtotals[0];
-	/* char      name[0]; -- this is placed after subtotals, see KA_NAME() */
-};
-typedef struct vm_allocation_site vm_allocation_site_t;
+#pragma pack(1)
 
-#define VM_ALLOC_SITE_STATIC(iflags, itag)                                          \
-	static vm_allocation_site_t site __attribute__((section("__DATA, __data"))) \
-	 = { .refcount = 2, .tag = (itag), .flags = (iflags) };
+typedef struct {
+	mach_vm_range_flags_t   flags: 48;
+	mach_vm_range_tag_t     range_tag  : 8;
+	uint8_t                 vm_tag : 8;
+	struct mach_vm_range    range;
+} mach_vm_range_recipe_v1_t;
 
-extern int vmrtf_extract(uint64_t, boolean_t, int, void *, int *);
-extern unsigned int vmrtfaultinfo_bufsz(void);
+#pragma pack()
 
-#endif /* XNU_KERNEL_PRIVATE */
+#define MACH_VM_RANGE_FLAVOR_DEFAULT MACH_VM_RANGE_FLAVOR_V1
+typedef mach_vm_range_recipe_v1_t    mach_vm_range_recipe_t;
 
-#ifdef  KERNEL_PRIVATE
+typedef uint8_t                *mach_vm_range_recipes_raw_t;
 
-#ifndef MACH_KERNEL_PRIVATE
-
-__BEGIN_DECLS
-
-struct upl;
-struct vm_map_copy;
-struct vm_named_entry;
 
 __END_DECLS
 
-#endif  /* MACH_KERNEL_PRIVATE */
-
-typedef struct upl              *upl_t;
-typedef struct vm_map_copy      *vm_map_copy_t;
-typedef struct vm_named_entry   *vm_named_entry_t;
-
-#define VM_MAP_COPY_NULL        ((vm_map_copy_t) NULL)
-
-#else   /* KERNEL_PRIVATE */
-
-typedef mach_port_t             upl_t;
-typedef mach_port_t             vm_named_entry_t;
-
-#endif  /* KERNEL_PRIVATE */
-
-#ifdef KERNEL
-#define UPL_NULL                ((upl_t) NULL)
-#define VM_NAMED_ENTRY_NULL     ((vm_named_entry_t) NULL)
-#else
-#define UPL_NULL                ((upl_t) 0)
-#define VM_NAMED_ENTRY_NULL     ((vm_named_entry_t) 0)
-#endif
-
-#ifdef PRIVATE
-typedef struct {
-	uint64_t rtfabstime; // mach_continuous_time at start of fault
-	uint64_t rtfduration; // fault service duration
-	uint64_t rtfaddr; // fault address
-	uint64_t rtfpc; // userspace program counter of thread incurring the fault
-	uint64_t rtftid; // thread ID
-	uint64_t rtfupid; // process identifier
-	uint64_t rtftype; // fault type
-} vm_rtfault_record_t;
-#endif
 #endif  /* _MACH_VM_TYPES_H_ */

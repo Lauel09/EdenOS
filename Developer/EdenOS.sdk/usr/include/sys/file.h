@@ -71,11 +71,6 @@
 #include <sys/queue.h>
 #include <sys/cdefs.h>
 
-#ifdef KERNEL
-#include <sys/queue.h>
-#include <sys/kernel_types.h>
-#include <sys/uio.h>
-#endif
 
 #ifndef _KAUTH_CRED_T
 #define _KAUTH_CRED_T
@@ -86,22 +81,6 @@ typedef struct posix_cred *posix_cred_t;
 #endif  /* !_KAUTH_CRED_T */
 
 __BEGIN_DECLS
-#ifdef KERNEL
-int file_socket(int, socket_t *);
-int file_vnode(int, vnode_t *);
-int file_vnode_withvid(int, vnode_t *, uint32_t *);
-int file_flags(int, int *);
-int file_drop(int);
-#endif /* KERNEL */
 
-#ifdef KERNEL_PRIVATE
-int fd_rdwr(int fd, enum uio_rw, uint64_t base, int64_t len, enum uio_seg,
-    off_t offset, int io_flg, int64_t *aresid);
-struct fileglob;
-struct fileproc;
-struct vnode;
-int fp_getfvp(struct proc *p, int fd, struct fileproc **resultfp, struct vnode  **resultvp);
-struct vnode *fg_get_vnode(struct fileglob *fg);
-#endif  /* KERNEL_PRIVATE */
 __END_DECLS
 #endif /* !_SYS_FILE_H_ */

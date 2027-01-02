@@ -38,8 +38,14 @@
 #include <sys/appleapiopts.h>
 #include <sys/cdefs.h>
 #include <mach/boolean.h>
+#include <machine/types.h>      /* u_int8_t, etc. */
 #include <sys/_types.h>         /* __offsetof() */
+#include <sys/_types/_uid_t.h>  /* uid_t */
+#include <sys/_types/_gid_t.h>     /* gid_t */
+#include <sys/_types/_guid_t.h>
 #include <sys/syslimits.h>      /* NGROUPS_MAX */
+
+__BEGIN_DECLS
 
 #ifdef __APPLE_API_EVOLVING
 
@@ -49,8 +55,6 @@
 
 #define KAUTH_UID_NONE  (~(uid_t)0 - 100)       /* not a valid UID */
 #define KAUTH_GID_NONE  (~(gid_t)0 - 100)       /* not a valid GID */
-
-#include <sys/_types/_guid_t.h>
 
 /* NT Security Identifier, structure as defined by Microsoft */
 #pragma pack(1)    /* push packing of 1 byte */
@@ -140,182 +144,9 @@ struct kauth_cache_sizes {
 
 #define IDENTITYSVC_ENTITLEMENT         "com.apple.private.identitysvc"
 
-
-#ifdef KERNEL
-/*
- * Credentials.
- */
-
-#if 0
-/*
- * Supplemental credential data.
- *
- * This interface allows us to associate arbitrary data with a credential.
- * As with the credential, the data is considered immutable.
- */
-struct kauth_cred_supplement {
-	TAILQ_ENTRY(kauth_cred_supplement) kcs_link;
-
-	int     kcs_ref;                /* reference count */
-	int     kcs_id;                 /* vended identifier */
-	size_t  kcs_size;               /* size of data field */
-	char    kcs_data[0];
-};
-
-typedef struct kauth_cred_supplement *kauth_cred_supplement_t;
-
-struct kauth_cred {
-	TAILQ_ENTRY(kauth_cred) kc_link;
-
-	int     kc_ref;                 /* reference count */
-	uid_t   kc_uid;                 /* effective user id */
-	uid_t   kc_ruid;                /* real user id */
-	uid_t   kc_svuid;               /* saved user id */
-	gid_t   kc_gid;                 /* effective group id */
-	gid_t   kc_rgid;                /* real group id */
-	gid_t   kc_svgid;               /* saved group id */
-
-	int     kc_flags;
-#define KAUTH_CRED_GRPOVERRIDE          (1<<0)  /* private group list is authoritative */
-
-	int     kc_npvtgroups;          /* private group list, advisory or authoritative */
-	gid_t   kc_pvtgroups[NGROUPS];  /* based on KAUTH_CRED_GRPOVERRIDE flag */
-
-	int     kc_nsuppgroups;         /* supplementary group list */
-	gid_t   *kc_suppgroups;
-
-	int     kc_nwhtgroups;          /* whiteout group list */
-	gid_t   *kc_whtgroups;
-
-	struct au_session cr_audit;     /* user auditing data */
-
-	int     kc_nsupplement;         /* entry count in supplemental data pointer array */
-	kauth_cred_supplement_t *kc_supplement;
-};
-#else
-
-/* XXX just for now */
-#include <sys/ucred.h>
-// typedef struct ucred *kauth_cred_t;
-#endif
-
-/* Kernel SPI for now */
-__BEGIN_DECLS
-/*
- * Routines specific to credentials with POSIX credential labels attached
- *
- * XXX	Should be in policy_posix.h, with struct posix_cred
- */
-extern kauth_cred_t posix_cred_create(posix_cred_t pcred);
-extern posix_cred_t posix_cred_get(kauth_cred_t cred);
-extern void posix_cred_label(kauth_cred_t cred, posix_cred_t pcred);
-extern int posix_cred_access(kauth_cred_t cred, id_t object_uid, id_t object_gid, mode_t object_mode, mode_t mode_req);
-
-extern uid_t    kauth_getuid(void);
-extern uid_t    kauth_getruid(void);
-extern gid_t    kauth_getgid(void);
-extern kauth_cred_t kauth_cred_get(void);
-extern kauth_cred_t kauth_cred_get_with_ref(void);
-extern kauth_cred_t kauth_cred_proc_ref(proc_t procp);
-extern kauth_cred_t kauth_cred_create(kauth_cred_t cred);
-extern void     kauth_cred_ref(kauth_cred_t _cred);
-#ifndef __LP64__
-/* Use kauth_cred_unref(), not kauth_cred_rele() */
-extern void     kauth_cred_rele(kauth_cred_t _cred) __deprecated;
-#endif
-extern void     kauth_cred_unref(kauth_cred_t *_cred);
-
-#if CONFIG_MACF
-struct label;
-extern kauth_cred_t     kauth_cred_label_update(kauth_cred_t cred, struct label *label);
-extern int kauth_proc_label_update(struct proc *p, struct label *label);
-#else
-/* this is a temp hack to cover us when MAC is not built in a kernel configuration.
- * Since we cannot build our export list based on the kernel configuration we need
- * to define a stub.
- */
-extern kauth_cred_t     kauth_cred_label_update(kauth_cred_t cred, void *label);
-extern int kauth_proc_label_update(struct proc *p, void *label);
-#endif
-
-__deprecated_msg("Unsafe interface: requires lock holds that aren't exposed")
-extern kauth_cred_t kauth_cred_find(kauth_cred_t cred);
-extern uid_t    kauth_cred_getuid(kauth_cred_t _cred);
-extern uid_t    kauth_cred_getruid(kauth_cred_t _cred);
-extern uid_t    kauth_cred_getsvuid(kauth_cred_t _cred);
-extern gid_t    kauth_cred_getgid(kauth_cred_t _cred);
-extern gid_t    kauth_cred_getrgid(kauth_cred_t _cred);
-extern gid_t    kauth_cred_getsvgid(kauth_cred_t _cred);
-extern int      kauth_cred_pwnam2guid(char *pwnam, guid_t *guidp);
-extern int      kauth_cred_grnam2guid(char *grnam, guid_t *guidp);
-extern int      kauth_cred_guid2pwnam(guid_t *guidp, char *pwnam);
-extern int      kauth_cred_guid2grnam(guid_t *guidp, char *grnam);
-extern int      kauth_cred_guid2uid(guid_t *_guid, uid_t *_uidp);
-extern int      kauth_cred_guid2gid(guid_t *_guid, gid_t *_gidp);
-extern int      kauth_cred_ntsid2uid(ntsid_t *_sid, uid_t *_uidp);
-extern int      kauth_cred_ntsid2gid(ntsid_t *_sid, gid_t *_gidp);
-extern int      kauth_cred_ntsid2guid(ntsid_t *_sid, guid_t *_guidp);
-extern int      kauth_cred_uid2guid(uid_t _uid, guid_t *_guidp);
-extern int      kauth_cred_getguid(kauth_cred_t _cred, guid_t *_guidp);
-extern int      kauth_cred_gid2guid(gid_t _gid, guid_t *_guidp);
-extern int      kauth_cred_uid2ntsid(uid_t _uid, ntsid_t *_sidp);
-extern int      kauth_cred_getntsid(kauth_cred_t _cred, ntsid_t *_sidp);
-extern int      kauth_cred_gid2ntsid(gid_t _gid, ntsid_t *_sidp);
-extern int      kauth_cred_guid2ntsid(guid_t *_guid, ntsid_t *_sidp);
-extern int      kauth_cred_ismember_gid(kauth_cred_t _cred, gid_t _gid, int *_resultp);
-extern int      kauth_cred_ismember_guid(kauth_cred_t _cred, guid_t *_guidp, int *_resultp);
-extern int      kauth_cred_nfs4domain2dsnode(char *nfs4domain, char *dsnode);
-extern int      kauth_cred_dsnode2nfs4domain(char *dsnode, char *nfs4domain);
-
-extern int      groupmember(gid_t gid, kauth_cred_t cred);
-
-/* currently only exported in unsupported for use by seatbelt */
-extern int      kauth_cred_issuser(kauth_cred_t _cred);
-
-
-/* GUID, NTSID helpers */
-extern guid_t   kauth_null_guid;
-extern int      kauth_guid_equal(guid_t *_guid1, guid_t *_guid2);
-#ifdef XNU_KERNEL_PRIVATE
-extern int      kauth_ntsid_equal(ntsid_t *_sid1, ntsid_t *_sid2);
-
-extern int      kauth_wellknown_guid(guid_t *_guid);
-#define KAUTH_WKG_NOT           0       /* not a well-known GUID */
-#define KAUTH_WKG_OWNER         1
-#define KAUTH_WKG_GROUP         2
-#define KAUTH_WKG_NOBODY        3
-#define KAUTH_WKG_EVERYBODY     4
-
-extern gid_t    kauth_getrgid(void);
-extern int      cantrace(proc_t cur_procp, kauth_cred_t creds, proc_t traced_procp, int *errp);
-extern kauth_cred_t kauth_cred_copy_real(kauth_cred_t cred);
-extern kauth_cred_t kauth_cred_setresuid(kauth_cred_t cred, uid_t ruid, uid_t euid, uid_t svuid, uid_t gmuid);
-extern kauth_cred_t kauth_cred_setresgid(kauth_cred_t cred, gid_t rgid, gid_t egid, gid_t svgid);
-extern kauth_cred_t kauth_cred_setuidgid(kauth_cred_t cred, uid_t uid, gid_t gid);
-extern kauth_cred_t kauth_cred_setsvuidgid(kauth_cred_t cred, uid_t uid, gid_t gid);
-extern kauth_cred_t kauth_cred_setgroups(kauth_cred_t cred, gid_t *groups, int groupcount, uid_t gmuid);
-struct uthread;
-extern void     kauth_cred_uthread_update(struct uthread *, proc_t);
-#ifdef CONFIG_MACF
-extern void kauth_proc_label_update_execve(struct proc *p, struct vfs_context *ctx, struct vnode *vp, off_t offset, struct vnode *scriptvp, struct label *scriptlabel, struct label *execlabel, unsigned int *csflags, void *psattr, int *disjoint, int *update_return);
-#endif
-extern int      kauth_cred_getgroups(kauth_cred_t _cred, gid_t *_groups, int *_groupcount);
-extern int      kauth_cred_gid_subset(kauth_cred_t _cred1, kauth_cred_t _cred2, int *_resultp);
-struct auditinfo_addr;
-extern kauth_cred_t kauth_cred_setauditinfo(kauth_cred_t, au_session_t *);
-extern int      kauth_cred_supplementary_register(const char *name, int *ident);
-extern int      kauth_cred_supplementary_add(kauth_cred_t cred, int ident, const void *data, size_t datasize);
-extern int      kauth_cred_supplementary_remove(kauth_cred_t cred, int ident);
-
-#endif /* XNU_KERNEL_PRIVATE */
-__END_DECLS
-
-#endif /* KERNEL */
-
-/*
- * Generic Access Control Lists.
- */
 #if defined(KERNEL) || defined (_SYS_ACL_H)
+#pragma mark - kauth
+#pragma mark kauth: Generic Access Control Lists.
 
 typedef u_int32_t kauth_ace_rights_t;
 
@@ -404,12 +235,6 @@ struct kauth_acl {
 typedef struct kauth_acl *kauth_acl_t;
 #endif
 
-#ifdef KERNEL
-__BEGIN_DECLS
-kauth_acl_t     kauth_acl_alloc(int size);
-void            kauth_acl_free(kauth_acl_t fsp);
-__END_DECLS
-#endif
 
 
 /*
@@ -453,175 +278,6 @@ typedef struct kauth_filesec *kauth_filesec_t;
 #define KAUTH_ENDIAN_DISK       0x00000002      /* set disk endianness */
 
 #endif /* KERNEL || <sys/acl.h> */
-
-
-#ifdef KERNEL
-
-
-/*
- * Scope management.
- */
-struct kauth_scope;
-typedef struct kauth_scope *kauth_scope_t;
-struct kauth_listener;
-typedef struct kauth_listener *kauth_listener_t;
-#ifndef _KAUTH_ACTION_T
-typedef int kauth_action_t;
-# define _KAUTH_ACTION_T
-#endif
-
-typedef int (* kauth_scope_callback_t)(kauth_cred_t _credential,
-    void *_idata,
-    kauth_action_t _action,
-    uintptr_t _arg0,
-    uintptr_t _arg1,
-    uintptr_t _arg2,
-    uintptr_t _arg3);
-
-#define KAUTH_RESULT_ALLOW      (1)
-#define KAUTH_RESULT_DENY       (2)
-#define KAUTH_RESULT_DEFER      (3)
-
-struct kauth_acl_eval {
-	kauth_ace_t             ae_acl;
-	int                     ae_count;
-	kauth_ace_rights_t      ae_requested;
-	kauth_ace_rights_t      ae_residual;
-	int                     ae_result;
-	boolean_t               ae_found_deny;
-	int                     ae_options;
-#define KAUTH_AEVAL_IS_OWNER    (1<<0)          /* authorizing operation for owner */
-#define KAUTH_AEVAL_IN_GROUP    (1<<1)          /* authorizing operation for groupmember */
-#define KAUTH_AEVAL_IN_GROUP_UNKNOWN    (1<<2)          /* authorizing operation for unknown group membership */
-	/* expansions for 'generic' rights bits */
-	kauth_ace_rights_t      ae_exp_gall;
-	kauth_ace_rights_t      ae_exp_gread;
-	kauth_ace_rights_t      ae_exp_gwrite;
-	kauth_ace_rights_t      ae_exp_gexec;
-};
-
-typedef struct kauth_acl_eval *kauth_acl_eval_t;
-
-__BEGIN_DECLS
-kauth_filesec_t kauth_filesec_alloc(int size);
-void            kauth_filesec_free(kauth_filesec_t fsp);
-extern kauth_scope_t kauth_register_scope(const char *_identifier, kauth_scope_callback_t _callback, void *_idata);
-extern void     kauth_deregister_scope(kauth_scope_t _scope);
-__kpi_deprecated("Use EndpointSecurity instead")
-extern kauth_listener_t kauth_listen_scope(const char *_identifier, kauth_scope_callback_t _callback, void *_idata);
-__kpi_deprecated("Use EndpointSecurity instead")
-extern void     kauth_unlisten_scope(kauth_listener_t _scope);
-extern int      kauth_authorize_action(kauth_scope_t _scope, kauth_cred_t _credential, kauth_action_t _action,
-    uintptr_t _arg0, uintptr_t _arg1, uintptr_t _arg2, uintptr_t _arg3);
-
-/* default scope handlers */
-extern int      kauth_authorize_allow(kauth_cred_t _credential, void *_idata, kauth_action_t _action,
-    uintptr_t _arg0, uintptr_t _arg1, uintptr_t _arg2, uintptr_t _arg3);
-
-
-#ifdef XNU_KERNEL_PRIVATE
-void            kauth_filesec_acl_setendian(int, kauth_filesec_t, kauth_acl_t);
-int             kauth_copyinfilesec(user_addr_t xsecurity, kauth_filesec_t *xsecdestpp);
-extern int      kauth_acl_evaluate(kauth_cred_t _credential, kauth_acl_eval_t _eval);
-extern int      kauth_acl_inherit(vnode_t _dvp, kauth_acl_t _initial, kauth_acl_t *_product, int _isdir, vfs_context_t _ctx);
-
-#endif /* XNU_KERNEL_PRIVATE */
-
-
-__END_DECLS
-
-/*
- * Generic scope.
- */
-#define KAUTH_SCOPE_GENERIC     "com.apple.kauth.generic"
-
-/* Actions */
-#define KAUTH_GENERIC_ISSUSER                   1
-
-#ifdef XNU_KERNEL_PRIVATE
-__BEGIN_DECLS
-extern int      kauth_authorize_generic(kauth_cred_t credential, kauth_action_t action);
-__END_DECLS
-#endif /* XNU_KERNEL_PRIVATE */
-
-/*
- * Process/task scope.
- */
-#define KAUTH_SCOPE_PROCESS     "com.apple.kauth.process"
-
-/* Actions */
-#define KAUTH_PROCESS_CANSIGNAL                 1
-#define KAUTH_PROCESS_CANTRACE                  2
-
-__BEGIN_DECLS
-extern int      kauth_authorize_process(kauth_cred_t _credential, kauth_action_t _action,
-    struct proc *_process, uintptr_t _arg1, uintptr_t _arg2, uintptr_t _arg3);
-__END_DECLS
-
-/*
- * Vnode operation scope.
- *
- * Prototype for vnode_authorize is in vnode.h
- */
-#define KAUTH_SCOPE_VNODE       "com.apple.kauth.vnode"
-
-/*
- * File system operation scope.
- *
- */
-#define KAUTH_SCOPE_FILEOP      "com.apple.kauth.fileop"
-
-/* Actions */
-#define KAUTH_FILEOP_OPEN                       1
-#define KAUTH_FILEOP_CLOSE                      2
-#define KAUTH_FILEOP_RENAME                     3
-#define KAUTH_FILEOP_EXCHANGE                   4
-#define KAUTH_FILEOP_LINK                       5
-#define KAUTH_FILEOP_EXEC                       6
-#define KAUTH_FILEOP_DELETE                     7
-#define KAUTH_FILEOP_WILL_RENAME                8
-
-/*
- * arguments passed to KAUTH_FILEOP_OPEN listeners
- *		arg0 is pointer to vnode (vnode *) for given user path.
- *		arg1 is pointer to path (char *) passed in to open.
- * arguments passed to KAUTH_FILEOP_CLOSE listeners
- *		arg0 is pointer to vnode (vnode *) for file to be closed.
- *		arg1 is pointer to path (char *) of file to be closed.
- *		arg2 is close flags.
- * arguments passed to KAUTH_FILEOP_WILL_RENAME listeners
- *		arg0 is pointer to vnode (vnode *) of the file being renamed
- *		arg1 is pointer to the "from" path (char *)
- *		arg2 is pointer to the "to" path (char *)
- * arguments passed to KAUTH_FILEOP_RENAME listeners
- *		arg0 is pointer to "from" path (char *).
- *		arg1 is pointer to "to" path (char *).
- * arguments passed to KAUTH_FILEOP_EXCHANGE listeners
- *		arg0 is pointer to file 1 path (char *).
- *		arg1 is pointer to file 2 path (char *).
- * arguments passed to KAUTH_FILEOP_LINK listeners
- *		arg0 is pointer to path to file we are linking to (char *).
- *		arg1 is pointer to path to the new link file (char *).
- * arguments passed to KAUTH_FILEOP_EXEC listeners
- *		arg0 is pointer to vnode (vnode *) for executable.
- *		arg1 is pointer to path (char *) to executable.
- * arguments passed to KAUTH_FILEOP_DELETE listeners
- *		arg0 is pointer to vnode (vnode *) of file/dir that was deleted.
- *		arg1 is pointer to path (char *) of file/dir that was deleted.
- */
-
-/* Flag values returned to close listeners. */
-#define KAUTH_FILEOP_CLOSE_MODIFIED                     (1<<1)
-
-__BEGIN_DECLS
-#ifdef XNU_KERNEL_PRIVATE
-extern int      kauth_authorize_fileop_has_listeners(void);
-#endif /* XNU_KERNEL_PRIVATE */
-extern int      kauth_authorize_fileop(kauth_cred_t _credential, kauth_action_t _action,
-    uintptr_t _arg0, uintptr_t _arg1);
-__END_DECLS
-
-#endif /* KERNEL */
 
 /* Actions, also rights bits in an ACE */
 
@@ -745,54 +401,9 @@ __END_DECLS
 
 #endif /* KERNEL || <sys/acl.h> */
 
-#ifdef KERNEL
-#include <sys/lock.h>   /* lck_grp_t */
-
-/*
- * Debugging
- *
- * XXX this wouldn't be necessary if we had a *real* debug-logging system.
- */
-#if 0
-# ifndef _FN_KPRINTF
-#  define       _FN_KPRINTF
-void kprintf(const char *fmt, ...);
-# endif /* !_FN_KPRINTF */
-# define KAUTH_DEBUG_ENABLE
-# define K_UUID_FMT "%08x:%08x:%08x:%08x"
-# define K_UUID_ARG(_u) &_u.g_guid_asint[0],&_u.g_guid_asint[1],&_u.g_guid_asint[2],&_u.g_guid_asint[3]
-# define KAUTH_DEBUG(fmt, args...)      do { kprintf("%s:%d: " fmt "\n", __PRETTY_FUNCTION__, __LINE__ , ##args); } while (0)
-# define KAUTH_DEBUG_CTX(_c)            KAUTH_DEBUG("p = %p c = %p", _c->vc_proc, _c->vc_ucred)
-# define VFS_DEBUG(_ctx, _vp, fmt, args...)                                             \
-	do {                                                                            \
-	        kprintf("%p '%s' %s:%d " fmt "\n",                                      \
-	            _ctx,                                                               \
-	            (_vp != NULL && _vp->v_name != NULL) ? _vp->v_name : "????",        \
-	            __PRETTY_FUNCTION__, __LINE__ ,                                     \
-	            ##args);                                                            \
-	} while(0)
-#else   /* !0 */
-# define KAUTH_DEBUG(fmt, args...)              do { } while (0)
-# define VFS_DEBUG(ctx, vp, fmt, args...)       do { } while(0)
-#endif  /* !0 */
-
-/*
- * Initialisation.
- */
-extern lck_grp_t *kauth_lck_grp;
-#ifdef XNU_KERNEL_PRIVATE
-__BEGIN_DECLS
-extern void     kauth_init(void);
-extern void     kauth_cred_init(void);
-#if CONFIG_EXT_RESOLVER
-extern void     kauth_identity_init(void);
-extern void     kauth_groups_init(void);
-extern void     kauth_resolver_init(void);
-#endif
-__END_DECLS
-#endif /* XNU_KERNEL_PRIVATE */
-
-#endif  /* KERNEL */
 
 #endif /* __APPLE_API_EVOLVING */
+
+__END_DECLS
+
 #endif /* _SYS_KAUTH_H */

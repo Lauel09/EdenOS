@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2018 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2021 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -82,6 +82,9 @@
 #include <Availability.h>
 
 #include <sys/_types/_fsid_t.h> /* file system id type */
+#include <sys/_types/_graftdmg_un.h>
+#include <sys/_types/_mount_t.h>
+#include <sys/_types/_vnode_t.h>
 
 /*
  * file system statistics
@@ -97,6 +100,7 @@
 #endif /* __DARWIN_64_BIT_INO_T */
 
 #define MNT_EXT_ROOT_DATA_VOL      0x00000001      /* Data volume of root volume group */
+#define MNT_EXT_FSKIT              0x00000002      /* this is an FSKit mount */
 
 #define __DARWIN_STRUCT_STATFS64 { \
 	uint32_t	f_bsize;        /* fundamental file system block size */ \
@@ -228,6 +232,7 @@ struct vfsstatfs {
 #define MNT_NOUSERXATTR 0x01000000      /* Don't allow user extended attributes */
 #define MNT_DEFWRITE    0x02000000      /* filesystem should defer writes */
 #define MNT_MULTILABEL  0x04000000      /* MAC support for individual labels */
+#define MNT_NOFOLLOW    0x08000000      /* don't follow symlink when resolving mount point */
 #define MNT_NOATIME             0x10000000      /* disable update of file access time */
 #define MNT_SNAPSHOT    0x40000000 /* The mount is a snapshot */
 #define MNT_STRICTATIME 0x80000000      /* enable strict update of file access time */
@@ -247,7 +252,8 @@ struct vfsstatfs {
 	                MNT_ROOTFS	| MNT_DOVOLFS	| MNT_DONTBROWSE | \
 	                MNT_IGNORE_OWNERSHIP | MNT_AUTOMOUNTED | MNT_JOURNALED | \
 	                MNT_NOUSERXATTR | MNT_DEFWRITE	| MNT_MULTILABEL | \
-	                MNT_NOATIME | MNT_STRICTATIME | MNT_SNAPSHOT | MNT_CPROTECT)
+	                MNT_NOFOLLOW | MNT_NOATIME | MNT_STRICTATIME | \
+	                MNT_SNAPSHOT | MNT_CPROTECT)
 /*
  * External filesystem command modifier flags.
  * Unmount can use the MNT_FORCE flag.
@@ -289,13 +295,6 @@ struct vfsstatfs {
 #define MNT_DWAIT       4       /* synchronized I/O data integrity completion */
 
 
-#if !defined(KERNEL) && !defined(_KERN_SYS_KERNELTYPES_H_) /* also defined in kernel_types.h */
-struct mount;
-typedef struct mount * mount_t;
-struct vnode;
-typedef struct vnode * vnode_t;
-#endif
-
 /* Reserved fields preserve binary compatibility */
 struct vfsconf {
 	uint32_t vfc_reserved1;         /* opaque */
@@ -324,7 +323,7 @@ struct vfsidctl {
  * New style VFS sysctls, do not reuse/conflict with the namespace for
  * private sysctls.
  */
-#define VFS_CTL_STATFS  0x00010001      /* statfs */
+#define VFS_CTL_OSTATFS 0x00010001      /* old legacy statfs */
 #define VFS_CTL_UMOUNT  0x00010002      /* unmount */
 #define VFS_CTL_QUERY   0x00010003      /* anything wrong? (vfsquery) */
 #define VFS_CTL_NEWADDR 0x00010004      /* reconnect to new address */
@@ -334,6 +333,17 @@ struct vfsidctl {
 #define VFS_CTL_DISC    0x00010008      /* server disconnected */
 #define VFS_CTL_SERVERINFO  0x00010009  /* information about fs server */
 #define VFS_CTL_NSTATUS 0x0001000A      /* netfs mount status */
+#define VFS_CTL_STATFS64 0x0001000B     /* statfs64 */
+
+/*
+ * Automatically select the correct VFS_CTL_*STATFS* flavor based
+ * on what "struct statfs" layout the client will use.
+ */
+#if __DARWIN_64_BIT_INO_T
+#define VFS_CTL_STATFS  VFS_CTL_STATFS64
+#else
+#define VFS_CTL_STATFS  VFS_CTL_OSTATFS
+#endif
 
 struct vfsquery {
 	u_int32_t       vq_flags;
@@ -373,8 +383,9 @@ struct netfs_status {
 #define VQ_NEARLOWDISK          0x2000  /* Above lowdisk and below desired disk space */
 #define VQ_DESIRED_DISK         0x4000  /* the desired disk space */
 #define VQ_FREE_SPACE_CHANGE    0x8000  /* free disk space has significantly changed */
-#define VQ_FLAG10000    0x10000  /* placeholder */
-
+#define VQ_PURGEABLE_SPACE_CHANGE  0x10000  /* purgeable disk space has significantly changed */
+#define VQ_IDLE_PURGE_NOTIFY       0x20000  /* Above nearlowdisk and below desired disk space */
+#define VQ_FLAG40000               0x40000  /* placeholder */
 
 
 
@@ -391,36 +402,54 @@ struct fhandle {
 };
 typedef struct fhandle  fhandle_t;
 
+/*
+ * Cryptex authentication
+ * Note: these 2 enums are used in conjunction, graftdmg_type is used for authentication while grafting
+ * cryptexes and cryptex_auth_type is currently used for authentication while mounting generic
+ * cryptexes. We need to make sure we do not use the reserved values in each for a new authentication type.
+ */
+// bump up the version for any change that has kext dependency
+#define CRYPTEX_AUTH_STRUCT_VERSION 2
+OS_ENUM(graftdmg_type, uint32_t,
+    GRAFTDMG_CRYPTEX_BOOT = 1,
+    GRAFTDMG_CRYPTEX_PREBOOT = 2,
+    GRAFTDMG_CRYPTEX_DOWNLEVEL = 3,
+    GRAFTDMG_CRYPTEX_AUTH_ENV_GENERIC = 4,
+    // Reserved: CRYPTEX1_AUTH_ENV_GENERIC_SUPPLEMENTAL = 5,
+    GRAFTDMG_CRYPTEX_PDI_NONCE = 6,
+    GRAFTDMG_CRYPTEX_EFFECTIVE_AP = 7,
+    GRAFTDMG_CRYPTEX_MOBILE_ASSET = 8,
+    GRAFTDMG_CRYPTEX_MOBILE_ASSET_WITH_CODE = 9,
+    // Update this when a new type is added
+    GRAFTDMG_CRYPTEX_MAX = 9);
+
+OS_ENUM(cryptex_auth_type, uint32_t,
+    // Reserved: GRAFTDMG_CRYPTEX_BOOT = 1,
+    // Reserved: GRAFTDMG_CRYPTEX_PREBOOT = 2,
+    // Reserved: GRAFTDMG_CRYPTEX_DOWNLEVEL = 3,
+    CRYPTEX1_AUTH_ENV_GENERIC = 4,
+    CRYPTEX1_AUTH_ENV_GENERIC_SUPPLEMENTAL = 5,
+    CRYPTEX_AUTH_PDI_NONCE = 6,
+    // Reserved: GRAFTDMG_CRYPTEX_EFFECTIVE_AP = 7,
+    CRYPTEX_AUTH_MOBILE_ASSET = 8,
+    CRYPTEX_AUTH_MOBILE_ASSET_WITH_CODE = 9,
+    // Update this when a new type is added
+    CRYPTEX_AUTH_MAX = 9);
+
 
 __BEGIN_DECLS
 int     fhopen(const struct fhandle *, int);
-#ifndef LIBC_ALIAS_FSTATFS
 int     fstatfs(int, struct statfs *) __DARWIN_INODE64(fstatfs);
-#else /* LIBC_ALIAS_FSTATFS */
-int     fstatfs(int, struct statfs *) LIBC_INODE64(fstatfs);
-#endif /* !LIBC_ALIAS_FSTATFS */
 #if !__DARWIN_ONLY_64_BIT_INO_T
 int     fstatfs64(int, struct statfs64 *) __OSX_AVAILABLE_BUT_DEPRECATED(__MAC_10_5, __MAC_10_6, __IPHONE_NA, __IPHONE_NA);
 #endif /* !__DARWIN_ONLY_64_BIT_INO_T */
 int     getfh(const char *, fhandle_t *);
-#ifndef LIBC_ALIAS_GETFSSTAT
 int     getfsstat(struct statfs *, int, int) __DARWIN_INODE64(getfsstat);
-#else /* LIBC_ALIAS_GETFSSTAT */
-int     getfsstat(struct statfs *, int, int) LIBC_INODE64(getfsstat);
-#endif /* !LIBC_ALIAS_GETFSSTAT */
 #if !__DARWIN_ONLY_64_BIT_INO_T
 int     getfsstat64(struct statfs64 *, int, int) __OSX_AVAILABLE_BUT_DEPRECATED(__MAC_10_5, __MAC_10_6, __IPHONE_NA, __IPHONE_NA);
 #endif /* !__DARWIN_ONLY_64_BIT_INO_T */
-#ifndef LIBC_ALIAS_GETMNTINFO
 int     getmntinfo(struct statfs **, int) __DARWIN_INODE64(getmntinfo);
-#else /* LIBC_ALIAS_GETMNTINFO */
-int     getmntinfo(struct statfs **, int) LIBC_INODE64(getmntinfo);
-#endif /* !LIBC_ALIAS_GETMNTINFO */
-#ifndef LIBC_ALIAS_GETMNTINFO_R_NP
 int     getmntinfo_r_np(struct statfs **, int) __DARWIN_INODE64(getmntinfo_r_np)
-#else /* LIBC_ALIAS_GETMNTINFO_R_NP */
-int     getmntinfo_r_np(struct statfs **, int) LIBC_INODE64(getmntinfo_r_np)
-#endif /* !LIBC_ALIAS_GETMNTINFO_R_NP */
 __OSX_AVAILABLE(10.13) __IOS_AVAILABLE(11.0)
 __TVOS_AVAILABLE(11.0) __WATCHOS_AVAILABLE(4.0);
 #if !__DARWIN_ONLY_64_BIT_INO_T
@@ -428,16 +457,53 @@ int     getmntinfo64(struct statfs64 **, int) __OSX_AVAILABLE_BUT_DEPRECATED(__M
 #endif /* !__DARWIN_ONLY_64_BIT_INO_T */
 int     mount(const char *, const char *, int, void *);
 int     fmount(const char *, int, int, void *) __OSX_AVAILABLE(10.13) __IOS_AVAILABLE(11.0) __TVOS_AVAILABLE(11.0) __WATCHOS_AVAILABLE(4.0);
-#ifndef LIBC_ALIAS_STATFS
 int     statfs(const char *, struct statfs *) __DARWIN_INODE64(statfs);
-#else /* LIBC_ALIAS_STATFS */
-int     statfs(const char *, struct statfs *) LIBC_INODE64(statfs);
-#endif /* !LIBC_ALIAS_STATFS */
 #if !__DARWIN_ONLY_64_BIT_INO_T
 int     statfs64(const char *, struct statfs64 *) __OSX_AVAILABLE_BUT_DEPRECATED(__MAC_10_5, __MAC_10_6, __IPHONE_NA, __IPHONE_NA);
 #endif /* !__DARWIN_ONLY_64_BIT_INO_T */
 int     unmount(const char *, int);
+int     funmount(int, int) __OSX_AVAILABLE(16.0) __IOS_AVAILABLE(19.0) __TVOS_AVAILABLE(19.0) __WATCHOS_AVAILABLE(12.0);
 int     getvfsbyname(const char *, struct vfsconf *);
+int     pivot_root(const char *, const char *) __OSX_AVAILABLE(10.16);
+int     graftdmg(int, const char *, uint32_t, graftdmg_args_un *) __OSX_AVAILABLE(13.0) __IOS_AVAILABLE(16.0);
+int     ungraftdmg(const char *, uint64_t) __OSX_AVAILABLE(13.0) __IOS_AVAILABLE(16.0);
 __END_DECLS
+
+
+
+/* statfs_ext() / fstatfs_ext() flags */
+#define STATFS_EXT_NOBLOCK  0x0001
+
+/*!
+ * @function statfs_ext
+ * @abstract Retrieve filesystem statistics with extended options.
+ * @discussion Similar to statfs(), this function provides information about a mounted filesystem.
+ *     It supports additional flags for enhanced control and customization of the returned data.
+ * @param path The path to the mounted filesystem.
+ * @param buf A pointer to a statfs structure where the filesystem statistics will be stored.
+ * @param flags Bitwise OR of flags to modify function behavior. Supported flags include:
+ *     `STATFS_EXT_NOBLOCK`: Fetch information only from the VFS, without querying the underlying filesystem.
+ *     Note that only a subset of the statfs structure will be populated:
+ *     f_fsid, f_owner, f_type, f_flags, f_fssubtype, f_fstypename, f_mntonname, f_mntfromname and f_flags_ext.
+ * @return: On success, returns 0 and fills buf with filesystem statistics.
+ *     On error, returns -1 and sets errno to indicate the error.
+ */
+int     statfs_ext(const char *path, struct statfs *buf, int flags);
+
+/*!
+ * @function fstatfs_ext
+ * @abstract Retrieve filesystem statistics for a file descriptor with extended options..
+ * @discussion Similar to fstatfs(), this function provides information about a mounted filesystem.
+ *     It supports additional flags for enhanced control and customization of the returned data.
+ * @param fd The file descriptor for an open file.
+ * @param buf A pointer to a statfs structure where the filesystem statistics will be stored.
+ * @param flags Bitwise OR of flags to modify function behavior. Supported flags include:
+ *     `STATFS_EXT_NOBLOCK`: Fetch information only from the VFS, without querying the underlying filesystem.
+ *     Note that only a subset of the statfs structure will be populated:
+ *     f_fsid, f_owner, f_type, f_flags, f_fssubtype, f_fstypename, f_mntonname, f_mntfromname and f_flags_ext.
+ * @return: On success, returns 0 and fills buf with filesystem statistics.
+ *     On error, returns -1 and sets errno to indicate the error.
+ */
+int     fstatfs_ext(int fd, struct statfs *buf, int flags);
 
 #endif /* !_SYS_MOUNT_H_ */

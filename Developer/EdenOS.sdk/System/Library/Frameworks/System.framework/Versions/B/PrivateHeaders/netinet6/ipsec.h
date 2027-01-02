@@ -96,6 +96,15 @@
  */
 #define IPSEC_REPLAYWSIZE  32
 
+/*
+ * Maximum key sizes in bytes expected to be passed from userspace.
+ *
+ * These values are based on the NULL algorithms for AH and ESP,
+ * which both specify a keymax of 2048 bits.
+ */
+#define IPSEC_KEY_AUTH_MAX_BYTES    256
+#define IPSEC_KEY_ENCRYPT_MAX_BYTES 256
+
 /* statistics for ipsec processing */
 struct ipsecstat {
 	u_quad_t in_success __attribute__ ((aligned(8)));  /* succeeded inbound process */
@@ -119,7 +128,7 @@ struct ipsecstat {
 	/* security policy violation for outbound process */
 	u_quad_t out_nosa __attribute__ ((aligned(8)));     /* outbound SA is unavailable */
 	u_quad_t out_inval __attribute__ ((aligned(8)));    /* outbound process failed due to EINVAL */
-	u_quad_t out_nomem __attribute__ ((aligned(8)));     /* inbound processing failed due to ENOBUFS */
+	u_quad_t out_nomem __attribute__ ((aligned(8)));     /* outbound processing failed due to ENOBUFS */
 	u_quad_t out_noroute __attribute__ ((aligned(8)));  /* there is no route */
 	u_quad_t out_esphist[256] __attribute__ ((aligned(8)));
 	u_quad_t out_ahhist[256] __attribute__ ((aligned(8)));
@@ -133,6 +142,10 @@ struct ipsec_wake_pkt_info {
 	u_int32_t wake_pkt_spi;
 	u_int32_t wake_pkt_seq;
 	u_int16_t wake_pkt_len;
+};
+
+struct ipsec_wake_pkt_event_data {
+	uuid_string_t wake_uuid;
 };
 
 

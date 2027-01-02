@@ -53,12 +53,12 @@ SRCS = compat-43/FreeBSD/creat.c \
 CFLAGS += -U__DARWIN_UNIX03 -D__DARWIN_UNIX03=0 -U__DARWIN_64_BIT_INO_T \
 	-D__DARWIN_64_BIT_INO_T=0 -DBUILDING_VARIANT -DVARIANT_LEGACY \
 	-DHAVE_MBSTATE_T -D__isthreaded \
-	-I${.CURDIR:H}/include -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
+	-I${.CURDIR:H}/include -DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	-I${.CURDIR:H}/../private -I${.CURDIR:H}/fbsdcompat \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
 	-I${ROOT_BINARY_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
 	-I${.CURDIR:H}/gdtoa -I${.CURDIR:H}/../private/pthread \
-	-I${.CURDIR:H}/regex/TRE -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
+	-I${.CURDIR:H}/regex/TRE -idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
 	-include${.CURDIR:H}/fbsdcompat/_fbsd_compat_.h \
 	${CFLAGS.${.TARGET:T}}
 

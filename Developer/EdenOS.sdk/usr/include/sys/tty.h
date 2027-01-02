@@ -74,114 +74,8 @@
 #include <sys/termios.h>
 #include <sys/select.h>         /* For struct selinfo. */
 
-
-#ifdef KERNEL
-
-__BEGIN_DECLS
-#include <kern/locks.h>
-__END_DECLS
-
-/*
- * NetBSD Clists are actually ring buffers. The c_cc, c_cf, c_cl fields have
- * exactly the same behaviour as in true clists.
- * if c_cq is NULL, the ring buffer has no TTY_QUOTE functionality
- * (but, saves memory and cpu time)
- *
- * *DON'T* play with c_cs, c_ce, c_cq, or c_cl outside tty_subr.c!!!
- */
-struct clist {
-	int     c_cc;           /* count of characters in queue */
-	int     c_cn;           /* total ring buffer length */
-	u_char  *c_cf;          /* points to first character */
-	u_char  *c_cl;          /* points to next open character */
-	u_char  *c_cs;          /* start of ring buffer */
-	u_char  *c_ce;          /* c_ce + c_len */
-	u_char  *c_cq;          /* N bits/bytes long, see tty_subr.c */
-};
-
-#ifndef TTYCLSIZE
-#define TTYCLSIZE 1024
-#endif
-
-/*
- * Per-tty structure.
- *
- * Should be split in two, into device and tty drivers.
- * Glue could be masks of what to echo and circular buffer
- * (low, high, timeout).
- */
-struct tty {
-	lck_mtx_t       t_lock;         /* Per tty lock */
-
-	struct  clist t_rawq;           /* Device raw input queue. */
-	long    t_rawcc;                /* Raw input queue statistics. */
-	struct  clist t_canq;           /* Device canonical queue. */
-	long    t_cancc;                /* Canonical queue statistics. */
-	struct  clist t_outq;           /* Device output queue. */
-	long    t_outcc;                /* Output queue statistics. */
-	int     t_line;                 /* Interface to device drivers. */
-	dev_t   t_dev;                  /* Device. */
-	int     t_state;                /* Device and driver (TS*) state. */
-	int     t_flags;                /* Tty flags. */
-	int     t_timeout;              /* Timeout for ttywait() */
-	struct  pgrp *t_pgrp;           /* Foreground process group. */
-	struct  session *t_session;     /* Enclosing session. */
-	struct  selinfo t_rsel;         /* Tty read/oob select. */
-	struct  selinfo t_wsel;         /* Tty write select. */
-	struct  termios t_termios;      /* Termios state. */
-	struct  winsize t_winsize;      /* Window size. */
-	                                /* Start output. */
-	void    (*t_oproc)(struct tty *);
-	/* Stop output. */
-	void    (*t_stop)(struct tty *, int);
-	/* Set hardware state. */
-	int     (*t_param)(struct tty *, struct termios *);
-	void    *t_sc;                  /* XXX: net/if_sl.c:sl_softc. */
-	int     t_column;               /* Tty output column. */
-	int     t_rocount, t_rocol;     /* Tty. */
-	int     t_hiwat;                /* High water mark. */
-	int     t_lowat;                /* Low water mark. */
-	int     t_gen;                  /* Generation number. */
-	void    *t_iokit;               /* IOKit management */
-	int     t_refcnt;               /* reference count */
-};
-
-#define TTY_NULL (struct tty *)NULL
-
-#define t_cc            t_termios.c_cc
-#define t_cflag         t_termios.c_cflag
-#define t_iflag         t_termios.c_iflag
-#define t_ispeed        t_termios.c_ispeed
-#define t_lflag         t_termios.c_lflag
-#define t_min           t_termios.c_min
-#define t_oflag         t_termios.c_oflag
-#define t_ospeed        t_termios.c_ospeed
-#define t_time          t_termios.c_time
-
-
-#define TTIPRI  25                      /* Sleep priority for tty reads. */
-#define TTOPRI  26                      /* Sleep priority for tty writes. */
-
-/*
- * User data unfortunately has to be copied through buffers on the way to
- * and from clists.  The buffers are on the stack so their sizes must be
- * fairly small.
- */
-#define IBUFSIZ 384                     /* Should be >= max value of MIN. */
-#define OBUFSIZ 100
-
-#ifndef TTYHOG
-#define TTYHOG  1024
-#endif
-
-#define TTMAXHIWAT      roundup(2048, CBSIZE)
-#define TTMINHIWAT      roundup(100, CBSIZE)
-#define TTMAXLOWAT      256
-#define TTMINLOWAT      32
-#else
 struct tty;
 struct clist;
-#endif /* KERNEL */
 
 /* These flags are kept in t_state. */
 #define TS_SO_OLOWAT    0x00001         /* Wake up when output <= low water. */
@@ -221,7 +115,7 @@ struct clist;
 #endif
 
 #define TS_IOCTL_NOT_OK 0x1000000       /* Workaround <rdar://....> */
-#define TS_PGRPHUP      0x2000000       /* Don't change Foregroud process group */
+#define TS_REVOKE       0x2000000       /* Terminal getting revoked */
 
 
 /* Character type information. */
@@ -234,8 +128,8 @@ struct clist;
 #define RETURN          6
 
 struct speedtab {
-	int sp_speed;                   /* Speed. */
-	int sp_code;                    /* Code. */
+	int sp_speed;
+	int sp_code;
 };
 
 /* Modem control commands (driver). */
@@ -253,95 +147,5 @@ struct speedtab {
 #define TTY_OE          0x04000000      /* Overrun error */
 #define TTY_BI          0x08000000      /* Break condition */
 
-#ifdef KERNEL
-
-/* Unique sleep addresses. */
-#define TSA_CARR_ON(tp)         ((void *)&(tp)->t_rawq)
-#define TSA_HUP_OR_INPUT(tp)    ((void *)&(tp)->t_rawq.c_cf)
-#define TSA_OCOMPLETE(tp)       ((void *)&(tp)->t_outq.c_cl)
-#define TSA_OLOWAT(tp)          ((void *)&(tp)->t_outq)
-#define TSA_PTC_READ(tp)        ((void *)&(tp)->t_outq.c_cf)
-#define TSA_PTC_WRITE(tp)       ((void *)&(tp)->t_rawq.c_cl)
-#define TSA_PTS_READ(tp)        ((void *)&(tp)->t_canq)
-
-
-__BEGIN_DECLS
-
-int      b_to_q(const u_char *cp, int cc, struct clist *q);
-void     catq(struct clist *from, struct clist *to);
-void     clist_init(void);
-int      getc(struct clist *q);
-void     ndflush(struct clist *q, int cc);
-int      ndqb(struct clist *q, int flag);
-u_char  *firstc(struct clist *clp, int *c);
-u_char  *nextc(struct clist *q, u_char *cp, int *c);
-int      putc(int c, struct clist *q);
-int      q_to_b(struct clist *q, u_char *cp, int cc);
-int      unputc(struct clist *q);
-int      clalloc(struct clist *clp, int size, int quot);
-void     clfree(struct clist *clp);
-void    cinit(void);
-void    clrbits(u_char *cp, int off, int len);
-
-#ifdef KERNEL_PRIVATE
-void    tty_init(void);
-/*
- * The locked version of this function is used from routines which hold
- * the tty_lock(), such as ttcompat() in tty_compat.c
- */
-int     ttioctl_locked(struct tty *tp, u_long com, caddr_t data, int flag,
-    struct proc *p);
-
-int     ttcompat(struct tty *tp, u_long com, caddr_t data, int flag,
-    struct proc *p);
-#endif /* KERNEL_PRIVATE */
-
-void tty_lock(struct tty *tp);
-void tty_unlock(struct tty *tp);
-
-void     termioschars(struct termios *t);
-int      tputchar(int c, struct tty *tp);
-int      ttioctl(struct tty *tp, u_long com, caddr_t data, int flag,
-    struct proc *p);
-int      ttread(struct tty *tp, struct uio *uio, int flag);
-int      ttyselect(struct tty *tp, int rw, void * wql, struct proc *p);
-int      ttselect(dev_t dev, int rw, void * wql, struct proc *p);
-void     ttsetwater(struct tty *tp);
-int      ttspeedtab(int speed, struct speedtab *table);
-int      ttstart(struct tty *tp);
-void     ttwakeup(struct tty *tp);
-int      ttwrite(struct tty *tp, struct uio *uio, int flag);
-void     ttwwakeup(struct tty *tp);
-void     ttyblock(struct tty *tp);
-int      ttycheckoutq(struct tty *tp, int wait);
-int      ttyclose(struct tty *tp);      /* LEGACY: avoid using */
-void     ttyflush(struct tty *tp, int rw);
-void     ttyinfo(struct tty *tp);
-void     ttyinfo_locked(struct tty *tp);
-int      ttyinput(int c, struct tty *tp);
-int      ttylclose(struct tty *tp, int flag);
-int      ttymodem(struct tty *tp, int flag);
-int      ttyopen(dev_t device, struct tty *tp);
-int      ttysleep(struct tty *tp,
-    void *chan, int pri, const char *wmesg, int timeout);
-int      ttywait(struct tty *tp);
-struct tty *ttymalloc(void);
-void     ttyfree(struct tty *);
-void     ttysetpgrphup(struct tty *tp);
-void     ttyclrpgrphup(struct tty *tp);
-
-#ifdef XNU_KERNEL_PRIVATE
-extern void ttyhold(struct tty *tp);
-
-#define TTY_LOCK_OWNED(tp) LCK_MTX_ASSERT(&tp->t_lock, LCK_MTX_ASSERT_OWNED)
-#define TTY_LOCK_NOTOWNED(tp) LCK_MTX_ASSERT(&tp->t_lock, LCK_MTX_ASSERT_NOTOWNED)
-
-#define PTS_MAJOR 4
-#define PTC_MAJOR 5
-#endif /* defined(XNU_KERNEL_PRIVATE) */
-
-__END_DECLS
-
-#endif /* KERNEL */
 
 #endif /* !_SYS_TTY_H_ */

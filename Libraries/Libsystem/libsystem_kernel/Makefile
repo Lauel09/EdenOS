@@ -21,6 +21,7 @@ CFLAGS.os_nexus.o = -fno-builtin
 CFLAGS.cpu_copy_in_cksum_gen.o = -fno-builtin
 CFLAGS.cpu_in_cksum_gen.o = -fno-builtin
 CFLAGS.os_channel_event.o = -fno-builtin
+CFLAGS.os_log_coprocessor.o = -I${XNU}/libkern
 
 CFLAGS = \
 	--sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
@@ -29,10 +30,11 @@ CFLAGS = \
 	-Wno-nullability-completeness -no-cpp-precomp -nostdlib \
 	-fdollars-in-identifiers -fno-common -fno-stack-protector \
 	-fno-stack-check -momit-leaf-frame-pointer \
-	-D__DARWIN_VERS_1050 -DLIBSYSCALL_INTERFACE -DSYSCALL_PRE1050 \
+	-D__DARWIN_VERS_1050 -DLIBSYSCALL_INTERFACE \
 	-DNO_SYSCALL_LEGACY -DCF_OPEN_SOURCE -DCF_EXCLUDE_CSTD_HEADERS \
 	-DDEBUG -D_FORTIFY_SOURCE=0 -DDARWIN_C_SOURCE=DARWIN_C_FULL \
 	-DPRIVATE -DTARGET_OS_BRIDGE=0 -D__DARWIN_UNIX03 \
+	-DXNU_PLATFORM_MacOSX \
 	-I${XNU}/bsd -I${XNU}/libsyscall/mach -I${.OBJDIR} \
 	-I${XNU}/libsyscall/os \
 	-I${XNU}/libsyscall/wrappers/spawn \
@@ -58,7 +60,6 @@ ACFLAGS = -x assembler-with-cpp ${CFLAGS}
 
 # legacy syscalls
 SRCS = \
-	d7_mach.c \
 	legacy/accept.c \
 	legacy/bind.c \
 	legacy/getattrlist.c \
@@ -75,7 +76,6 @@ SRCS = \
 	legacy/connect.c \
 	legacy/mprotect.c \
 	legacy/msync.c \
-	legacy/open.c \
 	legacy/select-pre1050.c \
 	legacy/select.c \
 	legacy/getaudit.c
@@ -93,6 +93,8 @@ SRCS += \
 SRCS += \
 	cancelable/pselect-darwinext-cancel.c \
 	cancelable/pselect-darwinext.c \
+	open-base.c \
+	cancelable/open.c \
 	cancelable/fcntl.c \
 	cancelable/fcntl-cancel.c \
 	cancelable/select.c \
@@ -161,6 +163,17 @@ SRCS += \
 	kdebug_trace.c \
 	reboot.c \
 	csr.c \
+	event_wrappers.c \
+	exclaves.c \
+	os_log_coprocessor.c \
+	x18.c \
+	kern_debug.c \
+	nfsclnt.c \
+	statfs_ext.c \
+	system-version-compat-support.c \
+	system-version-compat.c \
+	spawn/posix_spawn_filtering.c \
+	_libc_weak_funcptr.c \
 	init_cpu_capabilities.c \
 	__commpage_gettimeofday.c \
 	__get_cpu_capabilities.s \
@@ -176,10 +189,7 @@ SRCS += \
 	alloc_once.c \
 	log_data.c
 
-# Z7: Apple's task_read/inspect_for_pid (BSD syscalls 539/538, xnu
-# bsd/sys/proc.h + bsd/sys/syscall.h).  Raw stubs; see z7_task_read_for_pid.s.
-SRCS += z7_task_read_for_pid.s
-SRCS += c29_kernel.c
+# Names macOS exports that the public xnu sources do not define
 SRCS += c52_kernel.c
 SRCS += c62_kernel.c
 
@@ -211,6 +221,9 @@ SRCS += \
 	string.c \
 	mach_legacy.c \
 	mach_right.c \
+	mach_eventlink.c \
+	task.c \
+	vm_reclaim.c \
 	thread_act.c \
 	mach_port.c \
 	mach_vm.c
@@ -220,7 +233,7 @@ LDFLAGS = \
 	-umbrella System -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-L${EDEN_SDKROOT}/usr/lib/system \
 	-Wl,-install_name,/usr/lib/system/libsystem_kernel.dylib \
-	-Wl,-current_version,6153.0.168 -Wl,-compatibility_version,1.0.0
+	-Wl,-current_version,12377.121.6 -Wl,-compatibility_version,1.0.0
 
 # arm64 (lane A3): mig -arch and libsyscall's ARCHS scripts expect the
 # Mach-O spelling "arm64", not this tree's ${CpuArch} "aarch64" (clang/mig
@@ -228,18 +241,17 @@ LDFLAGS = \
 # mig/ARCHS uses only; ${CpuArch} directory names below are unchanged.
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 MIGARCH = arm64
-# -I${XNU}/bsd makes <sys/cdefs.h> leave __DARWIN_ONLY_64_BIT_INO_T
-# undefined -> $INODE64 references (no such alias on arm64); same
-# workaround as objc4/dyld until the Kernel cdefs.h arch default lands.
-CFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
-# Platforms/MacOSX/arm64/syscall.map is missing in Kernel/xnu (A1-owned);
-# the libsyscalls.a recipe below stages syscall-arm64.map (beside this
-# Makefile) plus the generic map into ${.OBJDIR}/platforms for arm64.
-PLATFORMS_DIR = ${.OBJDIR}/platforms
 .else
 MIGARCH = ${CpuArch}
-PLATFORMS_DIR = ${XNU}/libsyscall/Platforms
+# The pre-10.5 select and friends exist on Intel only.
+CFLAGS += -DSYSCALL_PRE1050
 .endif
+PLATFORMS_DIR = ${XNU}/libsyscall/Platforms
+
+MIG_STUBS = clock clock_priv clock_reply exc host_priv host_security \
+	mach_eventlink mach_host mach_port mach_vm mach_voucher memory_entry \
+	notify processor processor_set restartable servers/netname task \
+	thread_act vm_map
 
 MIG_FLAGS = -novouchers -arch ${MIGARCH} -cc ${MIGCC} \
 	-I${EDEN_SDKROOT}/usr/include -I${EDEN_SDKROOT}/usr/local/include \
@@ -263,21 +275,10 @@ copy_defs: ${MACH_DEFS}
 	mkdir -p ${EDEN_SDKROOT}${SLF}/${SYSPRIVHDR}/mach
 	cp -f ${MACH_DEFS} ${EDEN_SDKROOT}${SLF}/${SYSPRIVHDR}/mach/
 
-# syscall-arm64.map is an arm64-only staging input: depend on (and
-# stage) it only for arm64, so an x86_64 build never needs it and a
-# missing map on arm64 fails at make level instead of being skipped.
-.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-SYSCALL_ARM64_MAP = ${.CURDIR}/syscall-arm64.map
-.else
-SYSCALL_ARM64_MAP =
-.endif
-
 # Generate syscall stubs - 24614EF311E7C98600E78584 libsyscalls.a
-${.OBJDIR}/libsyscalls.a: ${XNU}/bsd/kern/syscalls.master copy_defs ${XNU}/libsyscall/Platforms/syscall.map ${SYSCALL_ARM64_MAP}
-	mkdir -p ${.OBJDIR}/platforms/MacOSX/arm64 ${.OBJDIR}/sys
-	cp -f ${XNU}/libsyscall/Platforms/syscall.map ${.OBJDIR}/platforms/
+${.OBJDIR}/libsyscalls.a: ${XNU}/bsd/kern/syscalls.master copy_defs ${XNU}/libsyscall/Platforms/syscall.map
+	mkdir -p ${.OBJDIR}/sys
 	test -s ${XNU}/libsyscall/Platforms/syscall.map
-	if [ "${MIGARCH}" = arm64 ]; then test -s ${.CURDIR}/syscall-arm64.map && cp -f ${.CURDIR}/syscall-arm64.map ${.OBJDIR}/platforms/MacOSX/arm64/syscall.map && test -s ${.OBJDIR}/platforms/MacOSX/arm64/syscall.map; fi
 	env SDKROOT=${EDEN_SDKROOT} BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	${DEVELOPER_DIR_ENV} \
 	PATH="${PATH}:${TOOLS}" ARCHS=${MIGARCH} SRCROOT=${XNU}/libsyscall \
@@ -304,25 +305,28 @@ ${.OBJDIR}/libmach.a: ${MACH_DEFS}
 	BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	${DEVELOPER_DIR_ENV} PATH="${PATH}:${TOOLS}" \
 	CFLAGS="${CFLAGS}" ${XNU}/libsyscall/xcodescripts/mach_install_mig.sh
-# mach_install_mig.sh intentionally runs mig with a 32-bit MACHINE_ARCH and
-# -DLIBSYSCALL_INTERFACE to generate headers, leaving 32-bit-subsystem (3800)
-# vm_mapUser.c behind in OBJROOT.  Regenerate LP64 Mach VM MIG user stubs for
-# the target 64-bit arch without -DLIBSYSCALL_INTERFACE so vm_map.defs defines
-# _MACH_VM_PUBLISH_AS_LOCAL_ and routes vm_region_64 / vm_region_recurse_64 /
-# vm_* through subsystem 4800 (mach_vm_subsystem) instead of vm32_map_subsystem
-# (3800), which rejects 64-bit requests with MIG_BAD_ARGUMENTS (-304).
+# mach_install_mig.sh runs mig for a 32-bit architecture to generate the public
+# headers and leaves 32-bit stubs behind in OBJROOT.  Generate the stubs again
+# for the real architecture, from the .defs Apple's libsystem_kernel target
+# lists and without -DLIBSYSCALL_INTERFACE, as that target does.  The vm_* calls
+# then use subsystem 4800 (3800 rejects 64-bit requests with MIG_BAD_ARGUMENTS).
+	set -e; \
 	MIG=$$(env ${DEVELOPER_DIR_ENV} PATH="${PATH}:${TOOLS}" xcrun -sdk "${EDEN_SDKROOT}" -find mig); \
 	MIGCC=$$(env ${DEVELOPER_DIR_ENV} PATH="${PATH}:${TOOLS}" xcrun -sdk "${EDEN_SDKROOT}" -find cc); \
-	env MIGCC="$$MIGCC" "$$MIG" -novouchers -arch ${MIGARCH} -cc "$$MIGCC" \
-	  -header ${.OBJDIR}/obj/vm_map_lp64_user.h -server /dev/null \
-	  -user ${.OBJDIR}/obj/vm_mapUser.c \
-	  -mmacos-version-min=${MACOS_VERSION_MIN} \
-	  -I${EDEN_SDKROOT}/usr/include -I${EDEN_SDKROOT}/usr/local/include \
-	  ${XNU}/libsyscall/mach/vm_map.defs
+	for n in ${MIG_STUBS}; do \
+	  b=$${n##*/}; \
+	  env MIGCC="$$MIGCC" "$$MIG" -novouchers -arch ${MIGARCH} -cc "$$MIGCC" \
+	    -header ${.OBJDIR}/obj/$${b}_user.h -sheader ${.OBJDIR}/obj/$${b}_server.h \
+	    -user ${.OBJDIR}/obj/$${b}User.c -server ${.OBJDIR}/obj/$${b}Server.c \
+	    -mmacos-version-min=${MACOS_VERSION_MIN} \
+	    -I${EDEN_SDKROOT}${SLF}/${SYSPRIVHDR} \
+	    -I${EDEN_SDKROOT}/usr/local/include -I${EDEN_SDKROOT}/usr/include \
+	    -DKOBJECT_SERVER ${XNU}/libsyscall/mach/$$n.defs; \
+	done
 # mig leaves the OOL-ports descriptor's copy field uninitialized, and the
 # kernel rejects anything but PHYSICAL/VIRTUAL copy with MACH_SEND_INVALID_TYPE
 # (ipc_kmsg.c ipc_kmsg_copyin_ool_ports_descriptor).  Initialize it.
-	set -e; for f in ${.OBJDIR}/obj/*User.c; \
+	set -e; for f in ${.OBJDIR}/obj/*User.c ${.OBJDIR}/obj/excServer.c; \
 	do \
 	    sed -E -e 's|^([[:space:]]*)([A-Za-z_][A-Za-z0-9_]*->[A-Za-z0-9_]+\.)(type = MACH_MSG_OOL_PORTS_DESCRIPTOR;)|\1\2\3 \2copy = MACH_MSG_PHYSICAL_COPY;|' $$f > $$f.new && mv $$f.new $$f; \
 	    ${CC} ${CFLAGS} -o $$f.o -c $$f; \
@@ -343,7 +347,7 @@ ${.OBJDIR}/lib${LIB}.dylib: ${.OBJDIR}/_libc_funcptr.o lib${LIB}.a
 	  -Wl,-force_load,${.OBJDIR}/libkernel.a \
 	  -Wl,-force_load,${.OBJDIR}/_libc_funcptr.o \
 	  -Wl,-install_name,/usr/lib/system/libsystem_kernel.dylib \
-	  -Wl,-current_version,6153.0.168 \
+	  -Wl,-current_version,12377.121.6 \
 	  -Wl,-compatibility_version,1.0.0 \
 	  -L${EDEN_SDKROOT}/usr/lib/system -lsystem_c -ldyld
 	cp -f ${.TARGET} ${EDEN_SDKROOT}/usr/lib/system/

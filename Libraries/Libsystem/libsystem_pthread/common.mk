@@ -20,7 +20,7 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -momit-leaf-frame-pointer \
 	-D__DARWIN_NON_CANCELABLE -D__DARWIN_VERS_1050 -D_FORTIFY_SOURCE=0 \
 	-D__PTHREAD_BUILDING_PTHREAD__ -D__PTHREAD_EXPOSE_INTERNALS__ \
 	-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1 \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
+	-DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	-I${LIBSYSBIN}/libsystem_kernel/mig_hdr/include \
 	-I${LIBSYSBIN}/libsystem_kernel/mig_hdr/local/include \
 	-I${.CURDIR} -I${.CURDIR}/private -I${.CURDIR}/../private \

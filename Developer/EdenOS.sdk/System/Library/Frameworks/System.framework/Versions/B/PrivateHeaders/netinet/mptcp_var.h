@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012-2017 Apple Inc. All rights reserved.
+ * Copyright (c) 2012-2020 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -31,11 +31,13 @@
 
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <netinet/tcp_private.h>
+#include <sys/_types/_uuid_t.h>
 
 
 typedef struct mptcp_flow {
-	size_t                  flow_len;
-	size_t                  flow_tcpci_offset;
+	uint64_t                flow_len;
+	uint64_t                flow_tcpci_offset;
 	uint32_t                flow_flags;
 	sae_connid_t            flow_cid;
 	struct sockaddr_storage flow_src;
@@ -47,9 +49,9 @@ typedef struct mptcp_flow {
 } mptcp_flow_t;
 
 typedef struct conninfo_mptcp {
-	size_t          mptcpci_len;
-	size_t          mptcpci_flow_offset;    /* offsetof first flow */
-	size_t          mptcpci_nflows;         /* number of subflows */
+	uint64_t        mptcpci_len;
+	uint64_t        mptcpci_flow_offset;    /* offsetof first flow */
+	uint64_t        mptcpci_nflows;         /* number of subflows */
 	uint32_t        mptcpci_state;          /* MPTCP level state */
 	uint32_t        mptcpci_mpte_flags;     /* Session flags */
 	uint32_t        mptcpci_flags;          /* MPTCB flags */
@@ -66,7 +68,6 @@ typedef struct conninfo_mptcp {
 
 	/* Receive side */
 	uint64_t        mptcpci_rcvnxt;         /* Next expected DSN */
-	uint64_t        mptcpci_rcvatmark;      /* Session level rcvnxt */
 	uint64_t        mptcpci_ridsn;          /* Peer's IDSN */
 	uint32_t        mptcpci_rcvwnd;         /* Receive window */
 

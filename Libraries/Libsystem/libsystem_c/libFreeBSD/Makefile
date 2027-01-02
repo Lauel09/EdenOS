@@ -467,9 +467,9 @@ SRCS := ${SRCS:Ngen/FreeBSD/getmntinfo64.c}
 
 SLF = /System/Library/Frameworks
 CFLAGS += -DHAVE_STDINT_H -D__isthreaded -DPRIVATE -I${.CURDIR:H}/include \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
+	-DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	-I${ROOT_BINARY_DIR}/Kernel/xnu/EXPORT_HDRS/bsd \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
 	-I${.CURDIR:H}/fbsdcompat \
 	-I${.CURDIR:H}/gdtoa \
 	-I${.CURDIR:H}/gdtoa/FreeBSD \
@@ -480,12 +480,12 @@ CFLAGS += -DHAVE_STDINT_H -D__isthreaded -DPRIVATE -I${.CURDIR:H}/include \
 	-I${.CURDIR:H}/../libsystem_info/gen.subproj \
 	-I${.CURDIR:H}/../libsystem_notify \
 	-I${.CURDIR:H}/../libsystem_blocks \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/spawn \
         -I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/libproc \
 	-I${SDK_SOURCE_DIR}/usr/include \
 	-I${SDK_SOURCE_DIR}/usr/include -I${SDK_SOURCE_DIR}/usr/include/arpa \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS \
 	-Wimplicit-fallthrough -Wno-unknown-pragmas -Wno-assume \
 	-Wformat-nonliteral -Wno-vla-extension -Wundef-prefix=SUPPORT_ \
 	-include${.CURDIR}/../fbsdcompat/_fbsd_compat_.h \

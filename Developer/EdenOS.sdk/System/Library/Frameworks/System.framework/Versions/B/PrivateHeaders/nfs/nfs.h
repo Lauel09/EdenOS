@@ -70,6 +70,13 @@
 
 #include <sys/appleapiopts.h>
 #include <sys/cdefs.h>
+#include <sys/socket.h>
+#include <sys/mount.h>
+#include <sys/ioccom.h>
+
+
+#include <nfs/rpcv2.h>
+#include <nfs/nfsproto.h>
 
 #ifdef __APPLE_API_PRIVATE
 /*
@@ -91,6 +98,7 @@ extern int nfs_ticks;
 #define NFS_MAXATTRTIMO 60
 #define NFS_MINDIRATTRTIMO 5            /* directory attribute cache timeout in sec */
 #define NFS_MAXDIRATTRTIMO 60
+#define NFS_MAXPORT     0xffff
 #define NFS_IOSIZE      (1024 * 1024)   /* suggested I/O size */
 #define NFS_RWSIZE      32768           /* Def. read/write data size <= 32K */
 #define NFS_WSIZE       NFS_RWSIZE      /* Def. write data size <= 32K */
@@ -116,6 +124,10 @@ extern int nfs_ticks;
 #define NFS_TPRINTF_INITIAL_DELAY       5
 #define NFS_TPRINTF_DELAY               30
 
+/* NFS client mount timeouts */
+#define NFS_MOUNT_TIMEOUT               30
+#define NFS_MOUNT_QUICK_TIMEOUT         8
+
 /*
  * Oddballs
  */
@@ -124,6 +136,8 @@ extern int nfs_ticks;
 #define NFSRV_NDMAXDATA(n) \
 	        (((n)->nd_vers == NFS_VER3) ? (((n)->nd_nam2) ? \
 	         NFS_MAXDGRAMDATA : NFSRV_MAXDATA) : NFS_V2MAXDATA)
+#define NFS_PORT_INVALID(port) \
+	(((port) > NFS_MAXPORT) || ((port) < 0))
 
 /*
  * The IO_METASYNC flag should be implemented for local file systems.
@@ -144,13 +158,13 @@ extern int nfs_ticks;
  * Note that some of these structures come out of their own nfs zones.
  */
 #define NFS_NODEALLOC   1024
-#define NFS_MNTALLOC    1024
+#define NFS_MNTALLOC    2048
 #define NFS_SVCALLOC    512
 
 #define NFS_ARGSVERSION_XDR     88      /* NFS mount args are in XDR format */
 
 #define NFS_XDRARGS_VERSION_0   0
-#define NFS_MATTR_BITMAP_LEN    1               /* length of mount attributes bitmap */
+#define NFS_MATTR_BITMAP_LEN    2               /* length of mount attributes bitmap */
 #define NFS_MFLAG_BITMAP_LEN    1               /* length of mount flags bitmap */
 
 /* NFS mount attributes */
@@ -186,6 +200,10 @@ extern int nfs_ticks;
 #define NFS_MATTR_LOCAL_NFS_PORT        29      /* Unix domain socket for NFS protocol */
 #define NFS_MATTR_LOCAL_MOUNT_PORT      30      /* Unix domain socket for MOUNT protocol */
 #define NFS_MATTR_SET_MOUNT_OWNER       31      /* Set owner of mount point */
+#define NFS_MATTR_READLINK_NOCACHE      32      /* Readlink nocache mode */
+#define NFS_MATTR_ATTRCACHE_ROOTDIR_MIN 33      /* minimum attribute cache time for root dir */
+#define NFS_MATTR_ATTRCACHE_ROOTDIR_MAX 34      /* maximum attribute cache time for root dir */
+#define NFS_MATTR_ACCESS_CACHE          35      /* Access cache size */
 
 /* NFS mount flags */
 #define NFS_MFLAG_SOFT                  0       /* soft mount (requests fail if unresponsive) */
@@ -206,8 +224,8 @@ extern int nfs_ticks;
 #define NFS_MFLAG_NOQUOTA               15      /* don't support QUOTA requests */
 #define NFS_MFLAG_MNTUDP                16      /* MOUNT protocol should use UDP */
 #define NFS_MFLAG_MNTQUICK              17      /* use short timeouts while mounting */
-/*                                      18         reserved */
 #define NFS_MFLAG_NOOPAQUE_AUTH         19      /* don't make the mount AUTH_OPAQUE. Used by V3 */
+#define NFS_MFLAG_SKIP_RENEW            20      /* don't send OP_RENEW when no files are opened. Used by V4 */
 
 /* Macros for packing and unpacking packed versions */
 #define PVER2MAJOR(M) ((uint32_t)(((M) >> 16) & 0xffff))
@@ -219,6 +237,25 @@ extern int nfs_ticks;
 #define NFS_LOCK_MODE_DISABLED          1       /* do not support advisory file locking */
 #define NFS_LOCK_MODE_LOCAL             2       /* perform advisory file locking locally */
 
+#define NFS_STRLEN_INT(str) \
+	        (int)strnlen(str, INT_MAX)
+#define NFS_UIO_ADDIOV(a_uio, a_baseaddr, a_length) \
+	        assert(a_length <= UINT32_MAX); uio_addiov(a_uio, a_baseaddr, (uint32_t)(a_length));
+#define NFS_BZERO(off, bytes) \
+	do { \
+	        uint32_t bytes32 = bytes > UINT32_MAX ? UINT32_MAX : (uint32_t)(bytes); \
+	        bzero(off, bytes32); \
+	        if (bytes > UINT32_MAX) { \
+	                bzero(off + bytes32, (uint32_t)(bytes - UINT32_MAX)); \
+	        } \
+	} while(0);
+#define NFS_ZFREE(zone, ptr) \
+	do { \
+	        if ((ptr)) { \
+	                zfree((zone), (ptr)); \
+	                (ptr) = NULL; \
+	        } \
+	} while (0); \
 
 /* Supported encryption types for kerberos session keys */
 typedef enum  nfs_supported_kerberos_etypes {
@@ -242,7 +279,7 @@ struct nfs_etype {
 struct nfs_args {
 	int             version;        /* args structure version number */
 	struct sockaddr *addr;          /* file server address */
-	int             addrlen;        /* length of address */
+	uint8_t         addrlen;        /* length of address */
 	int             sotype;         /* Socket type */
 	int             proto;          /* and Protocol */
 	u_char          *fh;            /* File handle to be mounted */
@@ -350,7 +387,7 @@ struct nfs_exphandle {
 	uint32_t        nxh_expid;              /* Export ID */
 	uint16_t        nxh_flags;              /* export handle flags */
 	uint8_t         nxh_reserved;           /* future use */
-	uint8_t         nxh_fidlen;             /* length of File ID */
+	uint32_t        nxh_fidlen;             /* length of File ID */
 };
 
 /* nxh_flags */
@@ -427,7 +464,7 @@ struct nfs_export_args {
 /* descriptor describing following records */
 struct nfs_export_stat_desc {
 	uint32_t rec_vers;              /* version of export stat records */
-	uint32_t rec_count;             /* total record count */
+	uint64_t rec_count;             /* total record count */
 }__attribute__((__packed__));
 
 /* export stat record containing path and stat counters */
@@ -452,8 +489,8 @@ struct nfs_user_stat_user_rec {
 	uint64_t                ops;
 	uint64_t                bytes_read;
 	uint64_t                bytes_written;
-	uint32_t                tm_start;
-	uint32_t                tm_last;
+	time_t                  tm_start;
+	time_t                  tm_last;
 }__attribute__((__packed__));
 
 /* Active user list path record format */
@@ -471,6 +508,137 @@ struct nfs_user_stat_path_rec {
 
 
 
+typedef struct nfserr_info {
+	const char *    nei_name;
+	const int       nei_error;
+	const int       nei_index;
+} nfserr_info_t;
+
+/*
+ * NFS Common Errors
+ */
+#define NFSERR_INFO_COMMON \
+	{ "NFS_OK", NFS_OK, 0 }, \
+	{ "ERR_PERM", NFSERR_PERM, 1 }, \
+	{ "ERR_NOENT", NFSERR_NOENT, 2 }, \
+	{ "ERR_IO", NFSERR_IO, 3 }, \
+	{ "ERR_NXIO", NFSERR_NXIO, 4 }, \
+	{ "ERR_ACCES", NFSERR_ACCES, 5 }, \
+	{ "ERR_EXIST", NFSERR_EXIST, 6 }, \
+	{ "ERR_XDEV", NFSERR_XDEV, 7 }, \
+	{ "ERR_NODEV", NFSERR_NODEV, 8 }, \
+	{ "ERR_NOTDIR", NFSERR_NOTDIR, 9 }, \
+	{ "ERR_ISDIR", NFSERR_ISDIR, 10 }, \
+	{ "ERR_INVAL", NFSERR_INVAL, 11 }, \
+	{ "ERR_FBIG", NFSERR_FBIG, 12 }, \
+	{ "ERR_NOSPC", NFSERR_NOSPC, 13 }, \
+	{ "ERR_ROFS", NFSERR_ROFS, 14 }, \
+	{ "ERR_MLINK", NFSERR_MLINK, 15 }, \
+	{ "ERR_NAMETOL", NFSERR_NAMETOL, 16 }, \
+	{ "ERR_NOTEMPTY", NFSERR_NOTEMPTY, 17 }, \
+	{ "ERR_DQUOT", NFSERR_DQUOT, 18 }, \
+	{ "ERR_STALE", NFSERR_STALE, 19 }, \
+	{ "ERR_REMOTE", NFSERR_REMOTE, 20 }, \
+	{ "ERR_WFLUSH", NFSERR_WFLUSH, 21 }, \
+	{ "ERR_BADHANDLE", NFSERR_BADHANDLE, 22 }, \
+	{ "ERR_NOT_SYNC", NFSERR_NOT_SYNC, 23 }, \
+	{ "ERR_BAD_COOKIE", NFSERR_BAD_COOKIE, 24 }, \
+	{ "ERR_NOTSUPP", NFSERR_NOTSUPP, 25 }, \
+	{ "ERR_TOOSMALL", NFSERR_TOOSMALL, 26 }, \
+	{ "ERR_SERVERFAULT", NFSERR_SERVERFAULT, 27 }, \
+	{ "ERR_BADTYPE", NFSERR_BADTYPE, 28 }, \
+	{ "ERR_DELAY", NFSERR_DELAY, 29 }
+
+#define NFSERR_INFO_COMMON_SIZE 30
+
+/*
+ * NFSv4 Errors
+ */
+#define NFSERR_INFO_V4 \
+	/* NFSv4 Errors */ \
+	{ "ERR_SAME", NFSERR_SAME, 0 }, \
+	{ "ERR_DENIED", NFSERR_DENIED, 1 }, \
+	{ "ERR_EXPIRED", NFSERR_EXPIRED, 2 }, \
+	{ "ERR_LOCKED", NFSERR_LOCKED, 3 }, \
+	{ "ERR_GRACE", NFSERR_GRACE, 4 }, \
+	{ "ERR_FHEXPIRED", NFSERR_FHEXPIRED, 5 }, \
+	{ "ERR_SHARE_DENIED", NFSERR_SHARE_DENIED, 6 }, \
+	{ "ERR_WRONGSEC", NFSERR_WRONGSEC, 7 }, \
+	{ "ERR_CLID_INUSE", NFSERR_CLID_INUSE, 8 }, \
+	{ "ERR_RESOURCE", NFSERR_RESOURCE, 9 }, \
+	{ "ERR_MOVED", NFSERR_MOVED, 10 }, \
+	{ "ERR_NOFILEHANDLE", NFSERR_NOFILEHANDLE, 11 }, \
+	{ "ERR_MINOR_VERS_MISMATCH", NFSERR_MINOR_VERS_MISMATCH, 12 }, \
+	{ "ERR_STALE_CLIENTID", NFSERR_STALE_CLIENTID, 13 }, \
+	{ "ERR_STALE_STATEID", NFSERR_STALE_STATEID, 14 }, \
+	{ "ERR_OLD_STATEID", NFSERR_OLD_STATEID, 15 }, \
+	{ "ERR_BAD_STATEID", NFSERR_BAD_STATEID, 16 }, \
+	{ "ERR_BAD_SEQID", NFSERR_BAD_SEQID, 17 }, \
+	{ "ERR_NOT_SAME", NFSERR_NOT_SAME, 18 }, \
+	{ "ERR_LOCK_RANGE", NFSERR_LOCK_RANGE, 19 }, \
+	{ "ERR_SYMLINK", NFSERR_SYMLINK, 20 }, \
+	{ "ERR_RESTOREFH", NFSERR_RESTOREFH, 21 }, \
+	{ "ERR_LEASE_MOVED", NFSERR_LEASE_MOVED, 22 }, \
+	{ "ERR_ATTRNOTSUPP", NFSERR_ATTRNOTSUPP, 23 }, \
+	{ "ERR_NO_GRACE", NFSERR_NO_GRACE, 24 }, \
+	{ "ERR_RECLAIM_BAD", NFSERR_RECLAIM_BAD, 25 }, \
+	{ "ERR_RECLAIM_CONFLICT", NFSERR_RECLAIM_CONFLICT, 26 }, \
+	{ "ERR_BADXDR", NFSERR_BADXDR, 27 }, \
+	{ "ERR_LOCKS_HELD", NFSERR_LOCKS_HELD, 28 }, \
+	{ "ERR_OPENMODE", NFSERR_OPENMODE, 29 }, \
+	{ "ERR_BADOWNER", NFSERR_BADOWNER, 30 }, \
+	{ "ERR_BADCHAR", NFSERR_BADCHAR, 31 }, \
+	{ "ERR_BADNAME", NFSERR_BADNAME, 32 }, \
+	{ "ERR_BAD_RANGE", NFSERR_BAD_RANGE, 33 }, \
+	{ "ERR_LOCK_NOTSUPP", NFSERR_LOCK_NOTSUPP, 34 }, \
+	{ "ERR_OP_ILLEGAL", NFSERR_OP_ILLEGAL, 35 }, \
+	{ "ERR_DEADLOCK", NFSERR_DEADLOCK, 36 }, \
+	{ "ERR_FILE_OPEN", NFSERR_FILE_OPEN, 37 }, \
+	{ "ERR_ADMIN_REVOKED", NFSERR_ADMIN_REVOKED, 38 }, \
+	{ "ERR_CB_PATH_DOWN", NFSERR_CB_PATH_DOWN, 39 } , \
+	/* NFSv4.1 Errors */ \
+	{ "ERR_BADIOMODE", NFSERR_BADIOMODE, 40} , \
+	{ "ERR_BADLAYOUT", NFSERR_BADLAYOUT, 41 } , \
+	{ "ERR_BADSESSIONDIGEST", NFSERR_BADSESSIONDIGEST, 42 } , \
+	{ "ERR_BADSESSION", NFSERR_BADSESSION, 43 } , \
+	{ "ERR_BADSLOT", NFSERR_BADSLOT, 44 } , \
+	{ "ERR_COMPLETEALREADY", NFSERR_COMPLETEALREADY, 45 } , \
+	{ "ERR_NOTBNDTOSESS", NFSERR_NOTBNDTOSESS, 46 } , \
+	{ "ERR_DELEGALREADYWANT", NFSERR_DELEGALREADYWANT, 47 } , \
+	{ "ERR_BACKCHANBUSY", NFSERR_BACKCHANBUSY, 48 } , \
+	{ "ERR_LAYOUTTRYLATER", NFSERR_LAYOUTTRYLATER, 49 } , \
+	{ "ERR_LAYOUTUNAVAIL", NFSERR_LAYOUTUNAVAIL, 50 } , \
+	{ "ERR_NOMATCHLAYOUT", NFSERR_NOMATCHLAYOUT, 51 } , \
+	{ "ERR_RECALLCONFLICT", NFSERR_RECALLCONFLICT, 52 } , \
+	{ "ERR_UNKNLAYOUTTYPE", NFSERR_UNKNLAYOUTTYPE, 53 } , \
+	{ "ERR_SEQMISORDERED", NFSERR_SEQMISORDERED, 54 } , \
+	{ "ERR_SEQUENCEPOS", NFSERR_SEQUENCEPOS, 55 } , \
+	{ "ERR_REQTOOBIG", NFSERR_REQTOOBIG, 56 } , \
+	{ "ERR_REPTOOBIG", NFSERR_REPTOOBIG, 57 } , \
+	{ "ERR_REPTOOBIGTOCACHE", NFSERR_REPTOOBIGTOCACHE, 58 } , \
+	{ "ERR_RETRYUNCACHEDREP", NFSERR_RETRYUNCACHEDREP, 59 } , \
+	{ "ERR_UNSAFECOMPOUND", NFSERR_UNSAFECOMPOUND, 60 } , \
+	{ "ERR_TOOMANYOPS", NFSERR_TOOMANYOPS, 61 } , \
+	{ "ERR_OPNOTINSESS", NFSERR_OPNOTINSESS, 62 } , \
+	{ "ERR_HASHALGUNSUPP", NFSERR_HASHALGUNSUPP, 63 } , \
+	{ "ERR_CLIENTIDBUSY", NFSERR_CLIENTIDBUSY, 64 } , \
+	{ "ERR_PNFSIOHOLE", NFSERR_PNFSIOHOLE, 65 } , \
+	{ "ERR_SEQFALSERETRY", NFSERR_SEQFALSERETRY, 66 } , \
+	{ "ERR_BADHIGHSLOT", NFSERR_BADHIGHSLOT, 67 } , \
+	{ "ERR_DEADSESSION", NFSERR_DEADSESSION, 68 } , \
+	{ "ERR_ENCRALGUNSUPP", NFSERR_ENCRALGUNSUPP, 69 } , \
+	{ "ERR_PNFSNOLAYOUT", NFSERR_PNFSNOLAYOUT, 70 } , \
+	{ "ERR_NOTONLYOP", NFSERR_NOTONLYOP, 71 } , \
+	{ "ERR_WRONGCRED", NFSERR_WRONGCRED, 72 } , \
+	{ "ERR_WRONGTYPE", NFSERR_WRONGTYPE, 73 } , \
+	{ "ERR_DIRDELEGUNAVAIL", NFSERR_DIRDELEGUNAVAIL, 74 } , \
+	{ "ERR_REJECTDELEG", NFSERR_REJECTDELEG, 75 } , \
+	{ "ERR_RETURNCONFLICT", NFSERR_RETURNCONFLICT, 76 } , \
+	{ "ERR_DELEGREVOKED", NFSERR_DELEGREVOKED, 77 }
+
+#define NFSERR_INFO_V4_SIZE     40
+#define NFSERR_INFO_V41_SIZE    78
+
 /*
  * XXX to allow amd to include nfs.h without nfsproto.h
  */
@@ -478,13 +646,15 @@ struct nfs_user_stat_path_rec {
 /*
  * Stats structure
  */
-struct nfsstats {
+struct nfsclntstats {
 	uint64_t        attrcache_hits;
 	uint64_t        attrcache_misses;
 	uint64_t        lookupcache_hits;
 	uint64_t        lookupcache_misses;
 	uint64_t        direofcache_hits;
 	uint64_t        direofcache_misses;
+	uint64_t        accesscache_hits;
+	uint64_t        accesscache_misses;
 	uint64_t        biocache_reads;
 	uint64_t        read_bios;
 	uint64_t        read_physios;
@@ -495,38 +665,84 @@ struct nfsstats {
 	uint64_t        readlink_bios;
 	uint64_t        biocache_readdirs;
 	uint64_t        readdir_bios;
-	uint64_t        rpccnt[NFS_NPROCS];
+	uint64_t        rpccntv3[NFS_NPROCS];
+	struct {
+		uint64_t    nlm_lock;
+		uint64_t    nlm_test;
+		uint64_t    nlm_unlock;
+	} nlmcnt; // NFSv3 only
+	uint64_t        opcntv4[NFS_V41_OP_COUNT];
+	uint64_t        cbopcntv4[NFS_V41_OP_CB_COUNT];
 	uint64_t        rpcretries;
-	uint64_t        srvrpccnt[NFS_NPROCS];
-	uint64_t        srvrpc_errs;
-	uint64_t        srv_errs;
 	uint64_t        rpcrequests;
 	uint64_t        rpctimeouts;
 	uint64_t        rpcunexpected;
 	uint64_t        rpcinvalid;
+	uint64_t        pageins;
+	uint64_t        pageouts;
+	struct {
+		uint64_t    errs_common[NFSERR_INFO_COMMON_SIZE];
+		uint64_t    errs_v4[NFSERR_INFO_V41_SIZE];
+		uint64_t    errs_unknown;
+	} nfs_errs;
+};
+
+struct nfsrvstats {
+	uint64_t        srvrpccntv3[NFS_NPROCS];
+	uint64_t        srvrpc_errs;
+	uint64_t        srv_errs;
 	uint64_t        srvcache_inproghits;
 	uint64_t        srvcache_idemdonehits;
 	uint64_t        srvcache_nonidemdonehits;
 	uint64_t        srvcache_misses;
 	uint64_t        srvvop_writes;
-	uint64_t        pageins;
-	uint64_t        pageouts;
+	struct {
+		uint64_t    errs_common[NFSERR_INFO_COMMON_SIZE];
+		uint64_t    errs_unknown;
+	} nfs_errs;
 };
+
 #endif
 
 /*
  * Flags for nfssvc() system call.
  */
-#define NFSSVC_NFSD     0x004
-#define NFSSVC_ADDSOCK  0x008
-#define NFSSVC_EXPORT   0x200
+#define NFSSVC_NFSD             0x004
+#define NFSSVC_ADDSOCK          0x008
+#define NFSSVC_EXPORTSTATS      0x010    /* gets exported directory stats */
+#define NFSSVC_USERSTATS        0x020    /* gets exported directory active user stats */
+#define NFSSVC_USERCOUNT        0x040    /* gets current count of active nfs users */
+#define NFSSVC_ZEROSTATS        0x080    /* zero nfs server statistics */
+#define NFSSVC_SRVSTATS         0x100    /* struct: struct nfsrvstats */
+#define NFSSVC_EXPORT           0x200
 
 /*
- * Flags for nfsclnt() system call.
+ * The structure that lockd hands the kernel for each lock answer.
  */
-#define NFSCLNT_LOCKDANS        0x200
-#define NFSCLNT_LOCKDNOTIFY     0x400
-#define NFSCLNT_TESTIDMAP       0x001
+#define LOCKD_ANS_VERSION       2
+struct lockd_ans {
+	int             la_version;             /* lockd_ans version */
+	int             la_errno;               /* return status */
+	u_int64_t       la_xid;                 /* unique message transaction ID */
+	int             la_flags;               /* answer flags */
+	pid_t           la_pid;                 /* pid of lock requester/owner */
+	off_t           la_start;               /* lock starting offset */
+	off_t           la_len;                 /* lock length */
+	int             la_fh_len;              /* The file handle length. */
+	u_int8_t        la_fh[NFSV3_MAX_FH_SIZE];/* The file handle. */
+};
+
+/*
+ * The structure that lockd hands the kernel for each notify.
+ */
+#define LOCKD_NOTIFY_VERSION    1
+struct lockd_notify {
+	int                     ln_version;             /* lockd_notify version */
+	int                     ln_flags;               /* notify flags */
+	int                     ln_pad;                 /* (for alignment) */
+	int                     ln_addrcount;           /* # of addresss */
+	struct sockaddr_storage *ln_addr;               /* List of addresses. */
+};
 
 #include <sys/_types/_guid_t.h> /* for guid_t below */
 #define MAXIDNAMELEN            1024
@@ -545,17 +761,30 @@ struct nfs_testmapid {
 #define NTM_GUID2NAME   3
 
 /*
+ * Flags for nfsclnt() system call.
+ */
+#define NFSCLNT_LOCKDANS        _IOW('n', 101, struct lockd_ans)
+#define NFSCLNT_LOCKDNOTIFY     _IOW('n', 102, struct lockd_notify)
+#define NFSCLNT_TESTIDMAP       _IOWR('n', 103, struct nfs_testmapid)
+
+/* nfsclnt() system call character device */
+#define NFSCLNT_DEVICE         "nfsclnt"
+
+/* nfsclnt() system call */
+int nfsclnt(unsigned long request, void *argstructp);
+
+/*
  * fs.nfs sysctl(3) identifiers
  */
-#define NFS_NFSSTATS    1       /* struct: struct nfsstats */
-#define NFS_EXPORTSTATS 3       /* gets exported directory stats */
-#define NFS_USERSTATS   4       /* gets exported directory active user stats */
-#define NFS_USERCOUNT   5       /* gets current count of active nfs users */
-#define NFS_MOUNTINFO   6       /* gets information about an NFS mount */
+#define NFS_NFSSTATS        1       /* struct: struct nfsclntstats */
+#define NFS_MOUNTINFO       6       /* gets information about an NFS mount */
+#define NFS_NFSZEROSTATS    7       /* zero nfs client statistics */
 
 #ifndef NFS_WDELAYHASHSIZ
 #define NFS_WDELAYHASHSIZ 16    /* and with this */
 #endif
+
+
 
 #endif /* __APPLE_API_PRIVATE */
 

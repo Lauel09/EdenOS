@@ -87,7 +87,7 @@ LEAF(__setjmp, 0)
 	// return 0
 	xorl	%eax, %eax
 	ret
-
+	UNWIND_EPILOGUE
 
 LEAF(__longjmp, 0)
 	fninit				// Clear all FP exceptions
@@ -122,3 +122,4 @@ LEAF(__longjmp, 0)
 	cld
 
 	jmp		*%rsi
+	UNWIND_EPILOGUE

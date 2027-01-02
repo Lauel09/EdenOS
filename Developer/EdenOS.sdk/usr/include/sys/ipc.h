@@ -165,29 +165,12 @@ struct __ipc_perm_old {
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
 
-#ifdef BSD_KERNEL_PRIVATE
-/*
- * Kernel implementation details which should not be utilized by user
- * space programs.
- */
 
-/* Macros to convert between ipc ids and array indices or sequence ids */
-#define IPCID_TO_IX(id)         ((id) & 0xffff)
-#define IPCID_TO_SEQ(id)        (((id) >> 16) & 0xffff)
-#define IXSEQ_TO_IPCID(ix, perm) (((perm._seq) << 16L) | ((ix) & 0xffff))
-
-struct ucred;
-
-int     ipcperm(struct ucred *, struct ipc_perm *, int);
-#endif /* BSD_KERNEL_PRIVATE */
-
-#ifndef KERNEL
 
 __BEGIN_DECLS
 /* [XSI] */
 key_t   ftok(const char *, int);
 __END_DECLS
 
-#endif  /* !KERNEL */
 
 #endif /* !_SYS_IPC_H_ */

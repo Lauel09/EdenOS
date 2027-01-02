@@ -30,7 +30,7 @@ CFLAGS = -DMACH -D__APPLE__ -g -O0 -fblocks \
 	-I${.CURDIR}/../../openbsm -I${EDEN_SDKROOT}/usr/local/include \
 	-I${EDEN_SDKROOT}/usr/local/include/kernel \
 	-I${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders \
-	-I${EDEN_SDKROOT}${SLF}/Kernel.framework/Versions/A/PrivateHeaders \
+	-idirafter${EDEN_SDKROOT}${SLF}/Kernel.framework/Versions/A/PrivateHeaders \
 	-include${EDEN_SDKROOT}/usr/include/stdatomic.h
 
 LDFLAGS = -Wl,-syslibroot,${EDEN_SDKROOT}/usr/lib \

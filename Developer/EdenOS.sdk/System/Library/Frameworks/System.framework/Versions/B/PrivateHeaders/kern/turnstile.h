@@ -29,10 +29,11 @@
 #ifndef _TURNSTILE_H_
 #define _TURNSTILE_H_
 
-#include <stdatomic.h>
 #include <mach/mach_types.h>
 #include <mach/kern_return.h>
 #include <sys/cdefs.h>
+
+__BEGIN_DECLS
 
 #define TURNSTILE_MAX_HOP_DEFAULT (10)
 struct turnstile_stats {
@@ -44,5 +45,7 @@ struct turnstile_stats {
 	uint64_t ts_no_turnstile;
 };
 
+
+__END_DECLS
 
 #endif /* _TURNSTILE_H_ */

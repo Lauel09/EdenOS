@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2011-2018 Apple Inc. All rights reserved.
+ * Copyright (c) 2011-2020 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -42,7 +42,8 @@ extern "C" {
 #define PKTSCHEDT_TCQ           5       /* traffic class queue */
 #define PKTSCHEDT_QFQ           6       /* quick fair queueing */
 #define PKTSCHEDT_FQ_CODEL      7       /* Flow queues with CoDel */
-#define PKTSCHEDT_MAX           8       /* should be max sched type + 1 */
+#define PKTSCHEDT_FQ_CODEL_NEW  8       /* Flow queues with RFC compliant CoDel */
+#define PKTSCHEDT_MAX           9       /* should be max sched type + 1 */
 
 
 #ifdef __cplusplus

@@ -37,64 +37,93 @@ __BEGIN_DECLS
 /*
  * Reason namespaces.
  */
-#define OS_REASON_INVALID       0
-#define OS_REASON_JETSAM        1
-#define OS_REASON_SIGNAL        2
-#define OS_REASON_CODESIGNING   3
-#define OS_REASON_HANGTRACER    4
-#define OS_REASON_TEST          5
-#define OS_REASON_DYLD          6
-#define OS_REASON_LIBXPC        7
-#define OS_REASON_OBJC          8
-#define OS_REASON_EXEC          9
-#define OS_REASON_SPRINGBOARD   10
-#define OS_REASON_TCC           11
-#define OS_REASON_REPORTCRASH   12
-#define OS_REASON_COREANIMATION 13
-#define OS_REASON_AGGREGATED    14
-#define OS_REASON_RUNNINGBOARD  15
-#define OS_REASON_ASSERTIOND    OS_REASON_RUNNINGBOARD  /* old name */
-#define OS_REASON_SKYWALK       16
-#define OS_REASON_SETTINGS      17
-#define OS_REASON_LIBSYSTEM     18
-#define OS_REASON_FOUNDATION    19
-#define OS_REASON_WATCHDOG      20
-#define OS_REASON_METAL         21
-#define OS_REASON_WATCHKIT      22
-#define OS_REASON_GUARD         23
-#define OS_REASON_ANALYTICS     24
-#define OS_REASON_SANDBOX       25
-#define OS_REASON_SECURITY      26
-#define OS_REASON_ENDPOINTSECURITY      27
-#define OS_REASON_PAC_EXCEPTION 28
+#define OS_REASON_INVALID             0
+#define OS_REASON_JETSAM              1
+#define OS_REASON_SIGNAL              2
+#define OS_REASON_CODESIGNING         3
+#define OS_REASON_HANGTRACER          4
+#define OS_REASON_TEST                5
+#define OS_REASON_DYLD                6
+#define OS_REASON_LIBXPC              7
+#define OS_REASON_OBJC                8
+#define OS_REASON_EXEC                9
+#define OS_REASON_SPRINGBOARD         10
+#define OS_REASON_TCC                 11
+#define OS_REASON_REPORTCRASH         12
+#define OS_REASON_COREANIMATION       13
+#define OS_REASON_AGGREGATED          14
+#define OS_REASON_RUNNINGBOARD        15
+#define OS_REASON_ASSERTIOND          OS_REASON_RUNNINGBOARD  /* old name */
+#define OS_REASON_SKYWALK             16
+#define OS_REASON_SETTINGS            17
+#define OS_REASON_LIBSYSTEM           18
+#define OS_REASON_FOUNDATION          19
+#define OS_REASON_WATCHDOG            20
+#define OS_REASON_METAL               21
+#define OS_REASON_WATCHKIT            22
+#define OS_REASON_GUARD               23
+#define OS_REASON_ANALYTICS           24
+#define OS_REASON_SANDBOX             25
+#define OS_REASON_SECURITY            26
+#define OS_REASON_ENDPOINTSECURITY    27
+#define OS_REASON_PAC_EXCEPTION       28
+#define OS_REASON_BLUETOOTH_CHIP      29
+#define OS_REASON_PORT_SPACE          30
+#define OS_REASON_WEBKIT              31
+#define OS_REASON_BACKLIGHTSERVICES   32
+#define OS_REASON_MEDIA               33
+#define OS_REASON_ROSETTA             34
+#define OS_REASON_LIBIGNITION         35
+#define OS_REASON_BOOTMOUNT           36
+#define OS_REASON_MTE_FAIL            37
+#define OS_REASON_REALITYKIT          38
+#define OS_REASON_AUDIO               39
+#define OS_REASON_WAKEBOARD           40
+#define OS_REASON_CORERC              41
+#define OS_REASON_SELF_RESTRICT       42
+#define OS_REASON_ARKIT               43
+#define OS_REASON_CAMERA              44
+#define OS_REASON_BACKBOARD           45
+#define OS_REASON_POWEREXCEPTIONS     46
+#define OS_REASON_SECINIT             47
+#define OS_REASON_SECURITY_SOFT_TRAPS 48
+#define OS_REASON_RESOURCES           49
 
 /*
  * Update whenever new OS_REASON namespaces are added.
  */
-#define OS_REASON_MAX_VALID_NAMESPACE OS_REASON_PAC_EXCEPTION
+#define OS_REASON_MAX_VALID_NAMESPACE OS_REASON_RESOURCES
 
 #define OS_REASON_BUFFER_MAX_SIZE 5120
 
-#define OS_REASON_FLAG_NO_CRASH_REPORT          0x1   /* Don't create a crash report */
-#define OS_REASON_FLAG_GENERATE_CRASH_REPORT    0x2   /* Create a crash report - the default for userspace requests */
-#define OS_REASON_FLAG_FROM_USERSPACE           0x4   /* Reason created from a userspace syscall */
-#define OS_REASON_FLAG_FAILED_DATA_COPYIN       0x8   /* We failed to copyin data from userspace */
-#define OS_REASON_FLAG_PAYLOAD_TRUNCATED        0x10  /* The payload was truncated because it was longer than allowed */
-#define OS_REASON_FLAG_BAD_PARAMS               0x20  /* Invalid parameters were passed involved with creating this reason */
-#define OS_REASON_FLAG_CONSISTENT_FAILURE       0x40  /* Whatever caused this reason to be created will happen again */
-#define OS_REASON_FLAG_ONE_TIME_FAILURE         0x80  /* Whatever caused this reason to be created was a one time issue */
-#define OS_REASON_FLAG_NO_CRASHED_TID           0x100 /* Don't include the TID that processed the exit in the crash report */
-#define OS_REASON_FLAG_ABORT                    0x200 /* Reason created from abort_* rather than terminate_* */
+#define OS_REASON_FLAG_NO_CRASH_REPORT          0x1    /* Don't create a crash report */
+#define OS_REASON_FLAG_GENERATE_CRASH_REPORT    0x2    /* Create a crash report - the default for userspace requests */
+#define OS_REASON_FLAG_FROM_USERSPACE           0x4    /* Reason created from a userspace syscall */
+#define OS_REASON_FLAG_FAILED_DATA_COPYIN       0x8    /* We failed to copyin data from userspace */
+#define OS_REASON_FLAG_PAYLOAD_TRUNCATED        0x10   /* The payload was truncated because it was longer than allowed */
+#define OS_REASON_FLAG_BAD_PARAMS               0x20   /* Invalid parameters were passed involved with creating this reason */
+#define OS_REASON_FLAG_CONSISTENT_FAILURE       0x40   /* Whatever caused this reason to be created will happen again */
+#define OS_REASON_FLAG_ONE_TIME_FAILURE         0x80   /* Whatever caused this reason to be created was a one time issue */
+#define OS_REASON_FLAG_NO_CRASHED_TID           0x100  /* Don't include the TID that processed the exit in the crash report */
+#define OS_REASON_FLAG_ABORT                    0x200  /* Reason created from abort_* rather than terminate_* */
+#define OS_REASON_FLAG_SHAREDREGION_FAULT       0x400  /* Fault happened within the shared cache region */
+#define OS_REASON_FLAG_CAPTURE_LOGS             0x800  /* The report generated for this reason should capture logs */
+#define OS_REASON_FLAG_SECURITY_SENSITIVE       0x1000 /* Mark as security sensitive for priority treatment */
 
 /*
  * Set of flags that are allowed to be passed from userspace
  */
-#define OS_REASON_FLAG_MASK_ALLOWED_FROM_USER (OS_REASON_FLAG_CONSISTENT_FAILURE | OS_REASON_FLAG_ONE_TIME_FAILURE | OS_REASON_FLAG_NO_CRASH_REPORT | OS_REASON_FLAG_ABORT)
+#define OS_REASON_FLAG_MASK_ALLOWED_FROM_USER (OS_REASON_FLAG_CONSISTENT_FAILURE \
+	        | OS_REASON_FLAG_ONE_TIME_FAILURE \
+	        | OS_REASON_FLAG_NO_CRASH_REPORT \
+	        | OS_REASON_FLAG_ABORT \
+	        | OS_REASON_FLAG_CAPTURE_LOGS \
+	        | OS_REASON_FLAG_SECURITY_SENSITIVE)
 
 /*
  * Macros to encode the exit reason namespace and first 32 bits of code in exception code
  * which is used by Report Crash as a hint. It should be only used as a hint since it
- * looses higher 32 bits of exit reason code.
+ * loses higher 32 bits of exit reason code.
  */
 #define ENCODE_OSR_NAMESPACE_TO_MACH_EXCEPTION_CODE(code, osr_namespace) \
 	(code) = (code) | (((osr_namespace) & ((uint64_t)UINT32_MAX)) << 32)
@@ -143,9 +172,9 @@ void abort_with_payload(uint32_t reason_namespace, uint64_t reason_code, void *p
  *                      args->reason_string - additional string formatted information about the request
  *                      args->reason_flags - options requested for how the process should be terminated (see OS_REASON_FLAG_* above)
  *
- * Outputs:             EINVAL if the PID requested is the same as that of the calling process, invalid or the namespace provided is invalid.
- *                      ESRCH if we couldn't find a live process with the requested PID
- *                      EPERM if the caller is not privileged enough to kill the process with the requested PID
+ * Outputs:             returns -1 and sets errno to EINVAL if the PID requested is the same as that of the calling process, invalid or the namespace provided is invalid.
+ *                      returns -1 and sets errno to ESRCH if we couldn't find a live process with the requested PID
+ *                      returns -1 and sets errno to EPERM if the caller is not privileged enough to kill the process with the requested PID
  *                      returns 0 otherwise
  */
 int terminate_with_reason(int pid, uint32_t reason_namespace, uint64_t reason_code, const char *reason_string, uint64_t reason_flags);
@@ -164,9 +193,9 @@ int terminate_with_reason(int pid, uint32_t reason_namespace, uint64_t reason_co
  *                      args->reason_string - additional string formatted information about the request
  *                      args->reason_flags - options requested for how the process should be terminated (see OS_REASON_FLAG_* above)
  *
- * Outputs:             EINVAL if the PID requested is the same as that of the calling process, is invalid or the namespace provided is invalid.
- *                      ESRCH if we couldn't find a live process with the requested PID
- *                      EPERM if the caller is not privileged enough to kill the process with the requested PID
+ * Outputs:             returns -1 and sets errno to EINVAL if the PID requested is the same as that of the calling process, is invalid or the namespace provided is invalid.
+ *                      returns -1 and sets errno to ESRCH if we couldn't find a live process with the requested PID
+ *                      returns -1 and sets errno to EPERM if the caller is not privileged enough to kill the process with the requested PID
  *                      returns 0 otherwise
  */
 int terminate_with_payload(int pid, uint32_t reason_namespace, uint64_t reason_code, void *payload, uint32_t payload_size,
@@ -175,10 +204,10 @@ int terminate_with_payload(int pid, uint32_t reason_namespace, uint64_t reason_c
 /*
  * codesigning exit reasons
  */
-#define CODESIGNING_EXIT_REASON_TASKGATED_INVALID_SIG 1
-#define CODESIGNING_EXIT_REASON_INVALID_PAGE          2
-#define CODESIGNING_EXIT_REASON_TASK_ACCESS_PORT      3
-
+#define CODESIGNING_EXIT_REASON_TASKGATED_INVALID_SIG           1
+#define CODESIGNING_EXIT_REASON_INVALID_PAGE                    2
+#define CODESIGNING_EXIT_REASON_TASK_ACCESS_PORT                3
+#define CODESIGNING_EXIT_REASON_LAUNCH_CONSTRAINT_VIOLATION     4
 /*
  * exec path specific exit reasons
  */
@@ -195,6 +224,20 @@ int terminate_with_payload(int pid, uint32_t reason_namespace, uint64_t reason_c
 #define EXEC_EXIT_REASON_DECRYPT            11
 #define EXEC_EXIT_REASON_UPX                12
 #define EXEC_EXIT_REASON_NO32EXEC           13
+#define EXEC_EXIT_REASON_WRONG_PLATFORM     14
+#define EXEC_EXIT_REASON_MAIN_FD_ALLOC      15
+#define EXEC_EXIT_REASON_COPYOUT_ROSETTA    16
+#define EXEC_EXIT_REASON_SET_DYLD_INFO      17
+#define EXEC_EXIT_REASON_MACHINE_THREAD     18
+#define EXEC_EXIT_REASON_BAD_PSATTR         19
+#define EXEC_EXIT_REASON_NOX86EXEC          20
+#define EXEC_EXIT_REASON_MAP_EXEC_FAILURE   21
+
+/* Specific reasons related to resources management */
+#define RESOURCES_LIMIT_MACH_PORTS_EXHAUSTION       1
+#define RESOURCES_LIMIT_FILE_DESCRIPTORS_EXHAUSTION 2
+#define RESOURCES_LIMIT_KQWORKLOOPS_EXHAUSTION      3
+
 
 /*
  * guard reasons
@@ -202,6 +245,8 @@ int terminate_with_payload(int pid, uint32_t reason_namespace, uint64_t reason_c
 #define GUARD_REASON_VNODE       1
 #define GUARD_REASON_VIRT_MEMORY 2
 #define GUARD_REASON_MACH_PORT   3
+#define GUARD_REASON_EXCLAVES    4
+#define GUARD_REASON_JIT         5
 
 __END_DECLS
 

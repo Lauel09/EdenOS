@@ -10,8 +10,8 @@ SRCS = gen/FreeBSD/popen.c \
 
 CFLAGS += -DBUILDING_VARIANT -DVARIANT_CANCELABLE -DVARIANT_DARWINEXTSN \
 	-DPRIVATE -I${.CURDIR:H}/fbsdcompat -I${.CURDIR:H}/include \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd -I${.CURDIR:H}/../private \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
+	-DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd -I${.CURDIR:H}/../private \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/spawn \
 	-I${ROOT_BINARY_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
 	-include${.CURDIR:H}/fbsdcompat/_fbsd_compat_.h \

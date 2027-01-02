@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2019 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2024 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -63,12 +63,14 @@
 
 #ifndef _NETINET_TCP_VAR_H_
 #define _NETINET_TCP_VAR_H_
+#include <stdint.h>
 #include <sys/types.h>
 #include <sys/appleapiopts.h>
 #include <sys/queue.h>
 #include <netinet/in_pcb.h>
 #include <netinet/tcp.h>
 #include <netinet/tcp_timer.h>
+#include <TargetConditionals.h>
 
 #if defined(__LP64__)
 #define _TCPCB_PTR(x)                   u_int32_t
@@ -104,7 +106,7 @@ struct tcpcb {
 #define TF_REQ_TSTMP    0x00080         /* have/will request timestamps */
 #define TF_RCVD_TSTMP   0x00100         /* a timestamp was received in SYN */
 #define TF_SACK_PERMIT  0x00200         /* other side said I could SACK */
-#define TF_NEEDSYN      0x00400         /* send SYN (implicit state) */
+#define TF_NEEDSYN      0x00400         /* send SYN (implicit state) - unused but needed for backwards compatibility */
 #define TF_NEEDFIN      0x00800         /* send FIN (implicit state) */
 #define TF_NOPUSH       0x01000         /* don't push */
 #define TF_REQ_CC       0x02000         /* have/will request CC */
@@ -244,7 +246,6 @@ struct  tcpstat {
 	u_int32_t       tcps_pawsdrop;          /* segments dropped due to PAWS */
 	u_int32_t       tcps_predack;           /* times hdr predict ok for acks */
 	u_int32_t       tcps_preddat;           /* times hdr predict ok for data pkts */
-	u_int32_t       tcps_pcbcachemiss;
 	u_int32_t       tcps_cachedrtt;         /* times cached RTT in route updated */
 	u_int32_t       tcps_cachedrttvar;      /* times cached rttvar updated */
 	u_int32_t       tcps_cachedssthresh;    /* times cached ssthresh updated */
@@ -264,24 +265,11 @@ struct  tcpstat {
 	u_int32_t       tcps_sndrexmitbad;      /* unnecessary packet retransmissions */
 	u_int32_t       tcps_badrst;            /* ignored RSTs in the window */
 
-	u_int32_t       tcps_sc_added;          /* entry added to syncache */
-	u_int32_t       tcps_sc_retransmitted;  /* syncache entry was retransmitted */
-	u_int32_t       tcps_sc_dupsyn;         /* duplicate SYN packet */
 	u_int32_t       tcps_sc_dropped;        /* could not reply to packet */
 	u_int32_t       tcps_sc_completed;      /* successful extraction of entry */
-	u_int32_t       tcps_sc_bucketoverflow; /* syncache per-bucket limit hit */
-	u_int32_t       tcps_sc_cacheoverflow;  /* syncache cache limit hit */
-	u_int32_t       tcps_sc_reset;          /* RST removed entry from syncache */
-	u_int32_t       tcps_sc_stale;          /* timed out or listen socket gone */
 	u_int32_t       tcps_sc_aborted;        /* syncache entry aborted */
-	u_int32_t       tcps_sc_badack;         /* removed due to bad ACK */
-	u_int32_t       tcps_sc_unreach;        /* ICMP unreachable received */
-	u_int32_t       tcps_sc_zonefail;       /* zalloc() failed */
 	u_int32_t       tcps_sc_sendcookie;     /* SYN cookie sent */
 	u_int32_t       tcps_sc_recvcookie;     /* SYN cookie received */
-
-	u_int32_t       tcps_hc_added;          /* entry added to hostcache */
-	u_int32_t       tcps_hc_bucketoverflow; /* hostcache per bucket limit hit */
 
 	/* SACK related stats */
 	u_int32_t       tcps_sack_recovery_episode; /* SACK recovery episodes */
@@ -291,17 +279,14 @@ struct  tcpstat {
 	u_int32_t       tcps_sack_send_blocks;      /* SACK blocks (options) sent     */
 	u_int32_t       tcps_sack_sboverflow;       /* SACK sendblock overflow   */
 
+	/* RACK related stats */
+	u_int32_t       tcps_rack_recovery_episode; /* RACK recovery episodes */
+	u_int32_t       tcps_rack_reordering_timeout_recovery_episode; /* RACK recovery episodes due to reordering timeout */
+	u_int32_t       tcps_rack_rexmits;          /* RACK rexmit segments   */
+
 	u_int32_t       tcps_bg_rcvtotal;       /* total background packets received */
 	u_int32_t       tcps_rxtfindrop;        /* drop conn after retransmitting FIN */
 	u_int32_t       tcps_fcholdpacket;      /* packets withheld because of flow control */
-
-	/* LRO related stats */
-	u_int32_t       tcps_coalesced_pack;    /* number of coalesced packets */
-	u_int32_t       tcps_flowtbl_full;      /* times flow table was full */
-	u_int32_t       tcps_flowtbl_collision; /* collisions in flow tbl */
-	u_int32_t       tcps_lro_twopack;       /* 2 packets coalesced */
-	u_int32_t       tcps_lro_multpack;      /* 3 or 4 pkts coalesced */
-	u_int32_t       tcps_lro_largepack;     /* 5 or more pkts coalesced */
 
 	u_int32_t       tcps_limited_txt;       /* Limited transmit used */
 	u_int32_t       tcps_early_rexmt;       /* Early retransmit used */
@@ -316,9 +301,6 @@ struct  tcpstat {
 	u_int32_t       tcps_snd_swcsum_bytes;  /* tcp swcksum (outbound), bytes */
 	u_int32_t       tcps_snd6_swcsum;       /* tcp6 swcksum (outbound), packets */
 	u_int32_t       tcps_snd6_swcsum_bytes; /* tcp6 swcksum (outbound), bytes */
-	u_int32_t       tcps_msg_unopkts;       /* unordered packet on TCP msg stream */
-	u_int32_t       tcps_msg_unoappendfail; /* failed to append unordered pkt */
-	u_int32_t       tcps_msg_sndwaithipri; /* send is waiting for high priority data */
 
 	/* MPTCP Related stats */
 	u_int32_t       tcps_invalid_mpcap;     /* Invalid MPTCP capable opts */
@@ -327,8 +309,6 @@ struct  tcpstat {
 	u_int32_t       tcps_join_fallback;     /* No MPTCP in secondary */
 	u_int32_t       tcps_estab_fallback;    /* DSS option dropped */
 	u_int32_t       tcps_invalid_opt;       /* Catchall error stat */
-	u_int32_t       tcps_mp_outofwin;       /* Packet lies outside the
-	                                         *  shared recv window */
 	u_int32_t       tcps_mp_reducedwin;     /* Reduced subflow window */
 	u_int32_t       tcps_mp_badcsum;        /* Bad DSS csum */
 	u_int32_t       tcps_mp_oodata;         /* Out of order data */
@@ -351,14 +331,10 @@ struct  tcpstat {
 	u_int32_t       tcps_detect_reordering; /* Detect pkt reordering */
 	u_int32_t       tcps_delay_recovery;    /* Delay fast recovery */
 	u_int32_t       tcps_avoid_rxmt;        /* Retransmission was avoided */
-	u_int32_t       tcps_unnecessary_rxmt;  /* Retransmission was not needed */
-	u_int32_t       tcps_nostretchack;      /* disabled stretch ack algorithm on a connection */
-	u_int32_t       tcps_rescue_rxmt;       /* SACK rescue retransmit */
 	u_int32_t       tcps_pto_in_recovery;   /* rescue retransmit in fast recovery */
 	u_int32_t       tcps_pmtudbh_reverted;  /* PMTU Blackhole detection, segment size reverted */
 
 	/* DSACK related statistics */
-	u_int32_t       tcps_dsack_disable;     /* DSACK disabled due to n/w duplication */
 	u_int32_t       tcps_dsack_ackloss;     /* ignore DSACK due to ack loss */
 	u_int32_t       tcps_dsack_badrexmt;    /* DSACK based bad rexmt recovery */
 	u_int32_t       tcps_dsack_sent;        /* Sent DSACK notification */
@@ -366,23 +342,26 @@ struct  tcpstat {
 	u_int32_t       tcps_dsack_recvd_old;   /* Received an out of window DSACK option */
 
 	/* MPTCP Subflow selection stats */
-	u_int32_t       tcps_mp_sel_symtomsd;   /* By symptomsd */
 	u_int32_t       tcps_mp_sel_rtt;        /* By RTT comparison */
 	u_int32_t       tcps_mp_sel_rto;        /* By RTO comparison */
-	u_int32_t       tcps_mp_sel_peer;       /* By peer's output pattern */
 	u_int32_t       tcps_mp_num_probes;     /* Number of probes sent */
 	u_int32_t       tcps_mp_verdowngrade;   /* MPTCP version downgrade */
 	u_int32_t       tcps_drop_after_sleep;  /* drop after long AP sleep */
 	u_int32_t       tcps_probe_if;          /* probe packets after interface availability */
 	u_int32_t       tcps_probe_if_conflict; /* Can't send probe packets for interface */
 
-	u_int32_t       tcps_ecn_client_setup;  /* Attempted ECN setup from client side */
-	u_int32_t       tcps_ecn_server_setup;  /* Attempted ECN setup from server side */
-	u_int32_t       tcps_ecn_server_success; /* server-side connection negotiated ECN */
+	u_int32_t       tcps_ecn_client_setup;    /* Attempted ECN setup from client side */
+	u_int32_t       tcps_ecn_server_setup;    /* Attempted ECN setup from server side */
+	u_int32_t       tcps_ecn_server_success;  /* server-side connection negotiated ECN */
+	u_int32_t       tcps_ecn_ace_syn_not_ect; /* received AccECN SYN packet with Not-ECT */
+	u_int32_t       tcps_ecn_ace_syn_ect1;    /* received AccECN SYN packet with ECT1 */
+	u_int32_t       tcps_ecn_ace_syn_ect0;    /* received AccECN SYN packet with ECT0 */
+	u_int32_t       tcps_ecn_ace_syn_ce;      /* received AccECN SYN packet with CE */
 	u_int32_t       tcps_ecn_lost_synack;   /* Lost SYN-ACK with ECN setup */
 	u_int32_t       tcps_ecn_lost_syn;      /* Lost SYN with ECN setup */
 	u_int32_t       tcps_ecn_not_supported; /* Server did not support ECN setup */
 	u_int32_t       tcps_ecn_recv_ce;       /* Received CE from the network */
+	u_int32_t       tcps_ecn_ace_recv_ce;   /* CE count received in ACE field */
 	u_int32_t       tcps_ecn_conn_recv_ce;  /* Number of connections received CE atleast once */
 	u_int32_t       tcps_ecn_conn_recv_ece; /* Number of connections received ECE atleast once */
 	u_int32_t       tcps_ecn_conn_plnoce;   /* Number of connections that received no CE and sufferred packet loss */
@@ -462,8 +441,15 @@ struct  tcpstat {
 	u_int32_t       tcps_ka_offload_drops;  /* Keep alive drops for timeout reported by firmware */
 
 	u_int32_t       tcps_mptcp_triggered_cell;      /* Total number of times an MPTCP-connection triggered cell bringup */
+
+	u_int32_t       tcps_fin_timeout_drops;
+
+	/* RST compression statistics */
+	u_int64_t       tcps_rst_dup_suppressed;
+	u_int64_t       tcps_rst_not_suppressed;
 };
 
+#define HAS_TCPSTAT_RST_SUPPRESSION 1
 
 struct tcpstat_local {
 	u_int64_t badformat;
@@ -480,6 +466,11 @@ struct tcpstat_local {
 	u_int64_t dospacket;
 	u_int64_t cleanup;
 	u_int64_t synwindow;
+	u_int64_t linkheur_stealthdrop;
+	u_int64_t linkheur_noackpri;
+	u_int64_t linkheur_comprxmt;
+	u_int64_t linkheur_synrxmt;
+	u_int64_t linkheur_rxmtfloor;
 };
 
 #pragma pack(4)
@@ -498,7 +489,7 @@ struct  xtcpcb {
 	u_quad_t        xt_alignment_hack;
 };
 
-#if !CONFIG_EMBEDDED
+#if XNU_TARGET_OS_OSX || KERNEL || !(TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR)
 
 struct  xtcpcb64 {
 	u_int32_t               xt_len;
@@ -579,7 +570,7 @@ struct  xtcpcb64 {
 	u_quad_t                xt_alignment_hack;
 };
 
-#endif /* !CONFIG_EMBEDDED */
+#endif /* XNU_TARGET_OS_OSX || KERNEL || !(TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR) */
 
 
 struct  xtcpcb_n {
@@ -674,34 +665,12 @@ struct  xtcpcb_n {
 #define TCP_RTTVAR_SHIFT        4       /* shift for rttvar; 4 bits */
 #define TCP_DELTA_SHIFT         2       /* see tcp_input.c */
 
-
-/*
- * TCP structure with information that gives insight into forward progress on an interface,
- * exported to user-land via sysctl(3).
- */
-struct  xtcpprogress_indicators {
-	u_int32_t       xp_numflows;            /* Total number of flows */
-	u_int32_t       xp_conn_probe_fails;    /* Count of connection failures */
-	u_int32_t       xp_read_probe_fails;    /* Count of read probe failures */
-	u_int32_t       xp_write_probe_fails;   /* Count of write failures */
-	u_int32_t       xp_recentflows;         /* Total of "recent" flows */
-	u_int32_t       xp_recentflows_unacked; /* Total of "recent" flows with unacknowledged data */
-	u_int64_t       xp_recentflows_rxbytes; /* Total of "recent" flows received bytes */
-	u_int64_t       xp_recentflows_txbytes; /* Total of "recent" flows transmitted bytes */
-	u_int64_t       xp_recentflows_rxooo;   /* Total of "recent" flows received out of order bytes */
-	u_int64_t       xp_recentflows_rxdup;   /* Total of "recent" flows received duplicate bytes */
-	u_int64_t       xp_recentflows_retx;    /* Total of "recent" flows retransmitted bytes */
-	u_int64_t       xp_reserved1;           /* Expansion */
-	u_int64_t       xp_reserved2;           /* Expansion */
-	u_int64_t       xp_reserved3;           /* Expansion */
-	u_int64_t       xp_reserved4;           /* Expansion */
-};
-
-struct tcpprogressreq {
-	u_int64_t       ifindex;                /* Interface index for progress indicators */
-	u_int64_t       recentflow_maxduration; /* In mach_absolute_time, max duration for flow to be counted as "recent" */
-	u_int64_t       filter_flags;           /* Optional additional filtering, values are interface properties per ntstat.h */
-	u_int64_t       xp_reserved2;           /* Expansion */
+struct tcpprobereq {
+	u_int64_t       ifindex;                /* Optional interface index for TCP keep-alive probing */
+	u_int64_t       enable;                 /* Flag to enable or disable probing (1=on, 0=off)*/
+	u_int64_t       filter_flags;           /* Optional flags for filtering interfaces per ntstat.h (NSTAT_IFNET_IS_*) */
+	u_int32_t       reserved;               /* Expansion */
+	u_int32_t       reserved2;              /* Expansion */
 };
 
 

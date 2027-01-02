@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2008 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2021 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -77,7 +77,6 @@
 /* Machine type dependent parameters. */
 #include <machine/types.h>
 #include <sys/_types.h>
-#include <stdint.h>
 
 #include <machine/endian.h>
 
@@ -90,7 +89,10 @@ typedef unsigned long           u_long;
 #define _U_LONG
 #endif
 typedef unsigned short          ushort;         /* Sys V compatibility */
+#ifndef __DARWIN_UINT
 typedef unsigned int            uint;           /* Sys V compatibility */
+#define __DARWIN_UINT
+#endif
 #endif
 
 typedef u_int64_t               u_quad_t;       /* quads */
@@ -206,26 +208,10 @@ typedef __int32_t       fd_mask;
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
 
-#if defined(__STDC__) && defined(KERNEL)
-/*
- * Forward structure declarations for function prototypes.  We include the
- * common structures that cross subsystem boundaries here; others are mostly
- * used in the same place that the structure is defined.
- */
-struct  proc;
-struct  pgrp;
-struct  ucred;
-struct  rusage;
-struct  file;
-struct  buf;
-struct  tty;
-struct  uio;
-#endif
 
 #endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 #endif /* __ASSEMBLER__ */
 
-#ifndef KERNEL
 
 #ifndef __POSIX_LIB__
 
@@ -243,7 +229,6 @@ struct  uio;
 
 #include <sys/_pthread/_pthread_key_t.h>
 
-#endif /* KERNEL */
 
 /* statvfs and fstatvfs */
 

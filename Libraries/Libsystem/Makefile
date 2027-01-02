@@ -8,14 +8,13 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -w \
 	-Wno-implicit-function-declaration \
 	-Wno-int-conversion -Wno-implicit-int -fno-common \
 	-I${.CURDIR}/libsystem_c/darwin \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS \
 	-I${EDEN_SDKROOT}/usr/include/pthread -I${.CURDIR}/private \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
+	-DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers \
 	-I${.CURDIR}/libsystem_c/include \
-	-I${ROOT_BINARY_DIR}/Kernel/xnu/bsd \
-	-I${ROOT_BINARY_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
+	-I${EDEN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
 	-I${ROOT_BINARY_DIR}/${CpuArch} \
 	-I${EDEN_SDKROOT}/usr/include \
 	-I${EDEN_SDKROOT}/usr/local/include \
@@ -199,7 +198,7 @@ lib${LIB}.dylib: ${.OBJDIR}/lib${LIB}.dylib
 # libsystem_coreservices.dylib 114
 # libsystem_dnssd.dylib 1096.0.2
 # libsystem_featureflags.dylib 17
-# libsystem_kernel.dylib 6153.0.168
+# libsystem_kernel.dylib 12377.121.6
 # libsystem_m.dylib 3178
 # libsystem_malloc.dylib 283
 # libsystem_notify.dylib 241

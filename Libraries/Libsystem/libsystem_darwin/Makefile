@@ -23,7 +23,7 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-DOS_CRASH_ENABLE_EXPERIMENTAL_LIBTRACE -DMAC_OS_X_VERSION_MIN_REQUIRED=1150 \
 	-Wno-implicit-function-declaration -Wno-nullability-completeness \
 	-Wno-int-conversion -Wno-implicit-int \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
+	-DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
 	-I${.CURDIR:H}/libsystem_c/include \
 	-I${.CURDIR:H}/libsystem_c/locale \
 	-I${.CURDIR:H}/libsystem_c/locale/FreeBSD \
@@ -36,18 +36,11 @@ CFLAGS = --sysroot=${EDEN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${.CURDIR}/../../openbsm \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/spawn \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/libproc \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/libkern \
+	-idirafter${EDEN_SDKROOT}/usr/local/include/kernel \
+	-idirafter${XNU_EXPORT_HDRS}/libkern \
 	-I${EDEN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders \
 	-include${EDEN_SDKROOT}/usr/include/os/availability.h \
 	-include${.CURDIR}/../../openbsm/sys/bsm/audit.h
-
-# arm64 (lane A3): -I${XNU}/bsd makes <sys/cdefs.h> leave
-# __DARWIN_ONLY_64_BIT_INO_T undefined -> $INODE64 references arm64
-# libSystem does not export; same workaround as objc4/dyld until the
-# Kernel cdefs.h arch default lands. x86_64 unchanged.
-.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-CFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
-.endif
 
 LDFLAGS = --target=${CpuArch}-apple-darwin -Wl,-syslibroot,${EDEN_SDKROOT} \
 	-mmacos-version-min=${MACOS_VERSION_MIN} -nostdlib -nodefaultlibs \

@@ -65,13 +65,10 @@
 
 #include <sys/queue.h>
 #include <sys/cdefs.h>
+#include <sys/types.h>
 
 struct vnop_advlock_args;
 struct vnode;
-
-#ifdef MALLOC_DECLARE
-MALLOC_DECLARE(M_LOCKF);
-#endif
 
 #if IMPORTANCE_INHERITANCE
 #define LF_NOT_BOOSTED  0
@@ -96,7 +93,7 @@ struct lockf {
 	off_t   lf_start;           /* Byte # of the start of the lock */
 	off_t   lf_end;             /* Byte # of the end of the lock (-1=EOF) */
 	caddr_t lf_id;              /* Id of the resource holding the lock */
-	struct  lockf **lf_head;    /* Back pointer to the head of the locf list */
+	struct  lockf **lf_head;    /* Back pointer to the head of the lockf list */
 	struct  vnode *lf_vnode;    /* Back pointer to the inode */
 	struct  lockf *lf_next;     /* Pointer to the next lock on this inode */
 	struct  locklist lf_blkhd;  /* List of requests blocked on this lock */
@@ -106,18 +103,6 @@ struct lockf {
 
 __BEGIN_DECLS
 
-#ifdef KERNEL_PRIVATE
-void    lf_init(void);
-int     lf_advlock(struct vnop_advlock_args *);
-int     lf_assert(struct vnop_advlock_args *, void **);
-void    lf_commit(void *, int);
-void    lf_abort_advlocks(vnode_t);
-
-#ifdef LOCKF_DEBUG
-void    lf_print(char *, struct lockf *);
-void    lf_printlist(char *, struct lockf *);
-#endif
-#endif /* KERNEL_PRIVATE */
 
 __END_DECLS
 

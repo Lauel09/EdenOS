@@ -197,11 +197,7 @@ __BEGIN_DECLS
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 int     semsys(int, ...);
 #endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
-#ifndef LIBC_ALIAS_SEMCTL
 int     semctl(int, int, int, ...) __DARWIN_ALIAS(semctl);
-#else /* LIBC_ALIAS_SEMCTL */
-int     semctl(int, int, int, ...) LIBC_ALIAS(semctl);
-#endif /* !LIBC_ALIAS_SEMCTL */
 int     semget(key_t, int, int);
 int     semop(int, struct sembuf *, size_t);
 __END_DECLS

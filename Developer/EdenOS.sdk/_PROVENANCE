@@ -19,3 +19,12 @@ failed in TargetConditionals.h/machine/types.h without them):
 - libkern/arm/OSByteOrder.h, libkern/arm/_OSByteOrder.h
 Edited in place (smallest guarded change): TargetConditionals.h arm64
 branch, sys/_endian.h machine/_endian.h include (both mirror host SDK).
+
+Headers from Kernel/xnu (tag and commit in Kernel/_PROVENANCE), written by
+tools/xnu/sync-sdk.sh with the kernel-private parts removed (SPDX:APSL-2.0).
+
+Imported from GitHub: apple-oss-distributions/xnu.git
+Tag: xnu-6153.141.1
+- usr/local/include/os/log_private.h from libkern/os, with the ravynOS changes
+  noted in its header (SPDX:APSL-2.0). Left out: the kernel log stream
+  declarations.

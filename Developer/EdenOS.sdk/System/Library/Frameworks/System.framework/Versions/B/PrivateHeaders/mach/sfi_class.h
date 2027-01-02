@@ -113,6 +113,12 @@ typedef uint32_t sfi_class_id_t;
 #define SFI_CLASS_MAINTENANCE               0x00000010
 
 /*
+ * Threads that have been tagged for runaway mitigation and are
+ * not turnstile boosted by something not-mitigated.
+ */
+#define SFI_CLASS_RUNAWAY_MITIGATION        0x00000011
+
+/*
  * Windows that are specified smaller than MIN_SFI_WINDOW_USEC
  * will be automatically rounded up.
  */

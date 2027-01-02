@@ -202,8 +202,7 @@ union wait {
 		    w_Coredump:1,               /* core dump indicator */
 		    w_Retcode:8,                /* exit code if w_termsig==0 */
 		    w_Filler:16;                /* upper bits filler */
-#endif
-#if __DARWIN_BYTE_ORDER == __DARWIN_BIG_ENDIAN
+#elif __DARWIN_BYTE_ORDER == __DARWIN_BIG_ENDIAN
 		unsigned int    w_Filler:16,    /* upper bits filler */
 		    w_Retcode:8,                /* exit code if w_termsig==0 */
 		    w_Coredump:1,               /* core dump indicator */
@@ -220,8 +219,7 @@ union wait {
 		unsigned int    w_Stopval:8,    /* == W_STOPPED if stopped */
 		    w_Stopsig:8,                /* signal that stopped us */
 		    w_Filler:16;                /* upper bits filler */
-#endif
-#if __DARWIN_BYTE_ORDER == __DARWIN_BIG_ENDIAN
+#elif __DARWIN_BYTE_ORDER == __DARWIN_BIG_ENDIAN
 		unsigned int    w_Filler:16,    /* upper bits filler */
 		    w_Stopsig:8,                /* signal that stopped us */
 		    w_Stopval:8;                /* == W_STOPPED if stopped */
@@ -245,22 +243,10 @@ union wait {
 #endif /* !__DARWIN_UNIX03 */
 
 __BEGIN_DECLS
-#ifndef LIBC_ALIAS_WAIT
 pid_t   wait(int *) __DARWIN_ALIAS_C(wait);
-#else /* LIBC_ALIAS_WAIT */
-pid_t   wait(int *) LIBC_ALIAS_C(wait);
-#endif /* !LIBC_ALIAS_WAIT */
-#ifndef LIBC_ALIAS_WAITPID
 pid_t   waitpid(pid_t, int *, int) __DARWIN_ALIAS_C(waitpid);
-#else /* LIBC_ALIAS_WAITPID */
-pid_t   waitpid(pid_t, int *, int) LIBC_ALIAS_C(waitpid);
-#endif /* !LIBC_ALIAS_WAITPID */
 #ifndef _ANSI_SOURCE
-#ifndef LIBC_ALIAS_WAITID
 int     waitid(idtype_t, id_t, siginfo_t *, int) __DARWIN_ALIAS_C(waitid);
-#else /* LIBC_ALIAS_WAITID */
-int     waitid(idtype_t, id_t, siginfo_t *, int) LIBC_ALIAS_C(waitid);
-#endif /* !LIBC_ALIAS_WAITID */
 #endif /* !_ANSI_SOURCE */
 #if  (!defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE))
 pid_t   wait3(int *, int, struct rusage *);

@@ -66,6 +66,7 @@
 
 #include <sys/appleapiopts.h>
 #include <sys/resource.h>
+#include <sys/_types/_caddr_t.h>
 
 /*
  * Kernel per-process accounting / statistics
@@ -86,50 +87,6 @@ struct pstats {
 	} p_prof;
 
 	uint64_t ps_start;              /* starting time ; compat only */
-#ifdef KERNEL
-	struct  rusage_info_child ri_child;     /* (PL) sum of additional stats for reaped children (proc_pid_rusage) */
-	struct user_uprof {                         /* profile arguments */
-		struct user_uprof *pr_next;  /* multiple prof buffers allowed */
-		user_addr_t         pr_base;    /* buffer base */
-		user_size_t         pr_size;    /* buffer size */
-		user_ulong_t    pr_off;         /* pc offset */
-		user_ulong_t    pr_scale;       /* pc scaling */
-		user_ulong_t    pr_addr;        /* temp storage for addr until AST */
-		user_ulong_t    pr_ticks;       /* temp storage for ticks until AST */
-	} user_p_prof;
-#endif // KERNEL
 };
-
-/*
- * Kernel shareable process resource limits.  Because this structure
- * is moderately large but changes infrequently, it is normally
- * shared copy-on-write after forks.  If a group of processes
- * ("threads") share modifications, the PL_SHAREMOD flag is set,
- * and a copy must be made for the child of a new fork that isn't
- * sharing modifications to the limits.
- */
-/*
- * Modifications are done with the list lock held (p_limit as well)and access indv
- * limits can be done without limit as we keep the old copy in p_olimit. Which is
- * dropped in proc_exit. This way all access will have a valid kernel address
- */
-struct plimit {
-	struct  rlimit pl_rlimit[RLIM_NLIMITS];
-	int     pl_refcnt;              /* number of references */
-};
-
-#ifdef KERNEL
-void     calcru(struct proc *p, struct timeval *up, struct timeval *sp,
-    struct timeval *ip);
-void     ruadd(struct rusage *ru, struct rusage *ru2);
-void     update_rusage_info_child(struct rusage_info_child *ru, rusage_info_current *ru_current);
-void proc_limitget(proc_t p, int whichi, struct rlimit * limp);
-void proc_limitdrop(proc_t p, int exiting);
-void proc_limitfork(proc_t parent, proc_t child);
-int proc_limitreplace(proc_t p);
-void proc_limitblock(proc_t);
-void proc_limitunblock(proc_t);
-#endif /* KERNEL */
-
 
 #endif  /* !_SYS_RESOURCEVAR_H_ */

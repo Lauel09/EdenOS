@@ -90,14 +90,12 @@ struct ttysize {
 #include <sys/filio.h>
 #include <sys/sockio.h>
 
-#ifndef KERNEL
 
 #include <sys/cdefs.h>
 
 __BEGIN_DECLS
 int     ioctl(int, unsigned long, ...);
 __END_DECLS
-#endif /* !KERNEL */
 #endif /* !_SYS_IOCTL_H_ */
 
 /*
@@ -109,4 +107,4 @@ __END_DECLS
  */
 #if defined(USE_OLD_TTY) || defined(BSD_KERNEL_PRIVATE)
 #include <sys/ioctl_compat.h>
-#endif /* !_SYS_IOCTL_H_ */
+#endif /* defined(USE_OLD_TTY) || defined(BSD_KERNEL_PRIVATE) */

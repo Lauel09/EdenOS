@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015-2016 Apple Inc. All rights reserved.
+ * Copyright (c) 2015-2025 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -31,43 +31,78 @@
 #ifndef _NETINET_TCP_CACHE_H
 #define _NETINET_TCP_CACHE_H
 
+#include <net/if_private.h>
 #include <netinet/tcp_var.h>
 #include <netinet/in.h>
 
-#define ECN_MIN_CE_PROBES       10 /* Probes are basically the number of incoming packets */
-#define ECN_MAX_CE_RATIO        7 /* Ratio is the maximum number of CE-packets we accept per incoming "probe" */
 
-extern void tcp_cache_set_cookie(struct tcpcb *tp, u_char *cookie, u_int8_t len);
-extern int tcp_cache_get_cookie(struct tcpcb *tp, u_char *cookie, u_int8_t *len);
-extern unsigned int tcp_cache_get_cookie_len(struct tcpcb *tp);
+#define TCP_HEURISTICS_LIST_ENTITLEMENT "com.apple.private.tcp.heuristics_list"
+#define TCP_CACHE_LIST_ENTITLEMENT "com.apple.private.tcp.cache_list"
 
-extern void tcp_heuristic_tfo_loss(struct tcpcb *tp);
-extern void tcp_heuristic_tfo_rst(struct tcpcb *tp);
-extern void tcp_heuristic_mptcp_loss(struct tcpcb *tp);
-extern void tcp_heuristic_ecn_loss(struct tcpcb *tp);
-extern void tcp_heuristic_tfo_middlebox(struct tcpcb *tp);
-extern void tcp_heuristic_ecn_aggressive(struct tcpcb *tp);
-extern void tcp_heuristic_tfo_success(struct tcpcb *tp);
-extern void tcp_heuristic_mptcp_success(struct tcpcb *tp);
-extern void tcp_heuristic_ecn_success(struct tcpcb *tp);
-extern boolean_t tcp_heuristic_do_tfo(struct tcpcb *tp);
-extern int tcp_heuristic_do_mptcp(struct tcpcb *tp);
-extern boolean_t tcp_heuristic_do_ecn(struct tcpcb *tp);
-extern void tcp_heuristic_ecn_droprst(struct tcpcb *tp);
-extern void tcp_heuristic_ecn_droprxmt(struct tcpcb *tp);
-extern void tcp_heuristic_ecn_synrst(struct tcpcb *tp);
+typedef union {
+	struct in_addr addr;
+	struct in6_addr addr6;
+} in_4_6_addr;
 
-extern boolean_t tcp_heuristic_do_ecn_with_address(struct ifnet *ifp,
-    union sockaddr_in_4_6 *local_address);
-extern void tcp_heuristics_ecn_update(struct necp_tcp_ecn_cache *necp_buffer,
-    struct ifnet *ifp, union sockaddr_in_4_6 *local_address);
-extern boolean_t tcp_heuristic_do_tfo_with_address(struct ifnet *ifp,
-    union sockaddr_in_4_6 *local_address, union sockaddr_in_4_6 *remote_address,
-    u_int8_t *cookie, u_int8_t *cookie_len);
-extern void tcp_heuristics_tfo_update(struct necp_tcp_tfo_cache *necp_buffer,
-    struct ifnet *ifp, union sockaddr_in_4_6 *local_address,
-    union sockaddr_in_4_6 *remote_address);
+struct tcp_heuristic_key {
+	union {
+		uint8_t thk_net_signature[IFNET_SIGNATURELEN];
+		in_4_6_addr thk_ip;
+	};
+	sa_family_t     thk_family;
+};
 
-extern void tcp_cache_init(void);
+/* Data structure for sysctl export - same as tcp_heuristic but without list field */
+struct tcp_heuristics_data {
+	uint32_t        th_last_access;
+
+	struct tcp_heuristic_key        th_key;
+
+	uint8_t         th_tfo_data_loss; /* The number of times a SYN+data has been lost */
+	uint8_t         th_tfo_req_loss; /* The number of times a SYN+cookie-req has been lost */
+	uint8_t         th_tfo_data_rst; /* The number of times a SYN+data has received a RST */
+	uint8_t         th_tfo_req_rst; /* The number of times a SYN+cookie-req has received a RST */
+	uint8_t         th_mptcp_loss; /* The number of times a SYN+MP_CAPABLE has been lost */
+	uint8_t         th_mptcp_success; /* The number of times MPTCP-negotiation has been successful */
+	uint8_t         th_ecn_droprst; /* The number of times ECN connections received a RST after first data pkt */
+	uint8_t         th_ecn_synrst;  /* number of times RST was received in response to an ECN enabled SYN */
+	uint32_t        th_tfo_enabled_time; /* The moment when we reenabled TFO after backing off */
+	uint32_t        th_tfo_backoff_until; /* Time until when we should not try out TFO */
+	uint32_t        th_tfo_backoff; /* Current backoff timer */
+	uint32_t        th_mptcp_backoff; /* Time until when we should not try out MPTCP */
+	uint32_t        th_ecn_backoff; /* Time until when we should not try out ECN */
+
+	uint8_t         th_tfo_in_backoff:1, /* Are we avoiding TFO due to the backoff timer? */
+	    th_mptcp_in_backoff:1,             /* Are we avoiding MPTCP due to the backoff timer? */
+	    th_mptcp_heuristic_disabled:1;             /* Are heuristics disabled? */
+};
+
+struct tcp_cache_key {
+	sa_family_t     tck_family;
+
+	struct tcp_heuristic_key tck_src;
+	in_4_6_addr tck_dst;
+};
+
+#define TFO_COOKIE_LEN_MAX      16
+
+/* Data structure for sysctl export - same as tcp_cache but without list field */
+struct tcp_cache_data {
+	uint32_t       tc_last_access;
+
+	struct tcp_cache_key tc_key;
+
+	uint8_t        tc_tfo_cookie[TFO_COOKIE_LEN_MAX];
+	uint8_t        tc_tfo_cookie_len;
+
+	uint8_t        tc_mptcp_version_confirmed:1;
+	uint8_t        tc_mptcp_version; /* version to use right now */
+	uint32_t       tc_mptcp_next_version_try; /* Time, until we try preferred version again */
+};
+
+#define MPTCP_VERSION_SUPPORTED 1
+#define MPTCP_VERSION_UNSUPPORTED -1
+#define MPTCP_VERSION_SUPPORTED_UNKNOWN 0
+
 
 #endif /* _NETINET_TCP_CACHE_H */

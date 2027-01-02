@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2019 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2021 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -79,21 +79,11 @@
 #include <sys/cdefs.h>
 
 #include <sys/appleapiopts.h>
-#ifndef KERNEL
 #include <sys/time.h>
 #include <sys/ucred.h>
-#else
-#ifndef XNU_KERNEL_PRIVATE
-#include <libkern/sysctl.h>
-#endif
 
-#endif
 #include <sys/proc.h>
 #include <sys/vm.h>
-
-#ifdef XNU_KERNEL_PRIVATE
-#include <sys/linker_set.h>
-#endif
 
 /*
  * Definitions for sysctl call.  The sysctl call uses a hierarchical name
@@ -145,25 +135,31 @@ struct ctlname {
 	int     ctl_type;       /* type of name */
 };
 
-#define CTLTYPE         0xf     /* Mask for the type */
-#define CTLTYPE_NODE    1       /* name is a node */
-#define CTLTYPE_INT     2       /* name describes an integer */
-#define CTLTYPE_STRING  3       /* name describes a string */
-#define CTLTYPE_QUAD    4       /* name describes a 64-bit number */
-#define CTLTYPE_OPAQUE  5       /* name describes a structure */
-#define CTLTYPE_STRUCT  CTLTYPE_OPAQUE  /* name describes a structure */
+#define CTLTYPE                   0xf             /* Mask for the type */
+#define CTLTYPE_NODE              1               /* name is a node */
+#define CTLTYPE_INT               2               /* name describes an integer */
+#define CTLTYPE_STRING            3               /* name describes a string */
+#define CTLTYPE_QUAD              4               /* name describes a 64-bit number */
+#define CTLTYPE_OPAQUE            5               /* name describes a structure */
+#define CTLTYPE_STRUCT            CTLTYPE_OPAQUE  /* name describes a structure */
 
-#define CTLFLAG_RD      0x80000000      /* Allow reads of variable */
-#define CTLFLAG_WR      0x40000000      /* Allow writes to the variable */
-#define CTLFLAG_RW      (CTLFLAG_RD|CTLFLAG_WR)
-#define CTLFLAG_NOLOCK  0x20000000      /* XXX Don't Lock */
-#define CTLFLAG_ANYBODY 0x10000000      /* All users can set this var */
-#define CTLFLAG_SECURE  0x08000000      /* Permit set only if securelevel<=0 */
-#define CTLFLAG_MASKED  0x04000000      /* deprecated variable, do not display */
-#define CTLFLAG_NOAUTO  0x02000000      /* do not auto-register */
-#define CTLFLAG_KERN    0x01000000      /* valid inside the kernel */
-#define CTLFLAG_LOCKED  0x00800000      /* node will handle locking itself */
-#define CTLFLAG_OID2    0x00400000      /* struct sysctl_oid has version info */
+#define CTLFLAG_RD                0x80000000      /* Allow reads of variable */
+#define CTLFLAG_WR                0x40000000      /* Allow writes to the variable */
+#define CTLFLAG_RW                (CTLFLAG_RD|CTLFLAG_WR)
+#define CTLFLAG_NOLOCK            0x20000000      /* XXX Don't Lock */
+#define CTLFLAG_ANYBODY           0x10000000      /* All users can set this var */
+#define CTLFLAG_SECURE            0x08000000      /* Permit set only if securelevel<=0 */
+#define CTLFLAG_MASKED            0x04000000      /* deprecated variable, do not display */
+#define CTLFLAG_NOAUTO            0x02000000      /* do not auto-register */
+#define CTLFLAG_KERN              0x01000000      /* valid inside the kernel */
+#define CTLFLAG_LOCKED            0x00800000      /* node will handle locking itself */
+#define CTLFLAG_OID2              0x00400000      /* struct sysctl_oid has version info */
+#define CTLFLAG_EXPERIMENT        0x00100000 /* Allows read/write w/ the trial experiment entitlement. */
+#define CTLFLAG_LEGACY_EXPERIMENT 0x00080000 /* Allows writing w/ the legacy trial experiment entitlement. */
+#define CTLFLAG_OID_AUTO          0x00040000 /* Remembers OID_AUTO to restore oid_number on unregister */
+
+/* mask of flags which are kernel private and will be masked for user space */
+#define CTLFLAG_KERNEL_PRIVATE_MASK (CTLFLAG_OID_AUTO)
 
 /*
  * USE THIS instead of a hardwired number from the categories below
@@ -178,282 +174,11 @@ struct ctlname {
  * in I/O-Kit. In this case, you have to call sysctl_register_oid()
  * manually - just like in a KEXT.
  */
-#define OID_AUTO        (-1)
-#define OID_AUTO_START 100 /* conventional */
-
-#ifdef KERNEL
-#define SYSCTL_HANDLER_ARGS (struct sysctl_oid *oidp, void *arg1, int arg2, \
-	struct sysctl_req *req)
+#define OID_AUTO              (-1)
+#define OID_AUTO_START        100 /* conventional */
 
 
-/*
- * This describes the access space for a sysctl request.  This is needed
- * so that we can use the interface from the kernel or from user-space.
- */
-struct sysctl_req {
-	struct proc     *p;
-	int             lock;
-	user_addr_t     oldptr;         /* pointer to user supplied buffer */
-	size_t          oldlen;         /* user buffer length (also returned) */
-	size_t          oldidx;         /* total data iteratively copied out */
-	int             (*oldfunc)(struct sysctl_req *, const void *, size_t);
-	user_addr_t     newptr;         /* buffer containing new value */
-	size_t          newlen;         /* length of new value */
-	size_t          newidx;         /* total data iteratively copied in */
-	int             (*newfunc)(struct sysctl_req *, void *, size_t);
-};
-
-SLIST_HEAD(sysctl_oid_list, sysctl_oid);
-
-#define SYSCTL_OID_VERSION      1       /* current OID structure version */
-
-/*
- * This describes one "oid" in the MIB tree.  Potentially more nodes can
- * be hidden behind it, expanded by the handler.
- *
- * NOTES:	We implement binary comparibility between CTLFLAG_OID2 and
- *		pre-CTLFLAG_OID2 structure in sysctl_register_oid() and in
- *		sysctl_unregister_oid() using the fact that the fields up
- *		to oid_fmt are unchanged, and that the field immediately
- *		following is on an alignment boundary following a pointer
- *		type and is also a pointer.  This lets us get the previous
- *		size of the structure, and the copy-cut-off point, using
- *		the offsetof() language primitive, and these values  are
- *		used in conjunction with the fact that earlier and future
- *		statically compiled sysctl_oid structures are declared via
- *		macros.  This lets us overload the macros so that the addition
- *		of the CTLFLAG_OID2 in newly compiled code containing sysctl
- *		node declarations, subsequently allowing us to to avoid
- *		changing the KPI used for non-static (un)registration in
- *		KEXTs.
- *
- *		This depends on the fact that people declare SYSCTLs,
- *		rather than declaring sysctl_oid structures.  All new code
- *		should avoid declaring struct sysctl_oid's directly without
- *		the macros; the current risk for this is limited to losing
- *		your description field and ending up with a malloc'ed copy,
- *		as if it were a legacy binary static declaration via SYSCTL;
- *		in the future, we may deprecate access to a named structure
- *		type in third party code.  Use the macros, or our code will
- *		end up with compile errors when that happens.
- *
- *		Please try to include a long description of the field in any
- *		new sysctl declarations (all the macros support this).  This
- *		field may be the only human readable documentation your users
- *		get for your sysctl.
- */
-struct sysctl_oid {
-	struct sysctl_oid_list *oid_parent;
-	SLIST_ENTRY(sysctl_oid) oid_link;
-	int             oid_number;
-	int             oid_kind;
-	void            *oid_arg1;
-	int             oid_arg2;
-	const char      *oid_name;
-	int             (*oid_handler)SYSCTL_HANDLER_ARGS;
-	const char      *oid_fmt;
-	const char      *oid_descr; /* offsetof() field / long description */
-	int             oid_version;
-	int             oid_refcnt;
-};
-
-#define SYSCTL_IN(r, p, l) (r->newfunc)(r, p, l)
-#define SYSCTL_OUT(r, p, l) (r->oldfunc)(r, p, l)
-
-typedef int (* sysctl_handler_t) SYSCTL_HANDLER_ARGS;
-
-__BEGIN_DECLS
-
-/* old interface */
-int sysctl_handle_int SYSCTL_HANDLER_ARGS;
-int sysctl_handle_long SYSCTL_HANDLER_ARGS;
-int sysctl_handle_quad SYSCTL_HANDLER_ARGS;
-int sysctl_handle_int2quad SYSCTL_HANDLER_ARGS;
-int sysctl_handle_string SYSCTL_HANDLER_ARGS;
-int sysctl_handle_opaque SYSCTL_HANDLER_ARGS;
-/* new interface */
-int sysctl_io_number(struct sysctl_req *req, long long bigValue, size_t valueSize, void *pValue, int *changed);
-int sysctl_io_string(struct sysctl_req *req, char *pValue, size_t valueSize, int trunc, int *changed);
-int sysctl_io_opaque(struct sysctl_req *req, void *pValue, size_t valueSize, int *changed);
-
-/*
- * These functions are used to add/remove an oid from the mib.
- */
-void sysctl_register_oid(struct sysctl_oid *oidp);
-void sysctl_unregister_oid(struct sysctl_oid *oidp);
-
-void sysctl_load_devicetree_entries(void);
-
-/* Deprecated */
-void sysctl_register_fixed(void) __deprecated;
-
-__END_DECLS
-
-/* Declare an oid to allow child oids to be added to it. */
-#define SYSCTL_DECL(name)                                       \
-	extern struct sysctl_oid_list sysctl_##name##_children
-
-#ifdef XNU_KERNEL_PRIVATE
-#define SYSCTL_LINKER_SET_ENTRY LINKER_SET_ENTRY
-#else
-#define SYSCTL_LINKER_SET_ENTRY(a, b)
-#endif
-/*
- * Macros to define sysctl entries.  Which to use?  Pure data that are
- * returned without modification, SYSCTL_<data type> is for you, like
- * SYSCTL_QUAD for a 64-bit value.  When you want to run a handler of your
- * own, SYSCTL_PROC.
- *
- * parent:	parent in name hierarchy (e.g. _kern for "kern")
- * nbr:		ID.  Almost certainly OID_AUTO ("pick one for me") for you.
- * name:	name for this particular item (e.g. "thesysctl" for "kern.thesysctl")
- * kind/access: Control flags (CTLFLAG_*).  Some notable options include:
- *                      CTLFLAG_ANYBODY:        non-root users allowed
- *                      CTLFLAG_MASKED:	        don't show in sysctl listing in userland
- *                      CTLFLAG_LOCKED:		does own locking (no additional protection needed)
- *                      CTLFLAG_KERN:		valid inside kernel (best avoided generally)
- *                      CTLFLAG_WR:		"new" value accepted
- * a1, a2:	entry-data, passed to handler (see specific macros)
- * Format String: Tells "sysctl" tool how to print data from this entry.
- *	                "A" - string
- *	                "I" - list of integers. "IU" - list of unsigned integers. space-separated.
- *	                "-" - do not print
- *	                "L" - longs, as ints with I
- *			"P" - pointer
- *                      "Q" - quads
- *                      "S","T" - clock info, see sysctl.c in system_cmds (you probably don't need this)
- * Description: unused
- */
-
-
-/* This constructs a "raw" MIB oid. */
-#define SYSCTL_STRUCT_INIT(parent, nbr, name, kind, a1, a2, handler, fmt, descr) \
-	{                                                                                               \
-	        &sysctl_##parent##_children, { NULL },                  \
-	        nbr, (int)(kind|CTLFLAG_OID2), a1, (int)(a2), #name, handler, fmt, descr, SYSCTL_OID_VERSION, 0 \
-	}
-
-#define SYSCTL_OID(parent, nbr, name, kind, a1, a2, handler, fmt, descr) \
-	struct sysctl_oid sysctl_##parent##_##name = SYSCTL_STRUCT_INIT(parent, nbr, name, kind, a1, a2, handler, fmt, descr); \
-	SYSCTL_LINKER_SET_ENTRY(__sysctl_set, sysctl_##parent##_##name)
-
-/* This constructs a node from which other oids can hang. */
-#define SYSCTL_NODE(parent, nbr, name, access, handler, descr)              \
-	struct sysctl_oid_list sysctl_##parent##_##name##_children;         \
-	SYSCTL_OID(parent, nbr, name, CTLTYPE_NODE|access,                  \
-	           (void*)&sysctl_##parent##_##name##_children, 0, handler, \
-	           "N", descr)
-
-/* Oid for a string.  len can be 0 to indicate '\0' termination. */
-#define SYSCTL_STRING(parent, nbr, name, access, arg, len, descr) \
-	SYSCTL_OID(parent, nbr, name, CTLTYPE_STRING|access, \
-	        arg, len, sysctl_handle_string, "A", descr)
-
-#define SYSCTL_COMPAT_INT(parent, nbr, name, access, ptr, val, descr) \
-	SYSCTL_OID(parent, nbr, name, CTLTYPE_INT|access, \
-	       ptr, val, sysctl_handle_int, "I", descr)
-
-#define SYSCTL_COMPAT_UINT(parent, nbr, name, access, ptr, val, descr) \
-	SYSCTL_OID(parent, nbr, name, CTLTYPE_INT|access, \
-	        ptr, val, sysctl_handle_int, "IU", descr)
-
-/* Oid for an int.  If ptr is NULL, val is returned. */
-#define SYSCTL_INT(parent, nbr, name, access, ptr, val, descr) \
-	SYSCTL_OID(parent, nbr, name, CTLTYPE_INT|access, \
-	       ptr, val, sysctl_handle_int, "I", descr); \
-	typedef char _sysctl_##parent##_##name##_size_check[(__builtin_constant_p(ptr) || sizeof(*(ptr)) == sizeof(int)) ? 0 : -1]
-
-/* Oid for an unsigned int.  If ptr is NULL, val is returned. */
-#define SYSCTL_UINT(parent, nbr, name, access, ptr, val, descr) \
-	SYSCTL_OID(parent, nbr, name, CTLTYPE_INT|access, \
-	        ptr, val, sysctl_handle_int, "IU", descr); \
-	typedef char _sysctl_##parent##_##name##_size_check[(__builtin_constant_p(ptr) || sizeof(*(ptr)) == sizeof(unsigned int)) ? 0 : -1]
-
-/* Oid for a long.  The pointer must be non NULL. */
-#define SYSCTL_LONG(parent, nbr, name, access, ptr, descr) \
-	SYSCTL_OID(parent, nbr, name, CTLTYPE_INT|access, \
-	        ptr, 0, sysctl_handle_long, "L", descr); \
-	typedef char _sysctl_##parent##_##name##_size_check[(__builtin_constant_p(ptr) || sizeof(*(ptr)) == sizeof(long)) ? 0 : -1]
-
-/* Oid for a unsigned long.  The pointer must be non NULL. */
-#define SYSCTL_ULONG(parent, nbr, name, access, ptr, descr) \
-	SYSCTL_OID(parent, nbr, name, CTLTYPE_INT|access, \
-	        ptr, 0, sysctl_handle_long, "LU", descr); \
-	typedef char _sysctl_##parent##_##name##_size_check[(__builtin_constant_p(ptr) || sizeof(*(ptr)) == sizeof(unsigned long)) ? 0 : -1]
-
-/* Oid for a quad.  The pointer must be non NULL. */
-#define SYSCTL_QUAD(parent, nbr, name, access, ptr, descr) \
-	SYSCTL_OID(parent, nbr, name, CTLTYPE_QUAD|access, \
-	        ptr, 0, sysctl_handle_quad, "Q", descr); \
-	typedef char _sysctl_##parent##_##name##_size_check[(__builtin_constant_p(ptr) || sizeof(*(ptr)) == sizeof(long long)) ? 0 : -1]
-
-/* Oid for an opaque object.  Specified by a pointer and a length. */
-#define SYSCTL_OPAQUE(parent, nbr, name, access, ptr, len, fmt, descr) \
-	SYSCTL_OID(parent, nbr, name, CTLTYPE_OPAQUE|access, \
-	        ptr, len, sysctl_handle_opaque, fmt, descr)
-
-/* Oid for a struct.  Specified by a pointer and a type. */
-#define SYSCTL_STRUCT(parent, nbr, name, access, ptr, type, descr) \
-	SYSCTL_OID(parent, nbr, name, CTLTYPE_OPAQUE|access, \
-	        ptr, sizeof(struct type), sysctl_handle_opaque, \
-	        "S," #type, descr)
-
-/*
- * Oid for a procedure.  Specified by a pointer and an arg.
- * CTLTYPE_* macros can determine how the "sysctl" tool deals with
- * input (e.g. converting to int).
- */
-#define SYSCTL_PROC(parent, nbr, name, access, ptr, arg, handler, fmt, descr) \
-	SYSCTL_OID(parent, nbr, name, access, \
-	        ptr, arg, handler, fmt, descr)
-
-
-extern struct sysctl_oid_list sysctl__children;
-SYSCTL_DECL(_kern);
-SYSCTL_DECL(_sysctl);
-SYSCTL_DECL(_vm);
-SYSCTL_DECL(_vfs);
-SYSCTL_DECL(_net);
-SYSCTL_DECL(_debug);
-SYSCTL_DECL(_hw);
-SYSCTL_DECL(_machdep);
-SYSCTL_DECL(_user);
-
-#ifdef PRIVATE
-SYSCTL_DECL(_kern_bridge);
-SYSCTL_DECL(_hw_features);
-#endif
-
-
-#ifndef SYSCTL_SKMEM_UPDATE_FIELD
-
-#define SYSCTL_SKMEM 0
-#define SYSCTL_SKMEM_UPDATE_FIELD(field, value)
-#define SYSCTL_SKMEM_UPDATE_AT_OFFSET(offset, value)
-#define SYSCTL_SKMEM_INT(parent, oid, sysctl_name, access, ptr, offset, descr) \
-	SYSCTL_INT(parent, oid, sysctl_name, access, ptr, 0, descr)
-
-#define SYSCTL_SKMEM_TCP_INT(oid, sysctl_name, access, variable_type,   \
-	    variable_name, initial_value, descr)           \
-	variable_type variable_name = initial_value;                                            \
-	SYSCTL_SKMEM_INT(_net_inet_tcp, oid, sysctl_name, access,                       \
-	                                 &variable_name, 0, descr)
-
-#else /* SYSCTL_SKMEM_UPDATE_FIELD */
-#define SYSCTL_SKMEM 1
-#endif /* SYSCTL_SKMEM_UPDATE_FIELD */
-
-
-
-#endif /* KERNEL */
-
-#ifdef XNU_KERNEL_PRIVATE
 #define SYSCTL_DEF_ENABLED
-#else
-#ifndef KERNEL
-#define SYSCTL_DEF_ENABLED
-#endif
-#endif
 
 #ifdef SYSCTL_DEF_ENABLED
 /*
@@ -509,7 +234,7 @@ SYSCTL_DECL(_hw_features);
 #define KERN_NISDOMAINNAME      22      /* string: YP domain name */
 #define KERN_DOMAINNAME         KERN_NISDOMAINNAME
 #define KERN_MAXPARTITIONS      23      /* int: number of partitions/disk */
-#define KERN_KDEBUG                     24      /* int: kernel trace points */
+#define KERN_KDEBUG             24      /* int: kernel trace points */
 #define KERN_UPDATEINTERVAL     25      /* int: update process sleep time */
 #define KERN_OSRELDATE          26      /* int: OS release date */
 #define KERN_NTP_PLL            27      /* node: NTP PLL control */
@@ -568,9 +293,6 @@ SYSCTL_DECL(_hw_features);
  * sysctl(8) to pick up your changes.
  */
 
-#if COUNT_SYSCALLS && defined(KERNEL)
-#define KERN_COUNT_SYSCALLS (KERN_OSTYPE + 1000)        /* keep called count for each bsd syscall */
-#endif
 
 #if defined(__LP64__)
 #define KERN_USRSTACK KERN_USRSTACK64
@@ -621,8 +343,9 @@ SYSCTL_DECL(_hw_features);
 #define KERN_KDSET_TYPEFILTER 22
 #define KERN_KDBUFWAIT        23
 #define KERN_KDCPUMAP         24
-/* 25 - 26 unused */
-#define KERN_KDWRITEMAP_V3    27
+#define KERN_KDCPUMAP_EXT     25
+#define KERN_KDSET_EDM        26
+#define KERN_KDGET_EDM        27
 #define KERN_KDWRITETR_V3     28
 
 #define CTL_KERN_NAMES { \
@@ -725,7 +448,6 @@ SYSCTL_DECL(_hw_features);
 #define KERN_VFSNSPACE_HANDLE_PROC              1
 #define KERN_VFSNSPACE_UNHANDLE_PROC    2
 
-#if defined(XNU_KERNEL_PRIVATE) || !defined(KERNEL)
 /*
  * KERN_PROC subtype ops return arrays of augmented proc structures:
  */
@@ -776,89 +498,7 @@ struct kinfo_proc {
 	} kp_eproc;
 };
 
-#endif /* defined(XNU_KERNEL_PRIVATE) || !defined(KERNEL) */
 
-#ifdef BSD_KERNEL_PRIVATE
-#include <sys/proc_internal.h>
-
-/* LP64 version of _pcred.  all pointers
- * grow when we're dealing with a 64-bit process.
- * WARNING - keep in sync with _pcred
- */
-
-struct user32_pcred {
-	char    pc_lock[72];            /* opaque content */
-	user32_addr_t   pc_ucred;       /* Current credentials. */
-	uid_t   p_ruid;                 /* Real user id. */
-	uid_t   p_svuid;                /* Saved effective user id. */
-	gid_t   p_rgid;                 /* Real group id. */
-	gid_t   p_svgid;                /* Saved effective group id. */
-	int     p_refcnt;               /* Number of references. */
-};
-struct user64_pcred {
-	char    pc_lock[72];            /* opaque content */
-	user64_addr_t   pc_ucred;       /* Current credentials. */
-	uid_t   p_ruid;                 /* Real user id. */
-	uid_t   p_svuid;                /* Saved effective user id. */
-	gid_t   p_rgid;                 /* Real group id. */
-	gid_t   p_svgid;                /* Saved effective group id. */
-	int     p_refcnt;               /* Number of references. */
-};
-
-/* LP64 version of kinfo_proc.  all pointers
- * grow when we're dealing with a 64-bit process.
- * WARNING - keep in sync with kinfo_proc
- */
-struct user32_kinfo_proc {
-	struct  user32_extern_proc kp_proc;     /* proc structure */
-	struct  user32_eproc {
-		user32_addr_t e_paddr;          /* address of proc */
-		user32_addr_t e_sess;                   /* session pointer */
-		struct  user32_pcred e_pcred;           /* process credentials */
-		struct  _ucred e_ucred;         /* current credentials */
-		struct  user32_vmspace e_vm; /* address space */
-		pid_t   e_ppid;                 /* parent process id */
-		pid_t   e_pgid;                 /* process group id */
-		short   e_jobc;                 /* job control counter */
-		dev_t   e_tdev;                 /* controlling tty dev */
-		pid_t   e_tpgid;                /* tty process group id */
-		user32_addr_t   e_tsess;        /* tty session pointer */
-		char    e_wmesg[WMESGLEN + 1];    /* wchan message */
-		segsz_t e_xsize;                /* text size */
-		short   e_xrssize;              /* text rss */
-		short   e_xccount;              /* text references */
-		short   e_xswrss;
-		int32_t e_flag;
-		char    e_login[COMAPT_MAXLOGNAME];     /* short setlogin() name */
-		int32_t e_spare[4];
-	} kp_eproc;
-};
-struct user64_kinfo_proc {
-	struct  user64_extern_proc kp_proc;     /* proc structure */
-	struct  user64_eproc {
-		user_addr_t e_paddr;            /* address of proc */
-		user_addr_t e_sess;                     /* session pointer */
-		struct  user64_pcred e_pcred;           /* process credentials */
-		struct  _ucred e_ucred;         /* current credentials */
-		struct   user_vmspace e_vm; /* address space */
-		pid_t   e_ppid;                 /* parent process id */
-		pid_t   e_pgid;                 /* process group id */
-		short   e_jobc;                 /* job control counter */
-		dev_t   e_tdev;                 /* controlling tty dev */
-		pid_t   e_tpgid;                /* tty process group id */
-		user64_addr_t   e_tsess __attribute((aligned(8)));      /* tty session pointer */
-		char    e_wmesg[WMESGLEN + 1];    /* wchan message */
-		segsz_t e_xsize;                /* text size */
-		short   e_xrssize;              /* text rss */
-		short   e_xccount;              /* text references */
-		short   e_xswrss;
-		int32_t e_flag;
-		char    e_login[COMAPT_MAXLOGNAME];     /* short setlogin() name */
-		int32_t e_spare[4];
-	} kp_eproc;
-};
-
-#endif  /* BSD_KERNEL_PRIVATE */
 
 /*
  * KERN_IPC identifiers
@@ -914,27 +554,14 @@ struct loadavg {
 extern struct loadavg averunnable;
 #define LSCALE  1000            /* scaling for "fixed point" arithmetic */
 
-#ifdef BSD_KERNEL_PRIVATE
-
-struct user32_loadavg {
-	fixpt_t ldavg[3];
-	user32_long_t       fscale;
-};
-
-struct user64_loadavg {
-	fixpt_t ldavg[3];
-	user64_long_t       fscale;
-};
-
-#endif  /* BSD_KERNEL_PRIVATE */
 #endif /* __APPLE_API_PRIVATE */
 
 
 /*
  * CTL_HW identifiers
  */
-#define HW_MACHINE       1              /* string: machine class */
-#define HW_MODEL         2              /* string: specific machine model */
+#define HW_MACHINE       1              /* string: machine class (deprecated: use HW_PRODUCT) */
+#define HW_MODEL         2              /* string: specific machine model (deprecated: use HW_TARGET) */
 #define HW_NCPU          3              /* int: number of cpus */
 #define HW_BYTEORDER     4              /* int: machine byte order */
 #define HW_PHYSMEM       5              /* int: total memory */
@@ -958,12 +585,14 @@ struct user64_loadavg {
 #define HW_TB_FREQ      23              /* int: Bus Frequency */
 #define HW_MEMSIZE      24              /* uint64_t: physical ram size */
 #define HW_AVAILCPU     25              /* int: number of available CPUs */
-#define HW_MAXID        26              /* number of valid hw ids */
+#define HW_TARGET       26              /* string: model identifier */
+#define HW_PRODUCT      27              /* string: product identifier */
+#define HW_MAXID        28              /* number of valid hw ids */
 
 #define CTL_HW_NAMES { \
 	{ 0, 0 }, \
-	{ "machine", CTLTYPE_STRING }, \
-	{ "model", CTLTYPE_STRING }, \
+	{ "machine", CTLTYPE_STRING },          /* Deprecated: use hw.product */ \
+	{ "model", CTLTYPE_STRING },            /* Deprecated: use hw.target */ \
 	{ "ncpu", CTLTYPE_INT }, \
 	{ "byteorder", CTLTYPE_INT }, \
 	{ "physmem", CTLTYPE_INT }, \
@@ -986,7 +615,9 @@ struct user64_loadavg {
 	{ "l3cachesize", CTLTYPE_INT }, \
 	{ "tbfrequency", CTLTYPE_INT }, \
 	{ "memsize", CTLTYPE_QUAD }, \
-	{ "availcpu", CTLTYPE_INT } \
+	{ "availcpu", CTLTYPE_INT }, \
+	{ "target", CTLTYPE_STRING }, \
+	{ "product", CTLTYPE_STRING }, \
 }
 
 /*
@@ -1014,13 +645,15 @@ struct user64_loadavg {
  *                               In general is is better to use mach's or higher level timing services, but this value
  *                               is needed to convert the PPC Time Base registers to real time.
  *
- *   hw.cpufrequency           - These values provide the current, min and max cpu frequency.  The min and max are for
- *   hw.cpufrequency_max       - all power management modes.  The current frequency is the max frequency in the current mode.
- *   hw.cpufrequency_min       - All frequencies are in Hz.
+ *   hw.cpufrequency, hw.busfrequency and their min/max versions are deprecated because frequency isn't consistent.
  *
- *   hw.busfrequency           - These values provide the current, min and max bus frequency.  The min and max are for
- *   hw.busfrequency_max       - all power management modes.  The current frequency is the max frequency in the current mode.
- *   hw.busfrequency_min       - All frequencies are in Hz.
+ *   hw.cpufrequency           - (deprecated) These values provide the current, min and max cpu frequency.  The min and max are for
+ *   hw.cpufrequency_max       - (deprecated) all power management modes.  The current frequency is the max frequency in the current mode.
+ *   hw.cpufrequency_min       - (deprecated) All frequencies are in Hz.
+ *
+ *   hw.busfrequency           - (deprecated) These values provide the current, min and max bus frequency.  The min and max are for
+ *   hw.busfrequency_max       - (deprecated) all power management modes.  The current frequency is the max frequency in the current mode.
+ *   hw.busfrequency_min       - (deprecated) All frequencies are in Hz.
  *
  *   hw.cputype                - These values provide the mach-o cpu type and subtype.  A complete list is in <mach/machine.h>
  *   hw.cpusubtype             - These values should be used to determine what processor family the running cpu is from so that
@@ -1042,6 +675,28 @@ struct user64_loadavg {
  *   hw.l1icachesize           - then the selector will return and error.
  *   hw.l2cachesize            -
  *   hw.l3cachesize            -
+ *
+ *   hw.nperflevels            - Number of core types in the system. See the parameters below, which can be used to get
+ *                             - information associated with a specific perf level.
+ *
+ *   The following parameters apply to perflevel N, where N is a number between 0 and the number of core types in the system minus one.
+ *   perflevel 0 always refers to the highest performance core type in the system.
+ *
+ *   hw.perflevelN.physicalcpu      - The number of physical processors available in the current power management mode.
+ *   hw.perflevelN.physicalcpumax   - The maximum number of physical processors that could be available this boot.
+ *   hw.perflevelN.logicalcpu       - The number of logical processors available in the current power management mode.
+ *   hw.perflevelN.logicalcpumax    - The maximum number of logical processors that could be available this boot.
+ *
+ *   hw.perflevelN.l1dcachesize     - These values provide the size in bytes of the L1, L2 and L3 caches.  If a cache is not present
+ *   hw.perflevelN.l1icachesize     - then the selector will return and error.
+ *   hw.perflevelN.l2cachesize      -
+ *   hw.perflevelN.l3cachesize      -
+ *
+ *   hw.perflevelN.cpusperl2        - These values provide the number of CPUs of the same type that share L2 and L3 caches.
+ *   hw.perflevelN.cpusperl3        - If a cache is not present then the selector will return and error.
+ *
+ *   hw.perflevelN.l2perflevels     - These values provide a bitmap, where bit  number of CPUs of the same type that share L2 and L3 caches.
+ *   hw.perflevelN.l3perflevels     - If a cache is not present then the selector will return and error.
  *
  *   hw.packages               - Gives the number of processor packages.
  *
@@ -1135,53 +790,20 @@ struct user64_loadavg {
 #define CTL_DEBUG_MAXID         20
 
 
-#if (CTL_MAXID != 9) || (KERN_MAXID != 72) || (VM_MAXID != 6) || (HW_MAXID != 26) || (USER_MAXID != 21) || (CTL_DEBUG_MAXID != 20)
+#if (CTL_MAXID != 9) || (KERN_MAXID != 72) || (VM_MAXID != 6) || (HW_MAXID != 28) || (USER_MAXID != 21) || (CTL_DEBUG_MAXID != 20)
 #error Use the SYSCTL_*() macros and OID_AUTO instead!
 #endif
 
 
-#ifdef  KERNEL
-
-#ifdef BSD_KERNEL_PRIVATE
-extern char     machine[];
-extern char     osrelease[];
-extern char     ostype[];
-extern char     osversion[];
-extern char     osproductversion[];
-extern char     osbuild_config[];
-#if defined(XNU_TARGET_OS_BRIDGE)
-/*
- * 15 characters at maximum so both the productversion
- * and the build version can fit in the panic header
- * osversion field with the formatting requirements.
- */
-#define MACOS_VERS_LEN 15
-
-extern char     macosproductversion[];
-extern char     macosversion[];
-#endif
-
-struct linker_set;
-
-void    sysctl_register_set(const char *set);
-void    sysctl_unregister_set(const char *set);
-void    sysctl_mib_init(void);
-
-int sysctl_int(user_addr_t, size_t *, user_addr_t, size_t, int *);
-int sysctl_quad(user_addr_t, size_t *, user_addr_t, size_t, quad_t *);
-
-void sysctl_early_init(void);
-
-#endif /* BSD_KERNEL_PRIVATE */
-#else   /* !KERNEL */
 
 __BEGIN_DECLS
-int     sysctl(int *, u_int, void *, size_t *, void *, size_t);
-int     sysctlbyname(const char *, void *, size_t *, void *, size_t);
-int     sysctlnametomib(const char *, int *, size_t *);
+int     sysctl(int *, u_int, void *__sized_by(*oldlenp), size_t *oldlenp,
+    void *__sized_by(newlen), size_t newlen);
+int     sysctlbyname(const char *, void *__sized_by(*oldlenp), size_t *oldlenp,
+    void *__sized_by(newlen), size_t newlen);
+int     sysctlnametomib(const char *, int *__counted_by(*sizep), size_t *sizep);
 __END_DECLS
 
-#endif  /* KERNEL */
 
 
 #endif /* SYSCTL_DEF_ENABLED */

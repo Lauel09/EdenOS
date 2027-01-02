@@ -9,7 +9,7 @@ CFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${EDEN_SDKROOT} \
 	-ObjC -x objective-c -fblocks \
 	-DNUL=\'\0\' -Wno-nullability-completeness \
 	-I${EDEN_SDKROOT}/usr/local/include/kernel \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
 	-I${ROOT_SOURCE_DIR}/Frameworks \
 	-I${EDEN_SDKROOT}/usr/include \
 	-I${EDEN_SDKROOT}${SLF}/System.framework/PrivateHeaders

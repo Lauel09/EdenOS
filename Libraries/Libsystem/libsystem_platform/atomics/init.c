@@ -67,6 +67,10 @@ __pfz_setup_clear:
     }
 
     if (commpage_pfz_base == 0) {
+#if defined(__arm64__)
+        commpage_pfz_base = -1; // the kernel names no fixed address
+#else
         commpage_pfz_base = _COMM_PAGE_TEXT_START;
+#endif
     }
 }

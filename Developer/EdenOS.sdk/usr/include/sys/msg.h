@@ -160,97 +160,6 @@ struct __msqid_ds_old {
 };
 #endif  /* !__DARWIN_UNIX03 */
 
-#ifdef KERNEL
-#ifdef __APPLE_API_PRIVATE
-#include <machine/types.h>
-
-#if __DARWIN_ALIGN_NATURAL
-#pragma options align=natural
-#endif
-
-typedef user_ulong_t    user_msgqnum_t;
-typedef user64_ulong_t  user64_msgqnum_t;
-typedef user32_ulong_t  user32_msgqnum_t;
-
-typedef user_ulong_t    user_msglen_t;
-typedef user64_ulong_t  user64_msglen_t;
-typedef user32_ulong_t  user32_msglen_t;
-
-/* kernel version */
-struct user_msqid_ds {
-	struct ipc_perm msg_perm;       /* [XSI] msg queue permissions */
-	struct msg      *msg_first;     /* first message in the queue */
-	struct msg      *msg_last;      /* last message in the queue */
-	user_msglen_t   msg_cbytes;     /* # of bytes on the queue */
-	user_msgqnum_t  msg_qnum;       /* [XSI] number of msgs on the queue */
-	user_msglen_t   msg_qbytes;     /* [XSI] max bytes on the queue */
-	pid_t           msg_lspid;      /* [XSI] pid of last msgsnd() */
-	pid_t           msg_lrpid;      /* [XSI] pid of last msgrcv() */
-	user_time_t     msg_stime;      /* [XSI] time of last msgsnd() */
-	__int32_t       msg_pad1;       /* RESERVED: DO NOT USE */
-	user_time_t     msg_rtime;      /* [XSI] time of last msgrcv() */
-	__int32_t       msg_pad2;       /* RESERVED: DO NOT USE */
-	user_time_t     msg_ctime;      /* [XSI] time of last msgctl() */
-	__int32_t       msg_pad3;       /* RESERVED: DO NOT USE */
-	__int32_t       msg_pad4[4];
-};
-
-/*
- * user64 version - this structure only has to be correct if
- * compiled LP64, because the 32 bit kernel doesn't need it
- */
-struct user64_msqid_ds {
-	struct ipc_perm msg_perm;       /* [XSI] msg queue permissions */
-	__int32_t       msg_first;      /* RESERVED: kernel use only */
-	__int32_t       msg_last;       /* RESERVED: kernel use only */
-	user64_msglen_t msg_cbytes;     /* # of bytes on the queue */
-	user64_msgqnum_t        msg_qnum;       /* [XSI] number of msgs on the queue */
-	user64_msglen_t msg_qbytes;     /* [XSI] max bytes on the queue */
-	pid_t           msg_lspid;      /* [XSI] pid of last msgsnd() */
-	pid_t           msg_lrpid;      /* [XSI] pid of last msgrcv() */
-	user64_time_t   msg_stime;      /* [XSI] time of last msgsnd() */
-	__int32_t       msg_pad1;       /* RESERVED: DO NOT USE */
-	user64_time_t   msg_rtime;      /* [XSI] time of last msgrcv() */
-	__int32_t       msg_pad2;       /* RESERVED: DO NOT USE */
-	user64_time_t   msg_ctime;      /* [XSI] time of last msgctl() */
-	__int32_t       msg_pad3;       /* RESERVED: DO NOT USE */
-	__int32_t       msg_pad4[4];
-} __attribute__((__packed__));
-
-struct user32_msqid_ds {
-	struct __ipc_perm_new   msg_perm; /* [XSI] msg queue permissions */
-	__int32_t       msg_first;      /* RESERVED: kernel use only */
-	__int32_t       msg_last;       /* RESERVED: kernel use only */
-	user32_msglen_t msg_cbytes;     /* # of bytes on the queue */
-	user32_msgqnum_t        msg_qnum;       /* [XSI] number of msgs on the queue */
-	user32_msglen_t msg_qbytes;     /* [XSI] max bytes on the queue */
-	pid_t           msg_lspid;      /* [XSI] pid of last msgsnd() */
-	pid_t           msg_lrpid;      /* [XSI] pid of last msgrcv() */
-	user32_time_t           msg_stime;      /* [XSI] time of last msgsnd() */
-	__int32_t       msg_pad1;       /* RESERVED: DO NOT USE */
-	user32_time_t           msg_rtime;      /* [XSI] time of last msgrcv() */
-	__int32_t       msg_pad2;       /* RESERVED: DO NOT USE */
-	user32_time_t           msg_ctime;      /* [XSI] time of last msgctl() */
-	__int32_t       msg_pad3;       /* RESERVED: DO NOT USE */
-	__int32_t       msg_pad4[4];    /* RESERVED: DO NOT USE */
-};
-
-#if __DARWIN_ALIGN_NATURAL
-#pragma options align=reset
-#endif
-
-struct label;
-
-/*
- * Kernel wrapper for the user-level structure
- */
-struct msqid_kernel {
-	struct  user_msqid_ds u;
-	struct  label *label;   /* MAC framework label */
-};
-
-#endif  /* __APPLE_API_PRIVATE */
-#endif  /* KERNEL */
 
 
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
@@ -298,61 +207,9 @@ struct msginfo {
 	    msgssz,             /* size of a message segment (see notes above) */
 	    msgseg;             /* number of message segments */
 };
-#ifdef KERNEL
-extern struct msginfo   msginfo;
-
-#ifndef MSGSSZ
-#define MSGSSZ  8               /* Each segment must be 2^N long */
-#endif
-#ifndef MSGSEG
-#define MSGSEG  2048            /* must be less than 32767 */
-#endif
-#define MSGMAX  (MSGSSZ*MSGSEG)
-#ifndef MSGMNB
-#define MSGMNB  2048            /* max # of bytes in a queue */
-#endif
-#ifndef MSGMNI
-#define MSGMNI  40
-#endif
-#ifndef MSGTQL
-#define MSGTQL  40
-#endif
-
-/*
- * macros to convert between msqid_ds's and msqid's.
- * (specific to this implementation)
- */
-#define MSQID(ix, ds)    ((ix) & 0xffff | (((ds).msg_perm.seq << 16) & 0xffff0000))
-#define MSQID_IX(id)    ((id) & 0xffff)
-#define MSQID_SEQ(id)   (((id) >> 16) & 0xffff)
-
-/*
- * The rest of this file is specific to this particular implementation.
- */
-
-
-/*
- * Stuff allocated in machdep.h
- */
-struct msgmap {
-	short   next;           /* next segment in buffer */
-	                        /* -1 -> available */
-	                        /* 0..(MSGSEG-1) -> index of next segment */
-};
-
-/* The following four externs really, really need to die; should be static */
-extern char *msgpool;           /* MSGMAX byte long msg buffer pool */
-extern struct msgmap *msgmaps;  /* MSGSEG msgmap structures */
-extern struct msg *msghdrs;     /* MSGTQL msg headers */
-extern struct msqid_kernel *msqids;     /* MSGMNI user_msqid_ds struct's */
-
-#define MSG_LOCKED      01000   /* Is this msqid_ds locked? */
-
-#endif  /* KERNEL */
 #endif  /* __APPLE_API_UNSTABLE */
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
-#ifndef KERNEL
 
 __BEGIN_DECLS
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
@@ -364,6 +221,5 @@ ssize_t msgrcv(int, void *, size_t, long, int) __DARWIN_ALIAS_C(msgrcv);
 int msgsnd(int, const void *, size_t, int) __DARWIN_ALIAS_C(msgsnd);
 __END_DECLS
 
-#endif /* !KERNEL */
 
 #endif /* !_SYS_MSG_H_ */

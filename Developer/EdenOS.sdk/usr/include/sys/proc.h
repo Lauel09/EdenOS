@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2018 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2025 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -77,21 +77,15 @@
 #include <sys/param.h>
 #include <sys/event.h>
 #include <sys/time.h>
-#ifdef KERNEL
-#include <sys/kernel_types.h>
-#include <uuid/uuid.h>
-#endif
 #include <mach/boolean.h>
 
-#ifdef XNU_KERNEL_PRIVATE
-#include <mach/coalition.h>             /* COALITION_NUM_TYPES */
-#endif
+#include <Availability.h>
 
-#if defined(XNU_KERNEL_PRIVATE) || !defined(KERNEL)
 
 struct session;
 struct pgrp;
 struct proc;
+struct proc_ident;
 
 /* Exported fields for kern sysctls */
 struct extern_proc {
@@ -221,256 +215,13 @@ struct extern_proc {
 #define P_DIRTY_LAUNCH_IN_PROGRESS              0x00000200      /* launch is in progress */
 #define P_DIRTY_DEFER_ALWAYS                    0x00000400      /* defer going to idle-exit after every dirty->clean transition.
 	                                                         * For legacy jetsam policy only. This is the default with the other policies.*/
+#define P_DIRTY_SHUTDOWN_ON_CLEAN               0x00000800      /* process should shutdown on going clean */
+#define P_DIRTY_IM_NEW_HERE                     0x00001000      /* process just enrolled in dirty tracking and has not yet marked itself dirty for the first time */
 
 #define P_DIRTY_IS_DIRTY                        (P_DIRTY | P_DIRTY_SHUTDOWN)
 #define P_DIRTY_IDLE_EXIT_ENABLED               (P_DIRTY_TRACK|P_DIRTY_ALLOW_IDLE_EXIT)
 
-#endif /* XNU_KERNEL_PRIVATE || !KERNEL */
 
-#ifdef KERNEL
-__BEGIN_DECLS
 
-extern proc_t kernproc;
-
-extern int proc_is_classic(proc_t p);
-proc_t current_proc_EXTERNAL(void);
-
-extern int      msleep(void *chan, lck_mtx_t *mtx, int pri, const char *wmesg, struct timespec * ts );
-extern void     wakeup(void *chan);
-extern void wakeup_one(caddr_t chan);
-
-/* proc kpis */
-/* this routine returns the pid of the current process */
-extern int proc_selfpid(void);
-/* this routine returns the pid of the parent of the current process */
-extern int proc_selfppid(void);
-/* this routine returns the csflags of the current process */
-extern uint64_t proc_selfcsflags(void);
-/* this routine populates the given flags param with the csflags of the given process. Returns 0 on success, -1 on error. */
-extern int proc_csflags(proc_t p, uint64_t* flags);
-/* this routine returns sends a signal signum to the process identified by the pid */
-extern void proc_signal(int pid, int signum);
-/* this routine checks whether any signal identified by the mask are pending in the  process identified by the pid. The check is  on all threads of the process. */
-extern int proc_issignal(int pid, sigset_t mask);
-/* this routine returns 1 if the pid1 is inferior of pid2 */
-extern int proc_isinferior(int pid1, int pid2);
-/* this routine copies the process's name of the executable to the passed in buffer. It
- * is always null terminated. The size of the buffer is to be passed in as well. This
- * routine is to be used typically for debugging
- */
-void proc_name(int pid, char * buf, int size);
-/* returns the 32-byte name if it exists, otherwise returns the 16-byte name */
-extern char *proc_best_name(proc_t p);
-/* This routine is simillar to proc_name except it returns for current process */
-void proc_selfname(char * buf, int size);
-
-/* find a process with a given pid. This comes with a reference which needs to be dropped by proc_rele */
-extern proc_t proc_find(int pid);
-/* returns a handle to current process which is referenced. The reference needs to be dropped with proc_rele */
-extern proc_t proc_self(void);
-/* releases the held reference on the process */
-extern int proc_rele(proc_t p);
-/* returns the pid of the given process */
-extern int proc_pid(proc_t);
-/* returns the pid of the parent of a given process */
-extern int proc_ppid(proc_t);
-/* returns the original pid of the parent of a given process */
-extern int proc_original_ppid(proc_t);
-/* returns the platform (macos, ios, watchos, tvos, ...) of the given process */
-extern uint32_t proc_platform(proc_t);
-/* returns the sdk version used by the current process */
-extern uint32_t proc_sdk(proc_t);
-/* returns 1 if the process is marked for no remote hangs */
-extern int proc_noremotehang(proc_t);
-/* returns 1 if the process is marked for force quota */
-extern int proc_forcequota(proc_t);
-/* returns 1 if the process is chrooted */
-extern int proc_chrooted(proc_t);
-/* returns TRUE if a sync EXC_RESOURCE should be sent for the process */
-extern boolean_t proc_send_synchronous_EXC_RESOURCE(proc_t p);
-
-/* this routine returns 1 if the process is running with a 64bit address space, else 0 */
-extern int proc_is64bit(proc_t);
-/* this routine returns 1 if the process is running with a 64bit register state, else 0 */
-extern int proc_is64bit_data(proc_t);
-/* is this process exiting? */
-extern int proc_exiting(proc_t);
-/* returns whether the process has started down proc_exit() */
-extern int proc_in_teardown(proc_t);
-/* this routine returns error if the process is not one with super user privileges */
-int proc_suser(proc_t p);
-/* returns the cred assicaited with the process; temporary api */
-kauth_cred_t proc_ucred(proc_t p);
-/* returns 1 if the process is tainted by uid or gid changes,e else 0 */
-extern int proc_issetugid(proc_t p);
-
-extern int proc_tbe(proc_t);
-
-/*!
- *  @function proc_gettty
- *  @abstract Copies the associated tty vnode for a given process if it exists. The caller needs to decrement the iocount of the vnode.
- *  @return 0 on success. ENOENT if the process has no associated TTY. EINVAL if arguments are NULL or vnode_getwithvid fails.
- */
-extern int proc_gettty(proc_t p, vnode_t *vp);
-
-/* this routine populates the associated tty device for a given process if it exists, returns 0 on success or else returns EINVAL */
-extern int proc_gettty_dev(proc_t p, dev_t *dev);
-
-/*!
- *  @function proc_selfpgrpid
- *  @abstract Get the process group id for the current process, as with proc_pgrpid().
- *  @return pgrpid of current process.
- */
-pid_t proc_selfpgrpid(void);
-
-/*!
- *  @function proc_pgrpid
- *  @abstract Get the process group id for the passed-in process.
- *  @param p Process whose pgrpid to grab.
- *  @return pgrpid for "p".
- */
-pid_t proc_pgrpid(proc_t p);
-
-/*!
- *  @function proc_sessionid
- *  @abstract Get the process session id for the passed-in process.
- *  @param p Process whose session id to grab.
- *  @return session id for "p", or -1 on failure
- */
-pid_t proc_sessionid(proc_t p);
-
-#ifdef KERNEL_PRIVATE
-// mark a process as being allowed to call vfs_markdependency()
-void bsd_set_dependency_capable(task_t task);
-#ifdef  __arm__
-static inline int
-IS_64BIT_PROCESS(__unused proc_t p)
-{
-	return 0;
-}
-#else
-extern int IS_64BIT_PROCESS(proc_t);
-#endif /* __arm__ */
-
-extern int      tsleep(void *chan, int pri, const char *wmesg, int timo);
-extern int      msleep1(void *chan, lck_mtx_t *mtx, int pri, const char *wmesg, u_int64_t timo);
-
-task_t proc_task(proc_t);
-extern int proc_pidversion(proc_t);
-extern uint32_t proc_persona_id(proc_t);
-extern uint32_t proc_getuid(proc_t);
-extern uint32_t proc_getgid(proc_t);
-extern int proc_getcdhash(proc_t, unsigned char *);
-
-/*!
- *  @function    proc_pidbackgrounded
- *  @abstract    KPI to determine if a process is currently backgrounded.
- *  @discussion  The process may move into or out of background state at any time,
- *             so be prepared for this value to be outdated immediately.
- *  @param pid   PID of the process to be queried.
- *  @param state Pointer to a value which will be set to 1 if the process
- *             is currently backgrounded, 0 otherwise.
- *  @return      ESRCH if pid cannot be found or has started exiting.
- *
- *             EINVAL if state is NULL.
- */
-extern int proc_pidbackgrounded(pid_t pid, uint32_t* state);
-
-/*
- * This returns an unique 64bit id of a given process.
- * Caller needs to hold proper reference on the
- * passed in process strucutre.
- */
-extern uint64_t proc_uniqueid(proc_t);
-
-/* unique 64bit id for process's original parent */
-extern uint64_t proc_puniqueid(proc_t);
-
-extern void proc_set_responsible_pid(proc_t target_proc, pid_t responsible_pid);
-
-/* return 1 if process is forcing case-sensitive HFS+ access, 0 for default */
-extern int proc_is_forcing_hfs_case_sensitivity(proc_t);
-
-/*!
- *  @function    proc_exitstatus
- *  @abstract    KPI to determine a process's exit status.
- *  @discussion  This function is not safe to call if the process could be
- *               concurrently stopped or started, but it can be called from a
- *               mpo_proc_notify_exit callback.
- *  @param p     The process to be queried.
- *  @return      Value in the same format as wait()'s output parameter.
- */
-extern int proc_exitstatus(proc_t p);
-
-#endif /* KERNEL_PRIVATE */
-
-#ifdef XNU_KERNEL_PRIVATE
-
-extern void proc_getexecutableuuid(proc_t, unsigned char *, unsigned long);
-extern int proc_get_originatorbgstate(uint32_t *is_backgrounded);
-
-/* Kernel interface to get the uuid of the originator of the work.*/
-extern int proc_pidoriginatoruuid(uuid_t uuid_buf, uint32_t buffersize);
-
-extern uint64_t proc_was_throttled(proc_t);
-extern uint64_t proc_did_throttle(proc_t);
-extern bool proc_is_traced(proc_t p);
-
-extern void proc_coalitionids(proc_t, uint64_t[COALITION_NUM_TYPES]);
-
-#ifdef CONFIG_32BIT_TELEMETRY
-extern void proc_log_32bit_telemetry(proc_t p);
-#endif /* CONFIG_32BIT_TELEMETRY */
-extern uint64_t get_current_unique_pid(void);
-#endif /* XNU_KERNEL_PRIVATE*/
-
-#ifdef KERNEL_PRIVATE
-/* If buf argument is NULL, the necessary length to allocate will be set in buflen */
-extern int proc_selfexecutableargs(uint8_t *buf, size_t *buflen);
-extern off_t proc_getexecutableoffset(proc_t p);
-extern vnode_t proc_getexecutablevnode(proc_t); /* Returned with iocount, use vnode_put() to drop */
-extern int networking_memstatus_callout(proc_t p, uint32_t);
-
-#define SYSCALL_MASK_UNIX 0
-extern size_t proc_get_syscall_filter_mask_size(int which);
-extern int proc_set_syscall_filter_mask(proc_t p, int which, unsigned char *maskptr, size_t masklen);
-#endif /* KERNEL_PRIVATE */
-
-__END_DECLS
-
-#endif  /* KERNEL */
-
-#ifdef PRIVATE
-
-/* Values for pid_shutdown_sockets */
-#define SHUTDOWN_SOCKET_LEVEL_DISCONNECT_SVC            0x00000001
-#define SHUTDOWN_SOCKET_LEVEL_DISCONNECT_ALL            0x00000002
-
-#ifdef KERNEL
-#define SHUTDOWN_SOCKET_LEVEL_DISCONNECT_INTERNAL       0x10000000
-#define SHUTDOWN_SOCKET_LEVEL_NECP                      0x20000000
-#define SHUTDOWN_SOCKET_LEVEL_CONTENT_FILTER            0x40000000
-#endif
-
-#ifndef KERNEL
-
-__BEGIN_DECLS
-
-int pid_suspend(int pid);
-int pid_resume(int pid);
-
-#if defined(__arm__) || defined(__arm64__)
-int pid_hibernate(int pid);
-#endif /* defined(__arm__) || defined(__arm64__)  */
-int pid_shutdown_sockets(int pid, int level);
-int pid_shutdown_networking(int pid, int level);
-__END_DECLS
-
-#endif /* !KERNEL */
-
-/* Entitlement to allow non-root processes to suspend/resume any task */
-#define PROCESS_RESUME_SUSPEND_ENTITLEMENT "com.apple.private.process.suspend-resume.any"
-
-#endif /* PRIVATE */
 
 #endif  /* !_SYS_PROC_H_ */

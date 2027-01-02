@@ -71,7 +71,6 @@
 
 #include <sys/cdefs.h>
 
-#if !defined(KERNEL) && !defined(KERNEL_PRIVATE)
 
 #if defined(__STDC_WANT_LIB_EXT1__) && __STDC_WANT_LIB_EXT1__ >= 1
 #include <sys/_types/_errno_t.h>
@@ -81,7 +80,6 @@ __BEGIN_DECLS
 extern int * __error(void);
 #define errno (*__error())
 __END_DECLS
-#endif
 
 /*
  * Error codes
@@ -262,29 +260,12 @@ __END_DECLS
 
 #if __DARWIN_C_LEVEL >= __DARWIN_C_FULL
 #define EQFULL          106             /* Interface output queue is full */
-#define ELAST           106             /* Must be equal largest errno */
 #endif
 
-#ifdef KERNEL
-/* pseudo-errors returned inside kernel to modify return to process */
-#define ERESTART        (-1)            /* restart syscall */
-#define EJUSTRETURN     (-2)            /* don't modify regs, just return */
+#define ENOTCAPABLE     107             /* Capabilities insufficient */
 
-#ifdef KERNEL_PRIVATE
-#define ERECYCLE    (-5)                /* restart lookup under heavy vnode pressure/recycling */
+#if __DARWIN_C_LEVEL >= __DARWIN_C_FULL
+#define ELAST           107             /* Must be equal largest errno */
 #endif
-#ifdef BSD_KERNEL_PRIVATE
-#define EREDRIVEOPEN    (-6)
-#define EKEEPLOOKING    (-7)
-#define EDATALESS       (-8)
-/* used for cvwait error returns to Libc */
-#define ECVCERORR       256
-#define ECVPERORR       512
-#else /* BSD_KERNEL_PRIVATE */
-/* -5, -6 and -7 and -106 are reserved for kernel internal use */
-#endif /* BSD_KERNEL_PRIVATE */
-#ifdef PRIVATE
-#define EQSUSPENDED     (-EQFULL)       /* Output queue is suspended */
-#endif /* PRIVATE */
-#endif /* KERNEL */
+
 #endif /* _SYS_ERRNO_H_ */

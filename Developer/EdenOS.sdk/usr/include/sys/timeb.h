@@ -86,11 +86,9 @@ struct timeb {
 	short           dstflag;        /* [XSI] non-zero if DST in effect */
 };
 
-#ifndef KERNEL
 __BEGIN_DECLS
 /* [XSI] Legacy interface */
 int     ftime(struct timeb *);
 __END_DECLS
-#endif /* !KERNEL */
 
 #endif /* !_SYS_TIMEB_H_ */

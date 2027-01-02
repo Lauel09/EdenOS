@@ -34,7 +34,9 @@
 
 #ifndef _NET_NDRV_H
 #define _NET_NDRV_H
+#include <net/if_var.h>
 #include <sys/appleapiopts.h>
+#include <sys/types.h>
 
 
 struct sockaddr_ndrv {
@@ -115,6 +117,7 @@ struct ndrv_protocol_desc {
 	u_int32_t                           demux_count;
 	struct ndrv_demux_desc              *demux_list;
 };
+
 
 
 #define SOL_NDRVPROTO           NDRVPROTO_NDRV  /* Use this socket level */

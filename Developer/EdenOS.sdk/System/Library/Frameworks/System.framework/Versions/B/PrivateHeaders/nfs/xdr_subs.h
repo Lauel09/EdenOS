@@ -109,8 +109,8 @@ struct xdrbuf {
 	union {
 		struct {
 			char *                  xbb_base;       /* base address of buffer */
-			uint32_t                xbb_size;       /* size of buffer */
-			uint32_t                xbb_len;        /* length of data in buffer */
+			size_t                  xbb_size;       /* size of buffer */
+			size_t                  xbb_len;        /* length of data in buffer */
 		} xb_buffer;
 	} xb_u;
 	char *          xb_ptr;         /* pointer to current position */
@@ -129,15 +129,17 @@ struct xdrbuf {
 void xb_init(struct xdrbuf *, xdrbuf_type);
 void xb_init_buffer(struct xdrbuf *, char *, size_t);
 void xb_cleanup(struct xdrbuf *);
-void *xb_malloc(size_t);
+void *xb_malloc(size_t) __attribute__((alloc_size(1)));
+void *xb_realloc(void *, size_t, size_t)  __attribute__((alloc_size(3)));
 void xb_free(void *);
+void xb_free_size(void *, size_t);
 int xb_grow(struct xdrbuf *);
 void xb_set_cur_buf_len(struct xdrbuf *);
 char *xb_buffer_base(struct xdrbuf *);
-int xb_advance(struct xdrbuf *, uint32_t);
-int xb_offset(struct xdrbuf *);
-int xb_seek(struct xdrbuf *, uint32_t);
-int xb_add_bytes(struct xdrbuf *, const char *, uint32_t, int);
+int xb_advance(struct xdrbuf *, size_t);
+size_t xb_offset(struct xdrbuf *);
+int xb_seek(struct xdrbuf *, size_t);
+int xb_add_bytes(struct xdrbuf *, const char *, size_t, int);
 int xb_get_bytes(struct xdrbuf *, char *, uint32_t, int);
 
 #ifdef _NFS_XDR_SUBS_FUNCS_
@@ -221,9 +223,9 @@ xb_set_cur_buf_len(struct xdrbuf *xbp)
  * advance forward through existing data in xdrbuf
  */
 int
-xb_advance(struct xdrbuf *xbp, uint32_t len)
+xb_advance(struct xdrbuf *xbp, size_t len)
 {
-	uint32_t tlen;
+	size_t tlen;
 
 	while (len) {
 		if (xbp->xb_left <= 0) {
@@ -242,10 +244,10 @@ xb_advance(struct xdrbuf *xbp, uint32_t len)
 /*
  * Calculate the current offset in the XDR buffer.
  */
-int
+size_t
 xb_offset(struct xdrbuf *xbp)
 {
-	uint32_t offset = 0;
+	size_t offset = 0;
 
 	switch (xbp->xb_type) {
 	case XDRBUF_BUFFER:
@@ -262,7 +264,7 @@ xb_offset(struct xdrbuf *xbp)
  * Seek to the given offset in the existing data in the XDR buffer.
  */
 int
-xb_seek(struct xdrbuf *xbp, uint32_t offset)
+xb_seek(struct xdrbuf *xbp, size_t offset)
 {
 	switch (xbp->xb_type) {
 	case XDRBUF_BUFFER:
@@ -287,6 +289,27 @@ xb_malloc(size_t size)
 	buf = malloc(size);
 	return buf;
 }
+
+void *
+xb_realloc(void *oldbuf, size_t old_size, size_t new_size)
+{
+	void *buf = NULL;
+
+	(void)old_size;
+	buf = realloc(oldbuf, new_size);
+	return buf;
+}
+
+/*
+ * free a chunk of memory allocated with xb_malloc()
+ */
+void
+xb_free_size(void *buf, size_t len)
+{
+	(void)len;
+	free(buf);
+}
+
 /*
  * free a chunk of memory allocated with xb_malloc()
  */
@@ -313,13 +336,9 @@ xb_grow(struct xdrbuf *xbp)
 		if (newsize < oldsize) {
 			return ENOMEM;
 		}
-		newbuf = xb_malloc(newsize);
+		newbuf = xb_realloc(oldbuf, oldsize, newsize);
 		if (newbuf == NULL) {
 			return ENOMEM;
-		}
-		if (oldbuf != NULL) {
-			bcopy(oldbuf, newbuf, oldsize);
-			xb_free(oldbuf);
 		}
 		xbp->xb_u.xb_buffer.xbb_base = newbuf;
 		xbp->xb_u.xb_buffer.xbb_size = newsize;
@@ -339,9 +358,9 @@ xb_grow(struct xdrbuf *xbp)
  * Add "count" bytes of opaque data pointed to by "buf" to the given XDR buffer.
  */
 int
-xb_add_bytes(struct xdrbuf *xbp, const char *buf, uint32_t count, int nopad)
+xb_add_bytes(struct xdrbuf *xbp, const char *buf, size_t count, int nopad)
 {
-	uint32_t len, tlen;
+	size_t len, tlen;
 	int error;
 
 	len = nopad ? count : xdr_rndup(count);
@@ -387,7 +406,7 @@ xb_add_bytes(struct xdrbuf *xbp, const char *buf, uint32_t count, int nopad)
 int
 xb_get_bytes(struct xdrbuf *xbp, char *buf, uint32_t count, int nopad)
 {
-	uint32_t len, tlen;
+	size_t len, tlen;
 
 	len = nopad ? count : xdr_rndup(count);
 
@@ -491,6 +510,7 @@ xb_get_bytes(struct xdrbuf *xbp, char *buf, uint32_t count, int nopad)
 #define xb_get_32(E, XB, LVAL) \
 	do { \
 	        uint32_t __tmp; \
+	        (LVAL) = (typeof((LVAL))) 0; \
 	        if (E) break; \
 	        (E) = xb_get_bytes((XB), (char*)&__tmp, XDRWORD, 0); \
 	        if (E) break; \
@@ -501,6 +521,7 @@ xb_get_bytes(struct xdrbuf *xbp, char *buf, uint32_t count, int nopad)
 #define xb_get_64(E, XB, LVAL) \
 	do { \
 	        uint64_t __tmp; \
+	        (LVAL) = 0; \
 	        if (E) break; \
 	        (E) = xb_get_bytes((XB), (char*)&__tmp, 2 * XDRWORD, 0); \
 	        if (E) break; \

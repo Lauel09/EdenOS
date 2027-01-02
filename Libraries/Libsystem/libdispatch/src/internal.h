@@ -1133,7 +1133,9 @@ extern bool _dispatch_kevent_workqueue_enabled;
 #include "data_internal.h"
 #include "io_internal.h"
 #include "inline_internal.h"
+#ifndef __cplusplus // its inline functions use C11 atomics
 #include "firehose/firehose_internal.h"
+#endif
 
 __END_DECLS
 

@@ -48,10 +48,6 @@
  * In our case, this is limited to struct timespec, off_t and ssize_t.
  */
 #include <sys/_types/_timespec.h>
-#ifdef KERNEL
-#include <sys/_types/_user64_timespec.h>
-#include <sys/_types/_user32_timespec.h>
-#endif /* KERNEL */
 
 #include <sys/_types/_off_t.h>
 #include <sys/_types/_ssize_t.h>
@@ -66,7 +62,6 @@
 #include <sys/_types/_o_sync.h>
 #include <sys/_types/_o_dsync.h>
 
-#ifndef KERNEL
 struct aiocb {
 	int             aio_fildes;             /* File descriptor */
 	off_t           aio_offset;             /* File offset */
@@ -76,41 +71,7 @@ struct aiocb {
 	struct sigevent aio_sigevent;           /* Signal number and value */
 	int             aio_lio_opcode;         /* Operation to be performed */
 };
-#endif /* KERNEL */
 
-#ifdef KERNEL
-
-struct user_aiocb {
-	int             aio_fildes;             /* File descriptor */
-	off_t           aio_offset; /* File offset */
-	user_addr_t     aio_buf;                /* Location of buffer */
-	user_size_t     aio_nbytes;             /* Length of transfer */
-	int             aio_reqprio;    /* Request priority offset */
-	struct user_sigevent aio_sigevent;      /* Signal number and value */
-	int             aio_lio_opcode;         /* Operation to be performed */
-};
-
-struct user64_aiocb {
-	int             aio_fildes;             /* File descriptor */
-	user64_off_t            aio_offset; /* File offset */
-	user64_addr_t   aio_buf;                /* Location of buffer */
-	user64_size_t   aio_nbytes;             /* Length of transfer */
-	int             aio_reqprio;    /* Request priority offset */
-	struct user64_sigevent aio_sigevent;    /* Signal number and value */
-	int             aio_lio_opcode;         /* Operation to be performed */
-};
-
-struct user32_aiocb {
-	int             aio_fildes;             /* File descriptor */
-	user32_off_t            aio_offset;             /* File offset */
-	user32_addr_t   aio_buf;                /* Location of buffer */
-	user32_size_t   aio_nbytes;             /* Length of transfer */
-	int             aio_reqprio;            /* Request priority offset */
-	struct user32_sigevent  aio_sigevent;           /* Signal number and value */
-	int             aio_lio_opcode;         /* Operation to be performed */
-};
-
-#endif // KERNEL
 
 /*
  * aio_cancel() return values
@@ -165,7 +126,6 @@ struct user32_aiocb {
 #define AIO_LISTIO_MAX          16
 
 
-#ifndef KERNEL
 /*
  * Prototypes
  */
@@ -285,5 +245,4 @@ int             lio_listio( int mode,
     struct sigevent *sigp );
 __END_DECLS
 
-#endif /* KERNEL */
 #endif /* _SYS_AIO_H_ */

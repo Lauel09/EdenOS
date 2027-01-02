@@ -17,8 +17,8 @@ SRCS = gen/fts.c \
 
 CFLAGS += -DPRIVATE -U__DARWIN_64_BIT_INO_T -D__DARWIN_64_BIT_INO_T=0 \
 	-DBUILDING_VARIANT -DVARIANT_INODE32 -D__isthreaded \
-	-I${.CURDIR:H}/include -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
-	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
+	-I${.CURDIR:H}/include -DXNU_PLATFORM_MacOSX -I${ROOT_SOURCE_DIR}/Kernel/xnu/bsd \
+	-idirafter${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach \
 	-I${ROOT_BINARY_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
 	-I${.CURDIR:H}/../private -I${.CURDIR:H}/fbsdcompat \
 	-include${.CURDIR:H}/fbsdcompat/_fbsd_compat_.h \

@@ -369,6 +369,7 @@ struct stat64 __DARWIN_STRUCT_STAT64;
 
 #endif
 
+#if __DARWIN_C_LEVEL >= __DARWIN_C_FULL
 /*
  * Extended flags ("EF") returned by ATTR_CMNEXT_EXT_FLAGS from getattrlist/getattrlistbulk
  */
@@ -377,50 +378,30 @@ struct stat64 __DARWIN_STRUCT_STAT64;
 #define EF_IS_SYNC_ROOT         0x00000004      /* file is a sync root for iCloud */
 #define EF_IS_PURGEABLE         0x00000008      /* file is purgeable */
 #define EF_IS_SPARSE            0x00000010      /* file has at least one sparse region */
-
+#define EF_IS_SYNTHETIC         0x00000020      /* a synthetic directory/symlink */
+#define EF_SHARES_ALL_BLOCKS    0x00000040      /* file shares all of its blocks with another file */
+#endif
 
 
 
 __BEGIN_DECLS
 /* [XSI] */
-#ifndef LIBC_ALIAS_CHMOD
 int     chmod(const char *, mode_t) __DARWIN_ALIAS(chmod);
-#else /* LIBC_ALIAS_CHMOD */
-int     chmod(const char *, mode_t) LIBC_ALIAS(chmod);
-#endif /* !LIBC_ALIAS_CHMOD */
-#ifndef LIBC_ALIAS_FCHMOD
 int     fchmod(int, mode_t) __DARWIN_ALIAS(fchmod);
-#else /* LIBC_ALIAS_FCHMOD */
-int     fchmod(int, mode_t) LIBC_ALIAS(fchmod);
-#endif /* !LIBC_ALIAS_FCHMOD */
-#ifndef LIBC_ALIAS_FSTAT
 int     fstat(int, struct stat *) __DARWIN_INODE64(fstat);
-#else /* LIBC_ALIAS_FSTAT */
-int     fstat(int, struct stat *) LIBC_INODE64(fstat);
-#endif /* !LIBC_ALIAS_FSTAT */
-#ifndef LIBC_ALIAS_LSTAT
 int     lstat(const char *, struct stat *) __DARWIN_INODE64(lstat);
-#else /* LIBC_ALIAS_LSTAT */
-int     lstat(const char *, struct stat *) LIBC_INODE64(lstat);
-#endif /* !LIBC_ALIAS_LSTAT */
 int     mkdir(const char *, mode_t);
 int     mkfifo(const char *, mode_t);
-#ifndef LIBC_ALIAS_STAT
 int     stat(const char *, struct stat *) __DARWIN_INODE64(stat);
-#else /* LIBC_ALIAS_STAT */
-int     stat(const char *, struct stat *) LIBC_INODE64(stat);
-#endif /* !LIBC_ALIAS_STAT */
 int     mknod(const char *, mode_t, dev_t);
 mode_t  umask(mode_t);
 
 #if __DARWIN_C_LEVEL >= 200809L
 int     fchmodat(int, const char *, mode_t, int) __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0);
-#ifndef LIBC_ALIAS_FSTATAT
 int     fstatat(int, const char *, struct stat *, int) __DARWIN_INODE64(fstatat) __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0);
-#else /* LIBC_ALIAS_FSTATAT */
-int     fstatat(int, const char *, struct stat *, int) LIBC_INODE64(fstatat) __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0);
-#endif /* !LIBC_ALIAS_FSTATAT */
 int     mkdirat(int, const char *, mode_t) __OSX_AVAILABLE_STARTING(__MAC_10_10, __IPHONE_8_0);
+int     mkfifoat(int, const char *, mode_t) __API_AVAILABLE(macos(13.0), ios(16.0), tvos(16.0), watchos(9.0));
+int     mknodat(int, const char *, mode_t, dev_t) __API_AVAILABLE(macos(13.0), ios(16.0), tvos(16.0), watchos(9.0));
 
 #define UTIME_NOW       -1
 #define UTIME_OMIT      -2
@@ -429,34 +410,24 @@ int     futimens(int __fd, const struct timespec __times[2]) __API_AVAILABLE(mac
 int     utimensat(int __fd, const char *__path, const struct timespec __times[2],
     int __flag) __API_AVAILABLE(macosx(10.13), ios(11.0), tvos(11.0), watchos(4.0));
 #endif
+__END_DECLS
 
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 
 #include <sys/_types/_filesec_t.h>
 
+__BEGIN_DECLS
 int     chflags(const char *, __uint32_t);
 int     chmodx_np(const char *, filesec_t);
 int     fchflags(int, __uint32_t);
 int     fchmodx_np(int, filesec_t);
-#ifndef LIBC_ALIAS_FSTATX_NP
 int     fstatx_np(int, struct stat *, filesec_t) __DARWIN_INODE64(fstatx_np);
-#else /* LIBC_ALIAS_FSTATX_NP */
-int     fstatx_np(int, struct stat *, filesec_t) LIBC_INODE64(fstatx_np);
-#endif /* !LIBC_ALIAS_FSTATX_NP */
 int     lchflags(const char *, __uint32_t) __OSX_AVAILABLE_STARTING(__MAC_10_5, __IPHONE_2_0);
 int     lchmod(const char *, mode_t) __OSX_AVAILABLE_STARTING(__MAC_10_5, __IPHONE_2_0);
-#ifndef LIBC_ALIAS_LSTATX_NP
 int     lstatx_np(const char *, struct stat *, filesec_t) __DARWIN_INODE64(lstatx_np);
-#else /* LIBC_ALIAS_LSTATX_NP */
-int     lstatx_np(const char *, struct stat *, filesec_t) LIBC_INODE64(lstatx_np);
-#endif /* !LIBC_ALIAS_LSTATX_NP */
 int     mkdirx_np(const char *, filesec_t);
 int     mkfifox_np(const char *, filesec_t);
-#ifndef LIBC_ALIAS_STATX_NP
 int     statx_np(const char *, struct stat *, filesec_t) __DARWIN_INODE64(statx_np);
-#else /* LIBC_ALIAS_STATX_NP */
-int     statx_np(const char *, struct stat *, filesec_t) LIBC_INODE64(statx_np);
-#endif /* !LIBC_ALIAS_STATX_NP */
 int     umaskx_np(filesec_t) __OSX_AVAILABLE_BUT_DEPRECATED(__MAC_10_4, __MAC_10_6, __IPHONE_NA, __IPHONE_NA);
 
 #if !__DARWIN_ONLY_64_BIT_INO_T
@@ -468,7 +439,8 @@ int     fstat64(int, struct stat64 *) __OSX_AVAILABLE_BUT_DEPRECATED(__MAC_10_5,
 int     lstat64(const char *, struct stat64 *) __OSX_AVAILABLE_BUT_DEPRECATED(__MAC_10_5, __MAC_10_6, __IPHONE_NA, __IPHONE_NA);
 int     stat64(const char *, struct stat64 *) __OSX_AVAILABLE_BUT_DEPRECATED(__MAC_10_5, __MAC_10_6, __IPHONE_NA, __IPHONE_NA);
 #endif /* !__DARWIN_ONLY_64_BIT_INO_T */
+__END_DECLS
+
 #endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
-__END_DECLS
 #endif /* !_SYS_STAT_H_ */

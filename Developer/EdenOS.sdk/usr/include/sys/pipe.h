@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2004-2005 Apple Computer, Inc. All rights reserved.
+ * Copyright (c) 2004-2020 Apple Computer, Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -57,9 +57,6 @@
 #ifndef _SYS_PIPE_H_
 #define _SYS_PIPE_H_
 
-#ifdef  KERNEL
-#include <libkern/locks.h>
-#endif
 #include <sys/queue.h>                  /* for TAILQ macros */
 #include <sys/ev.h>
 #include <sys/cdefs.h>
@@ -103,7 +100,7 @@ struct pipebuf {
 	u_int   in;             /* in pointer */
 	u_int   out;            /* out pointer */
 	u_int   size;           /* size of buffer */
-	caddr_t buffer;         /* kva of buffer */
+	caddr_t buffer; /* kva of buffer */
 };
 
 
@@ -127,7 +124,7 @@ struct pipemapping {
 #define PIPE_WANTR      0x008   /* Reader wants some characters. */
 #define PIPE_WANTW      0x010   /* Writer wants space to put characters. */
 #define PIPE_WANT       0x020   /* Pipe is wanted to be run-down. */
-#define PIPE_SEL        0x040   /* Pipe has a select active. */
+// was  PIPE_SEL        0x040   /* Pipe has a select active. */
 #define PIPE_EOF        0x080   /* Pipe is in EOF condition. */
 #define PIPE_LOCKFL     0x100   /* Process has exclusive access to pointers/data. */
 #define PIPE_LWANT      0x200   /* Process wants exclusive access to pointers/data. */
@@ -139,43 +136,5 @@ struct pipemapping {
 #define PIPE_WSELECT    0x4000  /* Some thread has done an FWRITE select on the pipe */
 #define PIPE_DEAD       0x8000  /* Pipe is dead and needs garbage collection */
 
-#ifdef  KERNEL
-
-struct label;
-
-/*
- * Per-pipe data structure.
- * Two of these are linked together to produce bi-directional pipes.
- */
-struct pipe {
-	struct  pipebuf pipe_buffer;    /* data storage */
-#ifdef PIPE_DIRECT
-	struct  pipemapping pipe_map;   /* pipe mapping for direct I/O */
-#endif
-	struct  selinfo pipe_sel;       /* for compat with select */
-	pid_t   pipe_pgid;              /* information for async I/O */
-	struct  pipe *pipe_peer;        /* link with other direction */
-	u_int   pipe_state;             /* pipe status info */
-	int     pipe_busy;              /* busy flag, mostly to handle rundown sanely */
-	TAILQ_HEAD(, eventqelt) pipe_evlist;
-	lck_mtx_t *pipe_mtxp;           /* shared mutex between both pipes */
-	struct  timespec st_atimespec;  /* time of last access */
-	struct  timespec st_mtimespec;  /* time of last data modification */
-	struct  timespec st_ctimespec;  /* time of last status change */
-	struct  label *pipe_label;      /* pipe MAC label - shared */
-};
-
-#define PIPE_MTX(pipe)          ((pipe)->pipe_mtxp)
-
-#define PIPE_LOCK(pipe)         lck_mtx_lock(PIPE_MTX(pipe))
-#define PIPE_UNLOCK(pipe)       lck_mtx_unlock(PIPE_MTX(pipe))
-#define PIPE_LOCK_ASSERT(pipe, type)  LCK_MTX_ASSERT(PIPE_MTX(pipe), (type))
-
-__BEGIN_DECLS
-void pipeinit(void);
-extern int pipe_stat(struct pipe *, void *, int);
-__END_DECLS
-
-#endif  /* KERNEL */
 
 #endif /* !_SYS_PIPE_H_ */

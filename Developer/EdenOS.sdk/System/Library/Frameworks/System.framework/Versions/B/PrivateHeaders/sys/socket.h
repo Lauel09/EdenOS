@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2019 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2022 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -74,11 +74,9 @@
 
 #include <sys/types.h>
 #include <sys/cdefs.h>
+#include <sys/constrained_ctypes.h>
 #include <machine/_param.h>
 #include <net/net_kev.h>
-
-#include <sys/param.h>
-#include <uuid/uuid.h>
 
 #include <Availability.h>
 
@@ -130,6 +128,7 @@
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define SO_USELOOPBACK  0x0040          /* bypass hardware when possible */
 #define SO_LINGER       0x0080          /* linger on close if data present (in ticks) */
+#define SO_LINGER_SEC   0x1080          /* linger on close if data present (in seconds) */
 #else
 #define SO_LINGER       0x1080          /* linger on close if data present (in seconds) */
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
@@ -146,9 +145,7 @@
 #define SO_WANTMORE     0x4000          /* APPLE: Give hint when more data ready */
 #define SO_WANTOOBFLAG  0x8000          /* APPLE: Want OOB in MSG_FLAG on receive */
 
-#define SO_NOWAKEFROMSLEEP      0x10000 /* Don't wake for traffic to this socket */
-#define SO_NOAPNFALLBK          0x20000 /* Don't attempt APN fallback for the socket */
-#define SO_TIMESTAMP_CONTINUOUS 0x40000 /* Continuous monotonic timestamp on rcvd dgram */
+/* See socket_private.h for extended flags */
 
 #endif  /* (!__APPLE__) */
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
@@ -165,8 +162,8 @@
 #define SO_ERROR        0x1007          /* get error status and clear */
 #define SO_TYPE         0x1008          /* get socket type */
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
-#define SO_LABEL        0x1010          /* socket's MAC label */
-#define SO_PEERLABEL    0x1011          /* socket's peer MAC label */
+#define SO_LABEL        0x1010          /* deprecated */
+#define SO_PEERLABEL    0x1011          /* deprecated */
 #ifdef __APPLE__
 #define SO_NREAD        0x1020          /* APPLE: get 1st-packet byte count */
 #define SO_NKE          0x1021          /* APPLE: Install socket-level NKE */
@@ -178,134 +175,29 @@
 #define SO_NOTIFYCONFLICT       0x1026  /* APPLE: send notification if there is a bind on a port which is already in use */
 #define SO_UPCALLCLOSEWAIT      0x1027  /* APPLE: block on close until an upcall returns */
 #endif
-#define SO_LINGER_SEC   0x1080          /* linger on close if data present (in seconds) */
-#define SO_RESTRICTIONS 0x1081          /* APPLE: deny flag set */
-#define  SO_RESTRICT_DENY_IN    0x1     /* deny inbound (trapdoor) */
-#define  SO_RESTRICT_DENY_OUT   0x2     /* deny outbound (trapdoor) */
-#define  SO_RESTRICT_DENY_CELLULAR 0x4  /* deny use of cellular (trapdoor) */
-#define  SO_RESTRICT_DENY_EXPENSIVE 0x8 /* deny use of expensive if (trapdoor) */
-#define  SO_RESTRICT_DENY_CONSTRAINED 0x10 /* deny use of expensive if (trapdoor) */
+/* See socket_private.h for extended options */
 #define SO_RANDOMPORT   0x1082  /* APPLE: request local port randomization */
 #define SO_NP_EXTENSIONS        0x1083  /* To turn off some POSIX behavior */
 #endif
 
-#define SO_EXECPATH     0x1085          /* Application Firewall Socket option */
-
-/*
- * Traffic service class definitions (lowest to highest):
- *
- * SO_TC_BK_SYS
- *	"Background System-Initiated", high delay tolerant, high loss
- *	tolerant, elastic flow, variable size & long-lived.  E.g: system-
- *	initiated iCloud synching or Time Capsule backup, for which there
- *	is no progress feedbacks.
- *
- * SO_TC_BK
- *	"Background", user-initiated, high delay tolerant, high loss tolerant,
- *	elastic flow, variable size.  E.g. user-initiated iCloud synching or
- *	Time Capsule backup; or traffics of background applications, for which
- *	there is some progress feedbacks.
- *
- * SO_TC_BE
- *	"Best Effort", unclassified/standard.  This is the default service
- *	class; pretty much a mix of everything.
- *
- * SO_TC_RD
- *	"Responsive Data", a notch higher than "Best Effort", medium delay
- *	tolerant, elastic & inelastic flow, bursty, long-lived.  E.g. email,
- *	instant messaging, for which there is a sense of interactivity and
- *	urgency (user waiting for output).
- *
- * SO_TC_OAM
- *	"Operations, Administration, and Management", medium delay tolerant,
- *	low-medium loss tolerant, elastic & inelastic flows, variable size.
- *	E.g. VPN tunnels.
- *
- * SO_TC_AV
- *	"Multimedia Audio/Video Streaming", medium delay tolerant, low-medium
- *	loss tolerant, elastic flow, constant packet interval, variable rate &
- *	size.  E.g. AirPlay playback (both video and audio).
- *
- * SO_TC_RV
- *	"Responsive Multimedia Audio/Video", low delay tolerant, low-medium
- *	loss tolerant, elastic flow, variable packet interval, rate and size.
- *	E.g. AirPlay mirroring, screen sharing.
- *
- * SO_TC_VI
- *	"Interactive Video", low delay tolerant, low-medium loss tolerant,
- *	elastic flow, constant packet interval, variable rate & size.  E.g.
- *	FaceTime video.
- *
- * SO_TC_VO
- *	"Interactive Voice", low delay tolerant, low loss tolerant, inelastic
- *	flow, constant packet rate, somewhat fixed size.  E.g. VoIP including
- *	FaceTime audio.
- *
- * SO_TC_CTL
- *	"Network Control", low delay tolerant, low loss tolerant, inelastic
- *	flow, rate is bursty but short, variable size.  E.g. DNS queries;
- *	certain types of locally-originated ICMP, ICMPv6; IGMP/MLD join/leave,
- *	ARP.
- */
-#define SO_TRAFFIC_CLASS        0x1086  /* Traffic service class (int) */
-#define SO_TC_BK_SYS    100             /* lowest class */
-#define SO_TC_BK        200
-#define SO_TC_BE        0
-#define SO_TC_RD        300
-#define SO_TC_OAM       400
-#define SO_TC_AV        500
-#define SO_TC_RV        600
-#define SO_TC_VI        700
-#define SO_TC_VO        800
-#define SO_TC_CTL       900             /* highest class */
-#define SO_TC_MAX       10              /* Total # of traffic classes */
-
-/* Background socket configuration flags  */
-#define TRAFFIC_MGT_SO_BACKGROUND       0x0001  /* background socket */
-#define TRAFFIC_MGT_TCP_RECVBG          0x0002  /* Only TCP sockets, receiver throttling */
-
-#define SO_RECV_TRAFFIC_CLASS   0x1087          /* Receive traffic class (bool) */
-#define SO_TRAFFIC_CLASS_DBG    0x1088          /* Debug traffic class (struct so_tcdbg) */
-#define SO_TRAFFIC_CLASS_STATS  0x1089          /* Traffic class statistics */
-#define SO_PRIVILEGED_TRAFFIC_CLASS 0x1090      /* Privileged traffic class (bool) */
-#define SO_DEFUNCTIT    0x1091          /* Defunct a socket (only in internal builds) */
-#define SO_DEFUNCTOK    0x1100          /* can be defunct'd */
-#define SO_ISDEFUNCT    0x1101          /* get defunct status */
-
-#define SO_OPPORTUNISTIC        0x1102  /* deprecated; use SO_TRAFFIC_CLASS */
-
-/*
- * SO_FLUSH flushes any unsent data generated by a given socket.  It takes
- * an integer parameter, which can be any of the SO_TC traffic class values,
- * or the special SO_TC_ALL value.
- */
-#define SO_FLUSH        0x1103          /* flush unsent data (int) */
-#define  SO_TC_ALL      (-1)
-
-#define SO_RECV_ANYIF   0x1104          /* unrestricted inbound processing */
-#define SO_TRAFFIC_MGT_BACKGROUND       0x1105  /* Background traffic management */
-
-#define SO_FLOW_DIVERT_TOKEN    0x1106  /* flow divert token */
-
-#define SO_DELEGATED            0x1107  /* set socket as delegate (pid_t) */
-#define SO_DELEGATED_UUID       0x1108  /* set socket as delegate (uuid_t) */
-#define SO_NECP_ATTRIBUTES      0x1109  /* NECP socket attributes (domain, account, etc.) */
-#define SO_CFIL_SOCK_ID         0x1110  /* get content filter socket ID (cfil_sock_id_t) */
-#define SO_NECP_CLIENTUUID      0x1111  /* NECP Client uuid */
 #define SO_NUMRCVPKT            0x1112  /* number of datagrams in receive socket buffer */
-#define SO_AWDL_UNRESTRICTED    0x1113  /* try to use AWDL in restricted mode */
-#define SO_EXTENDED_BK_IDLE     0x1114  /* extended time to keep socket idle after app is suspended (int) */
-#define SO_MARK_CELLFALLBACK    0x1115  /* Mark as initiated by cell fallback */
+/* See socket_private.h for extended options */
 #define SO_NET_SERVICE_TYPE     0x1116  /* Network service type */
 
-#define SO_QOSMARKING_POLICY_OVERRIDE   0x1117  /* int */
-#define SO_INTCOPROC_ALLOW              0x1118  /* Try to use internal co-processor interfaces. */
+/* See socket_private.h for extended options */
 
-#define SO_NETSVC_MARKING_LEVEL 0x1119  /* Get QoS marking in effect for socket */
+#define SO_NETSVC_MARKING_LEVEL    0x1119  /* Get QoS marking in effect for socket */
 
-#define SO_NECP_LISTENUUID      0x1120  /* NECP client UUID for listener */
-#define SO_MPKL_SEND_INFO       0x1122  /* (struct so_mpkl_send_info) */
-#define SO_STATISTICS_EVENT 0x1123  /* int64 argument, an event in statistics collection */
+/* See socket_private.h for extended options */
+
+#define SO_RESOLVER_SIGNATURE      0x1131  /* A signed data blob from the system resolver */
+/* See socket_private.h for extended options */
+
+#define SO_BINDTODEVICE            0x1134  /* bind socket to a network device (max valid option length IFNAMSIZ) */
+/* See socket_private.h for extended options */
+
+/* When adding new socket-options, you need to make sure MPTCP supports these as well! */
+
 /*
  * Network Service Type for option SO_NET_SERVICE_TYPE
  *
@@ -399,21 +291,7 @@
 #define NET_SERVICE_TYPE_OAM    7 /* Operations, Administration, and Management */
 #define NET_SERVICE_TYPE_RD     8 /* Responsive Data */
 
-#define _NET_SERVICE_TYPE_COUNT 9
-#define _NET_SERVICE_TYPE_UNSPEC        ((int)-1)
-
-#define IS_VALID_NET_SERVICE_TYPE(c)                            \
-	(c >= NET_SERVICE_TYPE_BE && c <= NET_SERVICE_TYPE_RD)
-
-extern const int sotc_by_netservicetype[_NET_SERVICE_TYPE_COUNT];
-
-/*
- * Facility to pass Network Service Type values using SO_TRAFFIC_CLASS
- * Mostly useful to simplify implementation of frameworks to adopt the new
- * Network Service Type values for Signaling.
- */
-#define SO_TC_NET_SERVICE_OFFSET        10000
-#define SO_TC_NETSVC_SIG        (SO_TC_NET_SERVICE_OFFSET + NET_SERVICE_TYPE_SIG)
+/* See socket_private.h for extended types */
 
 /* These are supported values for SO_NETSVC_MARKING_LEVEL */
 #define NETSVC_MRKNG_UNKNOWN            0       /* The outgoing network interface is not known */
@@ -475,7 +353,6 @@ struct so_np_extensions {
 #define SONPX_SETOPTSHUT        0x000000001     /* flag for allowing setsockopt after shutdown */
 
 
-
 #endif
 #endif
 
@@ -532,11 +409,12 @@ struct so_np_extensions {
 #define AF_PPP          34              /* PPP communication protocol */
 #define pseudo_AF_HDRCMPLT 35           /* Used by BPF to not rewrite headers
 	                                 *  in interface output routine */
-#define AF_AFP  36                      /* Used by AFP */
+/* See socket_private.h for extended families */
 #define AF_IEEE80211    37              /* IEEE 802.11 protocol */
 #define AF_UTUN         38
-#define AF_MULTIPATH    39
-#define AF_MAX          40
+/* See socket_private.h for extended families */
+#define AF_VSOCK        40              /* VM Sockets */
+#define AF_MAX          41
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
 /*
@@ -545,7 +423,18 @@ struct so_np_extensions {
 struct sockaddr {
 	__uint8_t       sa_len;         /* total length */
 	sa_family_t     sa_family;      /* [XSI] address family */
-	char            sa_data[14];    /* [XSI] addr value (actually larger) */
+	char            sa_data[14];    /* [XSI] addr value */
+};
+__CCT_DECLARE_CONSTRAINED_PTR_TYPES(struct sockaddr, sockaddr);
+
+/*
+ * Least amount of information that a sockaddr requires.
+ * Sockaddr_header is a compatible prefix structure of
+ * all sockaddr objects.
+ */
+struct __sockaddr_header {
+	__uint8_t           sa_len;
+	sa_family_t         sa_family;
 };
 
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
@@ -582,6 +471,7 @@ struct sockaddr_storage {
 	__int64_t       __ss_align;     /* force structure storage alignment */
 	char                    __ss_pad2[_SS_PAD2SIZE];
 };
+__CCT_DECLARE_CONSTRAINED_PTR_TYPES(struct sockaddr_storage, sockaddr_storage);
 
 /*
  * Protocol families, same as address families for now.
@@ -622,9 +512,10 @@ struct sockaddr_storage {
 #define PF_SYSTEM       AF_SYSTEM
 #define PF_NETBIOS      AF_NETBIOS
 #define PF_PPP          AF_PPP
-#define PF_AFP          AF_AFP
+/* See socket_private.h for extended families */
 #define PF_UTUN         AF_UTUN
-#define PF_MULTIPATH    AF_MULTIPATH
+/* See socket_private.h for extended families */
+#define PF_VSOCK        AF_VSOCK
 #define PF_MAX          AF_MAX
 
 /*
@@ -643,10 +534,7 @@ struct sockaddr_storage {
  */
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define NET_MAXID       AF_MAX
-#endif /* (_POSIX_C_SOURCE && !_DARWIN_C_SOURCE) */
 
-
-#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 /*
  * PF_ROUTE - Routing table
  *
@@ -662,8 +550,7 @@ struct sockaddr_storage {
 #define NET_RT_TRASH            5       /* routes not in table but not freed */
 #define NET_RT_IFLIST2          6       /* interface list with addresses */
 #define NET_RT_DUMP2            7       /* dump; may limit to a.f. */
-#define NET_RT_DUMPX            8       /* private */
-#define NET_RT_DUMPX_FLAGS      9       /* private */
+/* See socket_private.h for extended types */
 /*
  * Allows read access non-local host's MAC address
  * if the process has neighbor cache entitlement.
@@ -671,14 +558,6 @@ struct sockaddr_storage {
 #define NET_RT_FLAGS_PRIV       10
 #define NET_RT_MAXID            11
 #endif /* (_POSIX_C_SOURCE && !_DARWIN_C_SOURCE) */
-
-/* These are supported values for SO_STATISTICS_EVENT */
-#define SO_STATISTICS_EVENT_ENTER_CELLFALLBACK (1 << 0)
-#define SO_STATISTICS_EVENT_EXIT_CELLFALLBACK  (1 << 1)
-#define SO_STATISTICS_EVENT_RESERVED_1         (1 << 2)
-#define SO_STATISTICS_EVENT_RESERVED_2         (1 << 3)
-
-
 
 /*
  * Maximum queue length specifiable by listen.
@@ -690,35 +569,14 @@ struct sockaddr_storage {
  * Used value-result for recvmsg, value only for sendmsg.
  */
 struct msghdr {
-	void            *msg_name;      /* [XSI] optional address */
+	void            *__sized_by(msg_namelen) msg_name; /* [XSI] optional address */
 	socklen_t       msg_namelen;    /* [XSI] size of address */
 	struct          iovec *msg_iov; /* [XSI] scatter/gather array */
 	int             msg_iovlen;     /* [XSI] # elements in msg_iov */
-	void            *msg_control;   /* [XSI] ancillary data, see below */
+	void            *__sized_by(msg_controllen) msg_control; /* [XSI] ancillary data, see below */
 	socklen_t       msg_controllen; /* [XSI] ancillary data buffer len */
 	int             msg_flags;      /* [XSI] flags on received message */
 };
-
-/*
- * Extended version for sendmsg_x() and recvmsg_x() calls
- *
- * For recvmsg_x(), the size of the data received is given by the field
- * msg_datalen.
- *
- * For sendmsg_x(), the size of the data to send is given by the length of
- * the iovec array -- like sendmsg(). The field msg_datalen is ignored.
- */
-struct msghdr_x {
-	void            *msg_name;      /* optional address */
-	socklen_t       msg_namelen;    /* size of address */
-	struct iovec    *msg_iov;       /* scatter/gather array */
-	int             msg_iovlen;     /* # elements in msg_iov */
-	void            *msg_control;   /* ancillary data, see below */
-	socklen_t       msg_controllen; /* ancillary data buffer len */
-	int             msg_flags;      /* flags on received message */
-	size_t          msg_datalen;    /* byte length of buffer in msg_iov */
-};
-
 
 #define MSG_OOB         0x1             /* process out-of-band data */
 #define MSG_PEEK        0x2             /* peek at incoming message */
@@ -731,7 +589,9 @@ struct msghdr_x {
 #define MSG_DONTWAIT    0x80            /* this message should be nonblocking */
 #define MSG_EOF         0x100           /* data completes connection */
 #ifdef __APPLE__
+#ifdef __APPLE_API_OBSOLETE
 #define MSG_WAITSTREAM  0x200           /* wait up to full request.. may return partial */
+#endif
 #define MSG_FLUSH       0x400           /* Start of 'hold' seq; dump so_temp, deprecated */
 #define MSG_HOLD        0x800           /* Hold frag in so_temp, deprecated */
 #define MSG_SEND        0x1000          /* Send the packet in so_temp, deprecated */
@@ -739,6 +599,13 @@ struct msghdr_x {
 #define MSG_RCVMORE     0x4000          /* Data remains in current pkt */
 #endif
 #define MSG_NEEDSA      0x10000         /* Fail receive if socket address cannot be allocated */
+#endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
+
+#if __DARWIN_C_LEVEL >= 200809L
+#define MSG_NOSIGNAL    0x80000         /* do not generate SIGPIPE on EOF */
+#endif /* __DARWIN_C_LEVEL */
+
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
 /*
@@ -824,12 +691,6 @@ struct cmsgcred {
 #define SCM_CREDS                       0x03    /* process creds (struct cmsgcred) */
 #define SCM_TIMESTAMP_MONOTONIC         0x04    /* timestamp (uint64_t) */
 
-#define SCM_SEQNUM                      0x05    /* TCP unordered recv seq no */
-#define SCM_MSG_PRIORITY                0x06    /* TCP unordered snd priority */
-#define SCM_TIMESTAMP_CONTINUOUS        0x07    /* timestamp (uint64_t) */
-#define SCM_MPKL_SEND_INFO              0x08    /* send info for multi-layer packet logging (struct so_mpkl_send_info) */
-#define SCM_MPKL_RECV_INFO              0x09    /* receive info for multi-layer packet logging (struct so_mpkl_recv_info */
-
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
 /*
@@ -839,7 +700,7 @@ struct cmsgcred {
 #define SHUT_WR         1               /* shut down the writing side */
 #define SHUT_RDWR       2               /* shut down both sides */
 
-#if !defined(_POSIX_C_SOURCE)
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 /*
  * sendfile(2) header/trailer struct
  */
@@ -851,261 +712,33 @@ struct sf_hdtr {
 };
 
 
-#endif  /* !_POSIX_C_SOURCE */
-
-#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
-
-/*
- * Structure for SIOCGASSOCIDS
- */
-struct so_aidreq {
-	__uint32_t      sar_cnt;        /* number of associations */
-	sae_associd_t   *sar_aidp;      /* array of association IDs */
-};
-
-
-/*
- * Structure for SIOCGCONNIDS
- */
-struct so_cidreq {
-	sae_associd_t   scr_aid;        /* association ID */
-	__uint32_t      scr_cnt;        /* number of connections */
-	sae_connid_t    *scr_cidp;      /* array of connection IDs */
-};
-
-
-/*
- * Structure for SIOCGCONNINFO
- */
-struct so_cinforeq {
-	sae_connid_t    scir_cid;               /* connection ID */
-	__uint32_t      scir_flags;             /* see flags below */
-	__uint32_t      scir_ifindex;           /* (last) outbound interface */
-	__int32_t       scir_error;             /* most recent error */
-	struct sockaddr *scir_src;              /* source address */
-	socklen_t       scir_src_len;           /* source address len */
-	struct sockaddr *scir_dst;              /* destination address */
-	socklen_t       scir_dst_len;           /* destination address len */
-	__uint32_t      scir_aux_type;          /* aux data type (CIAUX) */
-	void            *scir_aux_data;         /* aux data */
-	__uint32_t      scir_aux_len;           /* aux data len */
-};
-
-
-/* valid connection info flags */
-#define CIF_CONNECTING          0x1     /* connection was attempted */
-#define CIF_CONNECTED           0x2     /* connection is established */
-#define CIF_DISCONNECTING       0x4     /* disconnection was attempted */
-#define CIF_DISCONNECTED        0x8     /* has been disconnected */
-#define CIF_BOUND_IF            0x10    /* bound to an interface */
-#define CIF_BOUND_IP            0x20    /* bound to a src address */
-#define CIF_BOUND_PORT          0x40    /* bound to a src port */
-#define CIF_PREFERRED           0x80    /* connection is primary/preferred */
-#define CIF_MP_CAPABLE          0x100   /* supports multipath protocol */
-#define CIF_MP_READY            0x200   /* multipath protocol confirmed */
-#define CIF_MP_DEGRADED         0x400   /* has lost its multipath capability */
-#define CIF_MP_ACTIVE           0x800   /* this is the active subflow */
-
-/* valid connection info auxiliary data types */
-#define CIAUX_TCP       0x1     /* TCP auxiliary data (conninfo_tcp_t) */
-#define CIAUX_MPTCP     0x2     /* MPTCP auxiliary data (conninfo_mptcp_t) */
-
-/*
- * Structure for SIOC{S,G}CONNORDER
- */
-struct so_cordreq {
-	sae_connid_t    sco_cid;                /* connection ID */
-	__uint32_t      sco_rank;               /* rank (0 means unspecified) */
-};
-
-/*
- * Common structure for KEV_NETPOLICY_SUBCLASS
- */
-struct netpolicy_event_data {
-	__uint64_t      eupid;          /* effective unique PID */
-	__uint64_t      epid;           /* effective PID */
-	uuid_t          euuid;          /* effective UUID */
-};
-
-/*
- * NETPOLICY_IFDENIED event structure
- */
-struct kev_netpolicy_ifdenied {
-	struct netpolicy_event_data     ev_data;
-	__uint32_t ev_if_functional_type;
-};
-
-/*
- * Network Service Type to DiffServ Code Point mapping
- */
-struct netsvctype_dscp_map {
-	int             netsvctype;
-	u_int8_t        dscp; /* 6 bits diffserv code point */
-};
-
-/*
- * Multi-layer packet logging require SO_MPK_LOG to be set
- */
-struct so_mpkl_send_info {
-	uuid_t          mpkl_uuid;
-	__uint8_t       mpkl_proto;     /* see net/multi_layer_pkt_log.h */
-};
-
-struct so_mpkl_recv_info {
-	__uint32_t      mpkl_seq;
-	__uint8_t       mpkl_proto;     /* see net/multi_layer_pkt_log.h */
-};
-
-__BEGIN_DECLS
-
-extern int peeloff(int s, sae_associd_t);
-extern int socket_delegate(int, int, int, pid_t);
-
-/*
- * recvmsg_x() is a system call similar to recvmsg(2) to receive
- * several datagrams at once in the array of message headers "msgp".
- *
- * recvmsg_x() can be used only with protocols handlers that have been specially
- * modified to support sending and receiving several datagrams at once.
- *
- * The size of the array "msgp" is given by the argument "cnt".
- *
- * The "flags" arguments supports only the value MSG_DONTWAIT.
- *
- * Each member of "msgp" array is of type "struct msghdr_x".
- *
- * The "msg_iov" and "msg_iovlen" are input parameters that describe where to
- * store a datagram in a scatter gather locations of buffers -- see recvmsg(2).
- * On output the field "msg_datalen" gives the length of the received datagram.
- *
- * The field "msg_flags" must be set to zero on input. On output, "msg_flags"
- * may have MSG_TRUNC set to indicate the trailing portion of the datagram was
- * discarded because the datagram was larger than the buffer supplied.
- * recvmsg_x() returns as soon as a datagram is truncated.
- *
- * recvmsg_x() may return with less than "cnt" datagrams received based on
- * the low water mark and the amount of data pending in the socket buffer.
- *
- * recvmsg_x() returns the number of datagrams that have been received,
- * or -1 if an error occurred.
- *
- * NOTE: This a private system call, the API is subject to change.
- */
-ssize_t recvmsg_x(int s, const struct msghdr_x *msgp, u_int cnt, int flags);
-
-/*
- * sendmsg_x() is a system call similar to send(2) to send
- * several datagrams at once in the array of message headers "msgp".
- *
- * sendmsg_x() can be used only with protocols handlers that have been specially
- * modified to support sending and receiving several datagrams at once.
- *
- * The size of the array "msgp" is given by the argument "cnt".
- *
- * The "flags" arguments supports only the value MSG_DONTWAIT.
- *
- * Each member of "msgp" array is of type "struct msghdr_x".
- *
- * The "msg_iov" and "msg_iovlen" are input parameters that specify the
- * data to be sent in a scatter gather locations of buffers -- see sendmsg(2).
- *
- * sendmsg_x() fails with EMSGSIZE if the sum of the length of the datagrams
- * is greater than the high water mark.
- *
- * Address and ancillary data are not supported so the following fields
- * must be set to zero on input:
- *   "msg_name", "msg_namelen", "msg_control" and "msg_controllen".
- *
- * The field "msg_flags" and "msg_datalen" must be set to zero on input.
- *
- * sendmsg_x() returns the number of datagrams that have been sent,
- * or -1 if an error occurred.
- *
- * NOTE: This a private system call, the API is subject to change.
- */
-ssize_t sendmsg_x(int s, const struct msghdr_x *msgp, u_int cnt, int flags);
-__END_DECLS
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
 __BEGIN_DECLS
 
 int     accept(int, struct sockaddr * __restrict, socklen_t * __restrict)
-#ifndef LIBC_ALIAS_ACCEPT
 __DARWIN_ALIAS_C(accept);
-#else /* LIBC_ALIAS_ACCEPT */
-LIBC_ALIAS_C(accept);
-#endif /* !LIBC_ALIAS_ACCEPT */
-#ifndef LIBC_ALIAS_BIND
 int     bind(int, const struct sockaddr *, socklen_t) __DARWIN_ALIAS(bind);
-#else /* LIBC_ALIAS_BIND */
-int     bind(int, const struct sockaddr *, socklen_t) LIBC_ALIAS(bind);
-#endif /* !LIBC_ALIAS_BIND */
-#ifndef LIBC_ALIAS_CONNECT
 int     connect(int, const struct sockaddr *, socklen_t) __DARWIN_ALIAS_C(connect);
-#else /* LIBC_ALIAS_CONNECT */
-int     connect(int, const struct sockaddr *, socklen_t) LIBC_ALIAS_C(connect);
-#endif /* !LIBC_ALIAS_CONNECT */
 int     getpeername(int, struct sockaddr * __restrict, socklen_t * __restrict)
-#ifndef LIBC_ALIAS_GETPEERNAME
 __DARWIN_ALIAS(getpeername);
-#else /* LIBC_ALIAS_GETPEERNAME */
-LIBC_ALIAS(getpeername);
-#endif /* !LIBC_ALIAS_GETPEERNAME */
 int     getsockname(int, struct sockaddr * __restrict, socklen_t * __restrict)
-#ifndef LIBC_ALIAS_GETSOCKNAME
 __DARWIN_ALIAS(getsockname);
-#else /* LIBC_ALIAS_GETSOCKNAME */
-LIBC_ALIAS(getsockname);
-#endif /* !LIBC_ALIAS_GETSOCKNAME */
 int     getsockopt(int, int, int, void * __restrict, socklen_t * __restrict);
-#ifndef LIBC_ALIAS_LISTEN
 int     listen(int, int) __DARWIN_ALIAS(listen);
-#else /* LIBC_ALIAS_LISTEN */
-int     listen(int, int) LIBC_ALIAS(listen);
-#endif /* !LIBC_ALIAS_LISTEN */
-#ifndef LIBC_ALIAS_RECV
 ssize_t recv(int, void *, size_t, int) __DARWIN_ALIAS_C(recv);
-#else /* LIBC_ALIAS_RECV */
-ssize_t recv(int, void *, size_t, int) LIBC_ALIAS_C(recv);
-#endif /* !LIBC_ALIAS_RECV */
-#ifndef LIBC_ALIAS_RECVFROM
 ssize_t recvfrom(int, void *, size_t, int, struct sockaddr * __restrict,
     socklen_t * __restrict) __DARWIN_ALIAS_C(recvfrom);
-#else /* LIBC_ALIAS_RECVFROM */
-ssize_t recvfrom(int, void *, size_t, int, struct sockaddr * __restrict,
-    socklen_t * __restrict) LIBC_ALIAS_C(recvfrom);
-#endif /* !LIBC_ALIAS_RECVFROM */
-#ifndef LIBC_ALIAS_RECVMSG
 ssize_t recvmsg(int, struct msghdr *, int) __DARWIN_ALIAS_C(recvmsg);
-#else /* LIBC_ALIAS_RECVMSG */
-ssize_t recvmsg(int, struct msghdr *, int) LIBC_ALIAS_C(recvmsg);
-#endif /* !LIBC_ALIAS_RECVMSG */
-#ifndef LIBC_ALIAS_SEND
 ssize_t send(int, const void *, size_t, int) __DARWIN_ALIAS_C(send);
-#else /* LIBC_ALIAS_SEND */
-ssize_t send(int, const void *, size_t, int) LIBC_ALIAS_C(send);
-#endif /* !LIBC_ALIAS_SEND */
-#ifndef LIBC_ALIAS_SENDMSG
 ssize_t sendmsg(int, const struct msghdr *, int) __DARWIN_ALIAS_C(sendmsg);
-#else /* LIBC_ALIAS_SENDMSG */
-ssize_t sendmsg(int, const struct msghdr *, int) LIBC_ALIAS_C(sendmsg);
-#endif /* !LIBC_ALIAS_SENDMSG */
-#ifndef LIBC_ALIAS_SENDTO
 ssize_t sendto(int, const void *, size_t,
     int, const struct sockaddr *, socklen_t) __DARWIN_ALIAS_C(sendto);
-#else /* LIBC_ALIAS_SENDTO */
-ssize_t sendto(int, const void *, size_t,
-    int, const struct sockaddr *, socklen_t) LIBC_ALIAS_C(sendto);
-#endif /* !LIBC_ALIAS_SENDTO */
 int     setsockopt(int, int, int, const void *, socklen_t);
 int     shutdown(int, int);
 int     sockatmark(int) __OSX_AVAILABLE_STARTING(__MAC_10_5, __IPHONE_2_0);
 int     socket(int, int, int);
-#ifndef LIBC_ALIAS_SOCKETPAIR
 int     socketpair(int, int, int, int *) __DARWIN_ALIAS(socketpair);
-#else /* LIBC_ALIAS_SOCKETPAIR */
-int     socketpair(int, int, int, int *) LIBC_ALIAS(socketpair);
-#endif /* !LIBC_ALIAS_SOCKETPAIR */
 
 #if !defined(_POSIX_C_SOURCE)
 int     sendfile(int, int, off_t, off_t *, struct sf_hdtr *, int);
@@ -1123,5 +756,7 @@ int disconnectx(int, sae_associd_t, sae_connid_t);
 #endif  /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 __END_DECLS
 
+
+#include <sys/socket_private.h>
 
 #endif /* !_SYS_SOCKET_H_ */

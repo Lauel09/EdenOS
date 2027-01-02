@@ -36,27 +36,20 @@
 #ifndef _SYS__SELECT_H_
 #define _SYS__SELECT_H_
 
+#include <sys/cdefs.h> /* __DARWIN_EXTSN_C, __DARWIN_1050, __DARWIN_ALIAS_C */
+#include <sys/_types/_fd_def.h> /* fd_set */
+#include <sys/_types/_timeval.h> /* struct timeval */
+
 int      select(int, fd_set * __restrict, fd_set * __restrict,
     fd_set * __restrict, struct timeval * __restrict)
+
 #if defined(_DARWIN_C_SOURCE) || defined(_DARWIN_UNLIMITED_SELECT)
-#ifndef LIBC_ALIAS_SELECT
 __DARWIN_EXTSN_C(select)
-#else /* LIBC_ALIAS_SELECT */
-LIBC_EXTSN_C(select)
-#endif /* !LIBC_ALIAS_SELECT */
 #else /* !_DARWIN_C_SOURCE && !_DARWIN_UNLIMITED_SELECT */
 #  if defined(__LP64__) && !__DARWIN_NON_CANCELABLE
-#ifndef LIBC_ALIAS_SELECT
 __DARWIN_1050(select)
-#else /* LIBC_ALIAS_SELECT */
-LIBC_1050(select)
-#endif /* !LIBC_ALIAS_SELECT */
 #  else /* !__LP64__ || __DARWIN_NON_CANCELABLE */
-#ifndef LIBC_ALIAS_SELECT
 __DARWIN_ALIAS_C(select)
-#else /* LIBC_ALIAS_SELECT */
-LIBC_ALIAS_C(select)
-#endif /* !LIBC_ALIAS_SELECT */
 #  endif /* __LP64__ && !__DARWIN_NON_CANCELABLE */
 #endif /* _DARWIN_C_SOURCE || _DARWIN_UNLIMITED_SELECT */
 ;

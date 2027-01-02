@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013-2019 Apple Inc. All rights reserved.
+ * Copyright (c) 2013-2023 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -32,9 +32,18 @@
 #include <net/net_kev.h>
 
 #include <netinet/in.h>
+#include <netinet/in_private.h>
 #include <netinet/in_stat.h>
 #include <sys/socket.h>
-#include <net/if.h>
+#include <net/if_private.h>
+#include <net/if_var_private.h>
+#include <netinet/tcp_private.h>
+
+#if SKYWALK
+#include <skywalk/os_nexus_private.h>
+#else /* !SKYWALK */
+typedef uint16_t nexus_port_t;
+#endif /* !SKYWALK */
 
 /*
  * Name registered by the NECP
@@ -48,6 +57,34 @@ struct necp_packet_header {
 	u_int8_t                flags;
 	u_int32_t           message_id;
 };
+
+typedef struct {
+	uid_t               uid;
+	uuid_t              effective_uuid;
+	uid_t               persona_id;
+} necp_application_id_t;
+
+#define NECP_DOMAIN_TRIE_SUPPORT 1
+
+/*
+ * Request sent from user-space to create a domain trie
+ */
+#define NECP_DOMAIN_TRIE_FLAG_REVERSE_SEARCH        0x1
+#define NECP_DOMAIN_TRIE_FLAG_ALLOW_PARTIAL_MATCH   0x2
+
+typedef struct necp_domain_trie_request {
+	uint32_t id;
+	uint32_t total_mem_size;
+	uint32_t nodes_mem_size;
+	uint32_t maps_mem_size;
+	uint32_t bytes_mem_size;
+	uint32_t nodes_count;
+	uint32_t maps_count;
+	uint32_t bytes_count;
+	uint32_t partial_match_terminator;
+	uint32_t flags;
+	uint8_t  data[__counted_by(total_mem_size)];
+} necp_domain_trie_request_t;
 
 /*
  * Control message commands
@@ -78,6 +115,13 @@ struct necp_packet_header {
 #define NECP_SESSION_ACTION_REGISTER_SERVICE            9       // In: uuid_t					Out: None
 #define NECP_SESSION_ACTION_UNREGISTER_SERVICE          10      // In: uuid_t					Out: None
 #define NECP_SESSION_ACTION_POLICY_DUMP_ALL                     11      // In: None						Out: uint32_t bytes length, then Policy TLVs
+#define NECP_SESSION_ACTION_ADD_DOMAIN_FILTER           12      // In: struct net_bloom_filter  Out: uint32_t, ID
+#define NECP_SESSION_ACTION_REMOVE_DOMAIN_FILTER        13      // In: uint32_t, ID             Out: None
+#define NECP_SESSION_ACTION_REMOVE_ALL_DOMAIN_FILTERS   14      // In: None                     Out: None
+#define NECP_SESSION_ACTION_ADD_DOMAIN_TRIE             15      // In: struct necp_domain_trie_request  Out: uint32_t, ID
+#define NECP_SESSION_ACTION_REMOVE_DOMAIN_TRIE          16      // In: uint32_t, ID             Out: None
+#define NECP_SESSION_ACTION_REMOVE_ALL_DOMAIN_TRIES     17      // In: None                     Out: None
+#define NECP_SESSION_ACTION_TRIE_DUMP_ALL               18      // In: None                     Out: uint8_t, count, then array of struct necp_domain_trie_request with no 'data'
 
 /*
  * Control message flags
@@ -98,6 +142,9 @@ struct necp_packet_header {
 #define NECP_TLV_ATTRIBUTE_ACCOUNT                              8       // char[]
 #define NECP_TLV_SERVICE_UUID                                   9       // uuid_t
 #define NECP_TLV_ROUTE_RULE                                             10
+#define NECP_TLV_ATTRIBUTE_DOMAIN_OWNER                        11       // char[]
+#define NECP_TLV_ATTRIBUTE_TRACKER_DOMAIN                      12       // char[]
+#define NECP_TLV_ATTRIBUTE_DOMAIN_CONTEXT                      13       // char[]
 
 /*
  * Control message TLV sent only by the kernel to userspace
@@ -111,6 +158,12 @@ struct necp_packet_header {
  * Condition flags
  */
 #define NECP_POLICY_CONDITION_FLAGS_NEGATIVE    0x01 // Negative
+#define NECP_POLICY_CONDITION_FLAGS_EXACT       0x02 // For conditions that would otherwise have more inclusive matching, require an exact match
+
+/*
+ * Added support for dumping negative conditions
+ */
+#define NECP_POLICY_CONDITION_FLAGS_NEGATIVE_SUPPORTS_DUMP    1
 
 /*
  * Conditions
@@ -143,12 +196,42 @@ struct necp_packet_header {
 #define NECP_POLICY_CONDITION_FLOW_REMOTE_ADDR          21      // necp_policy_condition_addr
 #define NECP_POLICY_CONDITION_FLOW_LOCAL_ADDR_RANGE     22      // necp_policy_condition_addr_range
 #define NECP_POLICY_CONDITION_FLOW_REMOTE_ADDR_RANGE    23      // necp_policy_condition_addr_range
+#define NECP_POLICY_CONDITION_FLOW_IS_LOOPBACK          31      // N/A
 // Socket/Application conditions, continued
 #define NECP_POLICY_CONDITION_CLIENT_FLAGS              24      // u_int32_t, values from NECP_CLIENT_PARAMETER_FLAG_*
 #define NECP_POLICY_CONDITION_FLOW_LOCAL_ADDR_EMPTY     25      // N/A
 #define NECP_POLICY_CONDITION_FLOW_REMOTE_ADDR_EMPTY    26      // N/A
 #define NECP_POLICY_CONDITION_PLATFORM_BINARY           27      // N/A
-#define NECP_POLICY_CONDITION_SIGNING_IDENTIFIER        28      // String
+#define NECP_POLICY_CONDITION_SDK_VERSION               28      // struct necp_policy_condition_sdk_version
+#define NECP_POLICY_CONDITION_SIGNING_IDENTIFIER        29      // String
+#define NECP_POLICY_CONDITION_PACKET_FILTER_TAGS        30      // u_int16_t
+#define NECP_POLICY_CONDITION_DELEGATE_IS_PLATFORM_BINARY      32      // N/A
+#define NECP_POLICY_CONDITION_DOMAIN_OWNER              33      // String, owner of domain (for example, "Google Inc")
+#define NECP_POLICY_CONDITION_DOMAIN_CONTEXT            34      // String, eTLD+1 leading to networking activities to the domain
+#define NECP_POLICY_CONDITION_TRACKER_DOMAIN            35      // String, tracker domain
+#define NECP_POLICY_CONDITION_ATTRIBUTED_BUNDLE_IDENTIFIER 36   // String, app to which traffic is attributed to
+#define NECP_POLICY_CONDITION_SCHEME_PORT               37      // u_int16_t, the port associated with the scheme for a connection
+#define NECP_POLICY_CONDITION_DOMAIN_FILTER             38      // struct net_bloom_filter
+#define NECP_POLICY_CONDITION_SYSTEM_SIGNED_RESULT      39      // N/A
+#define NECP_POLICY_CONDITION_REAL_UID                  40      // uid_t
+#define NECP_POLICY_CONDITION_APPLICATION_ID            41      // necp_application_id_t
+#define NECP_POLICY_CONDITION_URL                       42      // String, URL
+#define NECP_POLICY_CONDITION_BOUND_INTERFACE_FLAGS     43      // Interface flags: u_int32_t flags, u_int32_t eflags, u_int32_t xflags
+
+
+/*
+ * Policy Condition Bound Interface Flags Order
+ */
+#define NECP_POLICY_CONDITION_BOUND_INTERFACE_FLAGS_IDX_FLAGS      0
+#define NECP_POLICY_CONDITION_BOUND_INTERFACE_FLAGS_IDX_EFLAGS     1
+#define NECP_POLICY_CONDITION_BOUND_INTERFACE_FLAGS_IDX_XFLAGS     2
+#define NECP_POLICY_CONDITION_BOUND_INTERFACE_FLAGS_IDX_MAX        3
+
+/*
+ * Policy Packet tags
+ */
+#define NECP_POLICY_CONDITION_PACKET_FILTER_TAG_STACK_DROP         0x01
+#define NECP_POLICY_CONDITION_PACKET_FILTER_TAG_MAX                NECP_POLICY_CONDITION_PACKET_FILTER_TAG_STACK_DROP
 
 /*
  * Results
@@ -160,23 +243,37 @@ struct necp_packet_header {
 #define NECP_POLICY_RESULT_SOCKET_FILTER                5       // u_int32_t, filter control unit
 #define NECP_POLICY_RESULT_IP_TUNNEL                    6       // String, interface name
 #define NECP_POLICY_RESULT_IP_FILTER                    7       // ?
-#define NECP_POLICY_RESULT_TRIGGER                              8       // service uuid_t
-#define NECP_POLICY_RESULT_TRIGGER_IF_NEEDED    9       // service uuid_t
-#define NECP_POLICY_RESULT_TRIGGER_SCOPED               10      // service uuid_t
-#define NECP_POLICY_RESULT_NO_TRIGGER_SCOPED    11      // service uuid_t
+#define NECP_POLICY_RESULT_TRIGGER                              8       // Deprecated
+#define NECP_POLICY_RESULT_TRIGGER_IF_NEEDED    9       // Deprecated
+#define NECP_POLICY_RESULT_TRIGGER_SCOPED               10      // Deprecated
+#define NECP_POLICY_RESULT_NO_TRIGGER_SCOPED    11      // Deprecated
 #define NECP_POLICY_RESULT_SOCKET_SCOPED                12      // String, interface name
 #define NECP_POLICY_RESULT_ROUTE_RULES                  13      // N/A, must have route rules defined
 #define NECP_POLICY_RESULT_USE_NETAGENT                 14      // netagent uuid_t
 #define NECP_POLICY_RESULT_NETAGENT_SCOPED              15      // netagent uuid_t
 #define NECP_POLICY_RESULT_SCOPED_DIRECT                16      // N/A, scopes to primary physical interface
 #define NECP_POLICY_RESULT_ALLOW_UNENTITLED             17      // N/A
+#define NECP_POLICY_RESULT_REMOVE_NETAGENT              18      // netagent uuid_t
+#define NECP_POLICY_RESULT_REMOVE_NETAGENT_TYPE         19      // necp_policy_condition_agent_type
 
-#define NECP_POLICY_RESULT_MAX                          NECP_POLICY_RESULT_ALLOW_UNENTITLED
+#define NECP_POLICY_RESULT_MAX                          NECP_POLICY_RESULT_REMOVE_NETAGENT_TYPE
 
 /*
  * PASS Result Flags
  */
 #define NECP_POLICY_PASS_NO_SKIP_IPSEC                  0x01
+#define NECP_POLICY_PASS_PF_TAG                         0x02
+
+/*
+ * DROP Result Flags
+ */
+#define NECP_POLICY_DROP_FLAG_LOCAL_NETWORK             0x01
+#define NECP_POLICY_DROP_FLAG_SUPPRESS_ALERTS           0x02
+
+/*
+ * Local-Networks Condition Flags
+ */
+#define NECP_POLICY_LOCAL_NETWORKS_FLAG_INCLUDE_LOCAL_ADDRESSES 0x01     // Include addresses on local interfaces for Local-Networks condition
 
 /*
  * Route Rules
@@ -187,12 +284,23 @@ struct necp_packet_header {
 #define NECP_ROUTE_RULE_ALLOW_INTERFACE                 2       // String, or empty to match all
 #define NECP_ROUTE_RULE_QOS_MARKING                             3       // String, or empty to match all
 #define NECP_ROUTE_RULE_DENY_LQM_ABORT                  4       // String, or empty to match all
+#define NECP_ROUTE_RULE_USE_NETAGENT                    5       // UUID, followed by string or empty
+#define NECP_ROUTE_RULE_REMOVE_NETAGENT                 6       // UUID, followed by string or empty
+#define NECP_ROUTE_RULE_DIVERT_SOCKET                   7       // u_int32_t control unit, followed by string or empty
+#define NECP_ROUTE_RULE_DENY_INTERFACE_WITH_TYPE        8       // u_int32_t effective type, followed by string or empty
 
 #define NECP_ROUTE_RULE_FLAG_CELLULAR                   0x01
 #define NECP_ROUTE_RULE_FLAG_WIFI                       0x02
 #define NECP_ROUTE_RULE_FLAG_WIRED                      0x04
 #define NECP_ROUTE_RULE_FLAG_EXPENSIVE                  0x08
 #define NECP_ROUTE_RULE_FLAG_CONSTRAINED                0x10
+#define NECP_ROUTE_RULE_FLAG_COMPANION                  0x20
+#define NECP_ROUTE_RULE_FLAG_VPN                        0x40
+#define NECP_ROUTE_RULE_FLAG_ULTRA_CONSTRAINED          0x90 // Note that this includes the 0x80 bit, so cannot be combined with agent UUID matching.
+
+#define NECP_ROUTE_RULE_FLAG_NETAGENT                   0x80 // Last bit, reserved to mark that this applies only when an agent UUID is present
+
+#define NECP_ROUTE_RULES_SUPPORT_NETAGENT_EXCEPTIONS    1
 
 /*
  * Error types
@@ -208,6 +316,7 @@ struct necp_packet_header {
 
 // Modifiers
 #define NECP_MASK_USERSPACE_ONLY        0x80000000      // on filter_control_unit value
+#define NECP_MASK_PRESERVE_CONNECTIONS  0x20000000      // on filter_control_unit value
 
 struct necp_policy_condition_tc_range {
 	u_int32_t start_tc;
@@ -220,7 +329,7 @@ struct necp_policy_condition_addr {
 		struct sockaddr                 sa;
 		struct sockaddr_in              sin;
 		struct sockaddr_in6             sin6;
-	} address;
+	} address __attribute__((__packed__));
 } __attribute__((__packed__));
 
 struct necp_policy_condition_addr_range {
@@ -228,12 +337,12 @@ struct necp_policy_condition_addr_range {
 		struct sockaddr                 sa;
 		struct sockaddr_in              sin;
 		struct sockaddr_in6             sin6;
-	} start_address;
+	} start_address __attribute__((__packed__));
 	union {
 		struct sockaddr                 sa;
 		struct sockaddr_in              sin;
 		struct sockaddr_in6             sin6;
-	} end_address;
+	} end_address __attribute__((__packed__));
 } __attribute__((__packed__));
 
 struct necp_policy_condition_agent_type {
@@ -241,17 +350,24 @@ struct necp_policy_condition_agent_type {
 	char agent_type[32];
 } __attribute__((__packed__));
 
+struct necp_policy_condition_sdk_version {
+	uint32_t platform; // e.g., PLATFORM_IOS
+	uint32_t min_version; // Encoded as XXXX.YY.ZZ
+	uint32_t version; // Encoded as XXXX.YY.ZZ
+} __attribute__((__packed__));
+
 #define NECP_SESSION_PRIORITY_UNKNOWN                   0
 #define NECP_SESSION_PRIORITY_CONTROL                   1
-#define NECP_SESSION_PRIORITY_PRIVILEGED_TUNNEL         2
-#define NECP_SESSION_PRIORITY_HIGH                      3
-#define NECP_SESSION_PRIORITY_HIGH_1                    4
-#define NECP_SESSION_PRIORITY_HIGH_2                    5
-#define NECP_SESSION_PRIORITY_HIGH_3                    6
-#define NECP_SESSION_PRIORITY_HIGH_4                    7
-#define NECP_SESSION_PRIORITY_HIGH_RESTRICTED           8
-#define NECP_SESSION_PRIORITY_DEFAULT                   9
-#define NECP_SESSION_PRIORITY_LOW                       10
+#define NECP_SESSION_PRIORITY_CONTROL_1                 2
+#define NECP_SESSION_PRIORITY_PRIVILEGED_TUNNEL         3
+#define NECP_SESSION_PRIORITY_HIGH                      4
+#define NECP_SESSION_PRIORITY_HIGH_1                    5
+#define NECP_SESSION_PRIORITY_HIGH_2                    6
+#define NECP_SESSION_PRIORITY_HIGH_3                    7
+#define NECP_SESSION_PRIORITY_HIGH_4                    8
+#define NECP_SESSION_PRIORITY_HIGH_RESTRICTED           9
+#define NECP_SESSION_PRIORITY_DEFAULT                   10
+#define NECP_SESSION_PRIORITY_LOW                       11
 #define NECP_SESSION_NUM_PRIORITIES                             NECP_SESSION_PRIORITY_LOW
 
 typedef u_int32_t necp_policy_id;
@@ -266,26 +382,30 @@ typedef union {
 	u_int                                           scoped_interface_index;
 	u_int32_t                                       flow_divert_control_unit;
 	u_int32_t                                       filter_control_unit;
+	u_int32_t                                       pass_flags;
+	u_int32_t                                       drop_flags;
 } necp_kernel_policy_routing_result_parameter;
 
 #define NECP_SERVICE_FLAGS_REGISTERED                   0x01
-#define NECP_MAX_NETAGENTS                                              8
+#define NECP_MAX_NETAGENTS                                              16
+#define NECP_MAX_REMOVE_NETAGENT_TYPES                                  4
 
 #define NECP_AGENT_USE_FLAG_SCOPE                               0x01
+#define NECP_AGENT_USE_FLAG_REMOVE                              0x02
 
 #define NECP_TFO_COOKIE_LEN_MAX      16
 struct necp_aggregate_result {
 	necp_kernel_policy_result                       routing_result;
 	necp_kernel_policy_routing_result_parameter     routing_result_parameter;
 	necp_kernel_policy_filter                       filter_control_unit;
-	necp_kernel_policy_result                       service_action;
-	uuid_t                                                          service_uuid;
-	u_int32_t                                                       service_flags;
-	u_int32_t                                                       service_data;
+	u_int32_t                                       flow_divert_aggregate_unit;
 	u_int                                                           routed_interface_index;
 	u_int32_t                                                       policy_id;
+	u_int32_t                                                       skip_policy_id;
 	uuid_t                                                          netagents[NECP_MAX_NETAGENTS];
 	u_int32_t                                                       netagent_use_flags[NECP_MAX_NETAGENTS];
+	struct necp_policy_condition_agent_type                         remove_netagent_types[NECP_MAX_REMOVE_NETAGENT_TYPES];
+	struct ipv6_prefix                                              nat64_prefixes[NAT64_MAX_NUM_PREFIXES];
 	u_int8_t                                                        mss_recommended;
 };
 
@@ -394,6 +514,8 @@ struct necp_udp_stats {
  * the structures to diverge later as new stats are added.
  */
 #define QUIC_STATELESS_RESET_TOKEN_SIZE               16
+#define NECP_QUIC_HAS_FALLBACK 1
+
 struct necp_extra_quic_metadata {
 	u_int32_t       sndbufsize;
 	u_int32_t       sndbufused;
@@ -403,7 +525,10 @@ struct necp_extra_quic_metadata {
 	u_int32_t       traffic_mgt_flags;
 	u_int32_t       cc_alg_index;
 	u_int32_t       state;
+	u_int32_t       fallback : 1,
+	    unused : 31;
 	u_int8_t        ssr_token[QUIC_STATELESS_RESET_TOKEN_SIZE];
+	struct necp_connection_probe_status probestatus;
 };
 
 #define necp_quic_hdr           necp_quic_udp_stats.necp_udp_hdr
@@ -480,8 +605,10 @@ typedef struct necp_cache_buffer {
 /*
  * NECP Client definitions
  */
-#define NECP_MAX_CLIENT_PARAMETERS_SIZE                                 1024
-#define NECP_MAX_CLIENT_RESULT_SIZE                                             512
+#define NECP_MAX_CLIENT_PARAMETERS_SIZE                                 2048
+#define NECP_MAX_CLIENT_RESULT_SIZE                                     512 // Legacy
+#define NECP_BASE_CLIENT_RESULT_SIZE                                    1024
+#define NECP_CLIENT_FLOW_RESULT_SIZE                                    512
 
 #define NECP_OPEN_FLAG_OBSERVER                                                 0x01 // Observers can query clients they don't own
 #define NECP_OPEN_FLAG_BACKGROUND                                               0x02 // Mark this fd as backgrounded
@@ -508,11 +635,23 @@ typedef struct necp_cache_buffer {
 #define NECP_CLIENT_ACTION_ADD_FLOW                                             17 // Add a flow. Input: client_id; Output: struct necp_client_add_flow
 #define NECP_CLIENT_ACTION_REMOVE_FLOW                                  18 // Remove a flow. Input: flow_id, optional struct ifnet_stats_per_flow
 #define NECP_CLIENT_ACTION_CLAIM                                       19 // Claim a client that has been added for this unique PID. Input: client_id
-#define NECP_CLIENT_ACTION_SIGN                                       20 // Sign a resolver answer. Input: struct necp_client_resolver_answer; Output: signed tag, expected to be 32 bytes
+#define NECP_CLIENT_ACTION_SIGN                                       20 // Sign a query answer. Input: struct necp_client_signable; Output: struct necp_client_signature
+#define NECP_CLIENT_ACTION_GET_INTERFACE_ADDRESS                       21 // Get the best interface local address for given remote address. Input: ifindex, remote sockaddr; Output: matching local sockaddr
+#define NECP_CLIENT_ACTION_ACQUIRE_AGENT_TOKEN                         22 // Get a one-time use token from an agent. Input: agent UUID; Output: token buffer
+#define NECP_CLIENT_ACTION_VALIDATE                                    23 // Validate a query answer. Input: struct necp_client_validatable; Output: None
+#define NECP_CLIENT_ACTION_GET_SIGNED_CLIENT_ID                        24 // Get a client ID for the appliction along with a signature.
+#define NECP_CLIENT_ACTION_SET_SIGNED_CLIENT_ID                        25 // Set a client ID for the appliction along with a signature.
+#define NECP_CLIENT_ACTION_COPY_UPDATED_RESULT_FINAL                   26 // Copy client result only if changed, discard data if buffer is too small. Input: client_id; Output: result in buffer
+#define NECP_CLIENT_ACTION_GET_FLOW_STATISTICS                         27 // Get flow statistics for aop flow
 
 #define NECP_CLIENT_PARAMETER_APPLICATION                               NECP_POLICY_CONDITION_APPLICATION               // Requires entitlement
 #define NECP_CLIENT_PARAMETER_REAL_APPLICATION                  NECP_POLICY_CONDITION_REAL_APPLICATION  // Requires entitlement
 #define NECP_CLIENT_PARAMETER_DOMAIN                                    NECP_POLICY_CONDITION_DOMAIN
+#define NECP_CLIENT_PARAMETER_DOMAIN_OWNER                              NECP_POLICY_CONDITION_DOMAIN_OWNER
+#define NECP_CLIENT_PARAMETER_DOMAIN_CONTEXT                            NECP_POLICY_CONDITION_DOMAIN_CONTEXT
+#define NECP_CLIENT_PARAMETER_TRACKER_DOMAIN                            NECP_POLICY_CONDITION_TRACKER_DOMAIN
+#define NECP_CLIENT_PARAMETER_URL                                       NECP_POLICY_CONDITION_URL
+#define NECP_CLIENT_PARAMETER_ATTRIBUTED_BUNDLE_IDENTIFIER              NECP_POLICY_CONDITION_ATTRIBUTED_BUNDLE_IDENTIFIER
 #define NECP_CLIENT_PARAMETER_ACCOUNT                                   NECP_POLICY_CONDITION_ACCOUNT
 #define NECP_CLIENT_PARAMETER_PID                                               NECP_POLICY_CONDITION_PID                               // Requires entitlement
 #define NECP_CLIENT_PARAMETER_UID                                               NECP_POLICY_CONDITION_UID                               // Requires entitlement
@@ -521,6 +660,8 @@ typedef struct necp_cache_buffer {
 #define NECP_CLIENT_PARAMETER_IP_PROTOCOL                               NECP_POLICY_CONDITION_IP_PROTOCOL
 #define NECP_CLIENT_PARAMETER_LOCAL_ADDRESS                             NECP_POLICY_CONDITION_LOCAL_ADDR
 #define NECP_CLIENT_PARAMETER_REMOTE_ADDRESS                    NECP_POLICY_CONDITION_REMOTE_ADDR
+#define NECP_CLIENT_PARAMETER_SCHEME_PORT                                               NECP_POLICY_CONDITION_SCHEME_PORT
+#define NECP_CLIENT_PARAMETER_APPLICATION_ID                            NECP_POLICY_CONDITION_APPLICATION_ID
 #define NECP_CLIENT_PARAMETER_NEXUS_KEY                                 102
 
 // "Prohibit" will never choose an interface with that property
@@ -546,14 +687,20 @@ typedef struct necp_cache_buffer {
 #define NECP_CLIENT_PARAMETER_TRIGGER_AGENT                             130             // uuid_t, network agent UUID
 #define NECP_CLIENT_PARAMETER_ASSERT_AGENT                              131             // uuid_t, network agent UUID
 #define NECP_CLIENT_PARAMETER_UNASSERT_AGENT                    132             // uuid_t, network agent UUID
+#define NECP_CLIENT_PARAMETER_AGENT_ADD_GROUP_MEMBERS                    133             // struct necp_client_group_action
+#define NECP_CLIENT_PARAMETER_AGENT_REMOVE_GROUP_MEMBERS                    134             // struct necp_client_group_action
+#define NECP_CLIENT_PARAMETER_REPORT_AGENT_ERROR                    135             // int32_t
+
+#define NECP_CLIENT_PARAMETER_FALLBACK_MODE                     140             // u_int8_t, see SO_FALLBACK_MODE_* values
 
 #define NECP_CLIENT_PARAMETER_PARENT_ID                                                 150 // uuid_t, client UUID
 
 #define NECP_CLIENT_PARAMETER_LOCAL_ENDPOINT                    200             // struct necp_client_endpoint
 #define NECP_CLIENT_PARAMETER_REMOTE_ENDPOINT                   201             // struct necp_client_endpoint
 #define NECP_CLIENT_PARAMETER_BROWSE_DESCRIPTOR                  202             // struct necp_client_endpoint
-#define NECP_CLIENT_PARAMETER_RESOLVER_TAG                      203                             // Tag as bytes, expected to be 32 bytes
+#define NECP_CLIENT_PARAMETER_RESOLVER_TAG                      203                             // struct necp_client_validatable
 #define NECP_CLIENT_PARAMETER_ADVERTISE_DESCRIPTOR                  204             // struct necp_client_endpoint
+#define NECP_CLIENT_PARAMETER_GROUP_DESCRIPTOR                  205             // struct necp_client_group
 
 #define NECP_CLIENT_PARAMETER_DELEGATED_UPID                              210 // u_int64_t, requires entitlement
 
@@ -566,7 +713,11 @@ typedef struct necp_cache_buffer {
 #define NECP_CLIENT_PARAMETER_LOCAL_ADDRESS_PREFERENCE_TEMPORARY                    1
 #define NECP_CLIENT_PARAMETER_LOCAL_ADDRESS_PREFERENCE_STABLE                    2
 
+#define NECP_CLIENT_PARAMETER_PERSONA_ID                                        231 // Used to send persona to agents
+
 #define NECP_CLIENT_PARAMETER_FLAGS                                             250             // u_int32_t, see NECP_CLIENT_PAREMETER_FLAG_* values
+#define NECP_CLIENT_PARAMETER_FLOW_DEMUX_PATTERN                                251 // struct necp_demux_pattern
+#define NECP_CLIENT_PARAMETER_EXTENDED_FLAGS                                    252 // u_int64_t, see NECP_CLIENT_PARAMETER_EXTENDED_FLAG_* values
 
 #define NECP_CLIENT_PARAMETER_FLAG_MULTIPATH                    0x0001  // Get multipath interface results
 #define NECP_CLIENT_PARAMETER_FLAG_BROWSE                               0x0002  // Agent assertions on nexuses are requests to browse
@@ -583,6 +734,25 @@ typedef struct necp_cache_buffer {
 #define NECP_CLIENT_PARAMETER_FLAG_PROHIBIT_CONSTRAINED       0x1000  // Prohibit constrained interfaces
 #define NECP_CLIENT_PARAMETER_FLAG_FALLBACK_TRAFFIC           0x2000  // Fallback traffic
 #define NECP_CLIENT_PARAMETER_FLAG_INBOUND                    0x4000  // Flow is inbound (passive)
+#define NECP_CLIENT_PARAMETER_FLAG_SYSTEM_PROXY               0x8000  // Flow is a system proxy
+#define NECP_CLIENT_PARAMETER_FLAG_KNOWN_TRACKER              0x10000  // Flow is contacting a known tracker
+#define NECP_CLIENT_PARAMETER_FLAG_UNSAFE_SOCKET_ACCESS       0x20000  // Client allows direct access to sockets
+#define NECP_CLIENT_PARAMETER_FLAG_NON_APP_INITIATED          0x40000  // Networking activities not initiated by application
+#define NECP_CLIENT_PARAMETER_FLAG_THIRD_PARTY_WEB_CONTENT    0x80000  // Third-party web content, not main load
+#define NECP_CLIENT_PARAMETER_FLAG_SILENT                    0x100000  // Private browsing - do not log/track
+#define NECP_CLIENT_PARAMETER_FLAG_APPROVED_APP_DOMAIN       0x200000  // Approved associated app domain; domain is "owned" by app
+#define NECP_CLIENT_PARAMETER_FLAG_NO_WAKE_FROM_SLEEP        0x400000  // Don't wake from sleep on traffic for this client
+#define NECP_CLIENT_PARAMETER_FLAG_REUSE_LOCAL               0x800000  // Request support for local address/port reuse
+#define NECP_CLIENT_PARAMETER_FLAG_ENHANCED_PRIVACY         0x1000000  // Attempt protocol upgrade or proxy usage for more privacy
+#define NECP_CLIENT_PARAMETER_FLAG_WEB_SEARCH_CONTENT       0x2000000  // Web search traffic
+#define NECP_CLIENT_PARAMETER_FLAG_ALLOW_ULTRA_CONSTRAINED  0x4000000  // Allow ultra-constrained interfaces
+#define NECP_CLIENT_PARAMETER_FLAG_HAS_ACCOUNT_ID           0x8000000  // Client has provided an account identifier
+#define NECP_CLIENT_PARAMETER_FLAG_PREFER_COMPANION        0x10000000  // Client prefers companion proxy for internet access
+#define NECP_CLIENT_PARAMETER_FLAG_AVOID_COMPANION         0x20000000  // Client avoids companion proxy for internet access, potentially falling back
+#define NECP_CLIENT_PARAMETER_FLAG_REQUIRE_COMPANION       0x40000000  // Client requires connecting to companion
+#define NECP_CLIENT_PARAMETER_FLAG_PROHIBIT_COMPANION      0x80000000  // Client prohibits connecting to companion
+
+#define NECP_CLIENT_PARAMETER_EXTENDED_FLAG_AOP2_OFFLOAD   0x0000000000000001 // Flow is offloaded to AOP2
 
 #define NECP_CLIENT_RESULT_CLIENT_ID                                    1               // uuid_t
 #define NECP_CLIENT_RESULT_POLICY_RESULT                                2               // u_int32_t
@@ -602,11 +772,13 @@ typedef struct necp_cache_buffer {
 #define NECP_CLIENT_RESULT_FLOW_ID                                              16              // uuid_t
 #define NECP_CLIENT_RESULT_INTERFACE_TIME_DELTA                 17              // u_int32_t, seconds since interface up/down
 #define NECP_CLIENT_RESULT_REASON                                               18              // u_int32_t, see NECP_CLIENT_RESULT_REASON_* values
+#define NECP_CLIENT_RESULT_FLOW_DIVERT_AGGREGATE_UNIT                   19              // u_int32_t
+#define NECP_CLIENT_RESULT_REQUEST_IN_PROCESS_FLOW_DIVERT               20              // Empty
 
 #define NECP_CLIENT_RESULT_NEXUS_INSTANCE                               100             // uuid_t
-#define NECP_CLIENT_RESULT_NEXUS_PORT                                   101             // u_int16_t
+#define NECP_CLIENT_RESULT_NEXUS_PORT                                   101             // nexus_port_t
 #define NECP_CLIENT_RESULT_NEXUS_KEY                                    102             // uuid_t
-#define NECP_CLIENT_RESULT_NEXUS_PORT_FLOW_INDEX                103             // u_int32_t
+#define NECP_CLIENT_RESULT_NEXUS_PORT_FLOW_INDEX                        103             // u_int32_t
 #define NECP_CLIENT_RESULT_NEXUS_FLOW_STATS                             104             // struct sk_stats_flow *
 
 #define NECP_CLIENT_RESULT_LOCAL_ENDPOINT                               200             // struct necp_client_endpoint
@@ -618,6 +790,13 @@ typedef struct necp_cache_buffer {
 #define NECP_CLIENT_RESULT_EFFECTIVE_TRAFFIC_CLASS              210             // u_int32_t
 #define NECP_CLIENT_RESULT_TRAFFIC_MGMT_BG                              211             // u_int32_t, 1: background, 0: not background
 #define NECP_CLIENT_RESULT_GATEWAY                                      212             // struct necp_client_endpoint
+#define NECP_CLIENT_RESULT_GROUP_MEMBER                                      213             // struct necp_client_endpoint
+#define NECP_CLIENT_RESULT_NAT64                                        214             // struct ipv6_prefix[NAT64_MAX_NUM_PREFIXES]
+#define NECP_CLIENT_RESULT_ESTIMATED_THROUGHPUT                         215             // struct necp_client_result_estimated_throughput
+#define NECP_CLIENT_RESULT_AGENT_ERROR                                  216             // struct necp_client_result_agent_error
+#define NECP_CLIENT_RESULT_UNIQUE_FLOW_TAG                              217             // u_int32_t
+#define NECP_CLIENT_RESULT_LINK_QUALITY                                 218             // int8_t
+#define NECP_CLIENT_RESULT_FLOW_STATS_INDEX                             219             // u_int32_t
 
 #define NECP_CLIENT_RESULT_FLAG_IS_LOCAL                                0x0001  // Routes to this device
 #define NECP_CLIENT_RESULT_FLAG_IS_DIRECT                               0x0002  // Routes to directly accessible peer
@@ -635,8 +814,15 @@ typedef struct necp_cache_buffer {
 #define NECP_CLIENT_RESULT_FLAG_HAS_NAT64                       0x2000  // Has NAT64 prefix
 #define NECP_CLIENT_RESULT_FLAG_INTERFACE_LOW_POWER             0x4000  // Interface is in low-power mode
 #define NECP_CLIENT_RESULT_FLAG_SPECIFIC_LISTENER               0x8000  // Listener should not listen on all interfaces
+#define NECP_CLIENT_RESULT_FLAG_KEXT_FILTER_PRESENT             0x10000 // Kernel extension filter present
+#define NECP_CLIENT_RESULT_FLAG_PF_RULES_PRESENT                0x20000 // Firewall rules present
+#define NECP_CLIENT_RESULT_FLAG_ALF_PRESENT                     0x40000 // Application Firewall enabled
+#define NECP_CLIENT_RESULT_FLAG_PARENTAL_CONTROLS_PRESENT       0x80000 // Parental Controls present
+#define NECP_CLIENT_RESULT_FLAG_IS_GLOBAL_INTERNET              0x100000 // Routes to global Internet
+#define NECP_CLIENT_RESULT_FLAG_LINK_HEURISTICS                 0x200000 // Link heuristics enabled
 
-#define NECP_CLIENT_RESULT_FLAG_FORCE_UPDATE (NECP_CLIENT_RESULT_FLAG_HAS_IPV4 | NECP_CLIENT_RESULT_FLAG_HAS_IPV6 | NECP_CLIENT_RESULT_FLAG_HAS_NAT64 | NECP_CLIENT_RESULT_FLAG_INTERFACE_LOW_POWER)
+
+#define NECP_CLIENT_RESULT_FLAG_FORCE_UPDATE (NECP_CLIENT_RESULT_FLAG_HAS_IPV4 | NECP_CLIENT_RESULT_FLAG_HAS_IPV6 | NECP_CLIENT_RESULT_FLAG_HAS_NAT64 | NECP_CLIENT_RESULT_FLAG_INTERFACE_LOW_POWER | NECP_CLIENT_RESULT_FLAG_LINK_HEURISTICS)
 
 #define NECP_CLIENT_RESULT_FAST_OPEN_SND_PROBE                  0x01    // DEPRECATED - Fast open send probe
 #define NECP_CLIENT_RESULT_FAST_OPEN_RCV_PROBE                  0x02    // DEPRECATED - Fast open receive probe
@@ -649,6 +835,8 @@ typedef struct necp_cache_buffer {
 #define NECP_CLIENT_RESULT_REASON_CONSTRAINED_PROHIBITED                2  // Constrained networks were prohibited
 #define NECP_CLIENT_RESULT_REASON_CELLULAR_DENIED                3  // Denied by a cellular route rule
 #define NECP_CLIENT_RESULT_REASON_WIFI_DENIED                4  // Denied by a wifi route rule
+#define NECP_CLIENT_RESULT_REASON_LOCAL_NETWORK_PROHIBITED       5  // Local network access prohibited
+#define NECP_CLIENT_RESULT_REASON_ULTRA_CONSTRAINED_NOT_ALLOWED  6  // Ultra constrained networks not allowed
 
 struct necp_interface_signature {
 	u_int8_t signature[IFNET_SIGNATURELEN];
@@ -667,6 +855,20 @@ struct necp_interface_details {
 	struct necp_interface_signature ipv6_signature;
 	u_int32_t ipv4_netmask;
 	u_int32_t ipv4_broadcast;
+	/*
+	 * This serves as a temporary header guard to protect libnetcore builds
+	 * until the xnu changes are available in the build.
+	 * XXX: Should be removed in a future build.
+	 */
+#define NECP_INTERFACE_SUPPORTS_TSO    1
+	u_int32_t tso_max_segment_size_v4;
+	u_int32_t tso_max_segment_size_v6;
+#define NECP_INTERFACE_SUPPORTS_HWCSUM   1
+	u_int32_t hwcsum_flags;
+	u_int8_t  radio_type;
+	u_int8_t  radio_channel;
+#define NECP_INTERFACE_SUPPORTS_L4S 1
+	u_int8_t l4s_mode;
 };
 
 #define NECP_INTERFACE_FLAG_EXPENSIVE                                   0x0001
@@ -678,6 +880,13 @@ struct necp_interface_details {
 #define NECP_INTERFACE_FLAG_CONSTRAINED                                 0x0040
 #define NECP_INTERFACE_FLAG_HAS_NETMASK                                 0x0080
 #define NECP_INTERFACE_FLAG_HAS_BROADCAST                               0x0100
+#define NECP_INTERFACE_FLAG_SUPPORTS_MULTICAST                          0x0200
+#define NECP_INTERFACE_FLAG_HAS_DNS                                     0x0400
+#define NECP_INTERFACE_FLAG_HAS_NAT64                                   0x0800
+#define NECP_INTERFACE_FLAG_IPV4_ROUTABLE                               0x1000
+#define NECP_INTERFACE_FLAG_IPV6_ROUTABLE                               0x2000
+#define NECP_INTERFACE_FLAG_ULTRA_CONSTRAINED                           0x4000
+#define NECP_INTERFACE_FLAG_LOW_POWER_WAKE                              0x8000
 
 struct necp_client_parameter_netagent_type {
 	char netagent_domain[32];
@@ -694,6 +903,16 @@ struct necp_client_result_interface {
 	u_int32_t index;
 };
 
+struct necp_client_result_estimated_throughput {
+	u_int8_t up;
+	u_int8_t down;
+};
+
+struct necp_client_result_agent_error {
+	u_int32_t code;
+	u_int8_t domain;
+};
+
 #define NECP_USES_INTERFACE_OPTIONS_FOR_BROWSE 1
 
 struct necp_client_interface_option {
@@ -701,6 +920,8 @@ struct necp_client_interface_option {
 	u_int32_t interface_generation;
 	uuid_t nexus_agent;
 };
+
+#define NECP_CLIENT_ENDPOINT_TYPE_APPLICATION_SERVICE 6
 
 struct necp_client_endpoint {
 	union {
@@ -717,6 +938,11 @@ struct necp_client_endpoint {
 	} u;
 };
 
+struct necp_client_group {
+	u_int32_t group_type;
+	uuid_t group_id;
+};
+
 struct necp_client_list {
 	u_int32_t client_count;
 	uuid_t clients[0];
@@ -730,6 +956,9 @@ struct kev_necp_policies_changed_data {
 #define NECP_CLIENT_FLOW_FLAGS_USE_CLIENT_ID            0x02    // Register the client ID rather than the flow registration ID with network agents
 #define NECP_CLIENT_FLOW_FLAGS_BROWSE                      0x04    // Create request with a browse agent
 #define NECP_CLIENT_FLOW_FLAGS_RESOLVE                      0x08    // Create request with a resolution agent
+#define NECP_CLIENT_FLOW_FLAGS_OVERRIDE_ADDRESS                      0x10    // Flow has a different remote address than the parent flow
+#define NECP_CLIENT_FLOW_FLAGS_OVERRIDE_IP_PROTOCOL           0x20    // Flow has a different IP protocol than the parent flow
+#define NECP_CLIENT_FLOW_FLAGS_OPEN_FLOW_ON_BEHALF_OF_CLIENT  0x40    // Flow is opened on behalf of a client
 
 struct necp_client_flow_stats {
 	u_int32_t stats_type; // NECP_CLIENT_STATISTICS_TYPE_*
@@ -744,12 +973,20 @@ struct necp_client_add_flow {
 	u_int16_t flags; // NECP_CLIENT_FLOW_FLAGS_*
 	u_int16_t stats_request_count;
 	struct necp_client_flow_stats stats_requests[0];
+	// sockaddr for override endpoint
+	// uint8 for override ip protocol
 } __attribute__((__packed__));
 
 struct necp_agent_use_parameters {
 	uuid_t agent_uuid;
 	uint64_t out_use_count;
 };
+
+struct necp_client_group_action {
+	uuid_t agent_uuid;
+	u_int16_t group_member_count;
+	struct necp_client_endpoint group_members[0];
+} __attribute__((__packed__));
 
 struct necp_client_flow_protoctl_event {
 	uint32_t        protoctl_event_code;
@@ -767,22 +1004,85 @@ struct necp_client_observer_update {
 	u_int8_t tlv_buffer[0]; // Parameters or result as TLVs, based on type
 };
 
-#define NECP_CLIENT_SIGN_TYPE_RESOLVER_ANSWER           1
+// These sign types are tied to specific clients.
+// The client_id UUID is then the NECP client UUID that generated the query.
+#define NECP_CLIENT_SIGN_TYPE_RESOLVER_ANSWER                   1       // struct necp_client_host_resolver_answer
+#define NECP_CLIENT_SIGN_TYPE_BROWSE_RESULT                     2       // struct necp_client_browse_result
+#define NECP_CLIENT_SIGN_TYPE_SERVICE_RESOLVER_ANSWER           3       // struct necp_client_service_resolver_answer
 
+// These sign types are valid for system-wide use.
+// The client_id UUID is a unique per-query UUID.
+// These should be generated only on behalf of trusted or entitled processes.
+#define NECP_CLIENT_SIGN_TYPE_SYSTEM_RESOLVER_ANSWER            4       // struct necp_client_host_resolver_answer
+#define NECP_CLIENT_SIGN_TYPE_SYSTEM_BROWSE_RESULT              5       // struct necp_client_browse_result
+#define NECP_CLIENT_SIGN_TYPE_SYSTEM_SERVICE_RESOLVER_ANSWER    6       // struct necp_client_service_resolver_answer
+
+struct necp_client_signature {
+	u_int8_t signed_tag[32];
+} __attribute__((__packed__));
+
+//
 struct necp_client_signable {
-	uuid_t client_id;
+	uuid_t client_id; // Interpretation depends on sign_type
 	u_int32_t sign_type;
+	u_int8_t signable_data[0];
 } __attribute__((__packed__));
 
 struct necp_client_resolver_answer {
 	uuid_t client_id;
 	u_int32_t sign_type;
-	union sockaddr_in_4_6 address_answer;
+	union sockaddr_in_4_6 address_answer; // Can include port
 	u_int32_t hostname_length;
-	// hostname
+	char hostname[0];
 } __attribute__((__packed__));
 
+struct necp_client_host_resolver_answer {
+	struct necp_client_signable header;
+	u_int32_t metadata_hash; // Extra metadata that can be signed along with the answer, such as a network signature.
+	union sockaddr_in_4_6 address_answer; // Can include port
+	u_int32_t hostname_length;
+	char hostname[0];
+} __attribute__((__packed__));
+
+struct necp_client_browse_result {
+	struct necp_client_signable header;
+	u_int32_t metadata_hash; // Extra metadata that can be signed along with the service, which may include a TXT record or a network signature
+	u_int16_t service_length;
+	char service[0];
+} __attribute__((__packed__));
+
+struct necp_client_service_resolver_answer {
+	struct necp_client_signable header;
+	u_int32_t metadata_hash; // Extra metadata that can be signed along with the service, which may include a TXT record or a network signature
+	u_int16_t service_length;
+	u_int16_t port;
+	u_int16_t hostname_length;
+	char service[0];
+	char hostname[0];
+} __attribute__((__packed__));
+
+struct necp_client_validatable {
+	struct necp_client_signature signature;
+	struct necp_client_signable signable;
+} __attribute__((__packed__));
+
+#define NECP_CLIENT_ACTION_SIGN_MAX_STRING_LENGTH 1024
+
+#define NECP_CLIENT_ACTION_SIGN_TAG_LENGTH 32
+
+#define NECP_CLIENT_ACTION_SIGN_DEFAULT_DATA_LENGTH 128
+#define NECP_CLIENT_ACTION_SIGN_MAX_TOTAL_LENGTH 4096
+
 #define NECP_FILTER_UNIT_NO_FILTER              UINT32_MAX // Reserved filter unit value that prohibits all filters and socket filters
+
+// Type of signed client ID requests.
+#define NECP_CLIENT_SIGNED_CLIENT_ID_TYPE_UUID                   1       // struct necp_client_signed_client_id_uuid
+
+struct necp_client_signed_client_id_uuid {
+	uuid_t client_id;
+	u_int32_t signature_length;
+	u_int8_t signature_data[NECP_CLIENT_ACTION_SIGN_TAG_LENGTH];
+} __attribute__((__packed__));
 
 /*
  * The sysctl "net.necp.necp_drop_dest_level" controls the global drop rule policy for
@@ -800,6 +1100,23 @@ struct necp_drop_dest_entry {
 struct necp_drop_dest_policy {
 	u_int32_t entry_count;
 	struct necp_drop_dest_entry entries[MAX_NECP_DROP_DEST_LEVEL_ADDRS];
+};
+
+
+#define NECP_DEMUX_MAX_LEN  32
+struct necp_demux_pattern {
+	uint16_t offset;
+	uint16_t len;
+	uint8_t mask[NECP_DEMUX_MAX_LEN];
+	uint8_t value[NECP_DEMUX_MAX_LEN];
+};
+
+struct necp_flow_statistics {
+	union {
+		struct tcp_info tcpi;
+	} transport;
+	uint8_t transport_proto;
+	uint8_t pad[3];
 };
 
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2004, 2012-2016 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2004, 2012-2025 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -39,6 +39,7 @@
 #include <sys/_types/_u_char.h>
 #include <sys/_types/_u_int16_t.h>
 #include <sys/_types/_u_int32_t.h>
+#include <sys/_types/_u_int64_t.h>
 
 /*
  * Define Controller event subclass, and associated events.
@@ -147,54 +148,6 @@ struct sockaddr_ctl {
 };
 
 
-struct xkctl_reg {
-	u_int32_t       xkr_len;
-	u_int32_t       xkr_kind;
-	u_int32_t       xkr_id;
-	u_int32_t       xkr_reg_unit;
-	u_int32_t       xkr_flags;
-	u_int64_t       xkr_kctlref;
-	u_int32_t       xkr_recvbufsize;
-	u_int32_t       xkr_sendbufsize;
-	u_int32_t       xkr_lastunit;
-	u_int32_t       xkr_pcbcount;
-	u_int64_t       xkr_connect;
-	u_int64_t       xkr_disconnect;
-	u_int64_t       xkr_send;
-	u_int64_t       xkr_send_list;
-	u_int64_t       xkr_setopt;
-	u_int64_t       xkr_getopt;
-	u_int64_t       xkr_rcvd;
-	char            xkr_name[MAX_KCTL_NAME];
-};
-
-struct xkctlpcb {
-	u_int32_t       xkp_len;
-	u_int32_t       xkp_kind;
-	u_int64_t       xkp_kctpcb;
-	u_int32_t       xkp_unit;
-	u_int32_t       xkp_kctlid;
-	u_int64_t       xkp_kctlref;
-	char            xkp_kctlname[MAX_KCTL_NAME];
-};
-
-struct kctlstat {
-	u_int64_t       kcs_reg_total __attribute__((aligned(8)));
-	u_int64_t       kcs_reg_count __attribute__((aligned(8)));
-	u_int64_t       kcs_pcbcount __attribute__((aligned(8)));
-	u_int64_t       kcs_gencnt __attribute__((aligned(8)));
-	u_int64_t       kcs_connections __attribute__((aligned(8)));
-	u_int64_t       kcs_conn_fail __attribute__((aligned(8)));
-	u_int64_t       kcs_send_fail __attribute__((aligned(8)));
-	u_int64_t       kcs_send_list_fail __attribute__((aligned(8)));
-	u_int64_t       kcs_enqueue_fail __attribute__((aligned(8)));
-	u_int64_t       kcs_enqueue_fullsock __attribute__((aligned(8)));
-	u_int64_t       kcs_bad_kctlref __attribute__((aligned(8)));
-	u_int64_t       kcs_tbl_size_too_big __attribute__((aligned(8)));
-	u_int64_t       kcs_enqdata_mb_alloc_fail __attribute__((aligned(8)));
-	u_int64_t       kcs_enqdata_sbappend_fail __attribute__((aligned(8)));
-};
-
-
+#include <sys/kern_control_private.h>
 
 #endif /* KPI_KERN_CONTROL_H */
