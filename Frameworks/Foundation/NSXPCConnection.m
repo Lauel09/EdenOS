@@ -502,12 +502,8 @@ static id _nsxpc_box_raw_gp(uintptr_t raw, const char *typeStr)
 
 /* Send an XPC reply dictionary containing archived reply arguments (plus OOB endpoints). */
 static void _nsxpc_send_reply_array(xpc_connection_t xpcConn, xpc_object_t reqEvent,
-                                    _Atomic int *repliedFlag, NSArray *replyArgs)
+                                    NSArray *replyArgs)
 {
-    int expected = 0;
-    if (!atomic_compare_exchange_strong(repliedFlag, &expected, 1)) {
-        return;
-    }
     xpc_object_t reply = xpc_dictionary_create_reply(reqEvent);
     if (reply != NULL) {
         xpc_object_t eps = NULL;
@@ -523,6 +519,53 @@ static void _nsxpc_send_reply_array(xpc_connection_t xpcConn, xpc_object_t reqEv
         xpc_release(reply);
     }
 }
+
+/* Holds XPC reply resources for the exact lifetime of the synthesized reply block. */
+@interface _NSXPCReplyState : NSObject {
+    xpc_connection_t _xpcConn;
+    xpc_object_t _reqEvent;
+    _Atomic int _replied;
+}
+- (instancetype)initWithConnection:(xpc_connection_t)conn request:(xpc_object_t)req;
+- (void)sendReplyArray:(NSArray *)replyArgs;
+@end
+
+@implementation _NSXPCReplyState
+- (instancetype)initWithConnection:(xpc_connection_t)conn request:(xpc_object_t)req
+{
+    if ((self = [super init]) != nil) {
+        _xpcConn = conn ? (xpc_connection_t)xpc_retain(conn) : NULL;
+        _reqEvent = req ? xpc_retain(req) : NULL;
+        atomic_init(&_replied, 0);
+    }
+    return self;
+}
+
+- (void)sendReplyArray:(NSArray *)replyArgs
+{
+    int expected = 0;
+    if (!atomic_compare_exchange_strong(&_replied, &expected, 1)) {
+        NSLog(@"NSXPCConnection: reply block invoked more than once; ignoring duplicate reply");
+        return;
+    }
+    if (_xpcConn != NULL && _reqEvent != NULL) {
+        _nsxpc_send_reply_array(_xpcConn, _reqEvent, replyArgs);
+    }
+}
+
+- (void)dealloc
+{
+    if (_reqEvent != NULL) {
+        xpc_release(_reqEvent);
+        _reqEvent = NULL;
+    }
+    if (_xpcConn != NULL) {
+        xpc_release(_xpcConn);
+        _xpcConn = NULL;
+    }
+    [super dealloc];
+}
+@end
 
 /* Synthesize a server-side reply block matching the client's reply block signature. */
 static id _nsxpc_make_server_reply_block(xpc_connection_t xpcConn,
@@ -546,33 +589,22 @@ static id _nsxpc_make_server_reply_block(xpc_connection_t xpcConn,
     if (n > 2 && _nsxpc_type_is_fp([t2 UTF8String])) fpMask |= 0x4;
     if (n > 3 && _nsxpc_type_is_fp([t3 UTF8String])) fpMask |= 0x8;
 
-    xpc_retain(xpcConn);
-    xpc_retain(reqEvent);
-    __block _Atomic int replied = 0;
-
-    void (^sendAndRelease)(NSArray *) = [^(NSArray *arr) {
-        _nsxpc_send_reply_array(xpcConn, reqEvent, &replied, arr);
-        xpc_release(reqEvent);
-        xpc_release(xpcConn);
-    } copy];
+    _NSXPCReplyState *state = [[_NSXPCReplyState alloc] initWithConnection:xpcConn request:reqEvent];
 
     id block = nil;
     if (n == 0) {
         block = [^{
-            sendAndRelease([NSArray array]);
-            [sendAndRelease release];
+            [state sendReplyArray:[NSArray array]];
         } copy];
     } else if (n == 1) {
         if (fpMask == 0x1) {
             block = [^(double a0) {
-                sendAndRelease([NSArray arrayWithObject:[NSNumber numberWithDouble:a0]]);
-                [sendAndRelease release];
+                [state sendReplyArray:[NSArray arrayWithObject:[NSNumber numberWithDouble:a0]]];
             } copy];
         } else {
             block = [^(uintptr_t a0) {
                 id o0 = _nsxpc_box_raw_gp(a0, [t0 UTF8String]);
-                sendAndRelease([NSArray arrayWithObject:o0]);
-                [sendAndRelease release];
+                [state sendReplyArray:[NSArray arrayWithObject:o0]];
             } copy];
         }
     } else if (n == 2) {
@@ -581,32 +613,28 @@ static id _nsxpc_make_server_reply_block(xpc_connection_t xpcConn,
                 NSArray *arr = [NSArray arrayWithObjects:
                     _nsxpc_box_raw_gp(a0, [t0 UTF8String]),
                     _nsxpc_box_raw_gp(a1, [t1 UTF8String]), nil];
-                sendAndRelease(arr);
-                [sendAndRelease release];
+                [state sendReplyArray:arr];
             } copy];
         } else if (fpMask == 0x1) {
             block = [^(double a0, uintptr_t a1) {
                 NSArray *arr = [NSArray arrayWithObjects:
                     [NSNumber numberWithDouble:a0],
                     _nsxpc_box_raw_gp(a1, [t1 UTF8String]), nil];
-                sendAndRelease(arr);
-                [sendAndRelease release];
+                [state sendReplyArray:arr];
             } copy];
         } else if (fpMask == 0x2) {
             block = [^(uintptr_t a0, double a1) {
                 NSArray *arr = [NSArray arrayWithObjects:
                     _nsxpc_box_raw_gp(a0, [t0 UTF8String]),
                     [NSNumber numberWithDouble:a1], nil];
-                sendAndRelease(arr);
-                [sendAndRelease release];
+                [state sendReplyArray:arr];
             } copy];
         } else {
             block = [^(double a0, double a1) {
                 NSArray *arr = [NSArray arrayWithObjects:
                     [NSNumber numberWithDouble:a0],
                     [NSNumber numberWithDouble:a1], nil];
-                sendAndRelease(arr);
-                [sendAndRelease release];
+                [state sendReplyArray:arr];
             } copy];
         }
     } else if (n == 3) {
@@ -615,8 +643,7 @@ static id _nsxpc_make_server_reply_block(xpc_connection_t xpcConn,
                 _nsxpc_box_raw_gp(a0, [t0 UTF8String]),
                 _nsxpc_box_raw_gp(a1, [t1 UTF8String]),
                 _nsxpc_box_raw_gp(a2, [t2 UTF8String]), nil];
-            sendAndRelease(arr);
-            [sendAndRelease release];
+            [state sendReplyArray:arr];
         } copy];
     } else {
         block = [^(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3) {
@@ -625,11 +652,11 @@ static id _nsxpc_make_server_reply_block(xpc_connection_t xpcConn,
                 _nsxpc_box_raw_gp(a1, [t1 UTF8String]),
                 _nsxpc_box_raw_gp(a2, [t2 UTF8String]),
                 _nsxpc_box_raw_gp(a3, [t3 UTF8String]), nil];
-            sendAndRelease(arr);
-            [sendAndRelease release];
+            [state sendReplyArray:arr];
         } copy];
     }
 
+    [state release];
     return [block autorelease];
 }
 
