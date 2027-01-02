@@ -687,7 +687,7 @@ build_arch() {
 
     # Mandatory verify-bin.sh hygiene check on every staged .dylib & GIO module
     echo "--- [$arch] Running verify-bin.sh on ${#staged_bins[@]} staged binaries ---"
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$arch" "${staged_bins[@]}"
+    sh "$ROOT/tools/verify-bin.sh" "$arch" "${staged_bins[@]}"
 
     # Extra check: confirm zero GnuTLS references anywhere in staged binaries
     for b in "${staged_bins[@]}"; do

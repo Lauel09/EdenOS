@@ -93,7 +93,7 @@ release_bootslot() {
 
 verify_binary() {
     local arch_tag="$1" bin="$2"
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$arch_tag" "$bin"
+    sh "$ROOT/tools/verify-bin.sh" "$arch_tag" "$bin"
 }
 
 build_and_stage() {

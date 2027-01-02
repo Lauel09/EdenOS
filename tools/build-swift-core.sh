@@ -125,7 +125,7 @@ verify_libswiftcore() {
         exit 1
     fi
 
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_dylib"
+    sh "$ROOT/tools/verify-bin.sh" "$_arch" "$_dylib"
 
     _missing=0
     _found=0
@@ -163,7 +163,7 @@ stage_arch() {
     verify_libswiftcore "$_arch" "$_stage_swift/libswiftCore.dylib"
     for _extra in libswift_Concurrency.dylib libswiftSwiftOnoneSupport.dylib; do
         [ -f "$_stage_swift/$_extra" ] || { echo "FAIL: [$_arch] missing staged $_stage_swift/$_extra" >&2; exit 1; }
-        sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_stage_swift/$_extra"
+        sh "$ROOT/tools/verify-bin.sh" "$_arch" "$_stage_swift/$_extra"
     done
 
     acquire_lock
@@ -185,7 +185,7 @@ stage_arch() {
 
     verify_libswiftcore "$_arch" "$_dst_swift/libswiftCore.dylib"
     for _extra in libswift_Concurrency.dylib libswiftSwiftOnoneSupport.dylib; do
-        sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_dst_swift/$_extra"
+        sh "$ROOT/tools/verify-bin.sh" "$_arch" "$_dst_swift/$_extra"
     done
 }
 
@@ -247,7 +247,7 @@ stage_extra_dylib() {
         install_name_tool -change "$_dep" "/usr/lib/swift/$_base" "$_dst"
     done
     codesign -f -s - "$_dst" >/dev/null 2>&1 || true
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$_xarch" "$_dst"
+    sh "$ROOT/tools/verify-bin.sh" "$_xarch" "$_dst"
 }
 
 build_arch() {

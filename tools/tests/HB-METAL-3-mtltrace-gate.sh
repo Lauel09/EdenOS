@@ -47,7 +47,7 @@ for arch in arm64 amd64; do
         -fobjc-arc -dynamiclib -Wall -Wextra $extra -Wl,-not_for_dyld_shared_cache -framework Foundation -framework Metal \
         "$ROOT/tools/tests/metal/mtltrace.m" -Wl,-install_name,/usr/lib/libmtltrace.dylib \
         -o "$OUT/libmtltrace-$arch.dylib"
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$arch" "$OUT/libmtltrace-$arch.dylib"
+    sh "$ROOT/tools/verify-bin.sh" "$arch" "$OUT/libmtltrace-$arch.dylib"
     echo "CHECK $arch-build-verify: PASS"
 done
 echo "METAL-3-MTLTRACE-GATE-ALL-PASS"

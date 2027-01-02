@@ -183,7 +183,8 @@ static bool hthm_is_known_style(const char *part, const char *val) {
     }
     if (strcmp(part, "menu.style") == 0 || strcmp(part, "menuBar.style") == 0 ||
         strcmp(part, "popover.style") == 0 || strcmp(part, "button.style") == 0 ||
-        strcmp(part, "tooltip.style") == 0 || strcmp(part, "window.style") == 0) {
+        strcmp(part, "tooltip.style") == 0 || strcmp(part, "window.style") == 0 ||
+        strcmp(part, "loginScreen.style") == 0) {
         return strcmp(val, "modern") == 0 || strcmp(val, "classic") == 0;
     }
     if (strcmp(part, "window.controls") == 0) {
@@ -279,7 +280,7 @@ static bool hthm_validate_theme_locked(uint32_t theme_idx, const char **out_reas
         return false;
     }
 
-    /* Require all 7 SkyLight blur materials only when the theme declares "backdropBlur". */
+    /* Require all 8 SkyLight blur materials only when the theme declares "backdropBlur". */
     bool supports_blur = false;
     for (uint32_t i = 0; i < g_hdr->option_count; ++i) {
         if (g_options[i].theme_index != theme_idx) continue;
@@ -294,9 +295,9 @@ static bool hthm_validate_theme_locked(uint32_t theme_idx, const char **out_reas
         for (uint32_t i = 0; i < g_hdr->material_count; ++i) {
             if (g_materials[i].theme_index != theme_idx) continue;
             uint8_t mid = g_materials[i].material_id;
-            if (mid >= 1u && mid <= 7u) mat_mask |= (1u << (mid - 1u));
+            if (mid >= 1u && mid <= 8u) mat_mask |= (1u << (mid - 1u));
         }
-        if (mat_mask != 0x7Fu) {
+        if (mat_mask != 0xFFu) {
             *out_reason = "missing required blur material";
             return false;
         }

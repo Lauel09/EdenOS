@@ -175,7 +175,7 @@ PROBE_C
         --ld-path="$GATE_TC/usr/bin/ld64" -O2 -Wall -Wextra \
         "$_out_src" -L"$EDEN_SYSROOT/usr/lib" -L"$EDEN_SYSROOT/usr/lib/system" -lSystem \
         -o "$_out_bin"
-    sh "$GATE_ROOT/tools/fleet/verify-bin.sh" arm64 "$_out_bin"
+    sh "$GATE_ROOT/tools/verify-bin.sh" arm64 "$_out_bin"
 }
 
 if [ "$SELF_TEST" -eq 1 ]; then
@@ -198,8 +198,8 @@ if [ "$SELF_TEST" -eq 1 ]; then
     fi
 
     gate_info "Step 2: Run static analysis + host ASan/UBSan unit test"
-    if sh "$GATE_ROOT/tools/fleet/verify-code.sh" "$WAKE_HDR" "$CLIENT_SRC" "$STUBS_SRC" \
-        && sh "$GATE_ROOT/tools/fleet/verify-code.sh" --asan "$UNIT_TEST"; then
+    if sh "$GATE_ROOT/tools/verify-code.sh" "$WAKE_HDR" "$CLIENT_SRC" "$STUBS_SRC" \
+        && sh "$GATE_ROOT/tools/verify-code.sh" --asan "$UNIT_TEST"; then
         record_check "verify-code-asan-unit-test" 1 "ASan/UBSan + static analysis clean"
     else
         record_check "verify-code-asan-unit-test" 0 "verify-code.sh failed"
@@ -210,7 +210,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
         gate_arch_vars "$_arch"
         _dylib="$EDEN_SYSROOT/usr/lib/system/libsystem_trace.dylib"
         if [ -f "$_dylib" ] \
-            && sh "$GATE_ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_dylib" \
+            && sh "$GATE_ROOT/tools/verify-bin.sh" "$_arch" "$_dylib" \
             && nm -u "$_dylib" | grep -q '_semaphore_wait' \
             && nm -u "$_dylib" | grep -q '_semaphore_signal' \
             && nm -gU "$_dylib" | grep -q '_libtrace_fork_child' \

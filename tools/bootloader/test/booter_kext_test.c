@@ -3,7 +3,7 @@
 // Contributor email: siddharthu333@gmail.com
 // Year: 2026
 // Host test of the pure EdenBoot helpers: ../booter_kext.h.
-//   sh tools/fleet/verify-code.sh --asan tools/bootloader/test/booter_kext_test.c
+//   sh tools/verify-code.sh --asan tools/bootloader/test/booter_kext_test.c
 #include <assert.h>
 #include <stddef.h>
 #include <stdint.h>

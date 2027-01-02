@@ -141,7 +141,7 @@ verify_dylib() {
     [ "$got_arch" = "$expected_arch" ] || { echo "FAIL: $dylib arch=$got_arch != $expected_arch" >&2; exit 1; }
     got_id=$(otool -D "$dylib" | tail -n +2 | head -n 1)
     [ "$got_id" = "$expected_id" ] || { echo "FAIL: $dylib id=$got_id != $expected_id" >&2; exit 1; }
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$verify_arch" "$dylib"
+    sh "$ROOT/tools/verify-bin.sh" "$verify_arch" "$dylib"
 }
 
 build_arch() {

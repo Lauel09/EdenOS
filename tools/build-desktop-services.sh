@@ -27,8 +27,9 @@ SYSROOT="$BUILD/sysroot-$ARCH"
 OBJ="$BUILD/obj-services-$ARCH"
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
 GMAKE=$(command -v gmake || command -v make)
-CC="$TC/clang --target=$TRIPLE --sysroot=$SDK -mmacos-version-min=$MIN --ld-path=$TC/ld64 $SAFE"
+CC="$TC/clang --target=$TRIPLE --sysroot=$SDK -mmacos-version-min=$MIN --ld-path=$TC/ld64 -Wno-incompatible-sysroot $SAFE"
 CC="$CC -L$SDK/usr/lib -L$SYSROOT/usr/lib -L$SYSROOT/usr/lib/system"
+NINJA_TOOLS="${EDEN_NINJA_TOOLS:-$BUILD/ninja-$PRESET/tools}"
 unset MACOSX_DEPLOYMENT_TARGET CFLAGS LDFLAGS
 mkdir -p "$OBJ/mig" "$SYSROOT/usr/libexec"
 
@@ -84,8 +85,8 @@ place "$OBJ/configd" configd
 place "$OBJ/securityd/securityd" securityd
 
 for d in airportd diskarbitrationd; do
-    env MAKESYSPATH="$ROOT/BSD/share/mk" CC="$BUILD/ninja-$PRESET/tools/cc" \
-        CXX="$BUILD/ninja-$PRESET/tools/cxx" TARGET_CLANG="$BUILD/ninja-$PRESET/tools/cc" \
+    env MAKESYSPATH="$ROOT/BSD/share/mk" CC="$NINJA_TOOLS/cc" \
+        CXX="$NINJA_TOOLS/cxx" TARGET_CLANG="$NINJA_TOOLS/cc" \
         bmake -C "$ROOT" TARGET_ARCH="$BSDARCH" ROOT_BINARY_DIR="$BUILD" SYSROOT_DIR="$SYSROOT" \
         MAKEOBJDIRPREFIX="$OBJ/obj" EDEN_SDKROOT="$SDK" HOST_CC=/usr/bin/clang \
         HOST_CXX=/usr/bin/clang++ SKIP_STAGE_DEPS=1 MAN= TOP_SUBDIR="CoreServices/$d" all

@@ -1,11 +1,9 @@
 # x86_64 set (unchanged): all 18 kexts.  arm64 set: the QEMU virt guest
-# needs (PCIe via device tree, AHCI on PCIe, USB xHCI) minus the x86-only
+# needs (PCIe via device tree, AHCI on PCIe, USB xHCI, IOACPIFamily for
+# EdenBacklight and ACPI platform support) minus the x86-only
 # AppleAPIC/AppleI386PCI/ApplePS2Controller/IOATAFamily/AppleIntelPIIXATA.
-# IOACPIFamily stays x86-only here: the in-tree import is the i386 ACPI
-# platform expert (ACPICPU/ACPIRTC include <i386/...>); arm64 IOPCIFamily
-# gets PCIe ECAM ranges from the device tree instead (Docs/arm64/A5.md).
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-SUBDIR = IOPCIFamily IOStorageFamily IONVMEFamily IOVirtIOFamily \
+SUBDIR = IOACPIFamily IOPCIFamily IOStorageFamily IONVMEFamily IOVirtIOFamily \
 	 IOVirtIOBlock IOVirtIOFS EdenFUSE msdosfs hfs AppleFileSystemDriver \
 	 EdenAHCIPort IOGraphics corecrypto pthread IOHIDFamily \
 	 EdenBacklight \

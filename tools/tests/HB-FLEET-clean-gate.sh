@@ -3,14 +3,14 @@
 # Contributor name: Siddharth Upadhyay
 # Contributor email: siddharthu333@gmail.com
 # Year: 2026
-# Host-only gate for tools/fleet/clean.sh:
+# Host-only gate for tools/clean.sh:
 #   1. Time-based full pass (--auto / full_pass_due)
 #   2. Uncapped share_sources when below TARGET_GB (with open-for-writing and 5-min checks)
 #   3. Idle VM image sweep in tracks/*/build/{gate-*,vm-img-*} and any /private/tmp folder
 #      (images only; keeps logs, screenshots, keep.txt, open files, running commands)
 #   4. Merged, clean, idle track listing (list only, never deletes)
 set -u
-FL=$(cd "$(dirname -- "$0")/../fleet" && pwd -P)
+FL=$(cd "$(dirname -- "$0")/.." && pwd -P)
 X=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/clean-gate.XXXXXX")" && pwd -P) || exit 1
 PIDS=()
 cleanup() {
@@ -203,8 +203,8 @@ TMP_SWEEP_ROOT="$X/tmp" tmp_sweep
 check full-tmp-persistent-kept [ -f "$X/tmp/old-persist-dir/saved.img" ]
 check full-tmp-unmarked-removed gone "$X/tmp/old-unmarked-dir"
 
-check eden-desktop-writes-persistent-marker grep -q '\.persistent-vm' "$FL/../qemu/eden-desktop.sh"
-check eden-desktop-clears-persistent-on-rebuild grep -q 'rm -f "\$PERSISTENT_MARK"' "$FL/../qemu/eden-desktop.sh"
+check eden-desktop-writes-persistent-marker grep -q '\.persistent-vm' "$FL/qemu/eden-desktop.sh"
+check eden-desktop-clears-persistent-on-rebuild grep -q 'rm -f "\$PERSISTENT_MARK"' "$FL/qemu/eden-desktop.sh"
 
 # --- 5. User temp (DARWIN_USER_TEMP_DIR) including opencode/ image sweep ---
 mkdir -p \
@@ -312,8 +312,8 @@ else
 fi
 
 # --- 9. mkimage.sh uses cp -cR with fallback; eden-desktop.sh skips desktop.img ---
-check mkimage-uses-cp-cR grep -q 'cp -cR' "$FL/../mkimage.sh"
-check eden-desktop-uses-low-disk-sidecars grep -q -- '--low-disk-sidecars' "$FL/../qemu/eden-desktop.sh"
+check mkimage-uses-cp-cR grep -q 'cp -cR' "$FL/mkimage.sh"
+check eden-desktop-uses-low-disk-sidecars grep -q -- '--low-disk-sidecars' "$FL/qemu/eden-desktop.sh"
 
 # --- 10. .persistent-vm respected by track_sweep, reclaim_to_target, and out/evidence loop ---
 mkdir -p "$X/tracks/t1/build/gate-persist" "$X/tracks/t1/build/live/img" "$X/build/evidence/persist-ev"
@@ -358,7 +358,7 @@ mkdir -p "$X/mk-real-root"
 echo hello > "$X/mk-real-root/a.txt"
 ln -s a.txt "$X/mk-real-root/rel.txt"
 ln -s "$X/mk-real-root" "$X/mk-link-root"
-sh "$FL/../mkimage.sh" --arch x86_64 --format iso --root "$X/mk-link-root" \
+sh "$FL/mkimage.sh" --arch x86_64 --format iso --root "$X/mk-link-root" \
     -o "$X/mk-link.iso" --backend python --no-checksum >/dev/null 2>&1 || true
 check mkimage-symlink-root-iso-built [ -s "$X/mk-link.iso" ]
 check mkimage-symlink-root-caller-unmodified [ -L "$X/mk-real-root/rel.txt" ]

@@ -60,7 +60,8 @@ typedef enum CUIHarmonyMaterialId {
     CUIHarmonyMaterialSidebar      = 4,
     CUIHarmonyMaterialHudWindow    = 5,
     CUIHarmonyMaterialDock         = 6,
-    CUIHarmonyMaterialFullscreenUI = 7
+    CUIHarmonyMaterialFullscreenUI = 7,
+    CUIHarmonyMaterialMenuBar      = 8
 } CUIHarmonyMaterialId;
 
 typedef struct CUIHarmonyMaterial {

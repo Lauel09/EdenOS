@@ -85,8 +85,12 @@
 - (BOOL)setHarmonyThemeId:(NSString *)themeId;
 - (NSInteger)harmonyAccentColor;
 - (BOOL)setHarmonyAccentColor:(NSInteger)accent;
+- (NSInteger)glassStyle;
+- (BOOL)setGlassStyle:(NSInteger)style;
 - (BOOL)isBackdropBlurEnabled;
 - (BOOL)setBackdropBlurEnabled:(BOOL)enabled;
+- (BOOL)isReduceTransparencyEnabled;
+- (BOOL)setReduceTransparencyEnabled:(BOOL)enabled;
 - (NSArray<NSString *> *)availableWallpaperPaths;
 - (NSString *)selectedWallpaperPath;
 - (BOOL)setSelectedWallpaperPath:(NSString *)path;

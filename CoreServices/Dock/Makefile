@@ -132,8 +132,12 @@ ${_DOCK_SWIFT_OBJ}: ${_DOCK_SWIFT_SRCS} ${_DOCK_SWIFT_HDRS}
 	BUILD_ROOT="${ROOT_BINARY_DIR:U${BUILD_ROOT:U${SYSROOT_DIR:U:H}}}" \
 		eden_toolchain_init "${_DOCK_ARCH}"; \
 	_sdk="$$(eden_find_sdk)"; _swiftc="$$(eden_find_swiftc)"; \
+	_swift_stub_flag=""; \
+	if "$$_swiftc" -frontend -help-hidden 2>/dev/null | grep -q -- -disable-objc-msgsend-selector-stubs; then \
+		_swift_stub_flag="-Xfrontend -disable-objc-msgsend-selector-stubs"; \
+	fi; \
 	"$$_swiftc" -O -wmo -swift-version 5 \
-		-Xfrontend -disable-objc-msgsend-selector-stubs \
+		$$_swift_stub_flag \
 		-module-name Dock \
 		-module-cache-path "${.OBJDIR}/swift-module-cache" \
 		-import-objc-header "${.CURDIR}/DockBridge.h" \

@@ -8,7 +8,7 @@
 #     + NSTableView -registerNib:forIdentifier: repeated roundtrip
 #   - Post-decode NSLayoutConstraint activation BEFORE awakeFromNib,
 #     NSNibOutletConnector (setter + ivar + KVC), NSNibBindingConnector + VT
-#   - Dual-arch binary hygiene via tools/fleet/verify-bin.sh
+#   - Dual-arch binary hygiene via tools/verify-bin.sh
 #
 # Usage:
 #   sh tools/tests/HB-P8-APPKIT-3a-nib-gate.sh [--arch arm64|amd64|both]
@@ -141,7 +141,7 @@ build_and_audit_arch() {
 
     echo "=== [$_arch] Binary hygiene audit (verify-bin.sh) ==="
     _ak="$_sys/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_ak"
+    sh "$ROOT/tools/verify-bin.sh" "$_arch" "$_ak"
 
     echo "=== [$_arch] Cross-compiling EdenOS probe ==="
     mkdir -p "$_sys/usr/local/bin"
@@ -160,7 +160,7 @@ build_and_audit_arch() {
         "$PROBE_SRC" -framework AppKit -framework CoreAutoLayout -framework Foundation -framework CoreFoundation -lobjc -lSystem \
         -o "$_probe_bin"
     chmod 755 "$_probe_bin"
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_probe_bin"
+    sh "$ROOT/tools/verify-bin.sh" "$_arch" "$_probe_bin"
     echo "OK [$_arch] probe compiled & hygiene PASS"
 }
 

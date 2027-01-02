@@ -66,11 +66,11 @@ mkdir -p "$HOST_OUT"
 
 run_host_checks() {
     gate_info "[host] Running ASan/UBSan scroll-wheel unit test on production CGEventScrollMath.h"
-    sh "$GATE_ROOT/tools/fleet/verify-code.sh" --asan "$UNIT_SRC" \
+    sh "$GATE_ROOT/tools/verify-code.sh" --asan "$UNIT_SRC" \
         || gate_die "[host] ASan unit test failed"
 
     gate_info "[host] Running verify-code.sh on CGEventScrollMath.h + CGEvent.m"
-    sh "$GATE_ROOT/tools/fleet/verify-code.sh" "$SCROLL_MATH_HDR" "$CGEVENT_SRC" \
+    sh "$GATE_ROOT/tools/verify-code.sh" "$SCROLL_MATH_HDR" "$CGEVENT_SRC" \
         || gate_die "[host] verify-code.sh failed on CGEventScrollMath.h + CGEvent.m"
 
     gate_info "[host] Running macOS CoreGraphics scroll-wheel oracle test"

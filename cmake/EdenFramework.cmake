@@ -20,7 +20,7 @@ include(CMakeParseArguments)
 
 function(eden_add_framework NAME)
     cmake_parse_arguments(FW
-        ""
+        "PRIVATE"
         "VERSION;INSTALL_NAME_DIR;CURRENT_VERSION;COMPAT_VERSION"
         "SRCS;HEADERS;PRIVATE_HEADERS;RESOURCES;PCH_HEADERS;INCLUDE_DIRS;COMPILE_OPTIONS;LINK_LIBRARIES;LINK_OPTIONS;REEXPORT_FRAMEWORKS;DEPENDS"
         ${ARGN}
@@ -29,8 +29,13 @@ function(eden_add_framework NAME)
     if(NOT FW_VERSION)
         set(FW_VERSION "A")
     endif()
+    if(FW_PRIVATE)
+        set(_fw_install_subdir "System/Library/PrivateFrameworks")
+    else()
+        set(_fw_install_subdir "System/Library/Frameworks")
+    endif()
     if(NOT FW_INSTALL_NAME_DIR)
-        set(FW_INSTALL_NAME_DIR "/System/Library/Frameworks/${NAME}.framework/Versions/${FW_VERSION}")
+        set(FW_INSTALL_NAME_DIR "/${_fw_install_subdir}/${NAME}.framework/Versions/${FW_VERSION}")
     endif()
 
     set(_fw_dir "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.framework")
@@ -99,15 +104,15 @@ function(eden_add_framework NAME)
     endif()
 
     # Create Apple framework symlinks and stage into both SDK and sysroot.
-    set(_sdk_fw "${EDEN_SDKROOT}/System/Library/Frameworks/${NAME}.framework")
-    set(_sys_fw "${EDEN_SYSROOT}/System/Library/Frameworks/${NAME}.framework")
+    set(_sdk_fw "${EDEN_SDKROOT}/${_fw_install_subdir}/${NAME}.framework")
+    set(_sys_fw "${EDEN_SYSROOT}/${_fw_install_subdir}/${NAME}.framework")
     add_custom_command(TARGET ${NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_ver_dir}/Resources" "${_ver_dir}/Headers"
         COMMAND ${CMAKE_COMMAND} -E create_symlink "${FW_VERSION}" "${_fw_dir}/Versions/Current"
         COMMAND ${CMAKE_COMMAND} -E create_symlink "Versions/Current/${NAME}" "${_fw_dir}/${NAME}"
         COMMAND ${CMAKE_COMMAND} -E create_symlink "Versions/Current/Headers" "${_fw_dir}/Headers"
         COMMAND ${CMAKE_COMMAND} -E create_symlink "Versions/Current/Resources" "${_fw_dir}/Resources"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${EDEN_SDKROOT}/System/Library/Frameworks" "${EDEN_SYSROOT}/System/Library/Frameworks"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${EDEN_SDKROOT}/${_fw_install_subdir}" "${EDEN_SYSROOT}/${_fw_install_subdir}"
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${_sdk_fw}" "${_sys_fw}"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${_fw_dir}" "${_sdk_fw}"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${_fw_dir}" "${_sys_fw}"

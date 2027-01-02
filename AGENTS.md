@@ -2,7 +2,7 @@
 
 Rules for all EdenOS contributors and AI agents. `Kernel/`, `CoreServices/SkyLightServer/`, `Frameworks/AppKit/` and `Libraries/Libsystem/CommonCrypto/` have their own `AGENTS.md` with extra rules.
 
-**Start here:** your prompt names a GitHub issue or PR. Read it (`gh issue view <N> --comments`, `gh pr view <N> --comments`), then `Docs/fleet/SUBSYSTEM-MAP.md` to find the code. App results are in `Docs/fleet/APP-SCOREBOARD.md`. `HARD-BLOCKERS.md` and `ACTIVE-QUEUE.md` are old records: do not take work from them or add to them. Search them with `rg` only when an issue names an ID such as `P1-LIVE-60`, and check that the entry is still true.
+**Start here:** your prompt names a GitHub issue or PR. Read it (`gh issue view <N> --comments`, `gh pr view <N> --comments`), then `Docs/SUBSYSTEM-MAP.md` to find the code. App results are in `Docs/APP-SCOREBOARD.md`. `HARD-BLOCKERS.md` and `ACTIVE-QUEUE.md` are old records: do not take work from them or add to them. Search them with `rg` only when an issue names an ID such as `P1-LIVE-60`, and check that the entry is still true.
 
 ## Context Budget
 - Start from the files in the issue. Search with `rg -n`, then read only the matching function or lines.
@@ -37,8 +37,8 @@ Rules for all EdenOS contributors and AI agents. `Kernel/`, `CoreServices/SkyLig
 ## Harmony Brand & UI
 - **Names:** desktop = **Harmony**, Finder = **Atlas**, Spotlight = **Beacon**, QuickLook = **Glance** (UI and docs only; the `QuickLook` API/framework and `quicklookd` keep their names), Activity Monitor = **Pulse**, Settings = **Settings**. **Disk Utility**, **System Information**, **Console**, **Editor** and **Journal** keep those names. List any other Apple name that needs a decision; do not invent one.
 - **Themes:**
-  - **Classic** = OS X 10.9 Mavericks: look, buttons, menus, Dock. It changes rarely.
-  - **Modern** = macOS Big Sur to Sequoia: translucent, blurred, rounded. It keeps getting updates. Tahoe's glass is not part of this work.
+  - **Classic** = hybrid of OS X 10.9 Mavericks with worthwhile quality-of-life refinements from later Mavericks+ releases: look, buttons, menus, Dock. It changes rarely.
+  - **Modern** = the latest macOS, currently Golden Gate (with macOS 26 Tahoe as the verified baseline until a Golden Gate host is available): translucent, blurred, rounded. It keeps getting updates with each macOS release.
   - Theme-varying colours, sizes, materials, shadows, options and part styles live only in `Resources/HarmonyTheme/*.json` (compiled to `HarmonyTheme.car`); `include/eden/HarmonyMetrics.h` keeps only theme-invariant geometry. See `Docs/design/themes.md`.
 - **Artwork:** our own icons and artwork in both themes. Never copy Apple bitmaps, Apple logos, app icons, SF Symbols artwork, other Apple trademarks or GPL icons. Do not commit reference photos; link them. The emblem is a minimal Eden leaf/prism. Round red, yellow and green window buttons are allowed in **Harmony Modern** (default, Phosphor `MIT`) and **Harmony Classic**, via shared tokens.
 - **Palette:** `#1F7A63`/`#34B391`, `#C88A2E`, `#4A6FA5`, `#C94A4A` on `#F6F5F1`/`#141716`.
@@ -57,7 +57,7 @@ Rules for all EdenOS contributors and AI agents. `Kernel/`, `CoreServices/SkyLig
 - **Clean-room apps (Disk Utility, System Information, Console, Editor, Journal):** match the macOS app's layout, menus, shortcuts, sheets, states and behaviour as closely as possible.
   - Allowed: using the app on macOS, screenshots, measurements, the accessibility tree, public documentation, SDK headers, host comparison.
   - Not allowed: disassembly, decompiling, leaked source, or copying nibs, artwork, icons, sounds or help text. Never commit host screenshots or personal identifiers.
-- **Code quality:** format Eden C/C++/ObjC with `sh tools/fleet/check-format.sh --staged`, never vendored trees. Fix adjacent real bugs in place. Revert failed approaches and delete superseded code. Check concurrency, lock order, teardown races and OOM/error paths. Use `include/eden/EdenDiag.h` (`EDEN_LOG_*`, `EDEN_ASSERT`, `EDEN_STATIC_ASSERT`).
+- **Code quality:** format Eden C/C++/ObjC with `sh tools/check-format.sh --staged`, never vendored trees. Fix adjacent real bugs in place. Revert failed approaches and delete superseded code. Check concurrency, lock order, teardown races and OOM/error paths. Use `include/eden/EdenDiag.h` (`EDEN_LOG_*`, `EDEN_ASSERT`, `EDEN_STATIC_ASSERT`).
 
 ## App Compatibility Loop
 One app, one milestone, one worktree from the newest `origin/main` (`sh tools/fleet/track.sh new <app>-<milestone>`).
@@ -73,9 +73,10 @@ Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. An error 
 
 ## Build & Test
 - **Build:** always use `ccache` (`../build/ccache`), with `tools/build/eden-toolchain.mk` or CMake+Ninja (`cmake --build --preset <arm64|x86_64> --target <T>`). Stamp with `tools/build/gen-buildstamp.sh`. Build AppKit under `lockf -k ../build/appkit-build.lock`. Leave no build products in source trees.
+- **CMake+Ninja owns the dependency graph:** configure with `cmake --preset <arm64|x86_64>` and build with `cmake --build --preset <arm64|x86_64>` (or `--target <T>`) so Ninja tracks and rebuilds every changed framework, kext, theme, and service into `../build/sysroot-<arch>`. Never hand-pick individual `bmake` directories to sync a stale sysroot — that only surfaces link errors and silently misses runtime/ABI changes in lower frameworks (`CoreFoundation`, `Foundation`, `QuartzCore`, `CoreGraphics`, `IOSurface`, etc.).
 - **Clean clones must build:** wire every new dependency, library, framework, app or script into the dual-arch builds (`CMakeLists.txt`, `Makefile`, `tools/build-*.sh`, `tools/mkimage.sh`). Never hardcode `/Users/<user>`, `/home/<user>`, unguarded `/opt/homebrew` or `/usr/local/opt`, arches or sysroots (`python3 tools/macbuild-audit.py`).
 - **Heavy C++ (WPE WebKit, LLVM, Mesa/SwiftShader, ICU, FFmpeg, etc.)** uses the prebuilt cache; compile everything lighter locally. Source `tools/lib/prebuilt-cache.sh` (`prebuilt_try_restore`, `prebuilt_recipe_hash` over all inputs, `--from-source`, `<pkg>-<ver>-<arch>-<recipe_hash>.tar.zst` + `.sha256`) and publish with `sh tools/publish-prebuilt-cache.sh`. WPE WebKit stays `arm64`-only until `P8-WEB-2b` passes.
-- **Static checks:** `sh tools/fleet/verify-code.sh <changed-files>` (`--asan <test.c>` for host ASan/UBSan) and `sh tools/fleet/verify-bin.sh <arm64|amd64> <binary>`. Snapshot a shared sysroot when needed: `sh tools/fleet/slot-sysroot.sh create <slot> <arm64|amd64>`.
+- **Static checks:** `sh tools/verify-code.sh <changed-files>` (`--asan <test.c>` for host ASan/UBSan) and `sh tools/verify-bin.sh <arm64|amd64> <binary>`. Snapshot a shared sysroot when needed: `sh tools/slot-sysroot.sh create <slot> <arm64|amd64>`.
 - **Test first:** prove the test fails before the fix and passes after; keep both logs. Use the real program, no mocks, and the quickest test that proves it: host and headless CLI first, then the VM running the real program by terminal commands.
 - **Where tests go:** `tools/tests/apitests/` must pass on macOS (no `FREEDOM` differences); `tools/tests/unittests/` holds EdenOS-only, Harmony UI and `FREEDOM` tests. New gates source `tools/tests/lib/gate-common.sh` and print `CHECK <key>: <val>`.
 - **Keep tests small:** one small test per bug, usually under 100 lines. Add to an existing test file before making a new one. For app work, the proof is the real app doing its job in the VM, not more test files. New VM tests use `gate_vm_image` and `tools/tests/lib/eden_vm.py` for start, login, commands and shutdown, and hold only their own checks. Never copy that setup. Move an old gate over only when you must change it anyway.
@@ -98,7 +99,7 @@ Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. An error 
 
 ## Pull Requests
 - **App work:** one PR per app at a time, for one milestone a user can see ("the window opens and shows text", "a video plays"). Hours, not days. No PR per method or class; shared fixes go in the PR of the app that needs them first.
-- **Large tracks** (Intel GPU and Wi-Fi drivers, Harmony Shell, Bluetooth, Audio, Kernel, Vulkan and similar): one long-lived PR on `track/<name>` in `../tracks/<name>/EdenOS` (`sh tools/fleet/track.sh new <name>`). Only the maintainer starts one. One commit series per issue, each reviewed separately; `--build-only` plus the issue's own test is enough per commit. Merge `origin/main` in daily; never rebase or force-push. Small side fixes go in the next batch unless they only matter to that track. Before merging, confirm a full gate pass covers the PR or the batch it was tested in with `sh tools/fleet/gui-evidence.sh covers <ref>`.
+- **Large tracks** (Intel GPU and Wi-Fi drivers, Harmony Shell, Bluetooth, Audio, Kernel, Vulkan and similar): one long-lived PR on `track/<name>` in `../tracks/<name>/EdenOS` (`sh tools/fleet/track.sh new <name>`). Only the maintainer starts one. One commit series per issue, each reviewed separately; `--build-only` plus the issue's own test is enough per commit. Merge `origin/main` in daily; never rebase or force-push. Small side fixes go in the next batch unless they only matter to that track. Before merging, confirm a full gate pass covers the PR or the batch it was tested in with `sh tools/gui-evidence.sh covers <ref>`.
 - **Everything else, or if unsure:** one PR per batch, with a test and parity table for each fix. One urgent fix may have its own PR from a fresh branch off `origin/main`.
 - **Review:** `READY FOR REVIEW`, then `REVIEW PASSED` or `REVIEW FAILED` with reasons. Authors never review, pass or set `DONE` on their own work. The maintainer picks the reviewer, starts every review and decides every merge to `main`.
 - **Text:** title `[COMPONENT] Plain summary`, no tool signatures or `Co-Authored-By`. **At most 250 words**, with every heading of `.github/PULL_REQUEST_TEMPLATE.md`. State the result: no history, commit lists, file lists, hashes or internal rules. Put logs, tables and long evidence in one linked PR comment. When updating, shorten; do not append. Visual PRs say in one or two lines what the maintainer should try.
@@ -108,10 +109,10 @@ Rebuild outdated frameworks; `--allow-outdated` runs are not evidence. An error 
 - Changes to SkyLightServer, Dock, SystemUIServer, SystemSettings, AppKit, CoreText or HID need `sh tools/tests/HB-GUI-interact-gate.sh --arch arm64` on the exact committed files; existing shared headers need `--build-only`. `pre-commit` and `pre-push` enforce this; never use `--no-verify`.
 - The gate builds the UI programs, boots arm64 once and checks by terminal: login reaches the desktop, no panic or crash report, the desktop programs are running, SkyLightServer returns after `kill -9`, test apps start and stay alive 20 s, and idle CPU is within limit. It always closes the VM, also after a failure, and runs under two minutes after the build.
 - The maintainer checks look and feel by hand. Visual PRs say in one or two lines what the maintainer should try.
-- `tools/fleet/gui-programs.sh` syncs tested programs into `../build/sysroot-arm64` from the track that built them after a main pull (`post-merge` hook), and names out-of-date ones.
+- `tools/gui-programs.sh` syncs tested programs into `../build/sysroot-arm64` from the track that built them after a main pull (`post-merge` hook), and names out-of-date ones.
 - **App scores:** a PASS in `APP-SCOREBOARD.md` needs one `app-score.sh --soak-s 600` run that passes the load audit, launch, stay-alive and log checks, no open crash or render issues, and the maintainer's own check of each app's main job and look.
 
 ## Git Hygiene
-- Install hooks with `sh tools/fleet/install-hooks.sh`. They block forbidden languages, missing headers, scratch logs/artifacts, `STATE.md`, static-analysis errors, hardcoded build paths and `Co-Authored-By`.
+- Install hooks with `sh tools/install-hooks.sh`. They block forbidden languages, missing headers, scratch logs/artifacts, `STATE.md`, static-analysis errors, hardcoded build paths and `Co-Authored-By`.
 - Code reaches `main` through PRs. `pre-commit` blocks code on `main` while `../build/main-docs-only` exists and keeps track folders on their own branch.
 - Never push unless asked. Never commit `out/`, build products, images or screenshots.

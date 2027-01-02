@@ -73,6 +73,19 @@ typedef struct EdenGLPixelFormat {
     int profile;
 } EdenGLPixelFormat;
 
+typedef struct EdenGLIOSurfaceBinding {
+    unsigned int tex_id;
+    unsigned int target;
+    void *ioSurface;
+    int width;
+    int height;
+    unsigned int format;
+    unsigned int type;
+    unsigned int plane;
+    unsigned int fbo_id;
+    int dirty;
+} EdenGLIOSurfaceBinding;
+
 typedef struct EdenGLContext {
     int refcount;
     pthread_mutex_t lock;
@@ -90,6 +103,10 @@ typedef struct EdenGLContext {
     uint32_t enable_mask;
     int virtual_screen;
     uint32_t flush_seq;
+    EdenGLIOSurfaceBinding *iosurf_bindings;
+    size_t iosurf_count;
+    size_t iosurf_cap;
+    unsigned int iosurf_read_fbo;
 } EdenGLContext;
 
 static pthread_mutex_t g_egl_init_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -265,27 +282,26 @@ CGLError CGLChoosePixelFormat(const CGLPixelFormatAttribute *attributes,
 {
     if (!pixelFormatp)
         return kCGLBadAddress;
-    EdenGLPixelFormat *pf = (EdenGLPixelFormat *)calloc(1, sizeof(*pf));
-    if (!pf)
-        return kCGLBadAlloc;
-    pf->refcount = 1;
-    pf->color_size = 32;
-    pf->alpha_size = 8;
-    pf->depth_size = 24;
-    pf->stencil_size = 8;
-    pf->double_buffer = 1;
-    pf->accelerated = 1;
+    int has_hw = eden_vk_icd_is_hardware();
+    int want_accel = 0;
+    int color_size = 32;
+    int alpha_size = 8;
+    int depth_size = 24;
+    int stencil_size = 8;
     /* macOS CGL defaults to Legacy (2.1) when kCGLPFAOpenGLProfile is omitted. */
-    pf->profile = kCGLOGLPVersion_Legacy;
+    int profile = kCGLOGLPVersion_Legacy;
 
     if (attributes) {
         for (int i = 0; attributes[i] != 0 && i < 128; i++) {
             uint32_t a = attributes[i];
-            if (a == kCGLPFAColorSize)          pf->color_size = (int)attributes[++i];
-            else if (a == kCGLPFAAlphaSize)     pf->alpha_size = (int)attributes[++i];
-            else if (a == kCGLPFADepthSize)     pf->depth_size = (int)attributes[++i];
-            else if (a == kCGLPFAStencilSize)   pf->stencil_size = (int)attributes[++i];
-            else if (a == kCGLPFAOpenGLProfile) pf->profile = (int)attributes[++i];
+            if (a == kCGLPFAColorSize)          color_size = (int)attributes[++i];
+            else if (a == kCGLPFAAlphaSize)     alpha_size = (int)attributes[++i];
+            else if (a == kCGLPFADepthSize)     depth_size = (int)attributes[++i];
+            else if (a == kCGLPFAStencilSize)   stencil_size = (int)attributes[++i];
+            else if (a == kCGLPFAOpenGLProfile) profile = (int)attributes[++i];
+            else if (a == kCGLPFAAccelerated || a == kCGLPFAAcceleratedCompute) {
+                want_accel = 1;
+            }
             else if (a == kCGLPFASampleBuffers || a == kCGLPFASamples ||
                      a == kCGLPFADisplayMask || a == kCGLPFAAccumSize ||
                      a == kCGLPFAAuxBuffers || a == kCGLPFARendererID) {
@@ -293,6 +309,25 @@ CGLError CGLChoosePixelFormat(const CGLPixelFormatAttribute *attributes,
             }
         }
     }
+    if (want_accel && !has_hw) {
+        *pixelFormatp = NULL;
+        if (numberOfScreensp)
+            *numberOfScreensp = 0;
+        return kCGLNoError;
+    }
+
+    EdenGLPixelFormat *pf = (EdenGLPixelFormat *)calloc(1, sizeof(*pf));
+    if (!pf)
+        return kCGLBadAlloc;
+    pf->refcount = 1;
+    pf->color_size = color_size;
+    pf->alpha_size = alpha_size;
+    pf->depth_size = depth_size;
+    pf->stencil_size = stencil_size;
+    pf->double_buffer = 1;
+    pf->accelerated = has_hw;
+    pf->profile = profile;
+
     *pixelFormatp = (CGLPixelFormatObj)pf;
     if (numberOfScreensp)
         *numberOfScreensp = 1;
@@ -384,7 +419,7 @@ CGLError CGLDescribePixelFormat(CGLPixelFormatObj pixelFormat, int screenNumber,
     case kCGLPFAAlphaSize:           *valuep = pf ? pf->alpha_size : 8;    break;
     case kCGLPFADepthSize:           *valuep = pf ? pf->depth_size : 24;   break;
     case kCGLPFAStencilSize:         *valuep = pf ? pf->stencil_size : 8;  break;
-    case kCGLPFAAccelerated:         *valuep = 1; break;
+    case kCGLPFAAccelerated:         *valuep = pf ? pf->accelerated : 0; break;
     case kCGLPFAOpenGLProfile:       *valuep = pf ? pf->profile : kCGLOGLPVersion_Legacy; break;
     case kCGLPFAVirtualScreenCount:  *valuep = 1; break;
     default:                         *valuep = 0; break;
@@ -531,6 +566,18 @@ void CGLReleaseContext(CGLContextObj context)
         }
         ctx->fb_w = 0;
         ctx->fb_h = 0;
+        if (ctx->iosurf_bindings) {
+            typedef void (*PFN_CFRelease)(const void *);
+            PFN_CFRelease fn_release = (PFN_CFRelease)dlsym(RTLD_DEFAULT, "CFRelease");
+            for (size_t i = 0; i < ctx->iosurf_count; i++) {
+                if (ctx->iosurf_bindings[i].ioSurface && fn_release)
+                    fn_release(ctx->iosurf_bindings[i].ioSurface);
+            }
+            free(ctx->iosurf_bindings);
+            ctx->iosurf_bindings = NULL;
+            ctx->iosurf_count = 0;
+            ctx->iosurf_cap = 0;
+        }
         pthread_mutex_unlock(&ctx->lock);
         CGLReleasePixelFormat((CGLPixelFormatObj)ctx->pf);
         pthread_mutex_destroy(&ctx->lock);
@@ -1196,6 +1243,8 @@ CGLError CGLGetVirtualScreen(CGLContextObj context, int *screen)
     return kCGLNoError;
 }
 
+void _eden_gl_flush_iosurfaces(void);
+
 CGLError CGLFlushDrawable(CGLContextObj context)
 {
     EdenGLContext *ctx = (EdenGLContext *)context;
@@ -1210,6 +1259,8 @@ CGLError CGLFlushDrawable(CGLContextObj context)
     }
     ctx->flush_seq++;
     pthread_mutex_unlock(&ctx->lock);
+    if (tls_current_ctx == ctx)
+        _eden_gl_flush_iosurfaces();
     return kCGLNoError;
 }
 
@@ -1219,6 +1270,300 @@ void CGLUseShaders(void *context)
 }
 
 static int g_last_iosurface_zero_copy = 0;
+
+static void eden_gl_iosurface_register_locked(EdenGLContext *ectx, unsigned int target,
+                                              int width, int height,
+                                              unsigned int format, unsigned int type,
+                                              void *ioSurface, unsigned int plane)
+{
+    typedef void (*PFN_glGetIntegerv)(unsigned int, int *);
+    typedef const void *(*PFN_CFRetain)(const void *);
+    typedef void (*PFN_CFRelease)(const void *);
+    PFN_glGetIntegerv fn_getiv = (PFN_glGetIntegerv)_eden_gl_resolve("glGetIntegerv");
+    PFN_CFRetain fn_retain = (PFN_CFRetain)dlsym(RTLD_DEFAULT, "CFRetain");
+    PFN_CFRelease fn_release = (PFN_CFRelease)dlsym(RTLD_DEFAULT, "CFRelease");
+    if (!fn_getiv || !ioSurface)
+        return;
+
+    unsigned int binding_pname = (target == 0x84F5u /* GL_TEXTURE_RECTANGLE */)
+        ? 0x84F6u /* GL_TEXTURE_BINDING_RECTANGLE */
+        : 0x8069u /* GL_TEXTURE_BINDING_2D */;
+    int tex_id = 0;
+    fn_getiv(binding_pname, &tex_id);
+    if (tex_id <= 0)
+        return;
+
+    for (size_t i = 0; i < ectx->iosurf_count; i++) {
+        if (ectx->iosurf_bindings[i].tex_id == (unsigned int)tex_id) {
+            if (ectx->iosurf_bindings[i].ioSurface != ioSurface) {
+                if (fn_retain) fn_retain(ioSurface);
+                if (ectx->iosurf_bindings[i].ioSurface && fn_release)
+                    fn_release(ectx->iosurf_bindings[i].ioSurface);
+                ectx->iosurf_bindings[i].ioSurface = ioSurface;
+            }
+            ectx->iosurf_bindings[i].target = target;
+            ectx->iosurf_bindings[i].width = width;
+            ectx->iosurf_bindings[i].height = height;
+            ectx->iosurf_bindings[i].format = format;
+            ectx->iosurf_bindings[i].type = type;
+            ectx->iosurf_bindings[i].plane = plane;
+            ectx->iosurf_bindings[i].dirty = (ectx->iosurf_bindings[i].fbo_id != 0) ? 1 : 0;
+            return;
+        }
+    }
+
+    if (ectx->iosurf_count == ectx->iosurf_cap) {
+        size_t new_cap = ectx->iosurf_cap ? ectx->iosurf_cap * 2 : 16;
+        EdenGLIOSurfaceBinding *nb = (EdenGLIOSurfaceBinding *)realloc(
+            ectx->iosurf_bindings, new_cap * sizeof(EdenGLIOSurfaceBinding));
+        if (!nb)
+            return;
+        ectx->iosurf_bindings = nb;
+        ectx->iosurf_cap = new_cap;
+    }
+
+    if (fn_retain) fn_retain(ioSurface);
+    EdenGLIOSurfaceBinding *b = &ectx->iosurf_bindings[ectx->iosurf_count++];
+    b->tex_id = (unsigned int)tex_id;
+    b->target = target;
+    b->ioSurface = ioSurface;
+    b->width = width;
+    b->height = height;
+    b->format = format;
+    b->type = type;
+    b->plane = plane;
+    b->fbo_id = 0;
+    b->dirty = 0;
+}
+
+static size_t eden_gl_bytes_per_pixel(unsigned int format, unsigned int type);
+
+static void eden_gl_readback_binding_locked(EdenGLContext *ectx, EdenGLIOSurfaceBinding *b)
+{
+    if (!b || !b->dirty || !b->ioSurface || b->width <= 0 || b->height <= 0)
+        return;
+
+    typedef void (*PFN_glGenFramebuffers)(int, unsigned int *);
+    typedef void (*PFN_glBindFramebuffer)(unsigned int, unsigned int);
+    typedef void (*PFN_glFramebufferTexture2D)(unsigned int, unsigned int, unsigned int, unsigned int, int);
+    typedef void (*PFN_glReadPixels)(int, int, int, int, unsigned int, unsigned int, void *);
+    typedef void (*PFN_glPixelStorei)(unsigned int, int);
+    typedef void (*PFN_glGetIntegerv)(unsigned int, int *);
+    typedef void (*PFN_glBindBuffer)(unsigned int, unsigned int);
+    typedef int (*PFN_IOSurfaceLock)(void *, uint32_t, uint32_t *);
+    typedef int (*PFN_IOSurfaceUnlock)(void *, uint32_t, uint32_t *);
+    typedef void *(*PFN_IOSurfaceGetBaseAddress)(void *);
+    typedef size_t (*PFN_IOSurfaceGetBytesPerRow)(void *);
+    typedef void *(*PFN_IOSurfaceGetBaseAddressOfPlane)(void *, size_t);
+    typedef size_t (*PFN_IOSurfaceGetBytesPerRowOfPlane)(void *, size_t);
+
+    PFN_glGenFramebuffers fn_gen_fbo = (PFN_glGenFramebuffers)_eden_gl_resolve("glGenFramebuffers");
+    PFN_glBindFramebuffer fn_bind_fbo = (PFN_glBindFramebuffer)_eden_gl_resolve("glBindFramebuffer");
+    PFN_glFramebufferTexture2D fn_fbo_tex = (PFN_glFramebufferTexture2D)_eden_gl_resolve("glFramebufferTexture2D");
+    PFN_glReadPixels fn_read = (PFN_glReadPixels)_eden_gl_resolve("glReadPixels");
+    PFN_glPixelStorei fn_ps = (PFN_glPixelStorei)_eden_gl_resolve("glPixelStorei");
+    PFN_glGetIntegerv fn_getiv = (PFN_glGetIntegerv)_eden_gl_resolve("glGetIntegerv");
+    PFN_glBindBuffer fn_bind_buf = (PFN_glBindBuffer)_eden_gl_resolve("glBindBuffer");
+
+    PFN_IOSurfaceLock fn_lock = (PFN_IOSurfaceLock)dlsym(RTLD_DEFAULT, "IOSurfaceLock");
+    PFN_IOSurfaceUnlock fn_unlock = (PFN_IOSurfaceUnlock)dlsym(RTLD_DEFAULT, "IOSurfaceUnlock");
+    PFN_IOSurfaceGetBaseAddress fn_base_single = (PFN_IOSurfaceGetBaseAddress)dlsym(RTLD_DEFAULT, "IOSurfaceGetBaseAddress");
+    PFN_IOSurfaceGetBytesPerRow fn_bpr_single = (PFN_IOSurfaceGetBytesPerRow)dlsym(RTLD_DEFAULT, "IOSurfaceGetBytesPerRow");
+    PFN_IOSurfaceGetBaseAddressOfPlane fn_base = (PFN_IOSurfaceGetBaseAddressOfPlane)dlsym(RTLD_DEFAULT, "IOSurfaceGetBaseAddressOfPlane");
+    PFN_IOSurfaceGetBytesPerRowOfPlane fn_bpr = (PFN_IOSurfaceGetBytesPerRowOfPlane)dlsym(RTLD_DEFAULT, "IOSurfaceGetBytesPerRowOfPlane");
+
+    if (!fn_gen_fbo || !fn_bind_fbo || !fn_fbo_tex || !fn_read || !fn_lock || !fn_unlock)
+        return;
+
+    if (ectx->iosurf_read_fbo == 0)
+        fn_gen_fbo(1, &ectx->iosurf_read_fbo);
+    if (ectx->iosurf_read_fbo == 0)
+        return;
+
+    int prev_read_fbo = 0, prev_pbo = 0;
+    int prev_row_len = 0, prev_align = 4, prev_skip_rows = 0, prev_skip_pixels = 0;
+    if (fn_getiv) {
+        fn_getiv(0x8CAAu /* GL_READ_FRAMEBUFFER_BINDING */, &prev_read_fbo);
+        fn_getiv(0x88EDu /* GL_PIXEL_PACK_BUFFER_BINDING */, &prev_pbo);
+        fn_getiv(0x0D02u /* GL_PACK_ROW_LENGTH */, &prev_row_len);
+        fn_getiv(0x0D05u /* GL_PACK_ALIGNMENT */, &prev_align);
+        fn_getiv(0x0D03u /* GL_PACK_SKIP_ROWS */, &prev_skip_rows);
+        fn_getiv(0x0D04u /* GL_PACK_SKIP_PIXELS */, &prev_skip_pixels);
+    }
+
+    if (prev_pbo != 0 && fn_bind_buf)
+        fn_bind_buf(0x88EBu /* GL_PIXEL_PACK_BUFFER */, 0);
+
+    fn_bind_fbo(0x8CA8u /* GL_READ_FRAMEBUFFER */, ectx->iosurf_read_fbo);
+    fn_fbo_tex(0x8CA8u /* GL_READ_FRAMEBUFFER */, 0x8CE0u /* GL_COLOR_ATTACHMENT0 */,
+               b->target, b->tex_id, 0);
+
+    if (fn_lock(b->ioSurface, 0u, NULL) == 0) {
+        void *pixels = fn_base ? fn_base(b->ioSurface, (size_t)b->plane) : NULL;
+        if (!pixels && b->plane == 0 && fn_base_single)
+            pixels = fn_base_single(b->ioSurface);
+        size_t bpr = fn_bpr ? fn_bpr(b->ioSurface, (size_t)b->plane) : 0;
+        if (bpr == 0 && b->plane == 0 && fn_bpr_single)
+            bpr = fn_bpr_single(b->ioSurface);
+        size_t bpp = eden_gl_bytes_per_pixel(b->format, b->type);
+        if (pixels && bpr >= (size_t)b->width * bpp && bpp > 0) {
+            if (fn_ps) {
+                fn_ps(0x0D05u /* GL_PACK_ALIGNMENT */, 1);
+                fn_ps(0x0D03u /* GL_PACK_SKIP_ROWS */, 0);
+                fn_ps(0x0D04u /* GL_PACK_SKIP_PIXELS */, 0);
+                fn_ps(0x0D02u /* GL_PACK_ROW_LENGTH */, (bpr % bpp == 0) ? (int)(bpr / bpp) : 0);
+            }
+            if ((bpr % bpp) == 0) {
+                fn_read(0, 0, b->width, b->height, b->format, b->type, pixels);
+            } else {
+                size_t row_bytes = (size_t)b->width * bpp;
+                uint8_t *tmp = (uint8_t *)malloc(row_bytes * (size_t)b->height);
+                if (tmp) {
+                    fn_read(0, 0, b->width, b->height, b->format, b->type, tmp);
+                    uint8_t *dst = (uint8_t *)pixels;
+                    for (int y = 0; y < b->height; y++)
+                        memcpy(dst + (size_t)y * bpr, tmp + (size_t)y * row_bytes, row_bytes);
+                    free(tmp);
+                }
+            }
+        }
+        fn_unlock(b->ioSurface, 0u, NULL);
+    }
+
+    fn_fbo_tex(0x8CA8u /* GL_READ_FRAMEBUFFER */, 0x8CE0u /* GL_COLOR_ATTACHMENT0 */,
+               b->target, 0, 0);
+    fn_bind_fbo(0x8CA8u /* GL_READ_FRAMEBUFFER */, (unsigned int)prev_read_fbo);
+    if (prev_pbo != 0 && fn_bind_buf)
+        fn_bind_buf(0x88EBu /* GL_PIXEL_PACK_BUFFER */, (unsigned int)prev_pbo);
+    if (fn_ps) {
+        fn_ps(0x0D02u /* GL_PACK_ROW_LENGTH */, prev_row_len);
+        fn_ps(0x0D05u /* GL_PACK_ALIGNMENT */, prev_align);
+        fn_ps(0x0D03u /* GL_PACK_SKIP_ROWS */, prev_skip_rows);
+        fn_ps(0x0D04u /* GL_PACK_SKIP_PIXELS */, prev_skip_pixels);
+    }
+    b->dirty = 0;
+}
+
+void _eden_gl_flush_iosurfaces(void)
+{
+    EdenGLContext *ectx = tls_current_ctx;
+    if (!ectx)
+        return;
+    pthread_mutex_lock(&ectx->lock);
+    if (ectx->iosurf_count > 0) {
+        typedef void (*PFN_glGetIntegerv)(unsigned int, int *);
+        PFN_glGetIntegerv fn_getiv = (PFN_glGetIntegerv)_eden_gl_resolve("glGetIntegerv");
+        int draw_fbo = 0;
+        if (fn_getiv)
+            fn_getiv(0x8CA6u /* GL_DRAW_FRAMEBUFFER_BINDING */, &draw_fbo);
+        if (draw_fbo != 0) {
+            for (size_t i = 0; i < ectx->iosurf_count; i++) {
+                if (ectx->iosurf_bindings[i].fbo_id == (unsigned int)draw_fbo)
+                    ectx->iosurf_bindings[i].dirty = 1;
+            }
+        }
+        for (size_t i = 0; i < ectx->iosurf_count; i++) {
+            if (ectx->iosurf_bindings[i].dirty)
+                eden_gl_readback_binding_locked(ectx, &ectx->iosurf_bindings[i]);
+        }
+    }
+    pthread_mutex_unlock(&ectx->lock);
+}
+
+void _eden_gl_on_draw_framebuffer_write(void)
+{
+    EdenGLContext *ectx = tls_current_ctx;
+    if (!ectx || ectx->iosurf_count == 0)
+        return;
+    typedef void (*PFN_glGetIntegerv)(unsigned int, int *);
+    PFN_glGetIntegerv fn_getiv = (PFN_glGetIntegerv)_eden_gl_resolve("glGetIntegerv");
+    int draw_fbo = 0;
+    if (fn_getiv)
+        fn_getiv(0x8CA6u /* GL_DRAW_FRAMEBUFFER_BINDING */, &draw_fbo);
+    if (draw_fbo == 0)
+        return;
+    pthread_mutex_lock(&ectx->lock);
+    for (size_t i = 0; i < ectx->iosurf_count; i++) {
+        if (ectx->iosurf_bindings[i].fbo_id == (unsigned int)draw_fbo)
+            ectx->iosurf_bindings[i].dirty = 1;
+    }
+    pthread_mutex_unlock(&ectx->lock);
+}
+
+void _eden_gl_on_framebuffer_texture2d(unsigned int target, unsigned int attachment, unsigned int texture)
+{
+    EdenGLContext *ectx = tls_current_ctx;
+    if (!ectx || attachment < 0x8CE0u /* GL_COLOR_ATTACHMENT0 */ || attachment > 0x8CE7u)
+        return;
+    if (target != 0x8D40u /* GL_FRAMEBUFFER */ && target != 0x8CA9u /* GL_DRAW_FRAMEBUFFER */)
+        return;
+    typedef void (*PFN_glGetIntegerv)(unsigned int, int *);
+    PFN_glGetIntegerv fn_getiv = (PFN_glGetIntegerv)_eden_gl_resolve("glGetIntegerv");
+    int draw_fbo = 0;
+    if (fn_getiv)
+        fn_getiv(0x8CA6u /* GL_DRAW_FRAMEBUFFER_BINDING */, &draw_fbo);
+    pthread_mutex_lock(&ectx->lock);
+    if (texture == 0) {
+        for (size_t i = 0; i < ectx->iosurf_count; i++) {
+            if (ectx->iosurf_bindings[i].fbo_id == (unsigned int)draw_fbo && draw_fbo != 0) {
+                if (ectx->iosurf_bindings[i].dirty)
+                    eden_gl_readback_binding_locked(ectx, &ectx->iosurf_bindings[i]);
+                ectx->iosurf_bindings[i].fbo_id = 0;
+            }
+        }
+    } else {
+        for (size_t i = 0; i < ectx->iosurf_count; i++) {
+            if (ectx->iosurf_bindings[i].tex_id == texture) {
+                ectx->iosurf_bindings[i].fbo_id = (unsigned int)draw_fbo;
+                ectx->iosurf_bindings[i].dirty = 1;
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&ectx->lock);
+}
+
+void _eden_gl_on_bind_framebuffer(unsigned int target, unsigned int framebuffer)
+{
+    EdenGLContext *ectx = tls_current_ctx;
+    if (!ectx || framebuffer == 0)
+        return;
+    if (target != 0x8D40u /* GL_FRAMEBUFFER */ && target != 0x8CA9u /* GL_DRAW_FRAMEBUFFER */)
+        return;
+    pthread_mutex_lock(&ectx->lock);
+    for (size_t i = 0; i < ectx->iosurf_count; i++) {
+        if (ectx->iosurf_bindings[i].fbo_id == framebuffer)
+            ectx->iosurf_bindings[i].dirty = 1;
+    }
+    pthread_mutex_unlock(&ectx->lock);
+}
+
+void _eden_gl_on_delete_textures(int n, const unsigned int *textures)
+{
+    EdenGLContext *ectx = tls_current_ctx;
+    if (!ectx || n <= 0 || !textures)
+        return;
+    typedef void (*PFN_CFRelease)(const void *);
+    PFN_CFRelease fn_release = (PFN_CFRelease)dlsym(RTLD_DEFAULT, "CFRelease");
+    pthread_mutex_lock(&ectx->lock);
+    for (int t = 0; t < n; t++) {
+        unsigned int tid = textures[t];
+        if (tid == 0) continue;
+        for (size_t i = 0; i < ectx->iosurf_count; ) {
+            if (ectx->iosurf_bindings[i].tex_id == tid) {
+                if (ectx->iosurf_bindings[i].dirty)
+                    eden_gl_readback_binding_locked(ectx, &ectx->iosurf_bindings[i]);
+                if (ectx->iosurf_bindings[i].ioSurface && fn_release)
+                    fn_release(ectx->iosurf_bindings[i].ioSurface);
+                ectx->iosurf_bindings[i] = ectx->iosurf_bindings[ectx->iosurf_count - 1];
+                ectx->iosurf_count--;
+            } else {
+                i++;
+            }
+        }
+    }
+    pthread_mutex_unlock(&ectx->lock);
+}
 
 int CGLGetLastIOSurfaceImportZeroCopy(void)
 {
@@ -1543,6 +1888,7 @@ CGLError CGLTexImageIOSurface2D(CGLContextObj ctx, unsigned int target,
             fn_ps(EDEN_GL_UNPACK_SKIP_PIXELS, prev_skip_pixels);
         }
         fn_unlock(ioSurface, 1u, NULL);
+        eden_gl_iosurface_register_locked(ectx, target, width, height, format, type, ioSurface, plane);
     } else {
         fn_tex2d(target, 0, (int)internal_format, width, height, 0, format, type, NULL);
     }

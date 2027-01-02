@@ -138,7 +138,7 @@ build_and_stage_all() {
 
 run_host_tests() {
     gate_info "[host] Running ASan/UBSan unit tests and source invariants"
-    sh "$GATE_ROOT/tools/fleet/verify-code.sh" --asan \
+    sh "$GATE_ROOT/tools/verify-code.sh" --asan \
         "$GATE_ROOT/tools/tests/unittests/skylight/p2_live58_60_62_skylight_hidd_test.c" \
         || gate_die "[host] ASan unit test failed"
 

@@ -27,6 +27,9 @@ extern "C" {
  * ========================================================================== */
 
 #define HM_MENUBAR_HEIGHT_PT 30.0
+#define HM_STATUS_BAR_THICKNESS_PT 22.0
+#define HM_STATUS_BAR_CONTENT_PADDING_PT 16.0
+#define HM_STATUS_BAR_MAX_ITEM_GAP_PT 12.0
 #define HM_TITLEBAR_HEIGHT_PT 28.0
 #define HM_TOOLBAR_HEIGHT_PT 38.0
 /* App-drawn (CSD) window chrome: NSThemeFrame draws it, SkyLightServer hit-tests it. */

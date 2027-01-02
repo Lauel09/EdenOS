@@ -52,7 +52,7 @@ UNIT_SRC="$GATE_ROOT/tools/tests/unittests/skylight/titlebar_corners_test.c"
 [ -f "$UNIT_SRC" ] || gate_die "Missing unit test: $UNIT_SRC"
 
 gate_info "Running host ASan/UBSan SkyLight window-corner-alpha unit test"
-sh "$GATE_ROOT/tools/fleet/verify-code.sh" --asan "$UNIT_SRC" -- \
+sh "$GATE_ROOT/tools/verify-code.sh" --asan "$UNIT_SRC" -- \
     -I"$GATE_ROOT/include" -I"$GATE_ROOT/CoreServices/SkyLightServer" -std=c11 -lm
 echo "CHECK skylight-corner-alpha-asan: PASS"
 

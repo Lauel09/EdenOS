@@ -18,6 +18,10 @@
 - (void)_wakeUp;
 @end
 
+@interface NSAppearance (FLHarmonyMetrics)
++ (CGFloat)_harmonyMenuBarHeight;
+@end
+
 @interface FLBrowserController (FLSlot2Helpers)
 - (void)toggleGetInfo:(nullable id)sender;
 - (void)copySelectedPath:(nullable id)sender;
@@ -638,7 +642,10 @@ static uint64_t FLThemeSignature(void) {
     }
     NSRect zoomedF = [ctrl1 windowWillUseStandardFrame:ctrl1.window
                                           defaultFrame:NSMakeRect(0, 0, 2560.0, 1600.0)];
-    CGFloat maxAllowedTop = NSMaxY(screenF) - (CGFloat)HM_MENUBAR_HEIGHT_PT + 0.5;
+    CGFloat menuBarH = [NSAppearance respondsToSelector:@selector(_harmonyMenuBarHeight)]
+                           ? [NSAppearance _harmonyMenuBarHeight]
+                           : (CGFloat)HM_MENUBAR_HEIGHT_PT;
+    CGFloat maxAllowedTop = NSMaxY(screenF) - menuBarH + 0.5;
     BOOL zoomOk = (zoomedF.size.width > 0.0 && zoomedF.size.height > 0.0 &&
                    zoomedF.origin.y >= screenF.origin.y + 48.0 &&
                    NSMaxY(zoomedF) <= maxAllowedTop && zoomedF.size.height < screenF.size.height);

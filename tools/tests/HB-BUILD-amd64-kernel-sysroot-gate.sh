@@ -74,7 +74,7 @@ BUILD_DIR_X64="$BUILD/ninja-x86_64"
 SYSROOT_AMD64="$BUILD/sysroot-amd64"
 KERNEL="$SYSROOT_AMD64/System/Library/Kernels/kernel"
 SYSTEM_KEXT="$SYSROOT_AMD64/System/Library/Extensions/System.kext"
-VERIFY_BIN="$ROOT/tools/fleet/verify-bin.sh"
+VERIFY_BIN="$ROOT/tools/verify-bin.sh"
 KERNEL_SRC="$ROOT/Kernel/xnu/osfmk/kern/startup.c"
 
 _tmp=$(mktemp -d "${TMPDIR:-/tmp}/hb-amd64-ksys-XXXXXX")

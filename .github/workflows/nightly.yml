@@ -601,7 +601,7 @@ jobs:
           t0=$(date +%s)
           BUILD_DIR="$(cd ../build && pwd -P)"
           SR="$BUILD_DIR/sysroot-$ARCH"
-          sh tools/fleet/verify-bin.sh "$ARCH" \
+          sh tools/verify-bin.sh "$ARCH" \
             "$SR/usr/lib/libSystem.B.dylib" \
             "$SR/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation" \
             "$SR/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork" \

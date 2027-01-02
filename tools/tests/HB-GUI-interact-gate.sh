@@ -9,7 +9,7 @@
 # 20 s, and idle CPU is within the present limit. The VM is always closed, also after a failure.
 # Target: under two minutes after the build.
 #
-# A pass is recorded by content (tools/fleet/gui-evidence.sh); the git hooks require it.
+# A pass is recorded by content (tools/gui-evidence.sh); the git hooks require it.
 #
 # Everything is built in ../build/gui-gate; the canonical SDKs are only read. After a full pass,
 # gui-programs.sh copies the tested programs to sysroot-arm64 once their sources are on main.
@@ -32,8 +32,8 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 COORD="$ROOT/../coord"
 W="$BUILD/gui-gate"
-EV="$ROOT/tools/fleet/gui-evidence.sh"
-PROGRAMS="$ROOT/tools/fleet/gui-programs.sh"
+EV="$ROOT/tools/gui-evidence.sh"
+PROGRAMS="$ROOT/tools/gui-programs.sh"
 BUILD_ONLY=0 FORCE=0 FRESH=0 GIVEN=""
 die() { echo "HB-GUI-interact FAIL: $*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
@@ -92,7 +92,7 @@ SYS="$W/sysroot-arm64" SDK="$W/sdk-arm64" OBJ="$W/obj-arm64" IMG="$W/img2" IREF=
 CSYS="$BUILD/sysroot-arm64"
 CSDK="$BUILD/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
 TC="$BUILD/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain"
-sh "$ROOT/tools/fleet/host-clang.sh" "$BUILD" || true
+sh "$ROOT/tools/host-clang.sh" "$BUILD" || true
 T0=$(date +%s)
 # Updates never delete files, so start over once a week.
 [ -z "$(find "$W/created" -mtime +7 2>/dev/null)" ] || FRESH=1
@@ -352,7 +352,7 @@ for p in guigate_idle guigate_app guigate_panic eden_dock_window; do
         grep -aE 'error:|Undefined' "$T/build-$p.log" | head -8 || true
         die "guest test program $p does not build"
     }
-    sh "$ROOT/tools/fleet/verify-bin.sh" arm64 "$T/$p" || die "verify-bin failed for $p"
+    sh "$ROOT/tools/verify-bin.sh" arm64 "$T/$p" || die "verify-bin failed for $p"
     cmp -s "$T/$p" "$SYS/usr/local/bin/$p" || cp -f "$T/$p" "$SYS/usr/local/bin/$p"
 done
 echo "CHECK guest-programs-build: PASS"

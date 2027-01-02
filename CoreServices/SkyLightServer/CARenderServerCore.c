@@ -17,6 +17,7 @@ _Static_assert(HM_WIN_LEVEL_SHIELD == CA_SHIELDING_WINDOW_LEVEL,
                "HM_WIN_LEVEL_SHIELD must match CA_SHIELDING_WINDOW_LEVEL");
 #include "SLChromeRender.h"
 #include "SLDisplayBackend.h"
+#include "SLMenuBar.h"
 #include "SLVulkanCompositor.h"
 
 #include <stdio.h>
@@ -153,6 +154,7 @@ struct ca_display_state {
     uint32_t *wallpaper_cache;
     uint32_t wallpaper_w;
     uint32_t wallpaper_h;
+    int wallpaper_top_dark;
     ca_perf_counters_t perf;
     uint64_t perf_last_teardown_us;
     uint32_t perf_dead_cleanups;
@@ -476,12 +478,31 @@ static float compute_default_scale(uint32_t w, uint32_t h) {
     return 1.0f;
 }
 
+int32_t ca_scaled_menubar_h(float scale) {
+    const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
+    double pt = (td != NULL) ? (double)td->menu_bar_height_pt : (double)CA_MENUBAR_HEIGHT;
+    if (!(pt > 0.0))
+        pt = (double)CA_MENUBAR_HEIGHT;
+    return hm_pt_to_px(pt, (double)scale);
+}
+
+static int32_t ca_scaled_menubar_shadow_h(float scale) {
+    const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
+    if (td == NULL || !(td->menu_bar_shadow_height_pt > 0.0f))
+        return 0;
+    return hm_pt_to_px((double)td->menu_bar_shadow_height_pt, (double)scale);
+}
+
 int32_t ca_render_server_get_titlebar_height(void) {
     return ca_scaled_titlebar_h(g_disp.backing_scale);
 }
 
 int32_t ca_render_server_get_menubar_height(void) {
     return ca_scaled_menubar_h(g_disp.backing_scale);
+}
+
+int32_t ca_render_server_get_menubar_shadow_height(void) {
+    return ca_scaled_menubar_shadow_h(g_disp.backing_scale);
 }
 
 static int display_ensure_open_locked(void) {
@@ -1064,9 +1085,12 @@ void ca_render_server_evict_surface(uint32_t iosurface_id) {
 void ca_render_server_sync_blur_policy(int enabled, const char *theme_id, uint32_t high_contrast) {
     pthread_mutex_lock(&g_ca_lock);
     sl_backdrop_set_harmony_theme(theme_id, high_contrast ? 1 : 0);
-    int effective = (enabled && sl_backdrop_theme_supports_blur()) ? 1 : 0;
-    sl_backdrop_set_blur_enabled(effective);
-    if (!effective && sl_vk_comp_is_active()) {
+    int effective_level = (enabled > 0 && !high_contrast && sl_backdrop_theme_supports_blur())
+                              ? (enabled > 2 ? 2 : enabled)
+                              : 0;
+    sl_backdrop_set_glass_level(effective_level);
+    sl_backdrop_set_blur_enabled(effective_level > 0 ? 1 : 0);
+    if (effective_level == 0 && sl_vk_comp_is_active()) {
         sl_vk_comp_drop_blur_targets();
     }
     pthread_mutex_unlock(&g_ca_lock);
@@ -1490,9 +1514,21 @@ static void apply_backdrop_fast_or_blur_bgra(uint8_t *base, uint32_t fb_w, uint3
                                              float scale) {
     if (base == NULL || ww <= 0 || wh <= 0 || window_alpha <= 0.0f)
         return;
-    if (material <= SL_BACKDROP_MATERIAL_NONE || material > SL_BACKDROP_MATERIAL_FULLSCREEN_UI)
+    if (material <= SL_BACKDROP_MATERIAL_NONE || material > SL_BACKDROP_MATERIAL_MAX)
         return;
     if (!sl_backdrop_blur_is_enabled()) {
+        int force_blur = (sl_backdrop_theme_supports_blur() &&
+                          !sl_backdrop_get_harmony_high_contrast() &&
+                          (material == SL_BACKDROP_MATERIAL_DOCK ||
+                           material == SL_BACKDROP_MATERIAL_POPOVER ||
+                           material == SL_BACKDROP_MATERIAL_MENU));
+        if (force_blur) {
+            sl_clip_rect_t sl_dirty = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
+            sl_backdrop_apply_bgra(base, fb_w, fb_h, stride, sl_dirty, cache_key, wx, wy, ww, wh,
+                                   material, dark_mode, blur_radius_override, corner_radius,
+                                   tint_opacity_override, window_alpha, scale);
+            return;
+        }
         sl_backdrop_preset_t preset;
         sl_backdrop_get_preset(material, &preset);
         float tint_a;
@@ -1503,6 +1539,12 @@ static void apply_backdrop_fast_or_blur_bgra(uint8_t *base, uint32_t fb_w, uint3
             tint_a = 1.0f;
         } else if (material == SL_BACKDROP_MATERIAL_FULLSCREEN_UI) {
             tint_a = dark_mode ? 0.58f : 0.62f;
+        } else if (material == SL_BACKDROP_MATERIAL_DOCK || material == SL_BACKDROP_MATERIAL_MENU ||
+                   material == SL_BACKDROP_MATERIAL_POPOVER ||
+                   material == SL_BACKDROP_MATERIAL_HUD_WINDOW) {
+            tint_a = dark_mode ? preset.dark_tint_alpha : preset.light_tint_alpha;
+        } else if (material == SL_BACKDROP_MATERIAL_MENUBAR) {
+            tint_a = 0.0f;
         } else {
             tint_a = sl_backdrop_get_theme_data()->no_blur_tint_alpha[dark_mode ? 1 : 0];
         }
@@ -1633,9 +1675,9 @@ static uint32_t composite_context_into_buffer_clipped(const struct ca_context *c
     uint32_t total = 0;
     for (uint32_t i = 0; i < ctx->node_count; i++) {
         if (ctx->nodes[i].parent_index < 0) {
-            total += composite_node_rec(ctx->nodes, ctx->node_surfaces, ctx->node_count, i,
-                                        (float)off_x, (float)off_y, 1.0f, clip, dst_base,
-                                        dst_stride);
+            total +=
+                composite_node_rec(ctx->nodes, ctx->node_surfaces, ctx->node_count, i, (float)off_x,
+                                   (float)off_y, 1.0f, clip, dst_base, dst_stride);
         }
     }
     return total;
@@ -1955,9 +1997,8 @@ static void handle_commit_tree(mach_msg_header_t *h) {
         if (nports > CA_MAX_TREE_NODES)
             nports = CA_MAX_TREE_NODES;
         for (uint32_t i = 0; i < nports; i++) {
-            resolved_ports[i] = (ports[i] != MACH_PORT_NULL)
-                                    ? IOSurfaceLookupFromMachPort(ports[i])
-                                    : NULL;
+            resolved_ports[i] =
+                (ports[i] != MACH_PORT_NULL) ? IOSurfaceLookupFromMachPort(ports[i]) : NULL;
         }
         resolved_port_count = nports;
     }
@@ -2382,6 +2423,39 @@ static int wp_fetch_pixels(const char *pref, const char *user, uid_t uid, gid_t 
     return ok;
 }
 
+static void wallpaper_publish_menubar_luminance(const uint32_t *bgra, uint32_t w, uint32_t h) {
+    if (bgra == NULL || w == 0 || h == 0)
+        return;
+    int mb_h = ca_scaled_menubar_h(g_disp.backing_scale);
+    if (mb_h <= 0)
+        mb_h = 30;
+    uint32_t band_h = ((uint32_t)mb_h < h) ? (uint32_t)mb_h : h;
+    uint32_t step_x = (w >= 64) ? 4u : 1u;
+    double lum_sum = 0.0;
+    uint64_t count = 0;
+    for (uint32_t y = 0; y < band_h; y++) {
+        const uint32_t *row = bgra + (size_t)y * (size_t)w;
+        for (uint32_t x = 0; x < w; x += step_x) {
+            uint32_t p = row[x];
+            double b = (double)(p & 0xFFu);
+            double g = (double)((p >> 8) & 0xFFu);
+            double r = (double)((p >> 16) & 0xFFu);
+            lum_sum += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+            count++;
+        }
+    }
+    int is_dark = (count > 0 && (lum_sum / (double)count) < 0.50) ? 1 : 0;
+    g_disp.wallpaper_top_dark = is_dark;
+    static int s_mb_lum_tok = NOTIFY_TOKEN_INVALID;
+    if (s_mb_lum_tok == NOTIFY_TOKEN_INVALID) {
+        (void)notify_register_check("org.edenos.skylight.menubarBackdropDark", &s_mb_lum_tok);
+    }
+    if (s_mb_lum_tok != NOTIFY_TOKEN_INVALID) {
+        (void)notify_set_state(s_mb_lum_tok, (uint64_t)(is_dark ? 2u : 1u));
+        (void)notify_post("org.edenos.skylight.menubarBackdropDark");
+    }
+}
+
 static void wp_install_result(uint32_t w, uint32_t h, uint32_t *buf) {
     if (buf == NULL || w == 0 || h == 0)
         return;
@@ -2391,6 +2465,7 @@ static void wp_install_result(uint32_t w, uint32_t h, uint32_t *buf) {
     if (g_disp.wallpaper_cache != NULL && g_disp.wallpaper_w == w && g_disp.wallpaper_h == h) {
         old = g_disp.wallpaper_cache;
         g_disp.wallpaper_cache = buf;
+        wallpaper_publish_menubar_luminance(buf, w, h);
         if (sl_vk_comp_is_active())
             (void)sl_vk_comp_upload_wallpaper(buf, w, h);
         swapped = 1;
@@ -2484,6 +2559,7 @@ static void ensure_wallpaper_cache_locked(uint32_t w, uint32_t h) {
     g_disp.wallpaper_w = w;
     g_disp.wallpaper_h = h;
     sl_chrome_bake_twilight_wallpaper(g_disp.wallpaper_cache, w, h);
+    wallpaper_publish_menubar_luminance(g_disp.wallpaper_cache, w, h);
     wallpaper_request_async(w, h);
 }
 
@@ -2720,7 +2796,7 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
     /* 2. Harmony titlebar gradient from cached theme data */
     struct ca_clip tb_clip = clip_intersect(full, (struct ca_clip){x, tb_y, x + w, y});
     int has_backdrop = (win->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                        win->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+                        win->backdrop_material <= SL_BACKDROP_MATERIAL_MAX);
     int d_idx = dark_mode ? 1 : 0;
     if (!has_backdrop) {
         const uint8_t *top_rgb =
@@ -2763,7 +2839,8 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
             }
         }
     } else if (!dark_mode) {
-        const uint8_t *wash = win->focused ? td->titlebar_wash_focused : td->titlebar_wash_unfocused;
+        const uint8_t *wash =
+            win->focused ? td->titlebar_wash_focused : td->titlebar_wash_unfocused;
         uint8_t wr = wash[0], wg = wash[1], wb = wash[2], wa = wash[3];
         for (int py = tb_clip.y0; py < tb_clip.y1; py++) {
             int ty_rel = py - tb_y;
@@ -2791,8 +2868,8 @@ static void draw_window_chrome_bgra(uint8_t *base, uint32_t stride, struct ca_cl
 
     /* Subtle top inner specular highlight across the straight titlebar crown */
     if (w > 2 * r) {
-        uint8_t hi_a =
-            win->focused ? td->titlebar_crown_focused_a[d_idx] : td->titlebar_crown_unfocused_a[d_idx];
+        uint8_t hi_a = win->focused ? td->titlebar_crown_focused_a[d_idx]
+                                    : td->titlebar_crown_unfocused_a[d_idx];
         if (td->window_style_classic && !dark_mode) {
             fill_solid_bgra(base, stride, tb_clip, x + r, tb_y, w - 2 * r, smul, 241, 241, 241,
                             hi_a);
@@ -2901,95 +2978,58 @@ static void vk_render_window_titlebar_cb(uint8_t *dst_bgra, uint32_t dst_stride,
 static void draw_menubar_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t stride,
                               struct ca_clip clip, const ca_desktop_snapshot_t *desk,
                               int skip_backdrop) {
-    int smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
     int mb_h = ca_scaled_menubar_h(g_disp.backing_scale);
+    int shadow_h = ca_scaled_menubar_shadow_h(g_disp.backing_scale);
     if ((int)h < mb_h)
         mb_h = (int)h;
+    int dark = (desk != NULL && desk->dark_mode);
+    const sl_harmony_theme_data_t *td = sl_backdrop_get_theme_data();
+    int mb_is_classic = (td != NULL && td->menu_bar_classic);
+    int mb_is_hc = (td != NULL && td->high_contrast);
+    int mb_blur_on = sl_backdrop_blur_is_enabled();
+    /* Golden Gate default: transparent top bar (no slab, no floating shadow)
+     * unless Classic, High Contrast / Reduce Transparency, or Frosted/Tinted
+     * Glass backdrop blur is enabled. Companion underbelly tracked in #573. */
+    int mb_has_surface = (mb_is_classic || mb_is_hc || mb_blur_on);
+    if (mb_has_surface && shadow_h > 0 && td != NULL) {
+        sl_menubar_draw_shadow_bgra(base, stride, clip.x0, clip.y0, clip.x1, clip.y1, (int)w,
+                                    (int)h, mb_h, shadow_h, td, dark);
+    }
     struct ca_clip bar = clip_intersect(clip, (struct ca_clip){0, 0, (int)w, mb_h});
     if (bar.x0 >= bar.x1 || bar.y0 >= bar.y1)
         return;
 
-    int dark = (desk != NULL && desk->dark_mode);
     if (!skip_backdrop) {
-        /* Real separable frosted-glass Menu Bar backdrop blur + vibrancy (P7-VF1) */
-        apply_backdrop_fast_or_blur_bgra(base, w, h, stride, bar, 0xFFFF0001u, 0, 0, (int32_t)w,
-                                         mb_h, SL_BACKDROP_MATERIAL_MENU, dark, 0.0f, 0.0f, -1.0f,
-                                         1.0f, g_disp.backing_scale);
-        if (mb_h >= 1) {
-            if (dark)
-                fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 255, 255, 255, 30);
-            else
-                fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, 0, 0, 0, 26);
-        }
-    }
-
-    /* When SystemUIServer owns the menu bar (has_status_bar == 1), it draws both
-     * the left app/menu titles (with active capsule pills) and the right status strip
-     * over this frosted-glass backdrop. Draw fallback left-bar & clock only when
-     * SystemUIServer is not attached. */
-    if (desk == NULL || !desk->has_status_bar) {
-        /* Small geometric EdenOS diamond accent mark (Eden Teal + Terracotta) */
-        int ecx = 27 * smul, ecy = mb_h / 2;
-        int rad = 5 * smul;
-        for (int dy = -rad; dy <= rad; dy++) {
-            int span = rad - (dy < 0 ? -dy : dy);
-            for (int dx = -span; dx <= span; dx++) {
-                if (dy <= 0)
-                    put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 31, 122, 99, 255);
-                else
-                    put_pixel_bgra(base, stride, bar, ecx + dx, ecy + dy, 184, 74, 57, 255);
+        if (mb_is_classic) {
+            sl_menubar_draw_classic_bgra(base, stride, bar.x0, bar.y0, bar.x1, bar.y1, (int)w, mb_h,
+                                         td, dark);
+        } else if (mb_is_hc && td != NULL) {
+            int app = 2 + (dark ? 1 : 0);
+            const uint8_t *top = td->menu_bar_top[app];
+            fill_solid_bgra(base, stride, bar, 0, 0, (int)w, mb_h, top[0], top[1], top[2], 255);
+            if (mb_h >= 1 && bar.y0 <= mb_h - 1) {
+                const uint8_t *sep = td->menu_bar_separator[app];
+                if (sep[3] > 0)
+                    fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, sep[0], sep[1],
+                                    sep[2], sep[3]);
+            }
+        } else if (mb_blur_on) {
+            apply_backdrop_fast_or_blur_bgra(base, w, h, stride, bar, 0xFFFF0001u, 0, 0, (int32_t)w,
+                                             mb_h, SL_BACKDROP_MATERIAL_MENUBAR, dark, 0.0f, 0.0f,
+                                             -1.0f, 1.0f, g_disp.backing_scale);
+            if (td != NULL && mb_h >= 1 && bar.y0 <= mb_h - 1) {
+                int app = dark ? 1 : 0;
+                const uint8_t *sep = td->menu_bar_separator[app];
+                if (sep[3] > 0)
+                    fill_solid_bgra(base, stride, bar, 0, mb_h - 1, (int)w, 1, sep[0], sep[1],
+                                    sep[2], sep[3]);
             }
         }
-
-        int right_limit = (int)w - 64 * smul;
-        if (right_limit < 120 * smul)
-            right_limit = (int)w;
-        struct ca_clip menu_clip =
-            clip_intersect(bar, (struct ca_clip){44 * smul, 0, right_limit, mb_h});
-        sl_clip_rect_t sl_menu_clip = {menu_clip.x0, menu_clip.y0, menu_clip.x1, menu_clip.y1};
-
-        /* Active-application left-side menu bar: SemiBold App Name + Medium App Menus */
-        const char *app_name = "EdenOS";
-        if (desk != NULL && desk->active_app[0] != '\0')
-            app_name = desk->active_app;
-        else if (desk != NULL && desk->active_title[0] != '\0')
-            app_name = desk->active_title;
-        int cur_x = 44 * smul;
-        uint8_t tr = dark ? 244 : 18, tg = dark ? 246 : 24, tb = dark ? 252 : 34;
-        uint8_t mr = dark ? 214 : 38, mg = dark ? 220 : 46, mb_ = dark ? 232 : 58;
-        int app_w = sl_chrome_draw_text_bgra(
-            base, stride, sl_menu_clip, app_name, SL_TEXT_STYLE_MENUBAR_BOLD, cur_x, 0,
-            right_limit - cur_x, mb_h, SL_TEXT_ALIGN_LEFT, tr, tg, tb, 244, g_disp.backing_scale);
-        cur_x += (app_w > 0 ? app_w : (int)strlen(app_name) * 7 * smul) + 16 * smul;
-
-        const char *menus = (desk != NULL && desk->active_menu[0] != '\0') ? desk->active_menu : "";
-        if (menus[0] != '\0' && cur_x < right_limit - 20 * smul) {
-            (void)sl_chrome_draw_text_bgra(base, stride, sl_menu_clip, menus,
-                                           SL_TEXT_STYLE_MENUBAR_REGULAR, cur_x, 0,
-                                           right_limit - cur_x, mb_h, SL_TEXT_ALIGN_LEFT, mr, mg,
-                                           mb_, 232, g_disp.backing_scale);
-        }
-
-        /* Right-aligned live HH:MM fallback clock */
-        char clock_buf[16];
-        time_t now = time(NULL);
-        struct tm tm_now;
-        if (localtime_r(&now, &tm_now) != NULL) {
-            snprintf(clock_buf, sizeof(clock_buf), "%02d:%02d", tm_now.tm_hour, tm_now.tm_min);
-            g_disp.last_clock_hour = tm_now.tm_hour;
-            g_disp.last_clock_min = tm_now.tm_min;
-            g_disp.clock_drawn = 1;
-        } else {
-            snprintf(clock_buf, sizeof(clock_buf), "00:00");
-        }
-        if ((int)w > 160 * smul) {
-            sl_clip_rect_t sl_bar = {bar.x0, bar.y0, bar.x1, bar.y1};
-            (void)sl_chrome_draw_text_bgra(base, stride, sl_bar, clock_buf,
-                                           SL_TEXT_STYLE_MENUBAR_BOLD, 120 * smul, 0,
-                                           (int)w - 134 * smul, mb_h, SL_TEXT_ALIGN_RIGHT, tr, tg,
-                                           tb, 242, g_disp.backing_scale);
-        }
     }
+
+    /* SystemUIServer owns all menu bar content (Eden leaf, active app/menu
+     * titles, and status items). Keep the bar surface clean until it attaches
+     * so there is no flash of legacy placeholder chrome at session start. */
 }
 
 static void draw_app_switcher_bgra(uint8_t *base, uint32_t w, uint32_t h, uint32_t stride,
@@ -3213,33 +3253,9 @@ static void draw_cursor_bgra(uint8_t *base, uint32_t stride, struct ca_clip full
 }
 
 int ca_render_server_check_clock_dirty(void) {
-    time_t now = time(NULL);
-    struct tm tm_now;
-    if (localtime_r(&now, &tm_now) == NULL)
-        return 0;
-
-    int changed = 0;
-    uint32_t dw = 0;
-    int32_t mb_h = CA_MENUBAR_HEIGHT;
-    int32_t smul = 1;
-    pthread_mutex_lock(&g_ca_lock);
-    if (g_disp.available) {
-        dw = g_disp.width;
-        mb_h = ca_scaled_menubar_h(g_disp.backing_scale);
-        smul = (g_disp.backing_scale >= 1.5f) ? 2 : 1;
-        if (!g_disp.clock_drawn || g_disp.last_clock_hour != tm_now.tm_hour ||
-            g_disp.last_clock_min != tm_now.tm_min) {
-            changed = 1;
-        }
-    }
-    pthread_mutex_unlock(&g_ca_lock);
-
-    if (changed && dw > 0) {
-        int32_t cw = 80 * smul;
-        int32_t x0 = ((int32_t)dw > cw) ? ((int32_t)dw - cw) : 0;
-        ca_damage_mark_rect(x0, 0, (int32_t)dw, mb_h);
-    }
-    return changed;
+    /* SystemUIServer owns the menu bar clock; SkyLightServer no longer renders
+     * a fallback clock. */
+    return 0;
 }
 
 uint32_t ca_render_server_reap_dead_contexts(void) {
@@ -3415,7 +3431,7 @@ static void composite_window_in_clip_locked(uint8_t *base, size_t bpr, struct ca
     if (win->menubar_extra)
         return;
     int has_backdrop = (win->backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                        win->backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+                        win->backdrop_material <= SL_BACKDROP_MATERIAL_MAX);
     sl_shadow_params_t sh_params;
     int has_shadow = sl_shadow_resolve_window(win->focused, win->titled, win->opaque, has_backdrop,
                                               win->shadow_custom, win->shadow_std_dev,
@@ -3560,16 +3576,17 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
      * layers inside its blur ROI, so cap culling at the lowest blurred window
      * whose padded ROI intersects dirty (or nwins when dirty is outside every
      * blur ROI). */
-    size_t max_occ_idx = ca_occlusion_max_index_for_clip(
+    size_t max_occ_idx = ca_occlusion_max_index_for_clip_for_mode(
         (ca_dirty_rect_t){dirty.x0, dirty.y0, dirty.x1, dirty.y1}, wins, nwins,
-        sl_backdrop_blur_is_enabled(), ca_scaled_titlebar_h(g_disp.backing_scale),
-        g_disp.backing_scale);
+        sl_backdrop_blur_is_enabled(),
+        sl_backdrop_theme_supports_blur() && !sl_backdrop_get_harmony_high_contrast(),
+        ca_scaled_titlebar_h(g_disp.backing_scale), g_disp.backing_scale);
     for (size_t rev = max_occ_idx; rev > 0; rev--) {
         size_t i = rev - 1;
         if (wins[i].menubar_extra || wins[i].surface == NULL)
             continue;
         int has_backdrop = (wins[i].backdrop_material > SL_BACKDROP_MATERIAL_NONE &&
-                            wins[i].backdrop_material <= SL_BACKDROP_MATERIAL_FULLSCREEN_UI);
+                            wins[i].backdrop_material <= SL_BACKDROP_MATERIAL_MAX);
         float cr = sl_backdrop_resolve_corner_radius(wins[i].backdrop_material,
                                                      wins[i].backdrop_corner_radius, wins[i].titled,
                                                      g_disp.backing_scale);
@@ -3647,7 +3664,8 @@ static void composite_single_rect_locked(uint8_t *base, size_t bpr, struct ca_cl
 
     /* 4. Top menu bar (26pt -> 26px @ 1x, 52px @ 2x) */
     int shielded = (desk->shield_active || (desk->login_mode && !desk->session_ready));
-    if (!shielded && dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
+    if (!shielded && dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale) +
+                                    ca_scaled_menubar_shadow_h(g_disp.backing_scale)) {
         draw_menubar_bgra(base, g_disp.width, g_disp.height, (uint32_t)bpr, dirty, desk, 0);
     }
 
@@ -3848,15 +3866,18 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
          * left by windows above it (outside the clip) from earlier frames.
          * Repeat expansion to a fixed point: expanding for one blurred window
          * can pull in another blurred window already checked in the pass. */
-        if (nclips > 0 && sl_backdrop_blur_is_enabled()) {
+        int blur_on = sl_backdrop_blur_is_enabled();
+        int ft_glass_on = (!blur_on && sl_backdrop_theme_supports_blur() &&
+                           !sl_backdrop_get_harmony_high_contrast());
+        if (nclips > 0 && (blur_on || ft_glass_on)) {
             int32_t tb_h = ca_scaled_titlebar_h(g_disp.backing_scale);
             int32_t mb_h = (desk.shield_active || (desk.login_mode && !desk.session_ready))
                                ? 0
                                : ca_scaled_menubar_h(g_disp.backing_scale);
             ca_blur_clip_target_t targets[CA_BLUR_CLIP_MAX_TARGETS];
-            size_t ntargets =
-                ca_collect_blur_clip_targets(targets, CA_BLUR_CLIP_MAX_TARGETS, wins, nwins,
-                                             g_disp.width, mb_h, tb_h, g_disp.backing_scale);
+            size_t ntargets = ca_collect_blur_clip_targets_for_mode(
+                targets, CA_BLUR_CLIP_MAX_TARGETS, wins, nwins, g_disp.width, mb_h, tb_h,
+                g_disp.backing_scale, blur_on);
             for (int i = 0; i < nclips; i++) {
                 ca_dirty_rect_t c = {clips[i].x0, clips[i].y0, clips[i].x1, clips[i].y1};
                 (void)ca_blur_clip_expand(&c, targets, ntargets, CA_BLUR_CLIP_MAX_PASSES);
@@ -3937,7 +3958,8 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                                 int shielded = (desk.shield_active ||
                                                 (desk.login_mode && !desk.session_ready));
                                 if (!shielded &&
-                                    dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale)) {
+                                    dirty.y0 < ca_scaled_menubar_h(g_disp.backing_scale) +
+                                                   ca_scaled_menubar_shadow_h(g_disp.backing_scale)) {
                                     draw_menubar_bgra(base, g_disp.width, g_disp.height,
                                                       (uint32_t)bpr, dirty, &desk,
                                                       menubar_rendered);
@@ -4016,8 +4038,8 @@ int ca_render_server_composite_dirty(uint32_t *out_present_seq, uint32_t *out_cr
                             total_dirty_h = h_i;
                         if (clips[i].x0 < 64 && clips[i].y0 < 64)
                             touched_top_left = 1;
-                        ordered[nordered++] = (ca_dirty_rect_t){
-                            clips[i].x0, clips[i].y0, clips[i].x1, clips[i].y1};
+                        ordered[nordered++] =
+                            (ca_dirty_rect_t){clips[i].x0, clips[i].y0, clips[i].x1, clips[i].y1};
                     }
                     ca_sort_dirty_rects_scanline(ordered, nordered);
                     (void)ca_fb_present_dirty_rects_bgra32(g_disp.fb_map, g_disp.stride,

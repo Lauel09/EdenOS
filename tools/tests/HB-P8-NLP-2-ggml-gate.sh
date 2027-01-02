@@ -63,8 +63,8 @@ slot_sysroot() {
         arm64) [ -z "$SLOT_SYSROOT_ARM64" ] || { echo "$SLOT_SYSROOT_ARM64"; return 0; } ;;
         amd64) [ -z "$SLOT_SYSROOT_AMD64" ] || { echo "$SLOT_SYSROOT_AMD64"; return 0; } ;;
     esac
-    sh "$ROOT/tools/fleet/slot-sysroot.sh" create "$SLOT_ID-$_arch" "$_arch" >/dev/null
-    _p=$(sh "$ROOT/tools/fleet/slot-sysroot.sh" path "$SLOT_ID-$_arch" "$_arch")
+    sh "$ROOT/tools/slot-sysroot.sh" create "$SLOT_ID-$_arch" "$_arch" >/dev/null
+    _p=$(sh "$ROOT/tools/slot-sysroot.sh" path "$SLOT_ID-$_arch" "$_arch")
     case "$_arch" in
         arm64) SLOT_SYSROOT_ARM64="$_p" ;;
         amd64) SLOT_SYSROOT_AMD64="$_p" ;;
@@ -74,7 +74,7 @@ slot_sysroot() {
 
 cleanup_slots() {
     for _arch in arm64 amd64; do
-        sh "$ROOT/tools/fleet/slot-sysroot.sh" clean "$SLOT_ID-$_arch" "$_arch" >/dev/null 2>&1 || true
+        sh "$ROOT/tools/slot-sysroot.sh" clean "$SLOT_ID-$_arch" "$_arch" >/dev/null 2>&1 || true
     done
 }
 

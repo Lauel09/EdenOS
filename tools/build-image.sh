@@ -35,7 +35,11 @@ while [ $# -gt 0 ]; do
         *)             die "unknown option '$1' (see --help)" ;;
     esac
 done
+if [ -z "$ARCH" ] && [ -n "${TARGET_ARCH:-}" ]; then
+    case "$TARGET_ARCH" in arm64|aarch64) ARCH=arm64 ;; amd64|x86_64) ARCH=amd64 ;; esac
+fi
 if [ -z "$ARCH" ]; then
+    # audit:allow (CLI default when neither positional arg nor TARGET_ARCH is set)
     case "$(uname -m)" in arm64|aarch64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
 fi
 [ "$ARCH" = arm64 ] && PRESET=arm64 || PRESET=x86_64

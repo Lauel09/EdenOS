@@ -140,7 +140,7 @@ build_arch() {
         cpu_proc="arm64"
         extra_flags=""
         sysroot="$BUILD_ROOT/sysroot-arm64"
-        sdk="$( (CDPATH= cd -P -- "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include" 2>/dev/null && cd ../.. && pwd -P) || echo "$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk")"
+        sdk="$BUILD_ROOT/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk"
         onyx_obj="$BUILD_ROOT/out/arm64-obj$ROOT/Frameworks/Onyx2D"
         ninja_onyx_obj="$BUILD_ROOT/ninja-arm64/bmake-obj$ROOT/Frameworks/Onyx2D"
     else
@@ -183,7 +183,7 @@ build_arch() {
         ld_bin="/usr/bin/ld"
     fi
 
-    local common_flags="-arch ${clang_arch} --target=${triple} -isysroot ${sdk} -mmacosx-version-min=11.0 -O2 -fPIC ${extra_flags}"
+    local common_flags="-arch ${clang_arch} --target=${triple} -isysroot ${sdk} -Wno-incompatible-sysroot -mmacosx-version-min=11.0 -O2 -fPIC ${extra_flags}"
     local ld_flags="-arch ${clang_arch} --target=${triple} -Wl,-syslibroot,${sysroot} -L${sysroot}/usr/lib -L${sysroot}/usr/lib/system -L${sdk}/usr/lib/system"
     if [ -x "$TC/usr/bin/ld64" ]; then
         ld_flags="${ld_flags} --ld-path=${ld_bin}"
@@ -195,7 +195,16 @@ build_arch() {
     local opj_build="$THIRD_PARTY/openjpeg-build-${arch}"
     local opj_stage="$THIRD_PARTY/openjpeg-${arch}"
     if [ "$CLEAN_BUILD" -eq 1 ]; then rm -rf "$opj_build" "$opj_stage"; fi
+    if [ -f "$opj_build/CMakeCache.txt" ] && \
+       ! grep -qxF "CMAKE_HOME_DIRECTORY:INTERNAL=$ROOT/contrib/openjpeg" "$opj_build/CMakeCache.txt"; then
+        rm -rf "$opj_build"
+    fi
     mkdir -p "$opj_build" "$opj_stage/lib" "$opj_stage/include/openjpeg-2.5"
+
+    local ccache_args=()
+    if command -v ccache >/dev/null 2>&1; then
+        ccache_args=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+    fi
 
     echo "=== [$arch] Building OpenJPEG ${OPENJPEG_VER} (BSD-2-Clause) ==="
     cmake -G Ninja \
@@ -206,6 +215,7 @@ build_arch() {
         -DCMAKE_SYSTEM_PROCESSOR="$cpu_proc" \
         -DCMAKE_OSX_ARCHITECTURES="$clang_arch" \
         -DCMAKE_C_COMPILER="$cc_bin" \
+        "${ccache_args[@]}" \
         -DCMAKE_C_FLAGS="$common_flags" \
         -DCMAKE_SHARED_LINKER_FLAGS="$ld_flags" \
         -DCMAKE_INSTALL_NAME_DIR="/usr/lib" \
@@ -242,6 +252,10 @@ build_arch() {
     local pdf_build="$THIRD_PARTY/pdfium-build-${arch}"
     local pdf_stage="$THIRD_PARTY/pdfium-${arch}"
     if [ "$CLEAN_BUILD" -eq 1 ]; then rm -rf "$pdf_build" "$pdf_stage"; fi
+    if [ -f "$pdf_build/CMakeCache.txt" ] && \
+       ! grep -qxF "CMAKE_HOME_DIRECTORY:INTERNAL=$ROOT/contrib/pdfium" "$pdf_build/CMakeCache.txt"; then
+        rm -rf "$pdf_build"
+    fi
     mkdir -p "$pdf_build" "$pdf_stage/lib" "$pdf_stage/include/pdfium"
 
     echo "=== [$arch] Building PDFium ${PDFIUM_BRANCH} (GN-free CMake, V8=OFF, XFA=OFF, Skia=OFF) ==="
@@ -260,6 +274,7 @@ build_arch() {
         -DCMAKE_OSX_ARCHITECTURES="$clang_arch" \
         -DCMAKE_C_COMPILER="$cc_bin" \
         -DCMAKE_CXX_COMPILER="$cxx_bin" \
+        "${ccache_args[@]}" \
         -DCMAKE_C_FLAGS="$common_flags" \
         -DCMAKE_CXX_FLAGS="$common_flags" \
         -DCMAKE_SHARED_LINKER_FLAGS="$ld_flags -Wl,-install_name,/usr/lib/libpdfium.dylib" \

@@ -9,7 +9,7 @@
       # the user's own answer after looking at the screenshots of the last run
 
 The audit is static: 0 gaps means dyld should bind every library and symbol, NOT that the
-app works. Launch, job and soak results need a live run (Docs/fleet/APP-SCOREBOARD.md).
+app works. Launch, job and soak results need a live run (Docs/APP-SCOREBOARD.md).
 Every Mach-O in the bundle is audited, so dlopen'd plug-ins and helper apps count too.
 """
 import argparse
@@ -190,7 +190,7 @@ def user_check(app, answer, evidence):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["fetch", "audit", "check-board", "user-check"])
-    ap.add_argument("--board", type=Path, default=HERE.parents[2] / "Docs/fleet/APP-SCOREBOARD.md")
+    ap.add_argument("--board", type=Path, default=HERE.parents[2] / "Docs/APP-SCOREBOARD.md")
     ap.add_argument("--app")
     ap.add_argument("--result", choices=["PASS", "FAIL"])
     ap.add_argument("--arch", choices=["arm64", "amd64"], default="arm64")

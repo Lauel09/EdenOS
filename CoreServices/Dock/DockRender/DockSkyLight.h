@@ -53,6 +53,13 @@
 
 + (void)orderWindow:(CGSWindowID)wid front:(BOOL)front;
 + (void)setWindowResolution:(CGSWindowID)wid scale:(double)scale;
++ (void)setWindowFramePx:(CGRect)framePx forWindow:(CGSWindowID)wid;
++ (void)setWindowBackdrop:(CGSWindowID)wid
+                 material:(int32_t)material
+               appearance:(int32_t)appearance
+               blurRadius:(float)blurRadius
+             cornerRadius:(float)cornerRadius
+              tintOpacity:(float)tintOpacity;
 + (void)releaseWindow:(CGSWindowID)wid;
 
 /* SLSSetDockRectWithOrientation.  `rectPx` is in display-local backing pixels

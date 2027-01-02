@@ -326,7 +326,7 @@ run_arch_suite() {
             cat "$_outdir/${_id}.cross.log" >&2; echo "FAIL guest_build_rc=$_crc" > "$_gbuild_stat"; continue
         fi
         _vrc=0
-        sh "$GATE_ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_probe_bin" >"$_outdir/${_id}.verify.log" 2>&1 || _vrc=$?
+        sh "$GATE_ROOT/tools/verify-bin.sh" "$_arch" "$_probe_bin" >"$_outdir/${_id}.verify.log" 2>&1 || _vrc=$?
         if [ "$_vrc" -ne 0 ]; then
             cat "$_outdir/${_id}.verify.log" >&2; echo "FAIL verify_bin_rc=$_vrc" > "$_gbuild_stat"; continue
         fi

@@ -157,7 +157,7 @@ verify_dylib() {
     [ "$got_arch" = "$expected_arch" ] || { echo "FAIL: $dylib arch=$got_arch != $expected_arch" >&2; exit 1; }
     got_id=$(otool -D "$dylib" | tail -n +2 | head -n 1)
     [ "$got_id" = "$expected_id" ] || { echo "FAIL: $dylib id=$got_id != $expected_id" >&2; exit 1; }
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$verify_arch" "$dylib"
+    sh "$ROOT/tools/verify-bin.sh" "$verify_arch" "$dylib"
 }
 
 generate_fe_rsp() {
@@ -435,8 +435,13 @@ build_arch() {
         slice_arch="arm64"
         target="arm64-apple-macos15.0"
         cc_extra=""
-        swift_extra="-Xfrontend -disable-objc-msgsend-selector-stubs"
-        swift_frontend_extra="-disable-objc-msgsend-selector-stubs"
+        if xcrun swiftc -frontend -help-hidden 2>/dev/null | grep -q -- "-disable-objc-msgsend-selector-stubs"; then
+            swift_extra="-Xfrontend -disable-objc-msgsend-selector-stubs"
+            swift_frontend_extra="-disable-objc-msgsend-selector-stubs"
+        else
+            swift_extra=""
+            swift_frontend_extra=""
+        fi
     else
         slice_arch="x86_64"
         target="x86_64-apple-macos15.0"
@@ -734,6 +739,15 @@ build_arch() {
     verify_dylib "$objdir/libswiftFoundation.dylib" "$slice_arch" "/usr/lib/swift/libswiftFoundation.dylib"
 
     # 5. Stage dylib + swiftmodule/swiftinterface into target sysroot under buildlock
+    #    and stage libswiftFoundationPayload.a into the EdenOS SDK so later
+    #    Foundation.framework rebuilds (including in CMake or worktrees) find it
+    #    even when obj-$arch/swift-foundation is absent.
+    local eden_sdk_swift
+    if [ "$ARCH_MODE" != "both" ] && [ -n "${EDEN_SDKROOT:-}" ]; then
+        eden_sdk_swift="$EDEN_SDKROOT/usr/lib/swift"
+    else
+        eden_sdk_swift="$BUILD/EdenOS-$arch.sdk/usr/lib/swift"
+    fi
     echo "==> [build-swift-foundation-overlay][$arch] Staging into $swift_sys"
     acquire_lock
     trap release_lock EXIT
@@ -742,6 +756,8 @@ build_arch() {
     cp -f "$objdir/FoundationEssentials.swiftmodule" "$swift_sys/FoundationEssentials.swiftmodule/${slice_arch}-apple-macos.swiftmodule"
     cp -f "$objdir/FoundationEssentials.swiftinterface" "$swift_sys/FoundationEssentials.swiftmodule/${slice_arch}-apple-macos.swiftinterface"
     cp -f "$objdir/FoundationEssentials.private.swiftinterface" "$swift_sys/FoundationEssentials.swiftmodule/${slice_arch}-apple-macos.private.swiftinterface"
+    mkdir -p "$eden_sdk_swift"
+    cp -f "$payload_archive" "$eden_sdk_swift/libswiftFoundationPayload.a"
     release_lock
     trap - EXIT
 

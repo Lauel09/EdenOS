@@ -8,7 +8,7 @@ compile_commands.json) with synthesized entries matching tools/build/eden-toolch
 for Makefile-built Eden-owned C/C++ sources (CoreServices/, Applications/, Frameworks/,
 include/eden/, tools/tests/apitests/, tools/tests/unittests/).
 
-Used by tools/fleet/verify-code.sh so cppcheck runs with `--project=<compdb>` and
+Used by tools/verify-code.sh so cppcheck runs with `--project=<compdb>` and
 exact target defines/include paths (matching LiberNT's compdb workflow).
 """
 

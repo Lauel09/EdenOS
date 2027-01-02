@@ -495,7 +495,12 @@ extension DockController {
 
     func leftDown(_ bar: DockBar, pt: CGPoint, now: Double, rightClick: Bool, controlDown: Bool) {
         bar.pointerPt = pt
-        if bar.menuOpen { return }
+        if bar.menuOpen {
+            if let menuRect = bar.activeMenuRect, !menuRect.insetBy(dx: -8, dy: -8).contains(pt) {
+                menuService.cancelActiveMenu()
+            }
+            return
+        }
         refreshPointer(bar, now: now)
         guard let layout = bar.lastLayout else { return }
 
@@ -794,13 +799,17 @@ extension DockController {
             tileID = hit
             let ctx = DockMenuContext(preferences: prefs, trashIsNonEmpty: trashNonEmpty)
             entries = DockMenuBuilder.tileMenu(for: tile, context: ctx)
-        } else {
+        } else if bar.treeVisible && !bar.hiddenForFullscreen && layout.shelfOpacity > 0.01 &&
+                  layout.shelfRect.contains(pt) {
             let ctx = DockMenuContext(preferences: prefs, trashIsNonEmpty: trashNonEmpty)
             entries = DockMenuBuilder.dockMenu(context: ctx)
+        } else {
+            return
         }
         guard !entries.isEmpty else { return }
         let size = estimatedMenuSize(entries)
         let origin = menuOrigin(bar: bar, layout: layout, at: pt, tileID: tileID, menuSize: size)
+        bar.activeMenuRect = CGRect(origin: origin, size: size)
         presentMenu(bar, entries: entries, at: origin, tileID: tileID, stackTileID: nil,
                     stackEntries: nil, stackEntryPath: entryPath)
     }
@@ -826,8 +835,9 @@ extension DockController {
     func presentMenu(_ bar: DockBar, entries: [MenuEntry], at topLeft: CGPoint, tileID: UInt32?,
                      stackTileID: UInt32?, stackEntries: [StackEntry]?, stackEntryPath: String?) {
         let objs = convertMenu(entries)
-        let screenH = bar.display.heightPt()
-        let point = DockPoint(x: Double(topLeft.x), y: Double(screenH - topLeft.y))
+        /* Pass top-down logical screen points; DockMenuService converts once
+         * to AppKit bottom-up coordinates (avoiding double-flip). */
+        let point = DockPoint(x: Double(topLeft.x), y: Double(topLeft.y))
         bar.menuOpen = true
         pendingMenuTileID = tileID
         pendingMenuStackTileID = stackTileID
@@ -836,6 +846,7 @@ extension DockController {
         menuService.popUpEntries(objs, atScreenTopLeft: point) { [weak self] command in
             guard let self = self else { return }
             bar.menuOpen = false
+            bar.activeMenuRect = nil
             let tid = self.pendingMenuTileID
             let stid = self.pendingMenuStackTileID
             let sentries = self.pendingMenuStackEntries

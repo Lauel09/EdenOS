@@ -54,6 +54,7 @@ CFLAGS += --sysroot=${EDEN_SDKROOT} -fblocks \
 OBJCFLAGS += -fobjc-arc
 LDFLAGS += --sysroot=${EDEN_SDKROOT} \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-F${EDEN_SDKROOT}/System/Library/Frameworks \
 	-L${SYSROOT_DIR}/usr/lib -L${SYSROOT_DIR}/usr/lib/system \
 	-Wl,-reexport_library,${JSC_UPSTREAM_DYLIB} \

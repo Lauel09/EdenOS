@@ -4,8 +4,8 @@ Harmony themes are plug-in data files paired with small, stateless style modules
 
 ## Definitions
 
-- **Classic** = OS X 10.9 Mavericks: look, buttons, menus, Dock. It changes rarely.
-- **Modern** = macOS Big Sur to Sequoia: translucent, blurred, rounded. It keeps getting updates. Tahoe's glass is not part of this work.
+- **Classic** = hybrid of OS X 10.9 Mavericks with worthwhile quality-of-life refinements from later Mavericks+ releases: look, buttons, menus, Dock. It changes rarely.
+- **Modern** = the latest macOS, currently Golden Gate: translucent, blurred, rounded. It keeps getting updates with each macOS release.
 - **Artwork** = our own icons and artwork in both themes. Never copy Apple bitmaps. Do not commit reference photos; link them.
 
 ## Architecture
@@ -25,7 +25,8 @@ Harmony themes are plug-in data files paired with small, stateless style modules
 
 1. **Dock (`CoreServices/Dock/`):** Implement a stateless `dock_style_ops_t` (`DockStyle.h`: `layout_metrics`, `hit_shape`, `draw_background`, `draw_separator`, `draw_indicator`, `draw_badge`, `draw_tooltip`, `draw_reflection`) in `DockStyle<Name>.c` and register it in `DockStyleRegistry.c`.
 2. **HarmonyShellUI (`CoreServices/HarmonyShellUI/`):** Implement a stateless `HSUIStyleOps` (`HSUIStyle.h`: `drawSurfaceChrome`, `drawSurfaceAccent`, `drawTextFieldAccent`, `drawButtonAccent`, `pillBadgeRadiusPt`) in `HSUIStyle<Name>.c` and register it in `HSUIStyleRegistry.c`.
-3. Add the new style name to `KNOWN_STYLE_VALUES` in `tools/build-harmony-theme.py` and `hthm_is_known_style()` in `PrivateFrameworks/CoreUI/HarmonyTheme.c`, then reference it in a theme JSON file's `styles` map.
+3. **HarmonyLoginShell (`CoreServices/loginwindow/`):** Implement a stateless `HLSStyleOps` (`HLSStyle.h`: `computeLayout`, `bakeStatic`, `renderRegion`, `dirtyRectForInput`, `dirtyRectForPowerBar`) in `HLSStyle<Name>.c` and register it in `HLSStyleRegistry.c`.
+4. Add the new style name to `KNOWN_STYLE_VALUES` in `tools/build-harmony-theme.py` and `hthm_is_known_style()` in `PrivateFrameworks/CoreUI/HarmonyTheme.c`, then reference it in a theme JSON file's `styles` map.
 
 ## How to Add an Option
 

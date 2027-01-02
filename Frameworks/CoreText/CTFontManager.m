@@ -366,6 +366,28 @@ static NSString *canonicalFamilyName(NSString *family) {
         { "dejavusansmono", "DejaVu Sans Mono" },
         { "dejavusans", "DejaVu Sans" },
         { "notosanssymbols", "Noto Sans Symbols 2" },
+        { "kohinoordevanagari", "Noto Sans Devanagari" },
+        { "devanagarisangammn", "Noto Sans Devanagari" },
+        { "devanagarimt", "Noto Sans Devanagari" },
+        { "kohinoorbangla", "Noto Sans Bengali" },
+        { "banglasangammn", "Noto Sans Bengali" },
+        { "banglamn", "Noto Sans Bengali" },
+        { "kohinoortelugu", "Noto Sans Telugu" },
+        { "telugusangammn", "Noto Sans Telugu" },
+        { "telugumn", "Noto Sans Telugu" },
+        { "tamilsangammn", "Noto Sans Tamil" },
+        { "tamilmn", "Noto Sans Tamil" },
+        { "inaimathi", "Noto Sans Tamil" },
+        { "kohinoorgujarati", "Noto Sans Gujarati" },
+        { "gujaratisangammn", "Noto Sans Gujarati" },
+        { "gujaratimt", "Noto Sans Gujarati" },
+        { "kannadasangammn", "Noto Sans Kannada" },
+        { "kannadamn", "Noto Sans Kannada" },
+        { "malayalamsangammn", "Noto Sans Malayalam" },
+        { "malayalammn", "Noto Sans Malayalam" },
+        { "gurmukhisangammn", "Noto Sans Gurmukhi" },
+        { "gurmukhimn", "Noto Sans Gurmukhi" },
+        { "gurmukhimt", "Noto Sans Gurmukhi" },
     };
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
         const char *prefix = table[i].prefix;
@@ -444,6 +466,26 @@ CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void) {
     initState();
     NSMutableArray *names = [NSMutableArray array];
     collectInstalled(true, false, names, NULL);
+    /* Expose standard macOS Indic system family aliases when their OFL
+       Noto Sans peer is installed so unmodified macOS apps that look up
+       families by macOS name (and resolve them through canonicalFamilyName)
+       discover script coverage without shipping proprietary fonts. */
+    static const struct { const char *noto; const char *macosAlias; } kIndicAliases[] = {
+        { "Noto Sans Devanagari", "Kohinoor Devanagari" },
+        { "Noto Sans Bengali",    "Kohinoor Bangla" },
+        { "Noto Sans Telugu",     "Kohinoor Telugu" },
+        { "Noto Sans Tamil",      "Tamil Sangam MN" },
+        { "Noto Sans Gujarati",   "Kohinoor Gujarati" },
+        { "Noto Sans Kannada",    "Kannada Sangam MN" },
+        { "Noto Sans Malayalam",  "Malayalam Sangam MN" },
+        { "Noto Sans Gurmukhi",   "Gurmukhi MN" },
+    };
+    for (size_t i = 0; i < sizeof(kIndicAliases) / sizeof(kIndicAliases[0]); i++) {
+        NSString *noto = [NSString stringWithUTF8String:kIndicAliases[i].noto];
+        NSString *alias = [NSString stringWithUTF8String:kIndicAliases[i].macosAlias];
+        if ([names containsObject:noto] && ![names containsObject:alias])
+            [names addObject:alias];
+    }
     for (NSString *path in sRegisteredURLs) {
         NSData *data = [NSData dataWithContentsOfFile:path];
         if (data == nil) continue;
@@ -826,6 +868,54 @@ CTFontManagerAutoActivationSetting CTFontManagerGetAutoActivationSetting(CFStrin
     return value ? (CTFontManagerAutoActivationSetting)[value unsignedIntValue] : kCTFontManagerAutoActivationDefault;
 }
 
+static NSMutableDictionary *sInstalledPSNameToPath = nil;
+
+static void _EdenEnsureInstalledPSIndex(void) {
+    if (sInstalledPSNameToPath != nil) return;
+    sInstalledPSNameToPath = [[NSMutableDictionary alloc] init];
+    for (NSString *path in _EdenCopyInstalledFontPaths()) {
+        NSData *data = [[NSData alloc] initWithContentsOfFile:path];
+        if (data == nil) continue;
+        unsigned *offsets = NULL;
+        int count = faceOffsets((CFDataRef)data, &offsets);
+        for (int i = 0; i < count; i++) {
+            CFStringRef ps = copyPostScriptName((CFDataRef)data, offsets[i]);
+            if (ps != NULL) {
+                if ([sInstalledPSNameToPath objectForKey:(id)ps] == nil)
+                    [sInstalledPSNameToPath setObject:path forKey:(id)ps];
+                CFRelease(ps);
+            }
+        }
+        free(offsets);
+        [data release];
+    }
+}
+
+CFStringRef _EdenCTFontManagerCopyPostScriptNameForData(CFDataRef data, unsigned face) {
+    if (data == NULL) return NULL;
+    return copyPostScriptName(data, face);
+}
+
+CFURLRef _EdenCTFontManagerCopyURLForPostScriptName(CFStringRef psName) {
+    if (psName == NULL) return NULL;
+    initState();
+    for (NSString *path in sRegisteredURLs) {
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        if (data == nil) continue;
+        CFStringRef ps = copyPostScriptName((CFDataRef)data, 0);
+        if (ps == NULL) continue;
+        bool match = CFEqual(ps, psName);
+        CFRelease(ps);
+        if (match)
+            return CFURLCreateWithFileSystemPath(NULL, (CFStringRef)path, kCFURLPOSIXPathStyle, false);
+    }
+    _EdenEnsureInstalledPSIndex();
+    NSString *path = [sInstalledPSNameToPath objectForKey:(id)psName];
+    if (path != nil)
+        return CFURLCreateWithFileSystemPath(NULL, (CFStringRef)path, kCFURLPOSIXPathStyle, false);
+    return NULL;
+}
+
 CGFontRef _EdenCTFontManagerCopyFontForName(CFStringRef name) {
     if (name == NULL) return NULL;
     initState();
@@ -844,6 +934,26 @@ CGFontRef _EdenCTFontManagerCopyFontForName(CFStringRef name) {
         bool match = full && CFEqual(full, name);
         if (full) CFRelease(full);
         if (match) return CGFontRetain(font);
+    }
+    _EdenEnsureInstalledPSIndex();
+    NSString *instPath = [sInstalledPSNameToPath objectForKey:(id)name];
+    if (instPath != nil) {
+        NSData *data = [NSData dataWithContentsOfFile:instPath];
+        if (data != nil) {
+            unsigned *offsets = NULL;
+            int count = faceOffsets((CFDataRef)data, &offsets);
+            CGFontRef found = NULL;
+            for (int i = 0; i < count && found == NULL; i++) {
+                CFStringRef ps = copyPostScriptName((CFDataRef)data, offsets[i]);
+                if (ps != NULL) {
+                    if (CFEqual(ps, name))
+                        found = createCGFont((CFDataRef)data, offsets[i]);
+                    CFRelease(ps);
+                }
+            }
+            free(offsets);
+            if (found != NULL) return found;
+        }
     }
     return NULL;
 }

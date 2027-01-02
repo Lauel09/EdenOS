@@ -57,3 +57,16 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I tools/dev/check-stubs.py --base "$BASE_SHA" --head "$HEAD_SHA"
+
+  macbuild-audit:
+    name: host portability audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run macbuild-audit.py
+        run: python3 -I tools/macbuild-audit.py

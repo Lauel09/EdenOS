@@ -21,14 +21,14 @@ check() { # name, pass|block, command...
 }
 git() { command git -c user.name=gate -c user.email=gate@example.invalid -c core.hooksPath=/dev/null "$@"; }
 UI=Frameworks/AppKit/NSWindow.m OTHER=CoreServices/Dock/main.m HDR=Frameworks/Foundation/NSData.h
-BOARD=Docs/fleet/APP-SCOREBOARD.md
+BOARD=Docs/APP-SCOREBOARD.md
 put() { mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" > "$1" && git add "$1"; }
 board() { printf '**Score: 1 / 1**\n\n| # | App | Launch | Job | Soak | Render |\n|---|---|---|---|---|---|\n| 1 | `demo` %s | PASS | PASS | PASS | PASS |' "$1"; }
-evidence() { sh tools/fleet/gui-evidence.sh "$@"; }
-hook() { sh tools/fleet/hooks/pre-commit; }
+evidence() { sh tools/gui-evidence.sh "$@"; }
+hook() { sh tools/hooks/pre-commit; }
 
 git init -q -b main "$X/EdenOS" && cd "$X/EdenOS" || exit 1
-for f in tools/fleet/gui-evidence.sh tools/fleet/hooks/pre-commit tools/tests/desktop-e2e/app_scoreboard.py \
+for f in tools/gui-evidence.sh tools/hooks/pre-commit tools/tests/desktop-e2e/app_scoreboard.py \
     tools/tests/desktop-e2e/audit_real_apps.py tools/tests/desktop-e2e/stage_real_apps.py; do
     mkdir -p "$(dirname "$f")" && cp "$SRC/$f" "$f"
 done
@@ -77,8 +77,8 @@ git merge -q --no-commit --no-ff origin/main
 check merge-with-own-ui block evidence check-staged
 git commit -qm merge
 check push-merge-with-own-ui block evidence check-range "$OLD" HEAD
-sh tools/fleet/gui-evidence.sh snapshot > "$X/snap"
-sh tools/fleet/gui-evidence.sh record gui "$X/snap"
+sh tools/gui-evidence.sh snapshot > "$X/snap"
+sh tools/gui-evidence.sh record gui "$X/snap"
 check tested-merge pass evidence check-range "$OLD" HEAD
 
 # a track has its own build folder without scores: main's scoreboard page is accepted as it is
@@ -88,6 +88,15 @@ git merge -q --no-commit --no-ff "$MAIN1" 2>/dev/null
 check track-merges-main-scoreboard pass hook
 put "$BOARD" "$(board edited)"
 check track-edits-scoreboard block hook
+
+# #402: pushing a track checkout to refs/heads/main must reject a build-only pass
+git merge --abort 2>/dev/null || git reset -q --hard
+OLD=$(git rev-parse HEAD)
+put "$OTHER" track-ui && git commit -qm track-ui
+sh tools/gui-evidence.sh snapshot > "$X/snap-track"
+sh tools/gui-evidence.sh record build "$X/snap-track"
+check track-push-to-main-rejects-build-only block evidence check-range --ref refs/heads/main "$OLD" HEAD
+check track-push-to-track-accepts-build-only pass evidence check-range --ref refs/heads/track/demo "$OLD" HEAD
 
 echo "FAILS=$FAILS"
 [ "$FAILS" = 0 ]

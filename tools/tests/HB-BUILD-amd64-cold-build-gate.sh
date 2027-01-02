@@ -190,13 +190,13 @@ fi
 
 _fdn="$EDEN_SYSROOT/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
 _appkit="$EDEN_SYSROOT/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
-if [ -f "$_fdn" ] && sh "$GATE_ROOT/tools/fleet/verify-bin.sh" amd64 "$_fdn" >/dev/null 2>&1; then
+if [ -f "$_fdn" ] && sh "$GATE_ROOT/tools/verify-bin.sh" amd64 "$_fdn" >/dev/null 2>&1; then
     pass "verify-bin.sh amd64 passed on staged Foundation"
 else
     fail "staged Foundation missing or failed verify-bin.sh amd64"
 fi
 
-if [ -f "$_appkit" ] && sh "$GATE_ROOT/tools/fleet/verify-bin.sh" amd64 "$_appkit" >/dev/null 2>&1; then
+if [ -f "$_appkit" ] && sh "$GATE_ROOT/tools/verify-bin.sh" amd64 "$_appkit" >/dev/null 2>&1; then
     pass "verify-bin.sh amd64 passed on staged AppKit"
 else
     fail "staged AppKit missing or failed verify-bin.sh amd64"

@@ -159,8 +159,8 @@ if [ "$SELF_TEST" -eq 1 ]; then
 
     gate_info "Step 2: Run static analysis + host ASan/UBSan unit test"
     if (cd "$GATE_ROOT" \
-        && sh tools/fleet/verify-code.sh "$PULSE_HDR" "$BEACON_HDR" "$PULSE_SRC" "$BEACON_SRC" \
-        && sh tools/fleet/verify-code.sh --asan "$UNIT_TEST"); then
+        && sh tools/verify-code.sh "$PULSE_HDR" "$BEACON_HDR" "$PULSE_SRC" "$BEACON_SRC" \
+        && sh tools/verify-code.sh --asan "$UNIT_TEST"); then
         record_check "verify-code-asan-unit-test" 1 "ASan/UBSan unit test + static analysis clean"
     else
         record_check "verify-code-asan-unit-test" 0 "verify-code.sh failed"
@@ -197,7 +197,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
         _pulse="$EDEN_SYSROOT/System/Applications/Pulse.app/Contents/MacOS/Pulse"
         _beacon="$EDEN_SYSROOT/System/Applications/Beacon.app/Contents/MacOS/Beacon"
         if [ -f "$_pulse" ] && [ -f "$_beacon" ] \
-            && sh "$GATE_ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_pulse" "$_beacon"; then
+            && sh "$GATE_ROOT/tools/verify-bin.sh" "$_arch" "$_pulse" "$_beacon"; then
             record_check "verify-bin-pulse-beacon-${_arch}" 1 "staged Pulse & Beacon clean on ${_arch}"
         else
             record_check "verify-bin-pulse-beacon-${_arch}" 0 "missing or failed verify-bin.sh on ${_arch}"
@@ -209,7 +209,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
     _probe_tmp=$(mktemp -d "${TMPDIR:-/tmp}/eden-p2-live-63-probe-host.XXXXXX")
     _probe_bin="$_probe_tmp/p2-live63-pulse-beacon-probe"
     if build_guest_csw_probe "$_probe_tmp" "$_probe_bin" \
-        && sh "$GATE_ROOT/tools/fleet/verify-bin.sh" arm64 "$_probe_bin"; then
+        && sh "$GATE_ROOT/tools/verify-bin.sh" arm64 "$_probe_bin"; then
         record_check "build-guest-csw-probe-arm64" 1 "arm64 guest csw probe compiled against EDEN_SDK and passed verify-bin.sh"
     else
         record_check "build-guest-csw-probe-arm64" 0 "arm64 guest csw probe compile or verify-bin.sh failed"

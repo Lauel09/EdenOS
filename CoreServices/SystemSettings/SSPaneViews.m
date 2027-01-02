@@ -259,8 +259,7 @@ static void SSPresentWindowForViewNow(NSView *view) {
                                                               yRadius:radius];
 
     if (isOn) {
-        NSColor *accent =
-            [[NSColor controlAccentColor] colorWithAlphaComponent:alphaMult];
+        NSColor *accent = [[NSColor controlAccentColor] colorWithAlphaComponent:alphaMult];
         [accent setFill];
         [trackPath fill];
         [[[NSColor whiteColor] colorWithAlphaComponent:(isDark ? 0.22 : 0.14) * alphaMult]
@@ -1013,7 +1012,8 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
 @property (nonatomic, strong)
     NSMutableDictionary<NSString *, SSWallpaperTileView *> *tileViewsByPath;
 @property (nonatomic, strong) SSAlignedLabelView *statusLabel;
-@property (nonatomic, strong) NSSwitch *blurSwitch;
+@property (nonatomic, strong) NSSlider *glassSlider;
+@property (nonatomic, strong) NSSwitch *reduceTransparencySwitch;
 @property (nonatomic, assign) NSUInteger activeTab; /* 0=Theme, 1=Desktop (P8-DIFF-3) */
 @end
 
@@ -1059,9 +1059,19 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
     [[SSBackend sharedBackend] setHarmonyAccentColor:tag];
 }
 
-- (void)toggleBackdropBlur:(NSSwitch *)sender {
+- (void)glassSliderChanged:(NSSlider *)sender {
+    NSInteger level = (NSInteger)lround([sender doubleValue]);
+    if (level < 0)
+        level = 0;
+    if (level > 2)
+        level = 2;
+    [sender setDoubleValue:(double)level];
+    [[SSBackend sharedBackend] setGlassStyle:level];
+}
+
+- (void)toggleReduceTransparency:(NSSwitch *)sender {
     BOOL en = ([sender state] == NSControlStateValueOn);
-    [[SSBackend sharedBackend] setBackdropBlurEnabled:en];
+    [[SSBackend sharedBackend] setReduceTransparencyEnabled:en];
 }
 
 - (void)selectWallpaperTile:(SSWallpaperTileView *)sender {
@@ -1092,7 +1102,8 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
         BOOL dark = curTheme.dark;
         NSString *activeThemeId = curTheme.themeId ?: [SSTheme harmonyThemeId];
         NSInteger accentIdx = curTheme.accentIndex;
-        BOOL blurEnabled = curTheme.backdropBlurEnabled;
+        NSInteger glassStyle = curTheme.glassStyle;
+        BOOL reduceTransEnabled = curTheme.reduceTransparencyEnabled;
         NSArray<NSDictionary<NSString *, NSString *> *> *themes = [SSTheme installedThemes];
 
         /* 1. Light / Dark Appearance Card (shown if active theme supports "appearance") */
@@ -1100,11 +1111,11 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
             SSFlippedView *appCard = SSMakeCard(NSMakeRect(24, y, cardW, 108));
             [appCard addSubview:SSMakeLabel(NSMakeRect(16, 28, 220, 20), @"Appearance", 13.0,
                                             NSFontWeightMedium, [NSColor labelColor])];
-            [appCard addSubview:SSMakeLabel(NSMakeRect(16, 50, 240, 18),
-                                            dark ? @"Warm obsidian dark palette"
-                                                 : @"Warm parchment light palette",
-                                            11.0, NSFontWeightRegular,
-                                            [NSColor secondaryLabelColor])];
+            [appCard
+                addSubview:SSMakeLabel(NSMakeRect(16, 50, 240, 18),
+                                       dark ? @"Warm obsidian dark palette"
+                                            : @"Warm parchment light palette",
+                                       11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
 
             CGFloat swatchW = 92.0;
             CGFloat swatchH = 78.0;
@@ -1197,26 +1208,67 @@ static NSSwitch *SSMakeSwitch(NSRect frame, BOOL on, id target, SEL action) {
             y += 98.0;
         }
 
-        /* 4. Opt-In Backdrop Blur Card (shown if active theme supports "backdropBlur") */
+        /* 4. Harmony Glass 3-stop slider Card (shown if active theme supports "backdropBlur") */
         if ([SSTheme activeThemeSupportsOption:@"backdropBlur"]) {
-            SSFlippedView *blurCard = SSMakeCard(NSMakeRect(24, y, cardW, 64));
-            [blurCard addSubview:SSMakeLabel(NSMakeRect(16, 12, 260, 19), @"Backdrop Blur (Opt-In)",
-                                             13.0, NSFontWeightMedium, [NSColor labelColor])];
-            [blurCard
-                addSubview:
-                    SSMakeLabel(
-                        NSMakeRect(16, 33, cardW - 100, 17),
-                        blurEnabled
-                            ? @"Frosted translucency enabled behind sidebars, menus, and Dock"
-                            : @"Off by default for crisp legibility and zero compositor blur overhead",
-                        11.0, NSFontWeightRegular, [NSColor secondaryLabelColor])];
+            SSFlippedView *glassCard = SSMakeCard(NSMakeRect(24, y, cardW, 68));
+            [glassCard addSubview:SSMakeLabel(NSMakeRect(16, 24, 160, 20), @"Glass", 13.0,
+                                              NSFontWeightMedium, [NSColor labelColor])];
 
-            NSSwitch *blurSw = SSMakeSwitch(NSMakeRect(cardW - 54, 21, 38, 22), blurEnabled, self,
-                                            @selector(toggleBackdropBlur:));
-            [blurCard addSubview:blurSw];
-            self.blurSwitch = blurSw;
-            [root addSubview:blurCard];
-            y += 78.0;
+            CGFloat sliderW = 216.0;
+            CGFloat sliderX = cardW - 16.0 - sliderW;
+            NSSlider *slider =
+                [[NSSlider alloc] initWithFrame:NSMakeRect(sliderX, 14, sliderW, 24)];
+            [slider setMinValue:0.0];
+            [slider setMaxValue:2.0];
+            [slider setNumberOfTickMarks:3];
+            [slider setAllowsTickMarkValuesOnly:YES];
+            [slider setContinuous:NO];
+            [slider setDoubleValue:(double)glassStyle];
+            [slider setTarget:self];
+            [slider setAction:@selector(glassSliderChanged:)];
+            [slider setAutoresizingMask:NSViewMinXMargin];
+            [glassCard addSubview:slider];
+            self.glassSlider = slider;
+
+            CGFloat stopW = floor(sliderW / 3.0);
+            SSAlignedLabelView *clearLbl = SSMakeAlignedLabel(
+                NSMakeRect(sliderX, 40, stopW, 16), @"Clear", 10.5,
+                (glassStyle == 0) ? NSFontWeightSemibold : NSFontWeightRegular,
+                (glassStyle == 0) ? [NSColor labelColor] : [NSColor secondaryLabelColor], 0);
+            [clearLbl setAutoresizingMask:NSViewMinXMargin];
+            [glassCard addSubview:clearLbl];
+
+            SSAlignedLabelView *frostedLbl = SSMakeAlignedLabel(
+                NSMakeRect(sliderX + stopW, 40, stopW, 16), @"Frosted", 10.5,
+                (glassStyle == 1) ? NSFontWeightSemibold : NSFontWeightRegular,
+                (glassStyle == 1) ? [NSColor labelColor] : [NSColor secondaryLabelColor], 1);
+            [frostedLbl setAutoresizingMask:NSViewMinXMargin];
+            [glassCard addSubview:frostedLbl];
+
+            SSAlignedLabelView *tintedLbl = SSMakeAlignedLabel(
+                NSMakeRect(sliderX + stopW * 2.0, 40, sliderW - stopW * 2.0, 16), @"Tinted", 10.5,
+                (glassStyle == 2) ? NSFontWeightSemibold : NSFontWeightRegular,
+                (glassStyle == 2) ? [NSColor labelColor] : [NSColor secondaryLabelColor], 2);
+            [tintedLbl setAutoresizingMask:NSViewMinXMargin];
+            [glassCard addSubview:tintedLbl];
+
+            [root addSubview:glassCard];
+            y += 80.0;
+        }
+
+        /* 5. Reduce Transparency Card (only shown when active theme supports transparency) */
+        if ([SSTheme activeThemeSupportsOption:@"backdropBlur"] &&
+            [SSTheme activeThemeSupportsOption:@"increaseContrast"]) {
+            SSFlippedView *rtCard = SSMakeCard(NSMakeRect(24, y, cardW, 48));
+            [rtCard addSubview:SSMakeLabel(NSMakeRect(16, 14, 260, 20), @"Reduce Transparency",
+                                           13.0, NSFontWeightMedium, [NSColor labelColor])];
+
+            NSSwitch *rtSw = SSMakeSwitch(NSMakeRect(cardW - 54, 13, 38, 22), reduceTransEnabled,
+                                          self, @selector(toggleReduceTransparency:));
+            [rtCard addSubview:rtSw];
+            self.reduceTransparencySwitch = rtSw;
+            [root addSubview:rtCard];
+            y += 62.0;
         }
     } else {
         /* Desktop Pictures section header + rounded aspect-fill wallpaper grid */
@@ -2279,11 +2331,9 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
 
 - (void)autoLoginToggled:(NSSwitch *)sender {
     if (geteuid() != 0) {
-        BOOL actual =
-            [[SSBackend sharedBackend] isAutoLoginEnabledForUser:self.userInfo.username];
+        BOOL actual = [[SSBackend sharedBackend] isAutoLoginEnabledForUser:self.userInfo.username];
         [sender setState:(actual ? NSControlStateValueOn : NSControlStateValueOff)];
-        [self.userStatusLabel
-            setStringValue:@"Automatic login requires administrator privileges."];
+        [self.userStatusLabel setStringValue:@"Automatic login requires administrator privileges."];
         SSPresentWindowForViewNow(self.rootView);
         return;
     }
@@ -2455,10 +2505,9 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     [pwBtn setEnabled:canAdminister];
     if (!canAdminister) {
         [pwBtn setToolTip:@"Requires administrator privileges."];
-        NSTextField *pwHint =
-            SSMakeLabel(NSMakeRect(180, 176, MAX(120.0, cardW - 196.0), 18),
-                        @"Requires administrator privileges.", 11.0,
-                        NSFontWeightRegular, [NSColor secondaryLabelColor]);
+        NSTextField *pwHint = SSMakeLabel(NSMakeRect(180, 176, MAX(120.0, cardW - 196.0), 18),
+                                          @"Requires administrator privileges.", 11.0,
+                                          NSFontWeightRegular, [NSColor secondaryLabelColor]);
         [pwHint setAutoresizingMask:NSViewWidthSizable];
         [profileCard addSubview:pwHint];
     }
@@ -2482,14 +2531,13 @@ static NSArray<NSString *> *SSSplitCSVOrSpaces(NSString *raw) {
     if (!canAdminister) {
         loginStatus = @"Automatic login requires administrator privileges.";
     } else if (autoOn) {
-        loginStatus = [NSString stringWithFormat:@"Automatic login is enabled for %@.",
-                                                 self.userInfo.username];
+        loginStatus = [NSString
+            stringWithFormat:@"Automatic login is enabled for %@.", self.userInfo.username];
     } else {
         loginStatus = @"Require password when signing in.";
     }
-    self.userStatusLabel =
-        SSMakeLabel(NSMakeRect(16, 34, cardW - 88, 18), loginStatus, 11.0, NSFontWeightRegular,
-                    [NSColor secondaryLabelColor]);
+    self.userStatusLabel = SSMakeLabel(NSMakeRect(16, 34, cardW - 88, 18), loginStatus, 11.0,
+                                       NSFontWeightRegular, [NSColor secondaryLabelColor]);
     [self.userStatusLabel setAutoresizingMask:NSViewWidthSizable];
     [loginCard addSubview:self.userStatusLabel];
 

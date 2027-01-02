@@ -20,6 +20,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE. */
 
 #import <AppKit/NSDisplay.h>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSDraggingManager.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSAlert.h>
@@ -1378,7 +1379,7 @@ static NSImage *W10SymbolImage(NSString *symbolName, CGFloat pointSize, NSColor 
         NSRect frame = NSMakeRect(0, 0, (CGFloat)dispW, (CGFloat)dispH);
         NSRect visFrame = frame;
         if (did == mainDisplay)
-            visFrame.size.height -= CA_MENUBAR_HEIGHT;
+            visFrame.size.height -= (CGFloat)[NSAppearance _harmonyMenuBarHeight];
         NSScreen *screen = nil;
         if (i < [_screens count]) {
             screen = [_screens objectAtIndex:i];

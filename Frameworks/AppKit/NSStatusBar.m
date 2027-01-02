@@ -8,6 +8,7 @@
 #import <AppKit/NSStatusBar.h>
 #import <AppKit/NSStatusItem.h>
 #import <AppKit/NSStatusItem+Private.h>
+#include <eden/HarmonyMetrics.h>
 #include <string.h>
 #include <unistd.h>
 #include <pthread.h>
@@ -189,7 +190,7 @@ static NSStatusBar *_statusBar = nil;
 }
 
 - (CGFloat)thickness {
-    return 26.0;
+    return HM_STATUS_BAR_THICKNESS_PT;
 }
 
 - (void)handleApplicationClose {

@@ -69,12 +69,12 @@ mkdir -p "$HOST_OUT"
 
 run_host_checks() {
     gate_info "[host] Running static analysis on ReportCrashMach.h & ReportCrash.c"
-    sh "$GATE_ROOT/tools/fleet/verify-code.sh" \
+    sh "$GATE_ROOT/tools/verify-code.sh" \
         "$MACH_HDR" "$RC_SRC" \
         || gate_die "[host] verify-code.sh static analysis failed"
 
     gate_info "[host] Running ASan/UBSan unit test on ReportCrashMach.h"
-    sh "$GATE_ROOT/tools/fleet/verify-code.sh" \
+    sh "$GATE_ROOT/tools/verify-code.sh" \
         --asan "$UNIT_SRC" -- "-I$GATE_ROOT/CoreServices/ReportCrash" -std=c11 \
         || gate_die "[host] verify-code.sh --asan unit test failed"
 

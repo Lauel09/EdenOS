@@ -168,6 +168,44 @@ static int dock_rpc_send(mach_port_t port, mach_msg_header_t *hdr, mach_msg_size
     (void)SLSSetWindowResolution(cid, wid, scale);
 }
 
++ (void)setWindowFramePx:(CGRect)framePx forWindow:(CGSWindowID)wid {
+    CGSConnectionID cid = [self connection];
+    if (cid == 0 || wid == 0 || framePx.size.width < 1.0 || framePx.size.height < 1.0) {
+        return;
+    }
+    CGPoint origin = CGPointMake(framePx.origin.x, framePx.origin.y);
+    (void)SLSMoveWindow(cid, wid, &origin);
+    CGRect shape = CGRectMake(0.0, 0.0, framePx.size.width, framePx.size.height);
+    CGSRegionRef rgn = NULL;
+    if (SLSNewRegionWithRect(&shape, &rgn) == kSLSErrorSuccess && rgn != NULL) {
+        (void)SLSSetWindowShape(cid, wid, 0.0f, 0.0f, rgn);
+        SLSReleaseRegion(rgn);
+    }
+}
+
++ (void)setWindowBackdrop:(CGSWindowID)wid
+                 material:(int32_t)material
+               appearance:(int32_t)appearance
+               blurRadius:(float)blurRadius
+             cornerRadius:(float)cornerRadius
+              tintOpacity:(float)tintOpacity {
+    CGSConnectionID cid = [self connection];
+    if (cid == 0 || wid == 0) {
+        return;
+    }
+    typedef int (*fn_set_backdrop)(CGSConnectionID, CGSWindowID, int32_t, int32_t, float, float,
+                                   float);
+    static fn_set_backdrop p_fn = NULL;
+    static int resolved = 0;
+    if (!resolved) {
+        resolved = 1;
+        p_fn = (fn_set_backdrop)dlsym(RTLD_DEFAULT, "SLSSetWindowBackdrop");
+    }
+    if (p_fn != NULL) {
+        (void)p_fn(cid, wid, material, appearance, blurRadius, cornerRadius, tintOpacity);
+    }
+}
+
 + (void)releaseWindow:(CGSWindowID)wid {
     CGSConnectionID cid = [self connection];
     if (cid == 0 || wid == 0) {

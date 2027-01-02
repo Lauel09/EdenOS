@@ -66,7 +66,9 @@ SKIP_PATTERNS = (
     # Vendored third-party CI / release / QA scaffolding (never invoked by EdenOS builds).
     "/.gitlab-ci/", "/libinput/", "/libpng/ci/", "/BATS Scripts/",
     "/old-launchd/", "/utils/ci/", "/utils/release/",
-    "/ggml/upstream/scripts/",
+    "/ggml/upstream/scripts/", "/ggml/upstream/src/ggml-et/",
+    # Vendored Apple Xcode build-phase scripts and GNU bash examples (not invoked by EdenOS builds).
+    "/xcodescripts/", "/GNU/bin/bash/examples/",
     # Vendored LLVM subprojects: read, never edited by this fork.
     "/llvm/llvm/", "/llvm/lldb/", "/llvm/clang/", "/llvm/compiler-rt/",
     "/llvm/lld/", "/llvm/libcxx/", "/llvm/libcxxabi/", "/llvm/openmp/",
@@ -87,6 +89,15 @@ ALLOWLIST = {
     "tools/edenOS_install.sh",
     # Vendored upstream expat maintainer QA helper (never run by EdenOS build).
     "contrib/expat/qa.sh",
+    # Our own in-tree newfs_msdos target Makefile (not a FreeBSD host tool).
+    "BSD/sbin/newfs_msdos/Makefile",
+    # Vendored Apple APSL-2.0 and upstream scripts (kept untouched per upstream hygiene).
+    "BSD/usr.sbin/syslogd/after_install.sh",
+    "CoreServices/WindowServer/libxkbcommon/tools/xkbcli-bash-completion.sh",
+    "Developer/Default.xctoolchain/bmake/os.sh",
+    "Developer/Default.xctoolchain/mig/mig.sh",
+    "Kernel/IOKitUser/DeviceMIG.sh",
+    "Kernel/xnu/config/list_supported.sh",
 }
 
 BUILD_FILES = (".mk", "Makefile", "makefile", "GNUmakefile")
