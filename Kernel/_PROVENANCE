@@ -4,11 +4,19 @@
 - xnu (SPDX:APSL-2.0), with the EdenOS changes on top. Left out: tests, doc.
 - libkmod and libkxld build sources in xnu/libkern.
 
-* Imported from GitHub: PureDarwin/PureDarwin.git
-* Commit: 03eebbd9
-- Parts of src/Kernel/xnu ported to xnu (SPDX:APSL-2.0): x2APIC, CPU start,
-  TSC synchronization, Intel stolen memory, CPU topology from APIC id shifts
-  (without the hybrid and Zhaoxin handling).
+* Imported from GitHub: freebsd/freebsd-src (https://github.com/freebsd/freebsd-src)
+* Commit: a2ed92a9b1aa97bf2b4f5c926096952f79041ae0
+* BSD-2-Clause and BSD-3-Clause. Notices are kept.
+- xnu/osfmk/i386/intel_stolen.c, intel_stolen_decode.h from
+  sys/x86/pci/pci_early_quirks.c and .h. Changed: configuration space is read
+  through ports before PCI is set up, the size functions take register values,
+  and the range is returned to i386_vm_init(), which removes it from usable
+  memory. Left out: the rest of the quirk framework.
+- xnu/osfmk/i386/intel_gfx_ids.h: the device ID lists of
+  sys/x86/pci/pci_early_quirks.h.
+- xnu/osfmk/i386/tsc_pit.c from sys/x86/isa/clock.c (8254 access) and
+  sys/x86/x86/tsc.c (measurement). Changed: the counter is programmed here and
+  the wait is bounded. Left out: DELAY, calibration against other timers.
 
 * Imported from GitHub: apple-oss-distributions/distribution-macOS.git
 * Branch: rel/macOS-12

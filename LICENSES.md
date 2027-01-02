@@ -10,9 +10,6 @@ EdenOS is derived from [ravynOS](https://github.com/ravynsoft/ravynos),
 imported at `b78040a57`. Files written by the ravynOS authors keep their
 original names and attribution.
 
-EdenOS also contains code from [PureDarwin](https://github.com/PureDarwin/PureDarwin).
-`Kernel/_PROVENANCE` names the parts.
-
 | Component | License (SPDX) | Evidence |
 |---|---|---|
 | Kernel/XNU, `Kernel/Extensions/*`, libkmod | APSL-2.0 (some APSL-1.1) | `Kernel/_PROVENANCE`; `@APPLE_OSREFERENCE_LICENSE_HEADER` in sources |
@@ -21,6 +18,7 @@ EdenOS also contains code from [PureDarwin](https://github.com/PureDarwin/PureDa
 | Eden VirtIO IOKit bridges and VirtIO device drivers: `Kernel/Extensions/IOVirtIOFamily`, `Kernel/Extensions/IOVirtIOBlock`, `Kernel/Extensions/IOVirtIOGPU`, `Kernel/Extensions/IOVirtIOFS`, `Kernel/Extensions/IOVirtIOSound` (non-`freebsd/` files) | MPL-2.0 | `Kernel/Extensions/IOVirtIOFamily/_PROVENANCE`, `Kernel/Extensions/IOVirtIOBlock/_PROVENANCE`, and `SPDX-License-Identifier` headers |
 | FreeBSD NVMe port in `Kernel/Extensions/IONVMEFamily` (`nvme*.c`, `nvme*.h`) with EdenOS IOKit/compat layer | BSD-2-Clause (FreeBSD copies); MPL-2.0 (EdenOS layer) | `Kernel/Extensions/IONVMEFamily/_PROVENANCE`; `SPDX-License-Identifier` and copyright lines in sources |
 | FreeBSD USB stack and xHCI driver: `Kernel/Extensions/IOUSBFamily/freebsd`, and the parts ported from `stand/kshim` in `compat/`, `glue/` (freebsd-src `23ad750008374f8906f1afb68acc1d2a2a24a5c5`) | BSD-2-Clause / BSD-3-Clause | `Kernel/Extensions/IOUSBFamily/_PROVENANCE` and per-file copyright/license headers |
+| FreeBSD Intel graphics stolen memory quirk and 8254 TSC measurement: `Kernel/xnu/osfmk/i386/{intel_stolen.c,intel_stolen_decode.h,intel_gfx_ids.h,tsc_pit.c}` (freebsd-src `a2ed92a9b1aa97bf2b4f5c926096952f79041ae0`) | BSD-2-Clause / BSD-3-Clause | `Kernel/_PROVENANCE` and per-file copyright/license headers |
 | Apple IOUSBFamily files in `Kernel/Extensions/IOUSBFamily/include` and `src` (those with Apple's license header; `USB.h` and `IOUSBLog.h` from apple-oss-distributions/IOUSBFamily tag `IOUSBFamily-560.4.2`, commit `aa1bde6708ab287ab8d5098287a957f5d34df372`) | APSL-2.0 | `Kernel/Extensions/IOUSBFamily/_PROVENANCE` and per-file license headers |
 | Libraries: Libsystem, libdispatch, dyld, libpthread, CommonCrypto, libplatform, libmalloc, libnotify, Libinfo | APSL-2.0 | `Libraries/_PROVENANCE` |
 | ICU (`Libraries/ICU`) | Unicode-3.0 | `Libraries/_PROVENANCE`, `Libraries/ICU/LICENSE` |

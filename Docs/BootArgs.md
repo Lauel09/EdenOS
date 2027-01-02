@@ -9,8 +9,8 @@ in `boot_args.CommandLine`, and publishes the same string as the
 `/chosen/boot-args` IODeviceTree property (`tools/bootloader/uefi_stub.c`).
 `sysctl kern.bootargs` returns that exact command line; the round trip is
 verified by `tools/tests/E6-bootargs-gate.sh` (out dir `out/E6-bootargs`).
-A short 8.3 name such as `BOOT-A~1.TXT` is not read — see
-`Docs/research/puredarwin-core.md` §3.1.
+A short 8.3 name such as `BOOT-A~1.TXT` is not read: the loader opens
+`\boot-args` by that name only.
 
 | Flag             | Description                                                |
 |------------------|------------------------------------------------------------|

@@ -323,7 +323,7 @@ EdenOS is an independent project. It is not affiliated with, endorsed by or spon
 
 ## About
 
-EdenOS is built by the **EdenOS contributors**. It is built on Apple's open-source XNU kernel and Darwin components. It began as a continuation of [ravynOS](https://github.com/ravynsoft/ravynos), and we are grateful to its authors. It also includes x86 kernel work from [PureDarwin](https://github.com/PureDarwin/PureDarwin). [LICENSES.md](LICENSES.md) lists the files. EdenOS is not endorsed by the ravynOS or PureDarwin projects.
+EdenOS is built by the **EdenOS contributors**. It is built on Apple's open-source XNU kernel and Darwin components. It began as a continuation of [ravynOS](https://github.com/ravynsoft/ravynos), and we are grateful to its authors. [LICENSES.md](LICENSES.md) lists the licences. EdenOS is not endorsed by the ravynOS project.
 
 - [Releases](https://github.com/Lauel09/EdenOS/releases)
 - [Issues](https://github.com/Lauel09/EdenOS/issues)

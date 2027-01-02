@@ -271,7 +271,7 @@ Kernel (XNU):                    [ Kernel/Extensions/apfs/apfs.kext ]
 | **`blacktop/go-apfs`** | `https://github.com/blacktop/go-apfs` | `Apache-2.0` | Pure Go, actively maintained (`v1.0.37`), R/O parser (spec 2020-06-22, `decmpfs`, sealed volumes) | **Reference/Test Oracle Only** — Read-only Go; cannot embed in C11 XNU kext. Useful as an independent read-only cross-check tool if desired. |
 | **`pomologie/apfs`** | `https://github.com/pomologie/apfs` | `Apache-2.0` | Rust (`no_std`), early-stage R/O reader (NXSB, checkpoint maps, Fletcher-64, basic reads) | **Not Suitable** — Read-only, Rust toolchain not used in XNU kext build, early stage. |
 | **`go-darwin/apfs`** | `https://github.com/go-darwin/apfs` | `BSD-3-Clause` | Go syscall wrappers (`clonefile`) | **Not Suitable** — Userspace Go wrappers only, no filesystem implementation. |
-| **FreeBSD / NetBSD / Haiku / PureDarwin** | N/A | N/A | No production permissive R/W APFS kernel driver exists in any BSD/Haiku/PureDarwin tree. | Confirms clean-room `MPL-2.0` C11 `libapfs` is the only viable permissive path. |
+| **FreeBSD / NetBSD / Haiku** | N/A | N/A | No production permissive R/W APFS kernel driver exists in any BSD/Haiku tree. | Confirms clean-room `MPL-2.0` C11 `libapfs` is the only viable permissive path. |
 
 ### 3.3 Zero-Duplication Reuse of In-Tree Permissive Libraries
 - **Decompression (`com.apple.decmpfs`):** Link directly against `contrib/lzfse/` (`BSD-3-Clause`) and `Libraries/zlib/` (`Zlib` 1.3.2) in userspace, and compile the existing in-tree `lzfse`/`lzvn` and `zlib` inflate sources (no duplicate vendoring) into `apfs.kext` (or share XNU's built-in `libkern/zlib`).

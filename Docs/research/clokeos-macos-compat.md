@@ -27,7 +27,7 @@ Documents read in full and what each contributes:
 | Doc | Contribution |
 |---|---|
 | `kernel-20.6.md` | kernel-collection build recipe, host-clang traps, fileset header size |
-| `pd26.md` | PureDarwin 26.5 base (xnu-12377), framework-layout clash, Swift overlay staging, PD traps |
+| `pd26.md` | Darwin 25.5 base (xnu-12377), framework-layout clash, Swift overlay staging, PD traps |
 | `fundus.md` | Finder clone on Cocotron: Open/Save panel bridging, drag-and-drop, measured AppKit semantics |
 | `logic-dyld.md` | chained fixups, `minos`/SDK acceptance, libSystem symbol floor, Carbon/CoreServices stubs |
 | `logic-libsystem.md` | 549-symbol libSystem gap list, workgroups, dispatch, availability functions, libobjc patch |
@@ -55,8 +55,8 @@ and `swift/patches` (isa mask, deployment target).
 
 ### 1.1 Base and kernel build
 
-- Base is PureDarwin 20.5 (`Darwin 20.5.0`, xnu-7195) on ClokeOS 3, moving to
-  PureDarwin 26.5 (xnu-12377.121.6, Darwin 25.5) in ClokeOS 4.
+- Base is a Darwin 20.5 system (`Darwin 20.5.0`, xnu-7195) on ClokeOS 3, moving to
+  an xnu-12377.121.6 (Darwin 25.5) one in ClokeOS 4.
 - There is **no runtime kext loading**: `kextload`/`kmutil` do not exist; kexts
   are linked into one prelinked kernel collection (`MH_FILESET`) before boot.
   A driver "exists" only if it is in that collection's kext list.
@@ -80,7 +80,7 @@ and `swift/patches` (isa mask, deployment target).
   With `user_timebase` at 0xC090 left 0, libSystem asks the kernel via
   `mach_absolute_time` (Mach trap -3) instead of reading the commpage — a
   workable fallback but a timing-behaviour difference.
-- PureDarwin's arm64 kernel in the VM has **39-bit user addresses only**:
+- ClokeOS's arm64 kernel in the VM has **39-bit user addresses only**:
   `mmap` above 2^39 succeeds and the first access *hangs the process* rather
   than faulting. Any JIT/emulator window must be validated to lie below that.
 - The x86_64 commpage address (`0x7fffffe00000`, top 2 MiB below 2^47) is not
@@ -125,7 +125,7 @@ its hard boundary.
   `uname -a` reporting the host kernel.
 - Pthread primitives are kernel-visible and versioned: psynch mutex/cond/rw
   calls must return Apple's `updatebits`/sequence semantics, or libpthread
-  corrupts its own lock words. PureDarwin's libpthread also has an
+  corrupts its own lock words. The base system's libpthread also has an
   `__ulock_wait/wake` mutex backend selected by `PTHREAD_MUTEX_USE_ULOCK=1`;
   an emulator that implements only ulock gets plain mutexes but not recursive
   or error-checking ones (those take the psynch path).
@@ -239,14 +239,14 @@ Two behavioural traps inside that list:
 
 ### 2.3 Two CoreFoundations in one process (the deepest structural trap)
 
-- PureDarwin's own daemons and its AppKit use `/usr/lib/libCoreFoundation.dylib`
+- The base system's own daemons and its AppKit use `/usr/lib/libCoreFoundation.dylib`
   and `/usr/lib/libFoundation.dylib`; Darling's frameworks define the same
   class names. Putting Darling's CF at the real
   `/System/Library/Frameworks/CoreFoundation.framework` breaks the daemons, so
   Mac apps were started with `DYLD_FRAMEWORK_PATH` pointing at a private
   directory instead.
 - Any process that ends up with both (because a system library pulls the
-  PureDarwin one) gets duplicate `__NSCFType`, `__NSCFNumber`,
+  base system's one) gets duplicate `__NSCFType`, `__NSCFNumber`,
   `__NSCFBoolean`; ObjC keeps the first registration and the loser's
   subclass is abstract. The visible symptom was
   `-[NSNumber objCType] requires a subclass implementation` thrown during a
@@ -260,7 +260,7 @@ Two behavioural traps inside that list:
 ### 2.4 Framework layout: `Versions/C` vs `Versions/A`
 
 - Mac binaries link `/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit`
-  and `.../Foundation.framework/Versions/C/Foundation`. PureDarwin's own
+  and `.../Foundation.framework/Versions/C/Foundation`. The base system's own
   AppKit is `Versions/A` and its Foundation is a flat
   `/usr/lib/libFoundation.dylib`, which is how a launcher can tell a "Mac app"
   from a native one by reading load commands (dyld keeps the tail after
@@ -271,7 +271,7 @@ Two behavioural traps inside that list:
 
 ### 2.5 ObjC runtime details that break real apps
 
-- **`__DATA_CONST` writes.** `objc4-781` (PureDarwin 20.5) rewrites protocol
+- **`__DATA_CONST` writes.** `objc4-781` (Darwin 20.5) rewrites protocol
   and class references in place when the same protocol/class exists in several
   images. Binaries built with current SDKs place `__objc_protorefs` and class
   refs in `__DATA_CONST`, which dyld makes read-only after binding; the write

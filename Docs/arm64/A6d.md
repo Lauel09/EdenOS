@@ -232,7 +232,7 @@ the sysroot — do not restore it. Request filed at
 Inc. All rights reserved.` string (kxld_copyright.c) for kexts
 declaring `com.apple.kpi.private`, unless `__RAVYNOS__` is defined
 (:7771). Several staged kexts would fail that string check on a
-stock kernel (corecrypto PureDarwin 2017, IOHIDFamily
+stock kernel (corecrypto 2017, IOHIDFamily
 `$(IOHIDFAMILY_COPYRIGHT)` unexpanded, IOGOPFramebuffer, IOUSBFamily).
 In the current arm64 kernel it cannot fire, verified by binary
 inspection of sha a1e77a88...:
