@@ -1,11 +1,12 @@
 /*
- * IOUSBFamily.cpp - globals declared in USBTracepoints.h. Zero defaults:
- * no tracepoints, no debug logging, until a boot-arg/sysctl sets flags.
+ * SPDX-License-Identifier: MPL-2.0
+ * Contributor name: Siddharth Upadhyay
+ * Contributor email: siddharthu333@gmail.com
+ * Year: 2027
+ *
+ * The trace flags the USBTrace macros test. No tracepoint is enabled.
  */
 
 #include <IOKit/usb/USBTracepoints.h>
 
 UInt32 gUSBStackDebugFlags = 0;
-UInt32 gEHCIBandwidthLogLevel = 0;
-UInt32 gEHCIRLvalue = 0;
-UInt32 gXHCIEPlimit = 0;

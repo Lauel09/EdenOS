@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * NEON-cgdisplay-probe.c -- Host-vs-guest differential probe for CANON Phase 4D(a):
  * CGMainDisplayID, CGDisplayBounds, CGGetActiveDisplayList backed by SkyLight
- * (no ravynOS rpc.h WindowServer dependency; runtime display geometry).
+ * (no EdenOS rpc.h WindowServer dependency; runtime display geometry).
  *
  * Built once on macOS arm64 against real CoreGraphics/SkyLight and run
  * unmodified in EdenOS guest. Every NEON-CGD-CHK line checks deterministic

@@ -1,4 +1,4 @@
-/* ravynOS NSCache, clean-room from the public Foundation/NSCache.h interface
+/* EdenOS NSCache, clean-room from the public Foundation/NSCache.h interface
    and host behaviour probes. */
 #include <os/lock.h>
 #import <Foundation/NSCache.h>

@@ -12,7 +12,7 @@ ifeq ($(ARCH),arm64)
   OBJ_ARCH := arm64
   TARGET_TRIPLE := arm64-apple-darwin19
   ARCH_FLAGS := -arch arm64
-  SDKROOT ?= $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+  SDKROOT ?= $(or $(realpath $(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include/../..),$(BUILD_ROOT)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk)
 else ifneq ($(filter $(ARCH),amd64 x86_64),)
   OBJ_ARCH := amd64
   TARGET_TRIPLE := x86_64-apple-darwin19

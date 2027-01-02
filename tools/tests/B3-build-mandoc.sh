@@ -99,7 +99,7 @@ INSTALL_MAN	= install -m 0444
 INSTALL_DATA	= install -m 0444
 LN		= ln -f
 EOF
-# mandoc's read.c uses zlib.h; the SDK lacks it, so use the ravyn compat copy.
+# mandoc's read.c uses zlib.h; the SDK lacks it, so use the Eden compat copy.
 printf 'CFLAGS\t\t+= -I%s/contrib/libarchive/compat\n' "$ROOT" >> "$OBJ/Makefile.local"
 
 # mandoc's Makefile has "Makefile.local config.h: configure $(TESTSRCS)" with
@@ -110,7 +110,7 @@ printf 'CFLAGS\t\t+= -I%s/contrib/libarchive/compat\n' "$ROOT" >> "$OBJ/Makefile
 # prerequisite so the check passes deterministically (sprint-10 D5 finding).
 touch "$OBJ/Makefile.local" "$OBJ/config.h"
 # The checked-in config.h sets HAVE_ENDIAN, so mandoc includes <endian.h>
-# expecting be32toh/htobe32 macros there. The ravyn SDK <endian.h> is the
+# expecting be32toh/htobe32 macros there. The Eden SDK <endian.h> is the
 # Carbon header without them; <sys/endian.h> provides them as macros
 # (__DARWIN_OSSwapInt*, little-endian targets). Flip the copied config.
 sed -i '' -e 's/^#define HAVE_ENDIAN 1$/#undef HAVE_ENDIAN/' "$OBJ/config.h"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /*
- * C71CommonNumerics.c - CommonNumerics CRC family for ravynOS.
+ * C71CommonNumerics.c - CommonNumerics CRC family for EdenOS.
  *
  * API: Developer/Default.xctoolchain/include/Private/CommonCrypto/CommonCRC.h
  * (CNCRC, CNCRCInit, CNCRCUpdate, CNCRCFinal, CNCRCRelease, CNCRCWeakTest,

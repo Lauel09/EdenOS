@@ -154,8 +154,6 @@ typedef uint64_t vm_paddr_t;
 typedef uintptr_t vm_offset_t;
 typedef uint64_t bus_addr_t;
 typedef uint64_t bus_size_t;
-typedef int64_t  intmax_t;
-typedef uint64_t uintmax_t;
 typedef int64_t  off_t;
 typedef int      boolean_t;
 

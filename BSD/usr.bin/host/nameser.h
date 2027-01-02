@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
  * Compat shim: Apple's <resolv.h> includes <nameser.h>, whose declarations
- * live in <arpa/nameser.h> on ravynOS.  The macOS SDK ships the same wrapper.
+ * live in <arpa/nameser.h> on EdenOS.  The macOS SDK ships the same wrapper.
  */
 #ifndef _B86_NAMESER_H_
 #define _B86_NAMESER_H_

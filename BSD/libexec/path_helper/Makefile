@@ -5,7 +5,7 @@
 # shell.  Install the binary and its /etc configuration into the sysroot, from
 # where tools/xnu-boot.sh stages usr/libexec and private/etc into the image.
 SUBDIR =
-# Apple source is kept verbatim (APSL header above); ravyn's world-wide
+# Apple source is kept verbatim (APSL header above); Eden's world-wide
 # -Werror + WARNS=6 rejects its const-qualified string literals.  Imported
 # source uses the same local policy as libexec/getty, not a global CFLAGS hack.
 MK_WERROR = no

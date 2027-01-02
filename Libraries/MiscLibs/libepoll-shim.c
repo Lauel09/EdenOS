@@ -1,5 +1,5 @@
 /*
- * libepoll-shim.c: Minimal epoll shim on top of kqueue for ravynOS
+ * libepoll-shim.c: Minimal epoll shim on top of kqueue for EdenOS
  *
  * Provides epoll_create1, epoll_ctl, epoll_wait using kqueue underneath.
  * Sufficient for libinput's event loop.

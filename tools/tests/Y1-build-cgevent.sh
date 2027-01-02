@@ -15,7 +15,7 @@ SL_FW=$SYSROOT/System/Library/PrivateFrameworks/SkyLight.framework
 MIN=10.15
 
 echo "Y1: compiling CGEvent.m"
-"$TOOLS/clang" -c -g -D__ravynos__ -DTARGET_OS_MAC=1 -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
+"$TOOLS/clang" -c -g -D__edenos__ -D__ravynos__ -DTARGET_OS_MAC=1 -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
   -fblocks -I"$CG_SRC" -I"$CG_OBJ" \
   -Wno-implicit-function-declaration \
   -o "$CG_OBJ/CGEvent.o" "$CG_SRC/CGEvent.m"

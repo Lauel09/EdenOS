@@ -35,7 +35,7 @@
 #if __has_include(<xpc/xpc.h>)
 #import <xpc/xpc.h>
 #endif
-#if defined(__RAVYNOS__) && __has_include(<Foundation/Foundation.h>)
+#if (defined(__EDENOS__) || defined(__RAVYNOS__)) && __has_include(<Foundation/Foundation.h>)
 /* Targeted Foundation headers: the umbrella currently pulls headers whose
    AE dependencies are absent from the SDK (Foundation is another lane's). */
 #import <Foundation/NSObject.h>
@@ -439,7 +439,7 @@ static pthread_once_t z2Once = PTHREAD_ONCE_INIT;
 static void Z2InitType(void) { z2TypeID = _CFRuntimeRegisterClass(&Z2SurfaceClass); }
 extern int _CFRuntimeRegisterObjCClass(CFTypeID typeID, uintptr_t cls) __attribute__((weak));
 static void Z2RegisterFace(void) {
-#if defined(__RAVYNOS__)
+#if (defined(__EDENOS__) || defined(__RAVYNOS__))
     if (&_CFRuntimeRegisterObjCClass && z2TypeID != _kCFRuntimeNotATypeID) {
         Class cls = objc_getClass("IOSurface");
         if (cls) _CFRuntimeRegisterObjCClass(z2TypeID, (uintptr_t)cls);
@@ -2960,7 +2960,7 @@ kern_return_t IOSurfaceSetYCbCrMatrix(IOSurfaceRef b, uint64_t matrix) {
    one object, as on Apple.  +allocWithZone: returns a CF instance and the
    init methods fill it in place.  Not compiled into host (Apple SDK) builds,
    where the system IOSurface class provides the face. */
-#if defined(__RAVYNOS__) && __has_include(<Foundation/Foundation.h>) && __has_include(<objc/runtime.h>)
+#if (defined(__EDENOS__) || defined(__RAVYNOS__)) && __has_include(<Foundation/Foundation.h>) && __has_include(<objc/runtime.h>)
 static BOOL Z2Adopt(__IOSurface *dst, IOSurfaceRef ref) {
     __IOSurface *src = (__IOSurface *)ref;
     dst->_id = src->_id;

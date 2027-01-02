@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# xcode-select(1) for ravynOS: print or change the active developer directory.
+# xcode-select(1) for EdenOS: print or change the active developer directory.
 # The developer directory is $DEVELOPER_DIR, else /var/db/xcode_select_link,
 # else an installed Xcode, else the Command Line Tools, as on macOS.
 # Host-pinned by tools/tests/B67-probe.sh.

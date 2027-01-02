@@ -4,7 +4,7 @@
  * Host:   clang -framework ApplicationServices -o Y1-cgprobe Y1-cgprobe.c
  * Guest:  built into the sysroot by Y1-build-cgevent.sh / Y1-cggate.sh
  */
-#ifdef __ravynos__
+#if defined(__edenos__) || defined(__ravynos__)
 #include <CoreGraphics/CGGeometry.h>
 #include <CoreGraphics/CGEvent.h>
 #else

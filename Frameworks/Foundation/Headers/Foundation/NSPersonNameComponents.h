@@ -1,4 +1,4 @@
-/* ravynOS NSPersonNameComponents: API per macOS SDK
+/* EdenOS NSPersonNameComponents: API per macOS SDK
    Foundation/NSPersonNameComponents.h. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>

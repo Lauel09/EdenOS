@@ -1,7 +1,7 @@
 /*
  * Y9-host-cf.m -- host-built CoreFoundation / Foundation CLI for the M5 gate.
  *
- * Built with Apple's SDK/toolchain for x86_64 (not the ravyn SDK) and copied
+ * Built with Apple's SDK/toolchain for x86_64 (not the Eden SDK) and copied
  * into the guest unchanged.  Exercises CFStringCreateWithFormat, NSArray and
  * NSDictionary -description, and NSFileManager.  All output lines are prefixed
  * "Y9F:" so a serial gate can extract exactly the program output.

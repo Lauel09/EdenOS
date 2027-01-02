@@ -1,4 +1,4 @@
-/* ravynOS NSDateInterval, clean-room from the public SDK header and host behaviour. */
+/* EdenOS NSDateInterval, clean-room from the public SDK header and host behaviour. */
 #import <Foundation/NSDateInterval.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>

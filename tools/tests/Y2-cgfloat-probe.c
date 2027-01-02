@@ -1,8 +1,8 @@
 /*
- * Y2 item 0 gate: compile unchanged for the macOS host and the ravynOS guest.
+ * Y2 item 0 gate: compile unchanged for the macOS host and the EdenOS guest.
  *
  * CGFloat is an ABI type: on 64-bit Apple it is double, so CGPoint/CGSize are
- * 16 bytes and CGRect/CGAffineTransform are 32/48 bytes.  The old ravyn header
+ * 16 bytes and CGRect/CGAffineTransform are 32/48 bytes.  The old Eden header
  * made them float (8/16/24 bytes), garbling every geometry argument passed
  * between a real Mac binary and the frameworks.  These lines are observations
  * of the public CoreGraphics headers only; no closed binary was inspected.

@@ -10,7 +10,7 @@
  *     (ANSI X9.63 KDF), RFC 8018 (PBKDF2).
  *
  * No corecrypto source was read, compiled or linked.  The MAC primitives are
- * the ravyn-original CCHmac in C10CommonCrypto.c; one-shot digests are from
+ * the EdenOS-original CCHmac in C10CommonCrypto.c; one-shot digests are from
  * X4CommonDigest.c.
  */
 #include <stddef.h>

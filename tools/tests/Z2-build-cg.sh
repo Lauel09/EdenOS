@@ -28,7 +28,7 @@ done
 
 echo "Z2: recompiling CGContext.m / CGShading.m with CGFloat ABI"
 for src in CGContext CGShading; do
-    "$TOOLS/clang" -c -g -D__ravynos__ -fblocks -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
+    "$TOOLS/clang" -c -g -D__edenos__ -D__ravynos__ -fblocks -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
       -I"$ROOT/Frameworks" -I"$ROOT/Frameworks/OpenGL/include" \
       -I"$CG_SRC" -I"$ROOT/Frameworks/Onyx2D" \
       -I"$ROOT/CoreServices" -I"$CG_OBJ" -Wno-implicit-function-declaration \

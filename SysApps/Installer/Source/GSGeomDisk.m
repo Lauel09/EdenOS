@@ -361,7 +361,7 @@ NSString *formatMediaSize(long bytes) {
 -(void)copyFilesystem {
 #ifdef __RAVYNOS__
     int fd = open("/tmp/excludes", O_CREAT|O_RDWR, 0644);
-    const char *str = "/dev\n/proc\n/tmp\n/Applications/Utilities/Install ravynOS.app\n";
+    const char *str = "/dev\n/proc\n/tmp\n/Applications/Utilities/Install EdenOS.app\n";
     write(fd, str, strlen(str));
     close(fd);
     _runCommand("/usr/bin/cpdup","-uIof -X/tmp/excludes / /tmp/pool",_delegate);

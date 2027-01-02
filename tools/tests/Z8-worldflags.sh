@@ -11,7 +11,7 @@
 #   CoreServices/WindowServer/Makefile:27 MK_WERROR= no
 # A private helper must match its component, not be uniformly strict: adding
 # -Werror to the framework helpers made them stricter than world and broke the
-# build on ravyn-original warnings.  Conversely w3-build.sh used to append
+# build on EdenOS-original warnings.  Conversely w3-build.sh used to append
 # -Wno-error to a BSD leaf build, letting a change pass the helper that world
 # rejected -- three sprints running.
 #

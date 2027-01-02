@@ -18,7 +18,7 @@ OBJS=	${SRCS:S|.c$|.o|g:S|^|${MAKEOBJDIR}/|g}
 MK_WERROR=	no
 WARNS=		1
 SYSROOT=	--sysroot=${EDEN_SDKROOT}
-CFLAGS+=	${SYSROOT} -D__ravynos__ -D_GNU_SOURCE -std=c11 \
+CFLAGS+=	${SYSROOT} -D__edenos__ -D__ravynos__ -D_GNU_SOURCE -std=c11 \
 		-I${.CURDIR}/include -I${.CURDIR}/src -I${MAKEOBJDIR} \
 		-I${MAKEOBJDIR}/xkbcomp -I${MAKEOBJDIR}/compose \
 		-I${.CURDIR}/src/xkbcomp/eden-generated -Wno-everything

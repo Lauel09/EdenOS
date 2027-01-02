@@ -4,7 +4,7 @@
 <dict>
 	<key>CFBundleName</key><string>Y9HostApp</string>
 	<key>CFBundleDisplayName</key><string>Y9HostApp</string>
-	<key>CFBundleIdentifier</key><string>org.ravynos.Y9HostApp</string>
+	<key>CFBundleIdentifier</key><string>org.edenos.Y9HostApp</string>
 	<key>CFBundleVersion</key><string>1.0</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleSignature</key><string>OBJC</string>

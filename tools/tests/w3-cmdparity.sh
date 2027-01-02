@@ -249,7 +249,7 @@ for start, idx in begins:
         # but never strip pure leading whitespace from aligned output.
         m = re.match(r"^[echo ]{0,6}W?3?\$?\(?\(?6?\*?7?\)?\)?", s)
         # Z4: only strip this head when it is actually glued to a marker
-        # fragment.  Previously "hello ravyn world" matched "he" and the
+        # fragment.  previously "hello ravyn world" matched "he" and the
         # first two bytes of real output were dropped (gzcat/fold DIFFs).
         if (m and m.end() >= 2 and s[:m.end()].strip() and
                 m.end() < len(s) and s[m.end()] in "W3$("):
@@ -390,7 +390,7 @@ for n, (name, cmd) in enumerate(cmds):
     h = fmt_norm(name, norm(host_out, True))
     g = fmt_norm(name, norm(guest_out, False))
     if name == "sw_vers":
-        # Values are OS-specific (macOS vs ravynOS); only the three-line
+        # Values are OS-specific (macOS vs EdenOS); only the three-line
         # tab-aligned format must match Apple's.
         pat = r"^(ProductName|ProductVersion|BuildVersion):[ \t]+.*$"
         h = re.sub(pat, r"\1: VAL", h, flags=re.M)

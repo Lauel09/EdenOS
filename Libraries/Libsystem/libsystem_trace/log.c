@@ -56,7 +56,7 @@
  * /var/log/system.log.  Call the legacy symbol so os_log messages are
  * readable there.  Apple: libsystem_asl syslog.c (syslog_legacy /
  * syslog_os_log). */
-extern void ravyn_syslog_legacy(int, const char*, ...) __asm__("_syslog");
+extern void eden_syslog_legacy(int, const char*, ...) __asm__("_syslog");
 #include <mach/mach_time.h>
 #include <mach-o/loader.h>
 #include <objc/runtime.h>

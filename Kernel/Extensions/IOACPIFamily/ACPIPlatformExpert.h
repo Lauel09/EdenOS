@@ -292,6 +292,8 @@ public:
     virtual IOReturn deregisterInterruptController(OSSymbol *name) APPLE_KEXT_OVERRIDE;
 #endif
     IOReturn handleInterrupt(void *refCon, IOService *nub, int source);
+    /* The processor nubs found in the MADT, the boot processor first. */
+    OSArray * getCPUArray(void) const { return cpuArray; }
 };
 
 #endif /* ! _IOKIT_APPLEI386PLATFORM_H */

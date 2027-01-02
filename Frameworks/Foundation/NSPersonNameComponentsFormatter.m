@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* ravynOS NSPersonNameComponentsFormatter: clean-room from the public SDK
+/* EdenOS NSPersonNameComponentsFormatter: clean-room from the public SDK
    header and en_US host behaviour probes (tools/tests/F42-probe/person.m).
    Only the en name order is measured; other locales fall back to en. */
 #import <Foundation/NSPersonNameComponentsFormatter.h>

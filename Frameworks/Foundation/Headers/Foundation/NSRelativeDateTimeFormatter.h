@@ -1,4 +1,4 @@
-/* ravynOS NSRelativeDateTimeFormatter: API per macOS SDK
+/* EdenOS NSRelativeDateTimeFormatter: API per macOS SDK
    Foundation/NSRelativeDateTimeFormatter.h. */
 #import <Foundation/NSFormatter.h>
 #import <Foundation/NSDate.h>

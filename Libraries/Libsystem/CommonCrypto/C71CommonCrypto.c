@@ -1,5 +1,5 @@
 /*
- * C71CommonCrypto.c - clean-room libcommonCrypto breadth for ravynOS:
+ * C71CommonCrypto.c - clean-room libcommonCrypto breadth for EdenOS:
  * CCBigNum*I is in D4BNapi.c; here CCCryptorChaCha20 (RFC 8439 sec. 2.3/2.4),
  * CCCryptorChaCha20Poly1305OneshotEncrypt/Decrypt (RFC 8439 sec. 2.8),
  * CC_MD4/MD5Final (RFC 1320), and CCCKG/CCCKG2 collaborative key generation.
@@ -13,7 +13,7 @@
  * arithmetic on the D4BN clean-room bignum.  Apple's corecrypto source was
  * never opened, read, compiled or linked; no Apple vendored lib/*.c was
  * compiled.  CC_MD5 one-shot and CCECCryptorCreateFromData/ImportKey are the
- * in-tree ravyn-original implementations.
+ * in-tree EdenOS-original implementations.
  *
  * CKG wire formats were decoded from host-probe outputs (commitment and
  * public/private key components are host-observable): v1 commitment is

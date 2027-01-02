@@ -17,7 +17,7 @@
 #include <string.h>
 #include <zlib.h>
 
-#if defined(__RAVYNOS__)
+#if (defined(__EDENOS__) || defined(__RAVYNOS__))
 #import <Onyx2D/O2ColorSpace.h>
 #import <CoreGraphics/CGColorConversionInfo.h>
 #endif
@@ -471,7 +471,7 @@ int main(void)
                        i, fOut[i][0], fOut[i][1], fOut[i][2]);
             }
             int fp16OK = 1;
-#if defined(__RAVYNOS__)
+#if (defined(__EDENOS__) || defined(__RAVYNOS__))
             uint16_t hIn[4][4];
             for (int i = 0; i < 4; i++)
                 for (int ch = 0; ch < 4; ch++)
@@ -562,7 +562,7 @@ int main(void)
             /* BGRA8 + RGBA16F + RGB10A2 (guest ColorSync supports all 4 directly;
              * host macOS ColorSyncTransformConvert is tested on ARGB8 + RGBA8) */
             int bgraOK = 1, f16OK = 1, r10OK = 1;
-#if defined(__RAVYNOS__)
+#if (defined(__EDENOS__) || defined(__RAVYNOS__))
             const uint8_t bgraIn[2][4] = {
                 {   0,   0, 255, 0x77 }, /* pure red, alpha=0x77 */
                 { 255, 128,  64, 0xCC },
@@ -662,7 +662,7 @@ int main(void)
                 }
                 CGColorSpaceRef cs = CGColorSpaceCreateWithICCData(d);
                 if (cs) {
-#if defined(__RAVYNOS__)
+#if (defined(__EDENOS__) || defined(__RAVYNOS__))
                     fuzz_ok = 0;
 #endif
                     CGColorSpaceRelease(cs);
@@ -673,7 +673,7 @@ int main(void)
         }
 
         /* 6. GPU export API (EdenOS guest: 3x3 linear matrix + 33^3 FP16 3D LUT + cache) */
-#if defined(__RAVYNOS__)
+#if (defined(__EDENOS__) || defined(__RAVYNOS__))
         if (pP3 && pSRGB) {
             ColorSyncTransformRef xf = make_xform(pP3, pSRGB,
                                                   kColorSyncRenderingIntentRelative, NULL);
@@ -776,7 +776,7 @@ int main(void)
             CGColorSpaceRef csP3   = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
             CGColorConversionInfoRef info = CGColorConversionInfoCreate(csSRGB, csP3);
             int okConv = (info != NULL);
-#if defined(__RAVYNOS__)
+#if (defined(__EDENOS__) || defined(__RAVYNOS__))
             if (info) {
                 uint8_t srcPx[4] = { 255, 0, 0, 255 };
                 uint8_t dstPx[4] = { 0, 0, 0, 0 };
@@ -807,7 +807,7 @@ int main(void)
             if (dcs) CGColorSpaceRelease(dcs);
             check_cond("CGDISPLAY_COPY_COLORSPACE", dcsOK, "valid RGB space with ICC data");
 
-#if defined(__RAVYNOS__)
+#if (defined(__EDENOS__) || defined(__RAVYNOS__))
             int gammaOK = 1;
             CGGammaValue rIn[256], gIn[256], bIn[256];
             CGGammaValue rOut[256], gOut[256], bOut[256];

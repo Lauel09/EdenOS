@@ -40,7 +40,7 @@
 #include "libkern/OSAtomic.h"
 #include "../OSAtomicFifo.h"
 
-/* ravyn arm64 cpu_capabilities.h lacks the commpage-text offsets;
+/* Eden arm64 cpu_capabilities.h lacks the commpage-text offsets;
  * host arm64 libsystem_platform disasm: Enqueue = pfz_base+0,
  * Dequeue = pfz_base+4. */
 #ifndef _COMM_PAGE_TEXT_ATOMIC_ENQUEUE

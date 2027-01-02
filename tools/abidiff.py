@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the symbols exported by ravynOS dylibs against Apple's SDK .tbd files.
+"""Compare the symbols exported by EdenOS dylibs against Apple's SDK .tbd files.
 
 For every dylib in a sysroot we read its LC_ID_DYLIB install name, locate the
 SDK .tbd with the same install name, and diff the x86_64 export sets:
@@ -116,7 +116,7 @@ def build_sdk_index(sdk):
 
 
 # --------------------------------------------------------------------------
-# Ravyn dylib discovery / export extraction
+# Eden dylib discovery / export extraction
 # --------------------------------------------------------------------------
 def install_name_of(path):
     out = run("otool", "-l", path)

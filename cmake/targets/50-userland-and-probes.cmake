@@ -174,7 +174,7 @@ if(EXISTS "${_ws_src}/main.m")
         "${_appkit_hdr}"
     )
     target_compile_options(WindowServer PRIVATE
-        -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread
+        -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__edenos__ -D__ravynos__ -pthread
         "-mmacos-version-min=${EDEN_MACOS_VERSION_MIN}"
         "--sysroot=${EDEN_SDKROOT}"
     )
@@ -482,8 +482,8 @@ add_custom_command(
 )
 add_custom_target(eden-configd DEPENDS "${_configd_bin}" "${_configd_plist}")
 
-set(_ifnamer_bin "${EDEN_SYSROOT}/usr/libexec/ravyn-ifnamer")
-set(_ifnamer_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.ravyn.ifnamer.plist")
+set(_ifnamer_bin "${EDEN_SYSROOT}/usr/libexec/eden-ifnamer")
+set(_ifnamer_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.edenos.ifnamer.plist")
 add_custom_command(
     OUTPUT "${_ifnamer_bin}" "${_ifnamer_plist}"
     COMMAND ${EDEN_GMAKE} -C "${CMAKE_SOURCE_DIR}/Kernel/Extensions/IONetworkingFamily/ifnamer"
@@ -493,9 +493,9 @@ add_custom_command(
     DEPENDS
         "${CMAKE_SOURCE_DIR}/Kernel/Extensions/IONetworkingFamily/ifnamer/Makefile"
         "${CMAKE_SOURCE_DIR}/Kernel/Extensions/IONetworkingFamily/ifnamer/eden-ifnamer.c"
-        "${CMAKE_SOURCE_DIR}/SystemLibrary/LaunchDaemons/org.ravyn.ifnamer.plist"
+        "${CMAKE_SOURCE_DIR}/SystemLibrary/LaunchDaemons/org.edenos.ifnamer.plist"
         CoreFoundation
-    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging ravyn-ifnamer"
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Building and staging eden-ifnamer"
 )
 add_custom_target(eden-ifnamer DEPENDS "${_ifnamer_bin}" "${_ifnamer_plist}")
 

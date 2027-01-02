@@ -5,7 +5,7 @@ ARCH ?= arm64
 BUILD_DIR := $(abspath $(CURDIR)/../../../../build)
 EDEN_ROOT := $(abspath $(CURDIR)/../../..)
 TC := $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SDK_ARM64 := $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+SDK_ARM64 := $(or $(realpath $(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/EdenOS-arm64.sdk/usr/include/../..),$(BUILD_DIR)/Developer/Platforms/EdenOS.platform/Developer/SDKs/ravynOS-arm64.sdk)
 
 ifeq ($(ARCH),arm64)
   SYSROOT_DIR := $(BUILD_DIR)/sysroot-arm64
