@@ -1508,46 +1508,73 @@ void DAUnregisterApprovalCallback(DASessionRef session, void *callback, void *co
  * Local Approval Check Helper
  * ========================================================================= */
 
+typedef struct {
+    void *fn;
+    void *ctx;
+    void *blk;
+} da_approval_snap_t;
+
 static DADissenterRef da_check_local_approvals(DASessionRef session,
                                                da_cb_kind_t kind,
                                                DADiskRef disk) {
     if (!session || !disk) return NULL;
     CFDictionaryRef desc = NULL;
-    bool desc_loaded = false;
-    DADissenterRef dissenter = NULL;
+    bool need_desc = false;
+
+    pthread_mutex_lock(&session->lock);
+    for (da_callback_entry_t *cb = session->callbacks; cb; cb = cb->next) {
+        if (cb->kind == kind && cb->match && CFDictionaryGetCount(cb->match) > 0) {
+            need_desc = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&session->lock);
+
+    if (need_desc) {
+        desc = DADiskCopyDescription(disk);
+    }
+
+    da_approval_snap_t *snap = NULL;
+    size_t count = 0;
+    size_t cap = 0;
 
     pthread_mutex_lock(&session->lock);
     for (da_callback_entry_t *cb = session->callbacks; cb; cb = cb->next) {
         if (cb->kind != kind) continue;
         if (cb->match && CFDictionaryGetCount(cb->match) > 0) {
-            if (!desc_loaded) {
-                pthread_mutex_unlock(&session->lock);
-                desc = DADiskCopyDescription(disk);
-                desc_loaded = true;
-                pthread_mutex_lock(&session->lock);
-            }
-            if (!da_desc_matches(desc, cb->match)) continue;
+            if (!desc || !da_desc_matches(desc, cb->match)) continue;
         }
-        void *fn = cb->fn;
-        void *ctx = cb->context;
-        void *blk = cb->block ? Block_copy(cb->block) : NULL;
-        pthread_mutex_unlock(&session->lock);
-
-        if (blk) {
-            dissenter = ((DADissenterRef (^)(DADiskRef))blk)(disk);
-            Block_release(blk);
-        } else if (fn) {
-            dissenter = ((DADiskMountApprovalCallback)fn)(disk, ctx);
+        if (count == cap) {
+            size_t new_cap = cap ? cap * 2 : 8;
+            da_approval_snap_t *next_snap =
+                (da_approval_snap_t *)realloc(snap, new_cap * sizeof(*snap));
+            if (!next_snap) break;
+            snap = next_snap;
+            cap = new_cap;
         }
-        if (dissenter) {
-            if (desc) CFRelease(desc);
-            return dissenter;
-        }
-        pthread_mutex_lock(&session->lock);
+        snap[count].fn = cb->fn;
+        snap[count].ctx = cb->context;
+        snap[count].blk = cb->block ? Block_copy(cb->block) : NULL;
+        count++;
     }
     pthread_mutex_unlock(&session->lock);
+
+    DADissenterRef dissenter = NULL;
+    for (size_t i = 0; i < count; i++) {
+        if (!dissenter) {
+            if (snap[i].blk) {
+                dissenter = ((DADissenterRef (^)(DADiskRef))snap[i].blk)(disk);
+            } else if (snap[i].fn) {
+                dissenter = ((DADiskMountApprovalCallback)snap[i].fn)(disk, snap[i].ctx);
+            }
+        }
+        if (snap[i].blk) {
+            Block_release(snap[i].blk);
+        }
+    }
+    free(snap);
     if (desc) CFRelease(desc);
-    return NULL;
+    return dissenter;
 }
 
 /* =========================================================================
