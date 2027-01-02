@@ -24,6 +24,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreFoundation/CFPreferences.h>
 #import <langinfo.h>
+#import <xlocale.h>
 #import <stdlib.h>
 #import <string.h>
 
@@ -387,76 +388,77 @@ static CFStringRef udCFAppIDForDomain(NSString *name) {
     
     const char *lstr = [[[[NSLocale currentLocale] localeIdentifier]
         stringByAppendingString:@".UTF-8"] UTF8String];
-    char *current = setlocale(LC_ALL, NULL);
-    setlocale(LC_ALL, lstr);
+    locale_t loc = (lstr != NULL) ? newlocale(LC_ALL_MASK, lstr, NULL) : NULL;
+    locale_t queryLoc = (loc != NULL) ? loc : LC_GLOBAL_LOCALE;
     
     // long day names
     NSMutableArray *arr = [NSMutableArray arrayWithCapacity:7];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(DAY_1)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(DAY_2)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(DAY_3)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(DAY_4)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(DAY_5)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(DAY_6)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(DAY_7)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(DAY_1, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(DAY_2, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(DAY_3, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(DAY_4, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(DAY_5, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(DAY_6, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(DAY_7, queryLoc)]];
     [dict setObject:arr forKey:NSWeekDayNameArray];
 
     // short day names
     arr = [NSMutableArray arrayWithCapacity:7];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABDAY_1)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABDAY_2)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABDAY_3)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABDAY_4)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABDAY_5)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABDAY_6)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABDAY_7)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABDAY_1, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABDAY_2, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABDAY_3, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABDAY_4, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABDAY_5, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABDAY_6, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABDAY_7, queryLoc)]];
     [dict setObject:arr forKey:NSShortWeekDayNameArray];
 
     // long month names
     arr = [NSMutableArray arrayWithCapacity:12];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(MON_1)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(MON_2)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(MON_3)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(MON_4)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(MON_5)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(MON_6)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(MON_7)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(MON_8)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(MON_9)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(MON_10)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(MON_11)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(MON_12)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(MON_1, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(MON_2, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(MON_3, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(MON_4, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(MON_5, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(MON_6, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(MON_7, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(MON_8, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(MON_9, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(MON_10, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(MON_11, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(MON_12, queryLoc)]];
     [dict setObject:arr forKey:NSMonthNameArray];
 
     // short month names
     arr = [NSMutableArray arrayWithCapacity:12];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABMON_1)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABMON_2)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABMON_3)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABMON_4)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABMON_5)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABMON_6)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABMON_7)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABMON_8)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABMON_9)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABMON_10)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABMON_11)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(ABMON_12)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABMON_1, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABMON_2, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABMON_3, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABMON_4, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABMON_5, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABMON_6, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABMON_7, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABMON_8, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABMON_9, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABMON_10, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABMON_11, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(ABMON_12, queryLoc)]];
     [dict setObject:arr forKey:NSShortMonthNameArray];
 
-    [dict setObject:[NSString stringWithUTF8String:nl_langinfo(T_FMT)]
+    [dict setObject:[NSString stringWithUTF8String:nl_langinfo_l(T_FMT, queryLoc)]
         forKey:NSTimeFormatString];
-    [dict setObject:[NSString stringWithUTF8String:nl_langinfo(D_FMT)]
+    [dict setObject:[NSString stringWithUTF8String:nl_langinfo_l(D_FMT, queryLoc)]
         forKey:NSDateFormatString];
-    [dict setObject:[NSString stringWithUTF8String:nl_langinfo(D_T_FMT)]
+    [dict setObject:[NSString stringWithUTF8String:nl_langinfo_l(D_T_FMT, queryLoc)]
         forKey:NSTimeDateFormatString];
 
     arr = [NSMutableArray arrayWithCapacity:2];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(AM_STR)]];
-    [arr addObject:[NSString stringWithUTF8String:nl_langinfo(PM_STR)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(AM_STR, queryLoc)]];
+    [arr addObject:[NSString stringWithUTF8String:nl_langinfo_l(PM_STR, queryLoc)]];
     [dict setObject:arr forKey:NSAMPMDesignation];
 
-    setlocale(LC_ALL, current);
+    if (loc != NULL)
+        freelocale(loc);
 
    [_domains setObject:[NSMutableDictionary dictionary]
                 forKey:NSRegistrationDomain];

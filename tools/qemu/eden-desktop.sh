@@ -628,7 +628,6 @@ if [ "$NEED_STAGE" -eq 1 ]; then
             "$STAGE_ROOT/Applications/HBPhase4Cocoa.app" \
             "$STAGE_ROOT/Applications/WMAlpha.app" \
             "$STAGE_ROOT/Applications/WMBeta.app" \
-            "$STAGE_ROOT/Applications/Y9-HostApp.app" \
             "$STAGE_ROOT/Applications"/HB-*.app
         if [ "${EDEN_KEEP_TEST_APPS:-0}" != 1 ]; then
             rm -rf "$STAGE_ROOT/Applications/Alacritty.app"

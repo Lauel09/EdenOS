@@ -52,7 +52,6 @@ for _arch in $GATE_ARCHES; do
     grep -q 'WMBeta.app' "$GATE_ROOT/tools/qemu/eden-desktop.sh" || gate_die "WMBeta.app exclusion missing"
     grep -q 'HB-L5-StoryboardGate.app' "$GATE_ROOT/tools/qemu/eden-desktop.sh" || gate_die "HB-L5-StoryboardGate.app exclusion missing"
     grep -q 'HBPhase4Cocoa.app' "$GATE_ROOT/tools/qemu/eden-desktop.sh" || gate_die "HBPhase4Cocoa.app exclusion missing"
-    grep -q 'Y9-HostApp.app' "$GATE_ROOT/tools/qemu/eden-desktop.sh" || gate_die "Y9-HostApp.app exclusion missing"
     grep -q 'MODE_STAMP=' "$GATE_ROOT/tools/qemu/eden-desktop.sh" || gate_die "MODE_STAMP missing in eden-desktop.sh"
 done
 

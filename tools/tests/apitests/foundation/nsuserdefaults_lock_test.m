@@ -6,6 +6,7 @@
 // defaults safe while other threads read and write.
 
 #import <Foundation/Foundation.h>
+#include <locale.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -264,6 +265,16 @@ int main(void) {
     check("concurrent_set_read", __sync_add_and_fetch(&gWorkersDone, 0) == 8);
 
     [ud removePersistentDomainForName:suite];
+
+    /* #333: initializing NSUserDefaults must not mutate the process C locale. */
+    const char *locBefore = setlocale(LC_ALL, NULL);
+    char savedLoc[128];
+    snprintf(savedLoc, sizeof(savedLoc), "%s", locBefore ? locBefore : "");
+    NSUserDefaults *freshUD = [[NSUserDefaults alloc] init];
+    const char *locAfter = setlocale(LC_ALL, NULL);
+    check("locale_unchanged_after_init", locAfter != NULL && strcmp(savedLoc, locAfter) == 0);
+    [freshUD release];
+
     printf("FAILS=%d\n", g_fails);
     printf("FND-NSUSERDEFAULTS-LOCK-PROBE-DONE\n");
     [pool drain];

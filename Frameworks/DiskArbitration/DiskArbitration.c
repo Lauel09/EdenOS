@@ -126,9 +126,9 @@ typedef struct da_rl_event {
     struct da_rl_event *next;
 } da_rl_event_t;
 
-struct __DASession {
-    CFRuntimeBase cfBase;
+typedef struct da_session_core {
     pthread_mutex_t lock;
+    int refcount;
     dispatch_queue_t queue;
     CFRunLoopRef run_loop;
     CFStringRef run_loop_mode;
@@ -137,17 +137,23 @@ struct __DASession {
     da_rl_event_t *rl_tail;
     da_callback_entry_t *callbacks;
     int evt_fd;
+    int approval_fd;
+    bool invalidated;
+} da_session_core_t;
+
+struct __DASession {
+    CFRuntimeBase cfBase;
+    da_session_core_t *core;
     pthread_t evt_thread;
     bool evt_thread_started;
-    int approval_fd;
     pthread_t approval_thread;
     bool approval_thread_started;
-    bool invalidated;
 };
 
 struct __DADisk {
     CFRuntimeBase cfBase;
     DASessionRef session;
+    da_session_core_t *core;
     char bsd_name[64];
     CFDictionaryRef cached_desc;
     DADiskOptions options;
@@ -349,18 +355,53 @@ static bool da_keys_intersect_watch(CFArrayRef changed, CFArrayRef watch) {
  * CFRuntime Classes & Initialization
  * ========================================================================= */
 
+static da_session_core_t *da_core_create(void) {
+    da_session_core_t *core = (da_session_core_t *)calloc(1, sizeof(*core));
+    if (!core) return NULL;
+    pthread_mutex_init(&core->lock, NULL);
+    core->refcount = 1;
+    core->evt_fd = -1;
+    core->approval_fd = -1;
+    return core;
+}
+
+static da_session_core_t *da_core_retain(da_session_core_t *core) {
+    if (core) {
+        __atomic_add_fetch(&core->refcount, 1, __ATOMIC_RELAXED);
+    }
+    return core;
+}
+
+static void da_core_release(da_session_core_t *core) {
+    if (!core) return;
+    if (__atomic_sub_fetch(&core->refcount, 1, __ATOMIC_ACQ_REL) == 0) {
+        pthread_mutex_destroy(&core->lock);
+        free(core);
+    }
+}
+
+static const void *da_core_cf_retain(const void *info) {
+    return da_core_retain((da_session_core_t *)info);
+}
+
+static void da_core_cf_release(const void *info) {
+    da_core_release((da_session_core_t *)info);
+}
+
+static bool da_core_schedule_work(da_session_core_t *core, void (^work)(void));
 static void da_session_schedule_work(DASessionRef session, void (^work)(void));
 
 static void da_rl_source_perform(void *info) {
-    DASessionRef session = (DASessionRef)info;
+    da_session_core_t *core = (da_session_core_t *)info;
+    if (!core) return;
     for (;;) {
-        pthread_mutex_lock(&session->lock);
-        da_rl_event_t *ev = session->rl_head;
+        pthread_mutex_lock(&core->lock);
+        da_rl_event_t *ev = core->rl_head;
         if (ev) {
-            session->rl_head = ev->next;
-            if (!session->rl_head) session->rl_tail = NULL;
+            core->rl_head = ev->next;
+            if (!core->rl_head) core->rl_tail = NULL;
         }
-        pthread_mutex_unlock(&session->lock);
+        pthread_mutex_unlock(&core->lock);
         if (!ev) break;
         if (ev->work) {
             ev->work();
@@ -372,17 +413,20 @@ static void da_rl_source_perform(void *info) {
 
 static void da_session_finalize(CFTypeRef cf) {
     DASessionRef s = (DASessionRef)cf;
-    pthread_mutex_lock(&s->lock);
-    s->invalidated = true;
-    int fd = s->evt_fd;
-    s->evt_fd = -1;
+    da_session_core_t *core = s->core;
+    if (!core) return;
+
+    pthread_mutex_lock(&core->lock);
+    core->invalidated = true;
+    int fd = core->evt_fd;
+    core->evt_fd = -1;
     bool join_thread = s->evt_thread_started;
     s->evt_thread_started = false;
-    int afd = s->approval_fd;
-    s->approval_fd = -1;
+    int afd = core->approval_fd;
+    core->approval_fd = -1;
     bool join_approval = s->approval_thread_started;
     s->approval_thread_started = false;
-    pthread_mutex_unlock(&s->lock);
+    pthread_mutex_unlock(&core->lock);
 
     if (fd >= 0) {
         shutdown(fd, SHUT_RDWR);
@@ -399,34 +443,34 @@ static void da_session_finalize(CFTypeRef cf) {
         pthread_join(s->approval_thread, NULL);
     }
 
-    pthread_mutex_lock(&s->lock);
-    if (s->queue) {
-        dispatch_release(s->queue);
-        s->queue = NULL;
+    pthread_mutex_lock(&core->lock);
+    if (core->queue) {
+        dispatch_release(core->queue);
+        core->queue = NULL;
     }
-    if (s->rl_source) {
-        CFRunLoopSourceInvalidate(s->rl_source);
-        CFRelease(s->rl_source);
-        s->rl_source = NULL;
+    if (core->rl_source) {
+        CFRunLoopSourceInvalidate(core->rl_source);
+        CFRelease(core->rl_source);
+        core->rl_source = NULL;
     }
-    if (s->run_loop) {
-        CFRelease(s->run_loop);
-        s->run_loop = NULL;
+    if (core->run_loop) {
+        CFRelease(core->run_loop);
+        core->run_loop = NULL;
     }
-    if (s->run_loop_mode) {
-        CFRelease(s->run_loop_mode);
-        s->run_loop_mode = NULL;
+    if (core->run_loop_mode) {
+        CFRelease(core->run_loop_mode);
+        core->run_loop_mode = NULL;
     }
-    da_rl_event_t *ev = s->rl_head;
+    da_rl_event_t *ev = core->rl_head;
     while (ev) {
         da_rl_event_t *nx = ev->next;
         if (ev->work) Block_release(ev->work);
         free(ev);
         ev = nx;
     }
-    s->rl_head = s->rl_tail = NULL;
+    core->rl_head = core->rl_tail = NULL;
 
-    da_callback_entry_t *cb = s->callbacks;
+    da_callback_entry_t *cb = core->callbacks;
     while (cb) {
         da_callback_entry_t *nx = cb->next;
         if (cb->match) CFRelease(cb->match);
@@ -435,9 +479,11 @@ static void da_session_finalize(CFTypeRef cf) {
         free(cb);
         cb = nx;
     }
-    s->callbacks = NULL;
-    pthread_mutex_unlock(&s->lock);
-    pthread_mutex_destroy(&s->lock);
+    core->callbacks = NULL;
+    pthread_mutex_unlock(&core->lock);
+
+    s->core = NULL;
+    da_core_release(core);
 }
 
 static void da_disk_finalize(CFTypeRef cf) {
@@ -449,6 +495,10 @@ static void da_disk_finalize(CFTypeRef cf) {
     if (d->session) {
         CFRelease(d->session);
         d->session = NULL;
+    }
+    if (d->core) {
+        da_core_release(d->core);
+        d->core = NULL;
     }
 }
 
@@ -568,43 +618,52 @@ static void da_ensure_init(void) {
  * Session Work Scheduling & Background Event Thread
  * ========================================================================= */
 
-static void da_session_schedule_work(DASessionRef session, void (^work)(void)) {
-    if (!session || !work) return;
-    pthread_mutex_lock(&session->lock);
-    if (session->invalidated) {
-        pthread_mutex_unlock(&session->lock);
-        return;
+static bool da_core_schedule_work(da_session_core_t *core, void (^work)(void)) {
+    if (!core || !work) return false;
+    pthread_mutex_lock(&core->lock);
+    if (core->invalidated) {
+        pthread_mutex_unlock(&core->lock);
+        return false;
     }
-    if (session->queue) {
-        dispatch_queue_t q = session->queue;
+    if (core->queue) {
+        dispatch_queue_t q = core->queue;
         dispatch_retain(q);
-        pthread_mutex_unlock(&session->lock);
+        pthread_mutex_unlock(&core->lock);
         dispatch_async(q, work);
         dispatch_release(q);
-        return;
+        return true;
     }
-    if (session->run_loop && session->rl_source) {
+    if (core->run_loop && core->rl_source) {
         da_rl_event_t *ev = (da_rl_event_t *)calloc(1, sizeof(*ev));
-        if (ev) {
-            ev->work = Block_copy(work);
-            if (session->rl_tail) session->rl_tail->next = ev;
-            else session->rl_head = ev;
-            session->rl_tail = ev;
-            CFRunLoopSourceSignal(session->rl_source);
-            CFRunLoopWakeUp(session->run_loop);
+        if (!ev) {
+            pthread_mutex_unlock(&core->lock);
+            return false;
         }
-        pthread_mutex_unlock(&session->lock);
-        return;
+        ev->work = Block_copy(work);
+        if (core->rl_tail) core->rl_tail->next = ev;
+        else core->rl_head = ev;
+        core->rl_tail = ev;
+        CFRunLoopSourceSignal(core->rl_source);
+        CFRunLoopWakeUp(core->run_loop);
+        pthread_mutex_unlock(&core->lock);
+        return true;
     }
-    pthread_mutex_unlock(&session->lock);
+    pthread_mutex_unlock(&core->lock);
     /* Fallback if unscheduled: invoke asynchronously on global queue so callers don't deadlock */
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), work);
+    return true;
 }
 
-static DADiskRef da_disk_create_internal(CFAllocatorRef allocator,
-                                         DASessionRef session,
-                                         const char *bsd_name,
-                                         CFDictionaryRef snapshot_desc) {
+static void da_session_schedule_work(DASessionRef session, void (^work)(void)) {
+    if (!session || !session->core) return;
+    (void)da_core_schedule_work(session->core, work);
+}
+
+static DADiskRef da_disk_create_with_core(CFAllocatorRef allocator,
+                                          DASessionRef session,
+                                          da_session_core_t *core,
+                                          const char *bsd_name,
+                                          CFDictionaryRef snapshot_desc) {
     da_ensure_init();
     char norm[64];
     if (!da_normalize_bsd_name(bsd_name, norm, sizeof(norm))) return NULL;
@@ -616,6 +675,10 @@ static DADiskRef da_disk_create_internal(CFAllocatorRef allocator,
 
     if (session) {
         disk->session = (DASessionRef)CFRetain(session);
+        if (!core) core = session->core;
+    }
+    if (core) {
+        disk->core = da_core_retain(core);
     }
     snprintf(disk->bsd_name, sizeof(disk->bsd_name), "%s", norm);
     if (snapshot_desc) {
@@ -625,90 +688,124 @@ static DADiskRef da_disk_create_internal(CFAllocatorRef allocator,
     return disk;
 }
 
-static void da_session_deliver_event(DASessionRef session,
+static DADiskRef da_disk_create_internal(CFAllocatorRef allocator,
+                                         DASessionRef session,
+                                         const char *bsd_name,
+                                         CFDictionaryRef snapshot_desc) {
+    return da_disk_create_with_core(allocator, session, session ? session->core : NULL,
+                                    bsd_name, snapshot_desc);
+}
+
+static void da_session_deliver_event(da_session_core_t *core,
                                      uint32_t evt_type,
                                      const char *bsd_name,
                                      CFDictionaryRef desc,
                                      CFArrayRef changed_keys) {
-    if (!session || !bsd_name || !desc) return;
+    if (!core || !bsd_name || !desc) return;
 
-    CFRetain(session);
+    pthread_mutex_lock(&core->lock);
+    bool stopped = core->invalidated;
+    pthread_mutex_unlock(&core->lock);
+    if (stopped) return;
+
+    da_core_retain(core);
     CFRetain(desc);
     if (changed_keys) CFRetain(changed_keys);
     char *bsd_copy = strdup(bsd_name);
 
-    da_session_schedule_work(session, ^{
-        DADiskRef disk = bsd_copy ? da_disk_create_internal(kCFAllocatorDefault, session, bsd_copy, desc) : NULL;
-        free(bsd_copy);
-        if (disk) {
-            /* Snapshot matching callbacks under lock */
-            pthread_mutex_lock(&session->lock);
-            size_t cap = 16, count = 0;
-            da_callback_entry_t *snap = (da_callback_entry_t *)malloc(cap * sizeof(*snap));
-            for (da_callback_entry_t *cb = session->callbacks; cb; cb = cb->next) {
-                bool want = false;
-                if (evt_type == DA_EVT_DISK_APPEARED && cb->kind == DA_CB_APPEARED) want = true;
-                else if (evt_type == DA_EVT_DISK_DISAPPEARED && cb->kind == DA_CB_DISAPPEARED) want = true;
-                else if (evt_type == DA_EVT_DISK_DESC_CHANGED && cb->kind == DA_CB_DESC_CHANGED) want = true;
-                if (!want) continue;
-                if (!da_desc_matches(desc, cb->match)) continue;
-                if (evt_type == DA_EVT_DISK_DESC_CHANGED &&
-                    !da_keys_intersect_watch(changed_keys, cb->watch)) continue;
-                if (count == cap) {
-                    cap *= 2;
-                    snap = (da_callback_entry_t *)realloc(snap, cap * sizeof(*snap));
+    bool scheduled = da_core_schedule_work(core, ^{
+        pthread_mutex_lock(&core->lock);
+        bool inv = core->invalidated;
+        pthread_mutex_unlock(&core->lock);
+        if (!inv) {
+            DADiskRef disk = bsd_copy ? da_disk_create_with_core(kCFAllocatorDefault, NULL, core, bsd_copy, desc) : NULL;
+            if (disk) {
+                /* Snapshot matching callbacks under lock */
+                pthread_mutex_lock(&core->lock);
+                size_t cap = 16, count = 0;
+                da_callback_entry_t *snap = NULL;
+                if (!core->invalidated) {
+                    snap = (da_callback_entry_t *)malloc(cap * sizeof(*snap));
+                    if (snap) {
+                        for (da_callback_entry_t *cb = core->callbacks; cb; cb = cb->next) {
+                            bool want = false;
+                            if (evt_type == DA_EVT_DISK_APPEARED && cb->kind == DA_CB_APPEARED) want = true;
+                            else if (evt_type == DA_EVT_DISK_DISAPPEARED && cb->kind == DA_CB_DISAPPEARED) want = true;
+                            else if (evt_type == DA_EVT_DISK_DESC_CHANGED && cb->kind == DA_CB_DESC_CHANGED) want = true;
+                            if (!want) continue;
+                            if (!da_desc_matches(desc, cb->match)) continue;
+                            if (evt_type == DA_EVT_DISK_DESC_CHANGED &&
+                                !da_keys_intersect_watch(changed_keys, cb->watch)) continue;
+                            if (count == cap) {
+                                size_t next_cap = cap * 2;
+                                da_callback_entry_t *next_snap =
+                                    (da_callback_entry_t *)realloc(snap, next_cap * sizeof(*snap));
+                                if (!next_snap) break;
+                                snap = next_snap;
+                                cap = next_cap;
+                            }
+                            snap[count] = *cb;
+                            if (snap[count].block) snap[count].block = Block_copy(cb->block);
+                            count++;
+                        }
+                    }
                 }
-                snap[count] = *cb;
-                if (snap[count].block) snap[count].block = Block_copy(cb->block);
-                count++;
-            }
-            pthread_mutex_unlock(&session->lock);
+                pthread_mutex_unlock(&core->lock);
 
-            for (size_t i = 0; i < count; i++) {
-                if (evt_type == DA_EVT_DISK_APPEARED) {
-                    if (snap[i].block) {
-                        ((void (^)(DADiskRef))snap[i].block)(disk);
-                    } else if (snap[i].fn) {
-                        ((DADiskAppearedCallback)snap[i].fn)(disk, snap[i].context);
+                for (size_t i = 0; i < count; i++) {
+                    if (evt_type == DA_EVT_DISK_APPEARED) {
+                        if (snap[i].block) {
+                            ((void (^)(DADiskRef))snap[i].block)(disk);
+                        } else if (snap[i].fn) {
+                            ((DADiskAppearedCallback)snap[i].fn)(disk, snap[i].context);
+                        }
+                    } else if (evt_type == DA_EVT_DISK_DISAPPEARED) {
+                        if (snap[i].block) {
+                            ((void (^)(DADiskRef))snap[i].block)(disk);
+                        } else if (snap[i].fn) {
+                            ((DADiskDisappearedCallback)snap[i].fn)(disk, snap[i].context);
+                        }
+                    } else if (evt_type == DA_EVT_DISK_DESC_CHANGED) {
+                        CFArrayRef keys_arg = changed_keys;
+                        if (!keys_arg) {
+                            keys_arg = CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
+                        } else {
+                            CFRetain(keys_arg);
+                        }
+                        if (snap[i].block) {
+                            ((void (^)(DADiskRef, CFArrayRef))snap[i].block)(disk, keys_arg);
+                        } else if (snap[i].fn) {
+                            ((DADiskDescriptionChangedCallback)snap[i].fn)(disk, keys_arg, snap[i].context);
+                        }
+                        CFRelease(keys_arg);
                     }
-                } else if (evt_type == DA_EVT_DISK_DISAPPEARED) {
-                    if (snap[i].block) {
-                        ((void (^)(DADiskRef))snap[i].block)(disk);
-                    } else if (snap[i].fn) {
-                        ((DADiskDisappearedCallback)snap[i].fn)(disk, snap[i].context);
-                    }
-                } else if (evt_type == DA_EVT_DISK_DESC_CHANGED) {
-                    CFArrayRef keys_arg = changed_keys;
-                    if (!keys_arg) {
-                        keys_arg = CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
-                    } else {
-                        CFRetain(keys_arg);
-                    }
-                    if (snap[i].block) {
-                        ((void (^)(DADiskRef, CFArrayRef))snap[i].block)(disk, keys_arg);
-                    } else if (snap[i].fn) {
-                        ((DADiskDescriptionChangedCallback)snap[i].fn)(disk, keys_arg, snap[i].context);
-                    }
-                    CFRelease(keys_arg);
+                    if (snap[i].block) Block_release(snap[i].block);
                 }
-                if (snap[i].block) Block_release(snap[i].block);
+                free(snap);
+                CFRelease(disk);
             }
-            free(snap);
-            CFRelease(disk);
         }
+        free(bsd_copy);
         if (changed_keys) CFRelease(changed_keys);
         CFRelease(desc);
-        CFRelease(session);
+        da_core_release(core);
     });
+
+    if (!scheduled) {
+        free(bsd_copy);
+        if (changed_keys) CFRelease(changed_keys);
+        CFRelease(desc);
+        da_core_release(core);
+    }
 }
 
 static void *da_session_event_thread(void *arg) {
-    DASessionRef session = (DASessionRef)arg;
+    da_session_core_t *core = (da_session_core_t *)arg;
     for (;;) {
-        pthread_mutex_lock(&session->lock);
-        bool stop = session->invalidated;
-        int fd = session->evt_fd;
-        pthread_mutex_unlock(&session->lock);
+        pthread_mutex_lock(&core->lock);
+        bool stop = core->invalidated;
+        int fd = core->evt_fd;
+        pthread_mutex_unlock(&core->lock);
         if (stop || fd < 0) break;
 
         da_msg_hdr_t hdr;
@@ -743,7 +840,7 @@ static void *da_session_event_thread(void *arg) {
             if (CFStringGetCString(bsd_s, bsd, sizeof(bsd), kCFStringEncodingUTF8)) {
                 CFDictionaryRef live = da_desc_from_wire(wire);
                 if (live) {
-                    da_session_deliver_event(session, hdr.type, bsd, live,
+                    da_session_deliver_event(core, hdr.type, bsd, live,
                         (keys && CFGetTypeID(keys) == CFArrayGetTypeID()) ? keys : NULL);
                     CFRelease(live);
                 }
@@ -751,16 +848,20 @@ static void *da_session_event_thread(void *arg) {
         }
         CFRelease(evt);
     }
+    da_core_release(core);
     return NULL;
 }
 
+static DADissenterRef da_check_local_approvals_core(da_session_core_t *core,
+                                                    da_cb_kind_t kind,
+                                                    DADiskRef disk);
 static DADissenterRef da_check_local_approvals(DASessionRef session,
                                                da_cb_kind_t kind,
                                                DADiskRef disk);
 
-static uint32_t da_session_approval_mask_locked(DASessionRef session) {
+static uint32_t da_session_approval_mask_locked(da_session_core_t *core) {
     uint32_t mask = 0;
-    for (da_callback_entry_t *cb = session->callbacks; cb; cb = cb->next) {
+    for (da_callback_entry_t *cb = core->callbacks; cb; cb = cb->next) {
         if (cb->kind == DA_CB_MOUNT_APPROVAL) mask |= DA_APPROVAL_MOUNT;
         else if (cb->kind == DA_CB_UNMOUNT_APPROVAL) mask |= DA_APPROVAL_UNMOUNT;
         else if (cb->kind == DA_CB_EJECT_APPROVAL) mask |= DA_APPROVAL_EJECT;
@@ -769,12 +870,12 @@ static uint32_t da_session_approval_mask_locked(DASessionRef session) {
 }
 
 static void *da_session_approval_thread(void *arg) {
-    DASessionRef session = (DASessionRef)arg;
+    da_session_core_t *core = (da_session_core_t *)arg;
     for (;;) {
-        pthread_mutex_lock(&session->lock);
-        bool stop = session->invalidated;
-        int fd = session->approval_fd;
-        pthread_mutex_unlock(&session->lock);
+        pthread_mutex_lock(&core->lock);
+        bool stop = core->invalidated;
+        int fd = core->approval_fd;
+        pthread_mutex_unlock(&core->lock);
         if (stop || fd < 0) break;
 
         da_msg_hdr_t hdr;
@@ -820,12 +921,12 @@ static void *da_session_approval_thread(void *arg) {
                         empty_desc = CFDictionaryCreate(kCFAllocatorDefault, NULL, NULL, 0,
                             &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
                     }
-                    DADiskRef disk = da_disk_create_internal(kCFAllocatorDefault, session, bsd,
-                                                             live ? live : empty_desc);
+                    DADiskRef disk = da_disk_create_with_core(kCFAllocatorDefault, NULL, core, bsd,
+                                                              live ? live : empty_desc);
                     if (live) CFRelease(live);
                     if (empty_desc) CFRelease(empty_desc);
                     if (disk) {
-                        DADissenterRef ds = da_check_local_approvals(session, kind, disk);
+                        DADissenterRef ds = da_check_local_approvals_core(core, kind, disk);
                         if (ds) {
                             status = (int32_t)DADissenterGetStatus(ds);
                             if (status == kDAReturnSuccess) status = kDAReturnBusy;
@@ -858,19 +959,21 @@ static void *da_session_approval_thread(void *arg) {
             CFRelease(pdata);
         }
     }
+    da_core_release(core);
     return NULL;
 }
 
 static void da_session_sync_approvals(DASessionRef session) {
-    if (!session) return;
-    pthread_mutex_lock(&session->lock);
-    if (session->invalidated) {
-        pthread_mutex_unlock(&session->lock);
+    if (!session || !session->core) return;
+    da_session_core_t *core = session->core;
+    pthread_mutex_lock(&core->lock);
+    if (core->invalidated) {
+        pthread_mutex_unlock(&core->lock);
         return;
     }
-    uint32_t mask = da_session_approval_mask_locked(session);
+    uint32_t mask = da_session_approval_mask_locked(core);
     if (mask == 0 && !session->approval_thread_started) {
-        pthread_mutex_unlock(&session->lock);
+        pthread_mutex_unlock(&core->lock);
         return;
     }
 
@@ -884,7 +987,7 @@ static void da_session_sync_approvals(DASessionRef session) {
     CFDataRef pdata = da_serialize_plist(req);
     CFRelease(req);
     if (!pdata) {
-        pthread_mutex_unlock(&session->lock);
+        pthread_mutex_unlock(&core->lock);
         return;
     }
 
@@ -910,13 +1013,15 @@ static void da_session_sync_approvals(DASessionRef session) {
                     }
                 }
                 if (ack_ok) {
-                    session->approval_fd = fd;
+                    core->approval_fd = fd;
+                    da_core_retain(core);
                     if (pthread_create(&session->approval_thread, NULL,
-                                       da_session_approval_thread, session) == 0) {
+                                       da_session_approval_thread, core) == 0) {
                         session->approval_thread_started = true;
                     } else {
+                        da_core_release(core);
                         close(fd);
-                        session->approval_fd = -1;
+                        core->approval_fd = -1;
                     }
                 } else {
                     close(fd);
@@ -925,56 +1030,62 @@ static void da_session_sync_approvals(DASessionRef session) {
                 close(fd);
             }
         }
-    } else if (session->approval_fd >= 0) {
-        (void)da_send_frame(session->approval_fd, DA_MSG_REGISTER_APPROVAL, 0,
+    } else if (core->approval_fd >= 0) {
+        (void)da_send_frame(core->approval_fd, DA_MSG_REGISTER_APPROVAL, 0,
                             CFDataGetBytePtr(pdata), (uint32_t)CFDataGetLength(pdata));
     }
     CFRelease(pdata);
-    pthread_mutex_unlock(&session->lock);
+    pthread_mutex_unlock(&core->lock);
 }
 
 static void da_session_ensure_subscribed(DASessionRef session) {
-    pthread_mutex_lock(&session->lock);
-    if (session->invalidated || session->evt_thread_started) {
-        pthread_mutex_unlock(&session->lock);
+    if (!session || !session->core) return;
+    da_session_core_t *core = session->core;
+    pthread_mutex_lock(&core->lock);
+    if (core->invalidated || session->evt_thread_started) {
+        pthread_mutex_unlock(&core->lock);
         return;
     }
     int fd = da_connect_daemon();
     if (fd >= 0) {
         if (da_send_frame(fd, DA_MSG_SUBSCRIBE, 0, NULL, 0) == 0) {
-            session->evt_fd = fd;
-            if (pthread_create(&session->evt_thread, NULL, da_session_event_thread, session) == 0) {
+            core->evt_fd = fd;
+            da_core_retain(core);
+            if (pthread_create(&session->evt_thread, NULL, da_session_event_thread, core) == 0) {
                 session->evt_thread_started = true;
             } else {
+                da_core_release(core);
                 close(fd);
-                session->evt_fd = -1;
+                core->evt_fd = -1;
             }
         } else {
             close(fd);
         }
     }
-    pthread_mutex_unlock(&session->lock);
+    pthread_mutex_unlock(&core->lock);
 }
 
 static void da_session_flush_initial_appeared(DASessionRef session) {
-    pthread_mutex_lock(&session->lock);
-    bool is_scheduled = (session->queue != NULL || session->run_loop != NULL);
+    if (!session || !session->core) return;
+    da_session_core_t *core = session->core;
+    pthread_mutex_lock(&core->lock);
+    bool is_scheduled = (core->queue != NULL || core->run_loop != NULL);
     bool has_pending = false;
-    for (da_callback_entry_t *cb = session->callbacks; cb; cb = cb->next) {
+    for (da_callback_entry_t *cb = core->callbacks; cb; cb = cb->next) {
         if (cb->kind == DA_CB_APPEARED && !cb->initial_sent) {
             has_pending = true;
             break;
         }
     }
     if (!is_scheduled || !has_pending) {
-        pthread_mutex_unlock(&session->lock);
+        pthread_mutex_unlock(&core->lock);
         return;
     }
 
     /* Collect pending appeared callbacks and mark them sent */
     size_t cap = 8, count = 0;
     da_callback_entry_t *pending = (da_callback_entry_t *)malloc(cap * sizeof(*pending));
-    for (da_callback_entry_t *cb = session->callbacks; cb; cb = cb->next) {
+    for (da_callback_entry_t *cb = core->callbacks; cb; cb = cb->next) {
         if (cb->kind == DA_CB_APPEARED && !cb->initial_sent) {
             cb->initial_sent = true;
             if (count == cap) {
@@ -987,7 +1098,7 @@ static void da_session_flush_initial_appeared(DASessionRef session) {
             count++;
         }
     }
-    pthread_mutex_unlock(&session->lock);
+    pthread_mutex_unlock(&core->lock);
 
     if (count == 0) {
         free(pending);
@@ -1005,7 +1116,7 @@ static void da_session_flush_initial_appeared(DASessionRef session) {
     }
 
     CFRetain(session);
-    da_session_schedule_work(session, ^{
+    bool scheduled = da_core_schedule_work(core, ^{
         CFIndex n = CFDictionaryGetCount(all_disks);
         if (n > 0) {
             const void **keys = (const void **)malloc((size_t)n * sizeof(void *));
@@ -1041,6 +1152,15 @@ static void da_session_flush_initial_appeared(DASessionRef session) {
         CFRelease(all_disks);
         CFRelease(session);
     });
+    if (!scheduled) {
+        for (size_t i = 0; i < count; i++) {
+            if (pending[i].match) CFRelease(pending[i].match);
+            if (pending[i].block) Block_release(pending[i].block);
+        }
+        free(pending);
+        CFRelease(all_disks);
+        CFRelease(session);
+    }
 }
 
 /* =========================================================================
@@ -1058,33 +1178,38 @@ DASessionRef DASessionCreate(CFAllocatorRef allocator) {
     DASessionRef s = (DASessionRef)_CFRuntimeCreateInstance(allocator, __kDASessionTypeID, extra, NULL);
     if (!s) return NULL;
     memset((uint8_t *)s + sizeof(CFRuntimeBase), 0, (size_t)extra);
-    pthread_mutex_init(&s->lock, NULL);
-    s->evt_fd = -1;
-    s->approval_fd = -1;
+    s->core = da_core_create();
+    if (!s->core) {
+        CFRelease(s);
+        return NULL;
+    }
     return s;
 }
 
 void DASessionScheduleWithRunLoop(DASessionRef session,
                                   CFRunLoopRef runLoop,
                                   CFStringRef runLoopMode) {
-    if (!session || !runLoop || !runLoopMode) return;
-    pthread_mutex_lock(&session->lock);
-    if (!session->rl_source) {
+    if (!session || !session->core || !runLoop || !runLoopMode) return;
+    da_session_core_t *core = session->core;
+    pthread_mutex_lock(&core->lock);
+    if (!core->rl_source) {
         CFRunLoopSourceContext ctx;
         memset(&ctx, 0, sizeof(ctx));
         ctx.version = 0;
-        ctx.info = session;
+        ctx.info = core;
+        ctx.retain = da_core_cf_retain;
+        ctx.release = da_core_cf_release;
         ctx.perform = da_rl_source_perform;
-        session->rl_source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &ctx);
+        core->rl_source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &ctx);
     }
-    if (session->run_loop) CFRelease(session->run_loop);
-    if (session->run_loop_mode) CFRelease(session->run_loop_mode);
-    session->run_loop = (CFRunLoopRef)CFRetain(runLoop);
-    session->run_loop_mode = (CFStringRef)CFRetain(runLoopMode);
-    if (session->rl_source) {
-        CFRunLoopAddSource(runLoop, session->rl_source, runLoopMode);
+    if (core->run_loop) CFRelease(core->run_loop);
+    if (core->run_loop_mode) CFRelease(core->run_loop_mode);
+    core->run_loop = (CFRunLoopRef)CFRetain(runLoop);
+    core->run_loop_mode = (CFStringRef)CFRetain(runLoopMode);
+    if (core->rl_source) {
+        CFRunLoopAddSource(runLoop, core->rl_source, runLoopMode);
     }
-    pthread_mutex_unlock(&session->lock);
+    pthread_mutex_unlock(&core->lock);
 
     da_session_ensure_subscribed(session);
     da_session_flush_initial_appeared(session);
@@ -1093,34 +1218,36 @@ void DASessionScheduleWithRunLoop(DASessionRef session,
 void DASessionUnscheduleFromRunLoop(DASessionRef session,
                                     CFRunLoopRef runLoop,
                                     CFStringRef runLoopMode) {
-    if (!session || !runLoop || !runLoopMode) return;
-    pthread_mutex_lock(&session->lock);
-    if (session->rl_source) {
-        CFRunLoopRemoveSource(runLoop, session->rl_source, runLoopMode);
+    if (!session || !session->core || !runLoop || !runLoopMode) return;
+    da_session_core_t *core = session->core;
+    pthread_mutex_lock(&core->lock);
+    if (core->rl_source) {
+        CFRunLoopRemoveSource(runLoop, core->rl_source, runLoopMode);
     }
-    if (session->run_loop == runLoop) {
-        CFRelease(session->run_loop);
-        session->run_loop = NULL;
+    if (core->run_loop == runLoop) {
+        CFRelease(core->run_loop);
+        core->run_loop = NULL;
     }
-    if (session->run_loop_mode) {
-        CFRelease(session->run_loop_mode);
-        session->run_loop_mode = NULL;
+    if (core->run_loop_mode) {
+        CFRelease(core->run_loop_mode);
+        core->run_loop_mode = NULL;
     }
-    pthread_mutex_unlock(&session->lock);
+    pthread_mutex_unlock(&core->lock);
 }
 
 void DASessionSetDispatchQueue(DASessionRef session, dispatch_queue_t queue) {
-    if (!session) return;
-    pthread_mutex_lock(&session->lock);
-    if (session->queue) {
-        dispatch_release(session->queue);
-        session->queue = NULL;
+    if (!session || !session->core) return;
+    da_session_core_t *core = session->core;
+    pthread_mutex_lock(&core->lock);
+    if (core->queue) {
+        dispatch_release(core->queue);
+        core->queue = NULL;
     }
     if (queue) {
         dispatch_retain(queue);
-        session->queue = queue;
+        core->queue = queue;
     }
-    pthread_mutex_unlock(&session->lock);
+    pthread_mutex_unlock(&core->lock);
 
     if (queue) {
         da_session_ensure_subscribed(session);
@@ -1295,7 +1422,8 @@ static void da_register_cb_internal(DASessionRef session,
                                     void *fn,
                                     void *context,
                                     void *block) {
-    if (!session || (!fn && !block)) return;
+    if (!session || !session->core || (!fn && !block)) return;
+    da_session_core_t *core = session->core;
     da_callback_entry_t *e = (da_callback_entry_t *)calloc(1, sizeof(*e));
     if (!e) return;
     e->kind = kind;
@@ -1306,10 +1434,10 @@ static void da_register_cb_internal(DASessionRef session,
     e->watch = watch ? CFArrayCreateCopy(kCFAllocatorDefault, watch) : NULL;
     e->order = order;
 
-    pthread_mutex_lock(&session->lock);
-    e->next = session->callbacks;
-    session->callbacks = e;
-    pthread_mutex_unlock(&session->lock);
+    pthread_mutex_lock(&core->lock);
+    e->next = core->callbacks;
+    core->callbacks = e;
+    pthread_mutex_unlock(&core->lock);
 
     if (kind == DA_CB_APPEARED) {
         da_session_flush_initial_appeared(session);
@@ -1472,10 +1600,11 @@ void DARegisterIdleCallbackWithBlock(DASessionRef session, void (^block)(void)) 
 }
 
 void DAUnregisterCallback(DASessionRef session, void *callback, void *context) {
-    if (!session || !callback) return;
+    if (!session || !session->core || !callback) return;
+    da_session_core_t *core = session->core;
     bool was_approval = false;
-    pthread_mutex_lock(&session->lock);
-    da_callback_entry_t **pp = &session->callbacks;
+    pthread_mutex_lock(&core->lock);
+    da_callback_entry_t **pp = &core->callbacks;
     while (*pp) {
         da_callback_entry_t *cur = *pp;
         if ((cur->fn == callback && cur->context == context) ||
@@ -1494,7 +1623,7 @@ void DAUnregisterCallback(DASessionRef session, void *callback, void *context) {
         }
         pp = &cur->next;
     }
-    pthread_mutex_unlock(&session->lock);
+    pthread_mutex_unlock(&core->lock);
     if (was_approval) {
         da_session_sync_approvals(session);
     }
@@ -1508,46 +1637,85 @@ void DAUnregisterApprovalCallback(DASessionRef session, void *callback, void *co
  * Local Approval Check Helper
  * ========================================================================= */
 
+typedef struct {
+    void *fn;
+    void *ctx;
+    void *blk;
+} da_approval_snap_t;
+
+static DADissenterRef da_check_local_approvals_core(da_session_core_t *core,
+                                                    da_cb_kind_t kind,
+                                                    DADiskRef disk) {
+    if (!core || !disk) return NULL;
+    CFDictionaryRef desc = NULL;
+    bool need_desc = false;
+
+    pthread_mutex_lock(&core->lock);
+    if (core->invalidated) {
+        pthread_mutex_unlock(&core->lock);
+        return NULL;
+    }
+    for (da_callback_entry_t *cb = core->callbacks; cb; cb = cb->next) {
+        if (cb->kind == kind && cb->match && CFDictionaryGetCount(cb->match) > 0) {
+            need_desc = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&core->lock);
+
+    if (need_desc) {
+        desc = DADiskCopyDescription(disk);
+    }
+
+    da_approval_snap_t *snap = NULL;
+    size_t count = 0;
+    size_t cap = 0;
+
+    pthread_mutex_lock(&core->lock);
+    if (!core->invalidated) {
+        for (da_callback_entry_t *cb = core->callbacks; cb; cb = cb->next) {
+            if (cb->kind != kind) continue;
+            if (cb->match && CFDictionaryGetCount(cb->match) > 0) {
+                if (!desc || !da_desc_matches(desc, cb->match)) continue;
+            }
+            if (count == cap) {
+                size_t new_cap = cap ? cap * 2 : 8;
+                da_approval_snap_t *next_snap =
+                    (da_approval_snap_t *)realloc(snap, new_cap * sizeof(*snap));
+                if (!next_snap) break;
+                snap = next_snap;
+                cap = new_cap;
+            }
+            snap[count].fn = cb->fn;
+            snap[count].ctx = cb->context;
+            snap[count].blk = cb->block ? Block_copy(cb->block) : NULL;
+            count++;
+        }
+    }
+    pthread_mutex_unlock(&core->lock);
+
+    DADissenterRef dissenter = NULL;
+    for (size_t i = 0; i < count; i++) {
+        if (!dissenter) {
+            if (snap[i].blk) {
+                dissenter = ((DADissenterRef (^)(DADiskRef))snap[i].blk)(disk);
+            } else if (snap[i].fn) {
+                dissenter = ((DADiskMountApprovalCallback)snap[i].fn)(disk, snap[i].ctx);
+            }
+        }
+        if (snap[i].blk) {
+            Block_release(snap[i].blk);
+        }
+    }
+    free(snap);
+    if (desc) CFRelease(desc);
+    return dissenter;
+}
+
 static DADissenterRef da_check_local_approvals(DASessionRef session,
                                                da_cb_kind_t kind,
                                                DADiskRef disk) {
-    if (!session || !disk) return NULL;
-    CFDictionaryRef desc = NULL;
-    bool desc_loaded = false;
-    DADissenterRef dissenter = NULL;
-
-    pthread_mutex_lock(&session->lock);
-    for (da_callback_entry_t *cb = session->callbacks; cb; cb = cb->next) {
-        if (cb->kind != kind) continue;
-        if (cb->match && CFDictionaryGetCount(cb->match) > 0) {
-            if (!desc_loaded) {
-                pthread_mutex_unlock(&session->lock);
-                desc = DADiskCopyDescription(disk);
-                desc_loaded = true;
-                pthread_mutex_lock(&session->lock);
-            }
-            if (!da_desc_matches(desc, cb->match)) continue;
-        }
-        void *fn = cb->fn;
-        void *ctx = cb->context;
-        void *blk = cb->block ? Block_copy(cb->block) : NULL;
-        pthread_mutex_unlock(&session->lock);
-
-        if (blk) {
-            dissenter = ((DADissenterRef (^)(DADiskRef))blk)(disk);
-            Block_release(blk);
-        } else if (fn) {
-            dissenter = ((DADiskMountApprovalCallback)fn)(disk, ctx);
-        }
-        if (dissenter) {
-            if (desc) CFRelease(desc);
-            return dissenter;
-        }
-        pthread_mutex_lock(&session->lock);
-    }
-    pthread_mutex_unlock(&session->lock);
-    if (desc) CFRelease(desc);
-    return NULL;
+    return da_check_local_approvals_core(session ? session->core : NULL, kind, disk);
 }
 
 /* =========================================================================
