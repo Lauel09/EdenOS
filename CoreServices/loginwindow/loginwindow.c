@@ -611,6 +611,7 @@ static void lw_wait_display_size(mach_port_t srv, ca_msg_desktop_ctrl_rep_t *rep
     const int64_t deadline_ms = start_ms + 60000;
     if (rep->disp_width > 0 && rep->disp_height > 0)
         return;
+    useconds_t delay_us = 5000;
     while (!g_stop && lw_now_ms() < deadline_ms) {
         ca_msg_desktop_ctrl_rep_t q;
         int port_dead = 0;
@@ -624,7 +625,9 @@ static void lw_wait_display_size(mach_port_t srv, ca_msg_desktop_ctrl_rep_t *rep
         }
         if (port_dead)
             return; /* the caller's restart handling takes over */
-        usleep(100000);
+        usleep(delay_us);
+        if (delay_us < 25000)
+            delay_us *= 2;
     }
 }
 
@@ -687,7 +690,7 @@ static int lw_wait_desktop_session_ready(mach_port_t *carender_io,
                 waited, st, rep.disp_width, rep.disp_height);
             break;
         }
-        usleep(150000);
+        usleep(attempts < 4 ? 5000 : (attempts < 10 ? 15000 : 25000));
     }
 
     if (out_rep != NULL)
@@ -2810,11 +2813,11 @@ int main(int argc, char **argv) {
     }
 
     mach_port_t carender = MACH_PORT_NULL;
-    for (int i = 0; i < 60 && !g_stop; i++) {
+    for (int i = 0; i < 600 && !g_stop; i++) {
         kr = bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &carender);
         if (kr == KERN_SUCCESS && carender != MACH_PORT_NULL)
             break;
-        usleep(250000);
+        usleep(i < 10 ? 5000 : (i < 30 ? 15000 : 25000));
     }
 
     if (carender == MACH_PORT_NULL) {

@@ -184,15 +184,33 @@ static void ft_mip_free(ft_mip_pyramid_t *pyr) {
     pyr->levels = 0;
 }
 
-static int ft_mip_build(ft_mip_pyramid_t *pyr, const uint8_t *base, uint32_t stride, int32_t sx0,
-                        int32_t sy0, int32_t sw, int32_t sh) {
+typedef struct ft_mip_scratch {
+    float *rgb[FT_MIP_LEVELS];
+    size_t cap[FT_MIP_LEVELS];
+} ft_mip_scratch_t;
+
+static ft_mip_scratch_t g_ft_scratch;
+
+static float *ft_scratch_ensure(int lvl, size_t nfloats) {
+    if (g_ft_scratch.cap[lvl] < nfloats) {
+        float *nb = (float *)realloc(g_ft_scratch.rgb[lvl], nfloats * sizeof(float));
+        if (nb == NULL)
+            return NULL;
+        g_ft_scratch.rgb[lvl] = nb;
+        g_ft_scratch.cap[lvl] = nfloats;
+    }
+    return g_ft_scratch.rgb[lvl];
+}
+
+static int ft_mip_build_scratch(ft_mip_pyramid_t *pyr, const uint8_t *base, uint32_t stride,
+                                int32_t sx0, int32_t sy0, int32_t sw, int32_t sh) {
     memset(pyr, 0, sizeof(*pyr));
     if (sw <= 0 || sh <= 0)
         return 0;
 
     pyr->w[0] = sw;
     pyr->h[0] = sh;
-    pyr->rgb[0] = (float *)malloc((size_t)sw * (size_t)sh * 3u * sizeof(float));
+    pyr->rgb[0] = ft_scratch_ensure(0, (size_t)sw * (size_t)sh * 3u);
     if (pyr->rgb[0] == NULL)
         return 0;
 
@@ -216,7 +234,7 @@ static int ft_mip_build(ft_mip_pyramid_t *pyr, const uint8_t *base, uint32_t str
             break;
         int32_t nw = (pw + 1) >> 1;
         int32_t nh = (ph + 1) >> 1;
-        float *dst = (float *)malloc((size_t)nw * (size_t)nh * 3u * sizeof(float));
+        float *dst = ft_scratch_ensure(lvl, (size_t)nw * (size_t)nh * 3u);
         if (dst == NULL)
             break;
         const float *src = pyr->rgb[lvl - 1];
@@ -244,6 +262,67 @@ static int ft_mip_build(ft_mip_pyramid_t *pyr, const uint8_t *base, uint32_t str
         pyr->levels = lvl + 1;
     }
     return 1;
+}
+
+#define FT_CACHE_SLOTS 4
+
+typedef struct ft_cache_entry {
+    int valid;
+    uint64_t stamp;
+    int32_t wx, wy, ww, wh;
+    int32_t fx0, fy0, fw, fh;
+    uint64_t params_hash;
+    uint64_t bg_hash;
+    uint32_t *pixels;
+    size_t cap_pixels;
+} ft_cache_entry_t;
+
+static ft_cache_entry_t g_ft_cache[FT_CACHE_SLOTS];
+static uint64_t g_ft_cache_clock = 0;
+
+static uint64_t ft_fnv1a(const void *data, size_t len, uint64_t h) {
+    const uint8_t *b = (const uint8_t *)data;
+    for (size_t i = 0; i < len; i++) {
+        h ^= (uint64_t)b[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static uint64_t ft_hash_bg_roi(const uint8_t *base, uint32_t stride, int32_t sx0, int32_t sy0,
+                               int32_t sw, int32_t sh) {
+    uint64_t h = 14695981039346656037ULL;
+    int32_t step_y = (sh > 24) ? (sh / 12) : 2;
+    int32_t step_x = (sw > 32) ? (sw / 16) : 2;
+    if (step_y < 1)
+        step_y = 1;
+    if (step_x < 1)
+        step_x = 1;
+    for (int32_t y = 0; y < sh; y += step_y) {
+        const uint32_t *row = (const uint32_t *)(base + (size_t)(sy0 + y) * stride);
+        for (int32_t x = 0; x < sw; x += step_x) {
+            uint32_t px = row[sx0 + x];
+            h ^= (uint64_t)px;
+            h *= 1099511628211ULL;
+        }
+    }
+    /* Always include the 4 corners for sensitivity to edge changes. */
+    const uint32_t *rtop = (const uint32_t *)(base + (size_t)sy0 * stride);
+    const uint32_t *rbot = (const uint32_t *)(base + (size_t)(sy0 + sh - 1) * stride);
+    uint32_t corners[4] = {rtop[sx0], rtop[sx0 + sw - 1], rbot[sx0], rbot[sx0 + sw - 1]};
+    return ft_fnv1a(corners, sizeof(corners), h);
+}
+
+static void ft_blit_cached(uint8_t *base, uint32_t stride, sl_clip_rect_t vis,
+                           const ft_cache_entry_t *e) {
+    int32_t copy_w = vis.x1 - vis.x0;
+    size_t row_bytes = (size_t)copy_w * sizeof(uint32_t);
+    int32_t x_off = vis.x0 - e->fx0;
+    for (int32_t py = vis.y0; py < vis.y1; py++) {
+        uint32_t *drow = (uint32_t *)(base + (size_t)py * stride) + vis.x0;
+        const uint32_t *srow = e->pixels + (size_t)(py - e->fy0) * (size_t)e->fw + x_off;
+        memcpy(drow, srow, row_bytes);
+    }
 }
 
 static inline void ft_sample_level(const ft_mip_pyramid_t *pyr, int lvl, float u, float v,
@@ -565,10 +644,59 @@ void sl_fluid_touch_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint
     int32_t pad = (int32_t)ceilf(max_off + p->blur_radius * 0.5f) + 4;
     if (pad > 48)
         pad = 48;
-    int32_t sx0 = vis.x0 - pad;
-    int32_t sy0 = vis.y0 - pad;
-    int32_t sx1 = vis.x1 + pad;
-    int32_t sy1 = vis.y1 + pad;
+    int32_t fw = fvis.x1 - fvis.x0;
+    int32_t fh = fvis.y1 - fvis.y0;
+    int32_t full_sx0 = fvis.x0 - pad;
+    int32_t full_sy0 = fvis.y0 - pad;
+    int32_t full_sx1 = fvis.x1 + pad;
+    int32_t full_sy1 = fvis.y1 + pad;
+    if (full_sx0 < 0)
+        full_sx0 = 0;
+    if (full_sy0 < 0)
+        full_sy0 = 0;
+    if (full_sx1 > (int32_t)fb_w)
+        full_sx1 = (int32_t)fb_w;
+    if (full_sy1 > (int32_t)fb_h)
+        full_sy1 = (int32_t)fb_h;
+    int32_t full_sw = full_sx1 - full_sx0;
+    int32_t full_sh = full_sy1 - full_sy0;
+
+    uint64_t params_hash = ft_fnv1a(p, sizeof(*p), 14695981039346656037ULL);
+    params_hash = ft_fnv1a(&corner_radius, sizeof(corner_radius), params_hash);
+    params_hash = ft_fnv1a(&window_alpha, sizeof(window_alpha), params_hash);
+    uint64_t bg_hash =
+        (full_sw > 0 && full_sh > 0)
+            ? ft_hash_bg_roi(base, stride, full_sx0, full_sy0, full_sw, full_sh)
+            : 0ULL;
+
+    /* Check LRU cache: when background behind Dock/Menu/Popover is unchanged,
+     * blit cached glass pixels directly instead of re-running the shader. */
+    int cache_idx = -1;
+    int lru_idx = 0;
+    for (int i = 0; i < FT_CACHE_SLOTS; i++) {
+        ft_cache_entry_t *e = &g_ft_cache[i];
+        if (e->valid && e->wx == wx && e->wy == wy && e->ww == ww && e->wh == wh &&
+            e->fx0 == fvis.x0 && e->fy0 == fvis.y0 && e->fw == fw && e->fh == fh &&
+            e->params_hash == params_hash && e->bg_hash == bg_hash && e->pixels != NULL) {
+            e->stamp = ++g_ft_cache_clock;
+            ft_blit_cached(base, stride, vis, e);
+            return;
+        }
+        if (!e->valid) {
+            lru_idx = i;
+        } else if (g_ft_cache[lru_idx].valid && e->stamp < g_ft_cache[lru_idx].stamp) {
+            lru_idx = i;
+        }
+    }
+
+    /* Cache miss: only cache reasonably sized surfaces (<= 2M pixels) when
+     * rendering full fvis; otherwise render just vis with persistent scratch. */
+    int use_cache = (full_sw > 0 && full_sh > 0 && (size_t)fw * (size_t)fh <= (2u * 1024u * 1024u));
+    sl_clip_rect_t render_rect = use_cache ? fvis : vis;
+    int32_t sx0 = use_cache ? full_sx0 : (vis.x0 - pad);
+    int32_t sy0 = use_cache ? full_sy0 : (vis.y0 - pad);
+    int32_t sx1 = use_cache ? full_sx1 : (vis.x1 + pad);
+    int32_t sy1 = use_cache ? full_sy1 : (vis.y1 + pad);
     if (sx0 < 0)
         sx0 = 0;
     if (sy0 < 0)
@@ -582,8 +710,26 @@ void sl_fluid_touch_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint
     if (sw <= 0 || sh <= 0)
         return;
 
+    ft_cache_entry_t *ce = NULL;
+    if (use_cache) {
+        cache_idx = lru_idx;
+        ce = &g_ft_cache[cache_idx];
+        size_t need = (size_t)fw * (size_t)fh;
+        if (ce->cap_pixels < need) {
+            uint32_t *np = (uint32_t *)realloc(ce->pixels, need * sizeof(uint32_t));
+            if (np != NULL) {
+                ce->pixels = np;
+                ce->cap_pixels = need;
+            } else {
+                use_cache = 0;
+                ce = NULL;
+                render_rect = vis;
+            }
+        }
+    }
+
     ft_mip_pyramid_t pyr;
-    if (!ft_mip_build(&pyr, base, stride, sx0, sy0, sw, sh))
+    if (!ft_mip_build_scratch(&pyr, base, stride, sx0, sy0, sw, sh))
         return;
 
     float inv_sw = 1.0f / (float)sw;
@@ -605,13 +751,16 @@ void sl_fluid_touch_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint
     float ring_r = (p->ring_shadow_radius > kFTEpsilon) ? p->ring_shadow_radius : kFTEpsilon;
     float ring_b = p->ring_shadow_stroke_width / ring_r;
 
-    for (int32_t py = vis.y0; py < vis.y1; py++) {
-        uint32_t *drow = (uint32_t *)(base + (size_t)py * stride);
+    for (int32_t py = render_rect.y0; py < render_rect.y1; py++) {
+        uint32_t *drow =
+            use_cache ? (ce->pixels + (size_t)(py - fvis.y0) * (size_t)fw - fvis.x0)
+                      : (uint32_t *)(base + (size_t)py * stride);
+        const uint32_t *sbgrow = (const uint32_t *)(base + (size_t)py * stride);
         float fy = (float)py + 0.5f;
         float ly = fy - cy;
         float src_v = ((float)(py - sy0) + 0.5f) * inv_sh;
 
-        for (int32_t px = vis.x0; px < vis.x1; px++) {
+        for (int32_t px = render_rect.x0; px < render_rect.x1; px++) {
             float fx = (float)px + 0.5f;
             float lx = fx - cx;
 
@@ -620,8 +769,11 @@ void sl_fluid_touch_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint
             sl_fluid_touch_squircle_sdf(lx, ly, hw, hh, corner_radius, p->corner_weight, &d, &nx,
                                         &ny);
             float coverage = ft_saturate(0.5f - d);
-            if (coverage <= 0.001f)
+            if (coverage <= 0.001f) {
+                if (use_cache)
+                    drow[px] = sbgrow[px];
                 continue;
+            }
 
             float src_u = ((float)(px - sx0) + 0.5f) * inv_sw;
             float nuv_x = (p->disp_mat[0] * nx + p->disp_mat[1] * ny) * inv_sw;
@@ -836,5 +988,20 @@ void sl_fluid_touch_apply_bgra(uint8_t *base, uint32_t fb_w, uint32_t fb_h, uint
         }
     }
 
-    ft_mip_free(&pyr);
+    if (use_cache && ce != NULL) {
+        ce->valid = 1;
+        ce->stamp = ++g_ft_cache_clock;
+        ce->wx = wx;
+        ce->wy = wy;
+        ce->ww = ww;
+        ce->wh = wh;
+        ce->fx0 = fvis.x0;
+        ce->fy0 = fvis.y0;
+        ce->fw = fw;
+        ce->fh = fh;
+        ce->params_hash = params_hash;
+        ce->bg_hash = bg_hash;
+        ft_blit_cached(base, stride, vis, ce);
+    }
+    (void)ft_mip_free;
 }

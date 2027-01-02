@@ -43,12 +43,12 @@ int main(int argc, char **argv) {
     g_sui.sigterm_src = sui_install_signal_source(SIGTERM);
     g_sui.sigint_src = sui_install_signal_source(SIGINT);
 
-    for (int i = 0; i < 150 && !g_sui.stop; i++) {
+    for (int i = 0; i < 600 && !g_sui.stop; i++) {
         if (bootstrap_look_up(bootstrap_port, CA_RENDER_SERVICE_NAME, &g_sui.carender) ==
                 KERN_SUCCESS &&
             g_sui.carender != MACH_PORT_NULL)
             break;
-        usleep(200000);
+        usleep(i < 10 ? 5000 : (i < 30 ? 15000 : 25000));
     }
     if (g_sui.carender == MACH_PORT_NULL) {
         fprintf(stderr, "SYSTEMUISERVER: CARenderServer unavailable; exiting\n");

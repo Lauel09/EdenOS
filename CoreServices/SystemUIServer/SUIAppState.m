@@ -1294,6 +1294,12 @@ void sui_theme_changed_cb(CFNotificationCenterRef center, void *observer, CFNoti
     }
 
     pthread_mutex_lock(&g_sui.lock);
+    if (g_sui.hsui_theme_valid && g_sui.dark_mode == dark && g_sui.harmony_family == fam &&
+        g_sui.harmony_accent == acc && g_sui.harmony_blur == blur &&
+        (!got_theme || g_sui.hsui_theme.highContrast == refreshed.highContrast)) {
+        pthread_mutex_unlock(&g_sui.lock);
+        return;
+    }
     g_sui.dark_mode = dark;
     g_sui.harmony_family = fam;
     g_sui.harmony_accent = acc;

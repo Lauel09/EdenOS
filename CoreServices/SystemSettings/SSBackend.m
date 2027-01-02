@@ -512,23 +512,31 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
 - (BOOL)setHarmonyThemeId:(NSString *)themeId {
     NSString *tid = (themeId && themeId.length > 0) ? themeId : @"modern";
     uint32_t legacyFam = [[tid lowercaseString] isEqualToString:@"classic"] ? 1u : 0u;
-    CFStringRef cfId = SSCFStringCreateFromNS(tid);
-    if (cfId) {
-        CFPreferencesSetValue(CFSTR("ThemeId"), cfId, CFSTR("org.edenos.Harmony"),
-                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        CFRelease(cfId);
+    SSTheme *cur = [SSTheme currentTheme];
+    CFMutableDictionaryRef batch = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (batch) {
+        CFStringRef cfId = SSCFStringCreateFromNS(tid);
+        if (cfId) {
+            CFDictionarySetValue(batch, CFSTR("ThemeId"), cfId);
+            CFRelease(cfId);
+        }
+        CFStringRef val = (legacyFam == 1u) ? CFSTR("Classic") : CFSTR("Modern");
+        CFDictionarySetValue(batch, CFSTR("ThemeFamily"), val);
+        CFPreferencesSetMultiple(batch, NULL, CFSTR("org.edenos.Harmony"),
+                                 kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFRelease(batch);
     }
-    CFStringRef val = (legacyFam == 1u) ? CFSTR("Classic") : CFSTR("Modern");
-    CFPreferencesSetValue(CFSTR("ThemeFamily"), val, CFSTR("org.edenos.Harmony"),
-                          kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
     [self _pushHarmonyPrefsToCompositorWithMask:((1u << 0) | (1u << 6))
                                         themeId:tid
                                     themeFamily:legacyFam
-                                    accentColor:(uint32_t)[self harmonyAccentColor]
-                             enableBackdropBlur:(uint32_t)[self glassStyle]
-                               increaseContrast:[self isReduceTransparencyEnabled] ? 1u : 0u];
+                                    accentColor:(uint32_t)cur.accentIndex
+                             enableBackdropBlur:(uint32_t)cur.glassStyle
+                               increaseContrast:cur.reduceTransparencyEnabled ? 1u : 0u];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                                 kCFPreferencesAnyHost);
+    });
     return YES;
 }
 
@@ -545,16 +553,19 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
                                                 CFSTR("Amber"),  CFSTR("Terracotta"),
                                                 CFSTR("Indigo"), CFSTR("Graphite")};
     uint32_t clamped = (accent >= 0 && accent < 6) ? (uint32_t)accent : 0u;
+    SSTheme *cur = [SSTheme currentTheme];
     CFPreferencesSetValue(CFSTR("AccentColor"), kAccentNames[clamped], CFSTR("org.edenos.Harmony"),
                           kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
     [self _pushHarmonyPrefsToCompositorWithMask:(1u << 1)
-                                        themeId:[self harmonyThemeId]
-                                    themeFamily:(uint32_t)[self harmonyThemeFamily]
+                                        themeId:(cur.themeId ?: @"modern")
+                                    themeFamily:(uint32_t)cur.themeFamily
                                     accentColor:clamped
-                             enableBackdropBlur:(uint32_t)[self glassStyle]
-                               increaseContrast:[self isReduceTransparencyEnabled] ? 1u : 0u];
+                             enableBackdropBlur:(uint32_t)cur.glassStyle
+                               increaseContrast:cur.reduceTransparencyEnabled ? 1u : 0u];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                                 kCFPreferencesAnyHost);
+    });
     return YES;
 }
 
@@ -564,21 +575,27 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
 
 - (BOOL)setGlassStyle:(NSInteger)style {
     int32_t clamped = (style <= 0) ? 0 : ((style >= 2) ? 2 : 1);
-    CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &clamped);
-    if (num) {
-        CFPreferencesSetValue(CFSTR("GlassStyle"), num, CFSTR("org.edenos.Harmony"),
-                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        CFRelease(num);
+    SSTheme *cur = [SSTheme currentTheme];
+    CFMutableDictionaryRef batch = CFDictionaryCreateMutable(
+        kCFAllocatorDefault, 4, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (batch) {
+        CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &clamped);
+        if (num) {
+            CFDictionarySetValue(batch, CFSTR("GlassStyle"), num);
+            CFRelease(num);
+        }
+        CFDictionarySetValue(batch, CFSTR("EnableBackdropBlur"),
+                             (clamped > 0) ? kCFBooleanTrue : kCFBooleanFalse);
+        CFPreferencesSetMultiple(batch, NULL, CFSTR("org.edenos.Harmony"),
+                                 kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFRelease(batch);
     }
-    CFPreferencesSetValue(
-        CFSTR("EnableBackdropBlur"), (clamped > 0) ? kCFBooleanTrue : kCFBooleanFalse,
-        CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     [self _pushHarmonyPrefsToCompositorWithMask:(1u << 2)
-                                        themeId:[self harmonyThemeId]
-                                    themeFamily:(uint32_t)[self harmonyThemeFamily]
-                                    accentColor:(uint32_t)[self harmonyAccentColor]
+                                        themeId:(cur.themeId ?: @"modern")
+                                    themeFamily:(uint32_t)cur.themeFamily
+                                    accentColor:(uint32_t)cur.accentIndex
                              enableBackdropBlur:(uint32_t)clamped
-                               increaseContrast:[self isReduceTransparencyEnabled] ? 1u : 0u];
+                               increaseContrast:cur.reduceTransparencyEnabled ? 1u : 0u];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
                                  kCFPreferencesAnyHost);
@@ -599,23 +616,26 @@ static NSString *SSCleanLegacyOSName(NSString *s, NSString *fallback) {
 }
 
 - (BOOL)setReduceTransparencyEnabled:(BOOL)enabled {
+    SSTheme *cur = [SSTheme currentTheme];
     CFPreferencesSetValue(CFSTR("IncreaseContrast"), enabled ? kCFBooleanTrue : kCFBooleanFalse,
                           CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
                           kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
     /* Mirror com.apple.universalaccess.reduceTransparency for third-party macOS apps. */
     CFPreferencesSetValue(CFSTR("reduceTransparency"), enabled ? kCFBooleanTrue : kCFBooleanFalse,
                           CFSTR("com.apple.universalaccess"), kCFPreferencesCurrentUser,
                           kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(CFSTR("com.apple.universalaccess"), kCFPreferencesCurrentUser,
-                             kCFPreferencesAnyHost);
     [self _pushHarmonyPrefsToCompositorWithMask:(1u << 4)
-                                        themeId:[self harmonyThemeId]
-                                    themeFamily:(uint32_t)[self harmonyThemeFamily]
-                                    accentColor:(uint32_t)[self harmonyAccentColor]
-                             enableBackdropBlur:(uint32_t)[self glassStyle]
+                                        themeId:(cur.themeId ?: @"modern")
+                                    themeFamily:(uint32_t)cur.themeFamily
+                                    accentColor:(uint32_t)cur.accentIndex
+                             enableBackdropBlur:(uint32_t)cur.glassStyle
                                increaseContrast:enabled ? 1u : 0u];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        CFPreferencesSynchronize(CFSTR("org.edenos.Harmony"), kCFPreferencesCurrentUser,
+                                 kCFPreferencesAnyHost);
+        CFPreferencesSynchronize(CFSTR("com.apple.universalaccess"), kCFPreferencesCurrentUser,
+                                 kCFPreferencesAnyHost);
+    });
     return YES;
 }
 

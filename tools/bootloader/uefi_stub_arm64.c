@@ -3543,17 +3543,10 @@ static void init_boot_splash_arm64(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st)
         }
     }
 
-    for (step = 0; !opened && step < 40; step++) {
-        if (st->ConIn && st->ConIn->ReadKeyStroke &&
-            !EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn, &key))) {
-            opened = 1;
-            break;
-        }
-        if ((step % 5) == 0) {
-            eden_splash_progress(&gBootSplash, (UINT32)(4 + (step * 14) / 40));
-        }
-        if (bs->Stall) ((EFI_STATUS (*)(UINTN))bs->Stall)(25000);
-    }
+    /* Zero-delay non-blocking key check (matching run_boot_picker_if_requested):
+     * any key pressed during firmware/splash was already drained above. */
+    (void)step;
+    (void)bs;
 
     if (!opened) {
         strip_verbose_arg_arm64(gBootArgsFile);

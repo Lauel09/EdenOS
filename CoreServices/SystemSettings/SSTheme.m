@@ -423,9 +423,22 @@ static void *SSResolveCoreUISymbol(const char *name) {
 
 + (NSColor *)titlebarBackgroundColor {
     SSTheme *theme = [self currentTheme];
-    double r = theme.dark ? 0.129 : 0.937;
-    double g = theme.dark ? 0.122 : 0.925;
-    double b = theme.dark ? 0.110 : 0.898;
+    NSString *tid = theme.themeId ?: @"modern";
+    NSInteger acc = theme.accentIndex;
+    BOOL dark = theme.dark;
+
+    static NSColor *sCachedColor = nil;
+    static NSString *sCachedTid = nil;
+    static NSInteger sCachedAcc = -1;
+    static BOOL sCachedDark = NO;
+    if (sCachedColor != nil && sCachedDark == dark && sCachedAcc == acc &&
+        sCachedTid != nil && [sCachedTid isEqualToString:tid]) {
+        return sCachedColor;
+    }
+
+    double r = dark ? 0.129 : 0.937;
+    double g = dark ? 0.122 : 0.925;
+    double b = dark ? 0.110 : 0.898;
     double a = 1.0;
     static bool (*copyColorId)(const char *, int, int, const char *, double *, double *, double *,
                                double *) = NULL;
@@ -436,11 +449,15 @@ static void *SSResolveCoreUISymbol(const char *name) {
                                 double *))SSResolveCoreUISymbol("CUIHarmonyThemeCopyColorForId");
     }
     if (copyColorId) {
-        NSString *tid = [self harmonyThemeId];
-        copyColorId([tid UTF8String], theme.dark ? 1 : 0, (int)[self harmonyAccentColor],
+        copyColorId([tid UTF8String], dark ? 1 : 0, (int)acc,
                     "titlebarBackgroundColor", &r, &g, &b, &a);
     }
-    return [NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a];
+    NSColor *c = [NSColor colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a];
+    sCachedColor = c;
+    sCachedTid = [tid copy];
+    sCachedAcc = acc;
+    sCachedDark = dark;
+    return c;
 }
 
 + (NSColor *)gridBandBackgroundColorAtIndex:(NSUInteger)index {

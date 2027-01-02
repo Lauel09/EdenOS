@@ -667,8 +667,12 @@ set(_loginwindow_plist "${EDEN_SYSROOT}/System/Library/LaunchDaemons/com.apple.l
 set(_loginwindow_deps
     "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/Makefile"
     "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/loginwindow.c"
-    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/lw_render.c"
-    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/lw_render.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/HLSCommon.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/HLSCommon.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/HLSStyle.h"
+    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/HLSStyleClassic.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/HLSStyleModern.c"
+    "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/HLSStyleRegistry.c"
     "${CMAKE_SOURCE_DIR}/CoreServices/loginwindow/com.apple.loginwindow.plist"
 )
 if(NOT EXISTS "${_eden_target_sdkroot}/usr/lib/libSystem.B.dylib")
