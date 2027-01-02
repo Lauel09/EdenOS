@@ -58,55 +58,18 @@ _CUPS_ARCH = amd64
 .else
 _CUPS_ARCH = arm64
 .endif
-_WORLD_SWIFT_EXTRAS =
-.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftFoundation.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/libcrypto.3.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/include/openssl/evp.h)
-_WORLD_SWIFT_EXTRAS += cryptokit
-.endif
-.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore) && \
-    exists(${ROOT_BINARY_DIR}/sdk-edenos-${_CUPS_ARCH}/System/Library/Frameworks/SwiftUI.framework/Versions/A/Modules) && \
-    exists(${ROOT_BINARY_DIR}/obj-swiftui-${_CUPS_ARCH}/spi_inc)
-_WORLD_SWIFT_EXTRAS += charts
-.endif
-.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswift_Concurrency.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftFoundation.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCoreFoundation.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCoreGraphics.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftAppKit.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics)
-_WORLD_SWIFT_EXTRAS += visionkit
-.endif
-.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib)
-_WORLD_SWIFT_EXTRAS += symbols
-.endif
-.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftFoundation.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCoreFoundation.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation)
-_WORLD_SWIFT_EXTRAS += developertoolssupport
-.endif
-.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftFoundation.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCoreFoundation.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftUniformTypeIdentifiers.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswift_Concurrency.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/Combine.framework/Versions/A/Combine) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers)
-_WORLD_SWIFT_EXTRAS += coretransferable
-.endif
-.if exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/swift/libswiftCore.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/lib/libicucore.A.dylib) && \
-    exists(${ROOT_BINARY_DIR}/sysroot-${_CUPS_ARCH}/usr/include/unicode/uregex.h)
-_WORLD_SWIFT_EXTRAS += swift-stringprocessing
-.endif
+# Always include the Swift overlay/framework extras in `world` instead of
+# probing build outputs at parse time (which silently dropped all seven on
+# clean builds).  Each build script checks its prerequisites at runtime and
+# fails loudly naming what is missing.
+_WORLD_SWIFT_EXTRAS = \
+	cryptokit \
+	charts \
+	visionkit \
+	symbols \
+	developertoolssupport \
+	coretransferable \
+	swift-stringprocessing
 
 world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
 	.WAIT Libraries .WAIT liblzma libsandbox libpmenergy libaprutil .WAIT libpmsample \
