@@ -54,7 +54,7 @@ done
 
 if [ -n "$ARM64_KEXTS" ]; then
     # shellcheck disable=SC2086
-    if sh "$GATE_ROOT/tools/fleet/verify-bin.sh" arm64 $ARM64_KEXTS; then
+    if sh "$GATE_ROOT/tools/verify-bin.sh" arm64 $ARM64_KEXTS; then
         check_pass "arm64 kexts passed verify-bin.sh (0 leaks)"
     else
         check_fail "arm64 kexts failed verify-bin.sh"
@@ -72,7 +72,7 @@ done
 
 if [ -n "$AMD64_KEXTS" ]; then
     # shellcheck disable=SC2086
-    if sh "$GATE_ROOT/tools/fleet/verify-bin.sh" amd64 $AMD64_KEXTS; then
+    if sh "$GATE_ROOT/tools/verify-bin.sh" amd64 $AMD64_KEXTS; then
         check_pass "amd64 kexts passed verify-bin.sh (0 leaks, 0 AVX)"
     else
         check_fail "amd64 kexts failed verify-bin.sh"
@@ -104,7 +104,7 @@ UNIT_TEST="$GATE_ROOT/tools/tests/unittests/hid/p1_hw1_i2c_hid_test.c"
 if [ ! -f "$UNIT_TEST" ]; then
     check_fail "missing $UNIT_TEST"
 else
-    if sh "$GATE_ROOT/tools/fleet/verify-code.sh" --asan "$UNIT_TEST"; then
+    if sh "$GATE_ROOT/tools/verify-code.sh" --asan "$UNIT_TEST"; then
         check_pass "p1_hw1_i2c_hid_test.c passed under ASan/UBSan"
     else
         check_fail "p1_hw1_i2c_hid_test.c failed under ASan/UBSan"

@@ -284,9 +284,9 @@ $_f" ;;
 done < "$CHANGED_LIST"
 
 # 3. Formatting check on ALL changed C/C++/ObjC files since base (committed + staged + unstaged)
-if [ "$SKIP_FORMAT" -eq 0 ] && [ -x "$REPO_ROOT/tools/fleet/check-format.sh" ] && [ -n "$C_FILES_REL" ]; then
+if [ "$SKIP_FORMAT" -eq 0 ] && [ -x "$REPO_ROOT/tools/check-format.sh" ] && [ -n "$C_FILES_REL" ]; then
     FMT_LOG="$OUT_DIR/check-format.log"
-    set -- sh "$REPO_ROOT/tools/fleet/check-format.sh"
+    set -- sh "$REPO_ROOT/tools/check-format.sh"
     OLD_IFS="$IFS"
     IFS='
 '
@@ -298,10 +298,10 @@ if [ "$SKIP_FORMAT" -eq 0 ] && [ -x "$REPO_ROOT/tools/fleet/check-format.sh" ] &
 fi
 
 # 4. verify-code.sh on changed C/C++/ObjC files (plus optional --asan)
-if [ "$SKIP_VERIFY_CODE" -eq 0 ] && [ -f "$REPO_ROOT/tools/fleet/verify-code.sh" ]; then
+if [ "$SKIP_VERIFY_CODE" -eq 0 ] && [ -f "$REPO_ROOT/tools/verify-code.sh" ]; then
     VC_LOG="$OUT_DIR/verify-code.log"
     if [ -n "$C_FILES" ] || [ -n "$ASAN_TEST" ]; then
-        set -- sh "$REPO_ROOT/tools/fleet/verify-code.sh"
+        set -- sh "$REPO_ROOT/tools/verify-code.sh"
         OLD_IFS="$IFS"
         IFS='
 '
@@ -356,7 +356,7 @@ if [ -n "$BIN_SPECS" ]; then
         _barch="${_spec%%:*}"
         _bpath="${_spec#*:}"
         _vlog="$OUT_DIR/verify-bin-${_bidx}.log"
-        run_logged "verify-bin-${_bidx} ($_barch)" "$_vlog" sh "$REPO_ROOT/tools/fleet/verify-bin.sh" "$_barch" "$_bpath" || true
+        run_logged "verify-bin-${_bidx} ($_barch)" "$_vlog" sh "$REPO_ROOT/tools/verify-bin.sh" "$_barch" "$_bpath" || true
     done
     IFS="$OLD_IFS"
 fi

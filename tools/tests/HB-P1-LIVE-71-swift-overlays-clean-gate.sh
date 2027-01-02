@@ -220,7 +220,7 @@ else
 
     # Verify clean-dir outputs with verify-bin.sh (base clean-graph scope; desktop
     # Layer C overlays need a full desktop sysroot and are built by eden-swift-overlays)
-    if sh "$ROOT/tools/fleet/verify-bin.sh" arm64 \
+    if sh "$ROOT/tools/verify-bin.sh" arm64 \
         "$TMP_BUILD/sysroot-arm64/usr/lib/swift/libswiftFoundation.dylib" \
         "$TMP_BUILD/sysroot-arm64/usr/lib/swift/libswiftCoreFoundation.dylib"; then
         ok "clean-dir arm64 verify-bin.sh (libswiftFoundation + libswiftCoreFoundation)"
@@ -275,7 +275,7 @@ for _arch in arm64 amd64; do
     if [ ! -f "$_extra" ]; then
         _extra="$REAL_BUILD/sysroot-$_arch/usr/lib/swift/libswiftCoreFoundation.dylib"
     fi
-    if [ -f "$_fdn" ] && [ -f "$_extra" ] && sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_fdn" "$_extra"; then
+    if [ -f "$_fdn" ] && [ -f "$_extra" ] && sh "$ROOT/tools/verify-bin.sh" "$_arch" "$_fdn" "$_extra"; then
         ok "dual-arch verify-bin.sh [$_arch] ($(basename "$_extra"))"
     else
         fail "dual-arch verify-bin.sh [$_arch]"

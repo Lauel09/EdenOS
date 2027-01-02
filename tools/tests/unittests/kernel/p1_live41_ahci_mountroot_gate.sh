@@ -188,7 +188,7 @@ else
 fi
 
 gate_info "Phase 1b: Host ASan/UBSan slot-0 command serialization concurrency test"
-if sh "$GATE_ROOT/tools/fleet/verify-code.sh" --asan \
+if sh "$GATE_ROOT/tools/verify-code.sh" --asan \
     "$GATE_ROOT/tools/tests/unittests/kernel/p1_live41_ahci_cmd_serial_test.c" -- -lpthread; then
     gate_pass "host ASan/UBSan p1_live41_ahci_cmd_serial_test PASS"
 else

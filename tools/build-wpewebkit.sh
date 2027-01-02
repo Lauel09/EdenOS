@@ -911,7 +911,7 @@ EOF
         else
             fixup_macho "$_d" "/usr/lib" "$_stage" 0
             cp -f "$_d" "$_sysroot/usr/lib/$_base"
-            sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_sysroot/usr/lib/$_base"
+            sh "$ROOT/tools/verify-bin.sh" "$_arch" "$_sysroot/usr/lib/$_base"
         fi
     done
 }
@@ -1178,7 +1178,7 @@ Cflags: -I${includedir}
 EOF
 
     echo "=== [$_arch] Running verify-bin.sh on all staged WPE WebKit binaries ==="
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" \
+    sh "$ROOT/tools/verify-bin.sh" "$_arch" \
         "$_sysroot/usr/lib/libWPEWebKit-2.0.dylib" \
         "$_sysroot/usr/lib/libWPEPlatformEden.dylib" \
         "$_sysroot/usr/libexec/wpe-webkit-2.0/WPEWebProcess" \

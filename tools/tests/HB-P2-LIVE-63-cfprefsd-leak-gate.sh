@@ -74,7 +74,7 @@ grep -q "^P2_LIVE_63_UNIT_RESULT FAILS=0$" "$GATE_OUT/host-unit.out" || \
     gate_die "Host plain unit soak failed"
 
 gate_info "Running host ASan/UBSan soak via verify-code.sh --asan"
-sh "$GATE_ROOT/tools/fleet/verify-code.sh" --asan "$UNIT_SRC" | tee "$GATE_OUT/host-asan.out"
+sh "$GATE_ROOT/tools/verify-code.sh" --asan "$UNIT_SRC" | tee "$GATE_OUT/host-asan.out"
 grep -q "^P2_LIVE_63_UNIT_RESULT FAILS=0$" "$GATE_OUT/host-asan.out" || \
     gate_die "Host ASan unit soak failed"
 

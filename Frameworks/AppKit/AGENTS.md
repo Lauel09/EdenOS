@@ -14,5 +14,5 @@ These rules add to the root `AGENTS.md` for `Frameworks/AppKit/`.
 - **Harmony Modern & Harmony Classic:** Route all default colors, surfaces, radii, and controls through shared `NSAppearance` / `NSColor` semantic tokens. Round red, yellow, and green window buttons are allowed in both Modern and Classic via shared chrome/tokens; Apple logos, app icons, SF Symbols artwork, and copied Apple assets/nibs stay banned. Heavy translucency/blur stays **OFF by default** (opt-in only). First-party apps in scope (Disk Utility, System Information, Console, TextEdit, Journal) are clean-room rewrites matching the macOS apps' layout, menus, shortcuts, sheets, states, and behaviour as closely as possible using only allowed observation sources (host app, screenshots, measurements, accessibility tree, public docs, SDK headers, and host comparison).
 
 ## Verification & Hygiene
-- Dual-arch build (`arm64` + `amd64`, zero AVX/AVX2/FMA on `amd64`), `sh tools/fleet/verify-code.sh`, and `sh tools/fleet/verify-bin.sh`.
+- Dual-arch build (`arm64` + `amd64`, zero AVX/AVX2/FMA on `amd64`), `sh tools/verify-code.sh`, and `sh tools/verify-bin.sh`.
 - Verify AppKit apps with `sh tools/tests/HB-GUI-interact-gate.sh --arch arm64` (build + one terminal-driven boot, `0` crashes/corpses). The maintainer checks look and feel by hand.

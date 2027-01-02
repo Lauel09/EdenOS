@@ -128,7 +128,7 @@ verify_macho() {
         echo "FAIL: $bin install_name='$got_id' expected='$want_id'" >&2
         exit 1
     fi
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$arch" "$bin"
+    sh "$ROOT/tools/verify-bin.sh" "$arch" "$bin"
     printf "  OK  %-55s arch=%s id=%s\n" "${bin#$BUILD_ROOT/}" "$arch" "$got_id"
 }
 

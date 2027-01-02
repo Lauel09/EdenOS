@@ -108,7 +108,7 @@ verify_dylib() {
         otool -L "$_dylib" >&2
         exit 1
     fi
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$_verify_arch" "$_dylib"
+    sh "$ROOT/tools/verify-bin.sh" "$_verify_arch" "$_dylib"
 }
 
 build_arch() {

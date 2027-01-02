@@ -17,7 +17,7 @@
  *   6. Validates real Darwin notifyd round-trip when reachable on the host.
  *
  * Build & run via:
- *   sh tools/fleet/verify-code.sh --asan \
+ *   sh tools/verify-code.sh --asan \
  *      tools/tests/unittests/skylight/p2_live63_focus_notify_test.c
  */
 

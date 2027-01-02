@@ -154,11 +154,11 @@ gate_arch_vars() {
 gate_verify_bin() {
     _arch="$1"
     _bin="$2"
-    sh "$GATE_ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_bin" || gate_die "verify-bin failed: $_arch $_bin"
+    sh "$GATE_ROOT/tools/verify-bin.sh" "$_arch" "$_bin" || gate_die "verify-bin failed: $_arch $_bin"
 }
 
 gate_verify_code() {
-    sh "$GATE_ROOT/tools/fleet/verify-code.sh" "$@" || gate_die "verify-code failed"
+    sh "$GATE_ROOT/tools/verify-code.sh" "$@" || gate_die "verify-code failed"
 }
 
 gate_assert_serial_clean() {

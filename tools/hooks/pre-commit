@@ -1,0 +1,225 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# Strict EdenOS pre-commit hook.
+# Enforces non-negotiable repo invariants mechanically on every staged commit:
+#   1. Blocks local-only Docs/fleet/STATE.md, include/eden/buildstamp.h, compile_commands.json
+#   2. Blocks forbidden compiled languages (.rs, .go, .zig, .nim, Cargo.toml, go.mod, build.zig)
+#   3. Blocks scratch logs, screenshots, and binary build products from being committed
+#   4. Blocks EdenOS-only FREEDOM markers inside macOS-clean tools/tests/apitests/
+#   5. Enforces the file header (license, contributor name and email, year) on newly added
+#      Eden-original source/script files
+#   6. Runs diff-scoped clang-format check (tools/check-format.sh --staged) on Eden C/C++/ObjC
+#   7. Runs compdb-aware cppcheck (tools/verify-code.sh) on staged Eden C/C++/ObjC files
+#   8. Blocks hardcoded user/host paths (/Users/..., /home/..., unguarded /opt/homebrew) in staged build files
+#   9. Blocks UI code and shared headers whose exact contents have not passed the desktop gate
+#  10. Blocks an app scoreboard whose PASS cells or score lack a matching app-score.sh result
+#
+#  11. Keeps every track folder on its own branch, and main for documents only while
+#      ../build/main-docs-only exists
+#
+# Emergency bypass only when explicitly intended: git commit --no-verify
+set -eu
+
+REPO_ROOT=$(git rev-parse --show-toplevel)
+STAGED=$(git diff --cached --name-only --diff-filter=ACMR)
+ADDED=$(git diff --cached --name-only --diff-filter=A)
+
+BRANCH=$(git symbolic-ref --short -q HEAD || true)
+MAIN=$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)
+
+# 11. Branch rules (AGENTS.md, "Tracks")
+case "$REPO_ROOT" in "${MAIN%/*}"/tracks/*/EdenOS)
+    TRACK=${REPO_ROOT%/EdenOS}
+    TRACK=track/${TRACK##*/}
+    if [ "$BRANCH" != "$TRACK" ]; then
+        echo "PRE-COMMIT BLOCK: this folder commits only to $TRACK, not to ${BRANCH:-a detached HEAD}" >&2
+        exit 1
+    fi ;;
+esac
+if [ "$BRANCH" = main ] && [ -e "$MAIN/../build/main-docs-only" ]; then
+    # Docs only: a merge that brings in origin/main is allowed because its contents are
+    # already on origin/main. --no-renames keeps a code file moved into Docs/ a deletion.
+    BASE=$(git rev-parse -q --verify refs/remotes/origin/main 2>/dev/null || git rev-parse -q --verify HEAD)
+    CODE=$(git diff --cached --name-only --no-renames "$BASE" | grep -v '^Docs/' || true)
+    if [ -n "$CODE" ]; then
+        echo "PRE-COMMIT BLOCK: main takes only Docs/ directly. Commit these files on a track branch:
+$CODE" >&2
+        exit 1
+    fi
+fi
+
+[ -n "$STAGED" ] || exit 0
+
+FAIL=0
+fail() {
+    echo "PRE-COMMIT BLOCK: $*" >&2
+    FAIL=1
+}
+
+# 1. Local-only state & generated build artifacts
+BAD_LOCAL=$(printf '%s\n' "$STAGED" | grep -E '^(Docs/fleet/STATE\.md|include/eden/buildstamp\.h|compile_commands\.json)$' || true)
+if [ -n "$BAD_LOCAL" ]; then
+    fail "Local-only / auto-generated files must NOT be committed:
+$BAD_LOCAL"
+fi
+
+# 2. Forbidden compiled languages (C/C++/Swift/Denim/ObjC + asm/shaders only)
+FORBIDDEN_LANG=$(printf '%s\n' "$STAGED" | grep -E '(\.(rs|go|zig|nim)$|(^|/)Cargo\.toml$|(^|/)Cargo\.lock$|(^|/)go\.mod$|(^|/)go\.sum$|(^|/)build\.zig$)' || true)
+if [ -n "$FORBIDDEN_LANG" ]; then
+    fail "Forbidden compiled language/toolchain files staged (EdenOS allows C/C++/Swift/Denim/ObjC only):
+$FORBIDDEN_LANG"
+fi
+
+# 3. Scratch logs, screenshots, disk images, and build products
+BAD_ARTIFACTS=$(printf '%s\n' "$STAGED" | grep -E '(^out/|\.(o|dylib|img|raw|qcow2|qmp)$)' || true)
+if [ -n "$BAD_ARTIFACTS" ]; then
+    fail "Build products / disk images / QMP scratch files must NOT be committed:
+$BAD_ARTIFACTS"
+fi
+
+# Block committed .txt/.log/.png scratch outputs in tools/tests/ (except regress-manifest.txt)
+BAD_TEST_LOGS=$(printf '%s\n' "$STAGED" | grep -E '^tools/tests/.*\.(txt|log|png|jpg|jpeg)$' | grep -vx 'tools/tests/regress-manifest\.txt' || true)
+if [ -n "$BAD_TEST_LOGS" ]; then
+    fail "Scratch logs/screenshots in tools/tests/ must NOT be committed (write them to /tmp):
+$BAD_TEST_LOGS"
+fi
+
+# 4. Keep tools/tests/apitests/ strictly macOS-clean (no EdenOS FREEDOM deltas in apitests/)
+for f in $STAGED; do
+    case "$f" in
+        tools/tests/apitests/*)
+            case "$f" in
+                *.c|*.m|*.mm|*.cpp|*.sh)
+                    if git show ":$f" 2>/dev/null | grep -qE 'FREEDOM[[:space:]]+[A-Za-z0-9_.-]+:'; then
+                        fail "tools/tests/apitests/ must stay 100% macOS-clean (move FREEDOM-delta test to tools/tests/unittests/): $f"
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
+done
+
+# 5. Require the file header (CONTRIBUTING.md, "File header") on newly added Eden-original files.
+# A file under another license is imported code and keeps its own notice.
+if [ -n "$ADDED" ]; then
+    for f in $ADDED; do
+        case "$f" in
+            tools/*|ISO/*|Kernel/ravynkern/*|CoreServices/*|Applications/*|include/eden/*)
+                case "$f" in
+                    *.c|*.h|*.m|*.mm|*.cpp|*.hpp|*.swift|*.den|*.sh|*.py|*.mk|*.cmake)
+                        HEADER=$(git show ":$f" | head -n 12)
+                        if ! printf '%s\n' "$HEADER" | grep -q 'SPDX-License-Identifier:'; then
+                            fail "Missing SPDX-License-Identifier header in new Eden-original file: $f"
+                        elif printf '%s\n' "$HEADER" | grep -qE 'SPDX-License-Identifier: (MPL-2\.0|GPL-3\.0-only)'; then
+                            case "$f" in
+                                CoreServices/Filer/*|Applications/Pulse/*|Applications/Beacon/*)
+                                    printf '%s\n' "$HEADER" | grep -q 'SPDX-License-Identifier: GPL-3\.0-only' ||
+                                        fail "New file in a GPL-3.0 application needs the header from CONTRIBUTING.md: $f" ;;
+                                *)
+                                    printf '%s\n' "$HEADER" | grep -q 'SPDX-License-Identifier: MPL-2\.0' ||
+                                        fail "Only the three applications in LICENSES.md use GPL-3.0; use MPL-2.0: $f" ;;
+                            esac
+                            printf '%s\n' "$HEADER" | grep -qE 'Contributor name: *[^ ]' ||
+                                fail "Missing 'Contributor name:' in the header of new file: $f"
+                            printf '%s\n' "$HEADER" | grep -qE 'Contributor email: *[^ @]+@[^ @]+' ||
+                                fail "Missing 'Contributor email:' in the header of new file: $f"
+                            printf '%s\n' "$HEADER" | grep -qE 'Year: *[0-9]{4}' ||
+                                fail "Missing 'Year:' in the header of new file: $f"
+                        fi
+                        ;;
+                esac
+                ;;
+        esac
+    done
+fi
+
+# 6. Diff-scoped clang-format check on staged Eden-owned C/C++/ObjC hunks
+if [ -x "$REPO_ROOT/tools/check-format.sh" ]; then
+    if ! sh "$REPO_ROOT/tools/check-format.sh" --staged; then
+        fail "Formatting drift in staged Eden-owned hunks (run tools/check-format.sh --fix <file>)."
+    fi
+fi
+
+# 7. Compdb-aware static analysis on staged C/C++/ObjC files in Eden-owned trees
+if [ -x "$REPO_ROOT/tools/verify-code.sh" ] && command -v cppcheck >/dev/null 2>&1; then
+    C_FILES=""
+    for f in $STAGED; do
+        case "$f" in
+            CoreServices/*|Applications/*|Frameworks/*|include/eden/*|tools/tests/*)
+                case "$f" in
+                    *.c|*.cpp|*.cc|*.m|*.mm)
+                        [ -f "$REPO_ROOT/$f" ] && C_FILES="$C_FILES $REPO_ROOT/$f"
+                        ;;
+                esac
+                ;;
+        esac
+    done
+    if [ -n "$C_FILES" ]; then
+        # shellcheck disable=SC2086
+        if ! sh "$REPO_ROOT/tools/verify-code.sh" $C_FILES; then
+            fail "Static analysis (tools/verify-code.sh) found high-signal defects."
+        fi
+    fi
+fi
+
+# 8. Block hardcoded user/host/Homebrew paths in staged build scripts, Makefiles, and CMake files
+for f in $STAGED; do
+    case "$f" in
+        Makefile|*/Makefile|*.mk|CMakeLists.txt|*/CMakeLists.txt|*.cmake|macbuild.sh|tools/macbuild.sh|tools/mkimage.sh|tools/cold-build-gate.sh|tools/build*.sh|tools/build/*.sh)
+            ADDED_LINES=$(git diff --cached -U0 -- "$f" 2>/dev/null | grep -E '^\+[^+]' | grep -vE '^\+[[:space:]]*#' || true)
+            if [ -n "$ADDED_LINES" ]; then
+                BAD_USER_PATH=$(printf '%s\n' "$ADDED_LINES" | grep -E '(/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/)' || true)
+                if [ -n "$BAD_USER_PATH" ]; then
+                    fail "Hardcoded user home path in build file $f (derive paths from ROOT/BUILD/HOME instead):
+$BAD_USER_PATH"
+                fi
+                BAD_BREW_PATH=$(printf '%s\n' "$ADDED_LINES" | grep -E '(/opt/homebrew|/usr/local/opt/|/opt/local/)' | grep -vE '(brew[[:space:]]+--prefix|HOMEBREW_PREFIX|:-|#.*probe)' || true)
+                if [ -n "$BAD_BREW_PATH" ]; then
+                    fail "Unguarded Homebrew/MacPorts path in build file $f (probe via brew --prefix / HOMEBREW_PREFIX fallback instead):
+$BAD_BREW_PATH"
+                fi
+            fi
+            ;;
+    esac
+done
+
+# 9. UI code and shared headers need a desktop-gate pass for exactly these contents
+if ! sh "$REPO_ROOT/tools/gui-evidence.sh" check-staged; then
+    fail "UI change without a matching desktop-gate pass (see above)."
+fi
+
+# 10. A PASS on the scoreboard needs launch, job, soak and render PASS from one scorer run
+#     (a page that is exactly main's, as when main is merged, was checked when it changed there)
+board_from_main() {
+    for c in origin/main MERGE_HEAD; do
+        git merge-base --is-ancestor "$c" origin/main 2>/dev/null || continue
+        for p in Docs/APP-SCOREBOARD.md Docs/fleet/APP-SCOREBOARD.md; do
+            [ "$(git rev-parse -q --verify "$c:$p")" != \
+                "$(git rev-parse -q --verify ":Docs/APP-SCOREBOARD.md")" ] || return 0
+        done
+    done
+    return 1
+}
+if printf '%s\n' "$STAGED" | grep -qx 'Docs/APP-SCOREBOARD\.md' && ! board_from_main; then
+    BOARD=$(mktemp "${TMPDIR:-/tmp}/eden-board.XXXXXX")
+    git show ":Docs/APP-SCOREBOARD.md" > "$BOARD"
+    PY=/usr/bin/python3
+    [ -x "$PY" ] || PY=python3
+    if ! "$PY" "$REPO_ROOT/tools/tests/desktop-e2e/app_scoreboard.py" check-board --board "$BOARD" >&2; then
+        fail "APP-SCOREBOARD.md does not match the evidence in ../build/evidence/app-score-<id>/result.json (see above)."
+    fi
+    rm -f "$BOARD"
+fi
+
+# 12. Advisory anti-cheat & upstream-drift lint (warning-only until calibrated)
+if [ -f "$REPO_ROOT/tools/dev/anti-cheat-lint.py" ]; then
+    PY=/usr/bin/python3
+    [ -x "$PY" ] || PY=python3
+    "$PY" "$REPO_ROOT/tools/dev/anti-cheat-lint.py" --repo "$REPO_ROOT" --staged || true
+fi
+
+if [ "$FAIL" -ne 0 ]; then
+    echo "PRE-COMMIT: rejected commit. Fix the issues above and re-stage." >&2
+    exit 1
+fi
+exit 0

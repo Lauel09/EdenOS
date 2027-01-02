@@ -83,7 +83,7 @@ EOF
         cp -f "$_work/build/include/ffi.h" "$_sdk/usr/include/ffi/ffi.h"
         cp -f "$_work/build/include/ffitarget.h" "$_sdk/usr/include/ffi/ffitarget.h"
     fi
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_sys/usr/lib/libffi.8.dylib"
+    sh "$ROOT/tools/verify-bin.sh" "$_arch" "$_sys/usr/lib/libffi.8.dylib"
     echo "  OK  libffi ($_arch) -> $_sys/usr/lib/libffi.dylib"
 }
 

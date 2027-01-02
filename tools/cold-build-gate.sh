@@ -94,7 +94,7 @@ export CCACHE_SLOPPINESS="time_macros,include_file_mtime,pch_defines,file_stat_m
 export CCACHE_MAXSIZE="${EDEN_CCACHE_MAXSIZE:-20G}"
 
 # The Default.xctoolchain clang-17 symlink is not created or repointed by any
-# script on this branch's clean-build path (tools/fleet/host-clang.sh belongs
+# script on this branch's clean-build path (tools/host-clang.sh belongs
 # to track/ref-upgrade, not this track): cold-build-gate.sh preserves
 # Default.xctoolchain and llvm-arm64 across the wipe, and bootstrap-toolchain.sh
 # exits immediately when clang already exists.  Assert the symlink still
@@ -336,7 +336,7 @@ fi
 if [ -f "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib" ]; then
     set -- "$@" "$SYSROOT_DIR/usr/lib/swift/libswift_StringProcessing.dylib"
 fi
-sh "$ROOT/tools/fleet/verify-bin.sh" "$ARCH" "$@"
+sh "$ROOT/tools/verify-bin.sh" "$ARCH" "$@"
 
 if [ "$ARCH" = "arm64" ]; then
     _swift_fdn_obj_arch="arm64"

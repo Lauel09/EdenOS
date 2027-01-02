@@ -11,7 +11,7 @@ bash tools/build-wpewebkit-deps.sh --arch both   # or --arch arm64 | --arch amd6
 
 - Uses `ccache` (`CCACHE_DIR=../build/ccache`) and is idempotent on re-runs.
 - `amd64` compiles with `-march=penryn -mno-avx -mno-avx2 -mno-fma` (`-cpu Penryn` safe).
-- Runs `sh tools/fleet/verify-bin.sh` on every staged `.dylib` and GIO module (`0` host/Homebrew/`@rpath` leaks, `0` AVX on `amd64`, `0` GnuTLS).
+- Runs `sh tools/verify-bin.sh` on every staged `.dylib` and GIO module (`0` host/Homebrew/`@rpath` leaks, `0` AVX on `amd64`, `0` GnuTLS).
 
 ## Staged Upstream Components (`P8-WEB-2a`)
 
@@ -85,7 +85,7 @@ bash tools/build-wpewebkit-media.sh --arch both   # or --arch arm64 | --arch amd
 - Builds and caches content-hashed prebuilt archives in `../build/prebuilt-cache/wpe-media-1.24.12-<arch>-<hash>.tar.zst` (+ `.sha256`), reusing cached archives by default unless `--from-source` is passed.
 - Reuses existing sysroot `GLib`/`GIO` (`../build/wpe-deps-<arch>`) and `P8-MEDIA-3` `FFmpeg n7.1.2` (`libavcodec.61`, `libavformat.61`, `libavutil.59`, `libswresample.5`, `libswscale.8`, `libdav1d`, `libopus`) with zero duplicate vendoring.
 - Strictly **LGPL-2.1** dynamic `.dylib`s only: `gstreamer`, `gst-plugins-base`, `gst-plugins-good`, `gst-libav` — **no `gst-plugins-ugly`, no GPL/AGPL**.
-- Compiles `amd64` with `-march=penryn -mno-avx -mno-avx2 -mno-fma` and runs `sh tools/fleet/verify-bin.sh` on every staged `libgst*.dylib` and `/usr/lib/gstreamer-1.0/*.dylib`.
+- Compiles `amd64` with `-march=penryn -mno-avx -mno-avx2 -mno-fma` and runs `sh tools/verify-bin.sh` on every staged `libgst*.dylib` and `/usr/lib/gstreamer-1.0/*.dylib`.
 
 ### Staged Media Runtime & EdenOS Plugins
 

@@ -165,7 +165,7 @@ else
         pass "amd64 Foundation exported $_cls_cnt ObjC classes (>= 100)"
     fi
 
-    if sh "$GATE_ROOT/tools/fleet/verify-bin.sh" amd64 "$FDN_AMD64" >"$_tmp/vbin-fdn.log" 2>&1; then
+    if sh "$GATE_ROOT/tools/verify-bin.sh" amd64 "$FDN_AMD64" >"$_tmp/vbin-fdn.log" 2>&1; then
         pass "verify-bin.sh amd64 passed on Foundation (0 leaks, 0 AVX)"
     else
         fail "verify-bin.sh amd64 failed on Foundation"
@@ -247,7 +247,7 @@ for _fw in "$CFN_AMD64" "$NET_AMD64" "$CMB_AMD64"; do
     _name=$(basename "$_fw")
     if [ ! -f "$_fw" ]; then
         fail "missing staged amd64 framework binary: $_fw"
-    elif sh "$GATE_ROOT/tools/fleet/verify-bin.sh" amd64 "$_fw" >"$_tmp/vbin-${_name}.log" 2>&1; then
+    elif sh "$GATE_ROOT/tools/verify-bin.sh" amd64 "$_fw" >"$_tmp/vbin-${_name}.log" 2>&1; then
         pass "verify-bin.sh amd64 passed on $_name (0 leaks, 0 AVX)"
     else
         fail "verify-bin.sh amd64 failed on $_name"

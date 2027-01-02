@@ -123,10 +123,10 @@ build_arch() {
     _cg="$_sys/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
     _probe="$_sys/usr/local/bin/HB-P0-LIVE-2-o2font-probe"
 
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_cg"
-    sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_probe"
+    sh "$ROOT/tools/verify-bin.sh" "$_arch" "$_cg"
+    sh "$ROOT/tools/verify-bin.sh" "$_arch" "$_probe"
     if [ "$_arch" = "arm64" ]; then
-        sh "$ROOT/tools/fleet/verify-bin.sh" "$_arch" "$_o2"
+        sh "$ROOT/tools/verify-bin.sh" "$_arch" "$_o2"
     else
         # Check Onyx2D excluding prebuilt CPUID-gated libjpeg-turbo _jsimd_*_avx2* routines
         _avx_o2=$(objdump -d "$_o2" | awk -F'\t' '/^[0-9a-f]+ <.*>:/ {sym=$0} NF>=2 && ($2 ~ /^(v[a-z0-9]+|vfmadd|vfmsub|vfnmadd|vfnmsub|vcvtph2ps|vcvtps2ph)([ \t]|$)/ || $3 ~ /%[yz]mm/) {if (sym !~ /_jsimd_.*avx2/) c++} END {print c+0}')

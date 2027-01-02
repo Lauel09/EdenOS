@@ -44,7 +44,7 @@ New EdenOS files are under MPL-2.0, or GPL-3.0 in Atlas, Pulse and Beacon. See [
 
 ### Parity & pass criteria
 
-Per [AGENTS.md](../AGENTS.md), every behavior change needs a probe under `tools/tests/` emitting `CHECK <key>: <value>` lines that passes on macOS first and then on EdenOS, compared per check (never by totals). macOS reference results are accepted from either a real Mac or the `.github/workflows/macos-reference.yml` GitHub Actions job (include the exact macOS version/build and run link). Commits must not include `Co-Authored-By:` or AI tool trailers (`tools/fleet/hooks/commit-msg` strips them).
+Per [AGENTS.md](../AGENTS.md), every behavior change needs a probe under `tools/tests/` emitting `CHECK <key>: <value>` lines that passes on macOS first and then on EdenOS, compared per check (never by totals). macOS reference results are accepted from either a real Mac or the `.github/workflows/macos-reference.yml` GitHub Actions job (include the exact macOS version/build and run link). Commits must not include `Co-Authored-By:` or AI tool trailers (`tools/hooks/commit-msg` strips them).
 
 ### Contributing without a Mac
 

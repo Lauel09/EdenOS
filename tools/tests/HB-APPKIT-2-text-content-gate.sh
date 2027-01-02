@@ -378,7 +378,7 @@ if [ "$GATE_HOST_ONLY" = "1" ]; then
     echo "APPKIT-2-TEXT-CONTENT-GATE-HOST-PASS"
     exit 0
 fi
-sh "$ROOT/tools/fleet/host-clang.sh" "$BUILD" || gate_die "native host-clang check failed"
+sh "$ROOT/tools/host-clang.sh" "$BUILD" || gate_die "native host-clang check failed"
 for _a in $GATE_ARCHES; do
     build_arch "$_a"
 done
