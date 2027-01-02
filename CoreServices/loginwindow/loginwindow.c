@@ -60,7 +60,8 @@
 #include <IOKit/hidsystem/IOHIDServiceClient.h>
 #include "SkyLight/SkyLight.h"
 #include "../SkyLightServer/CARenderProto.h"
-#include "lw_render.c"
+#include <eden/HarmonyMetrics.h>
+#include "HLSStyle.h"
 
 extern char *crypt(const char *key, const char *salt);
 
@@ -480,19 +481,17 @@ static void *lw_ctrl_server_thread(void *arg) {
         } else if (strcmp(buf, "RESTART") == 0) {
             lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_RESTART, NULL, reply, sizeof(reply));
         } else if (strcmp(buf, "SHUTDOWN") == 0) {
-            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_SHUTDOWN, NULL, reply, sizeof(reply));
+            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_SHUTDOWN, NULL, reply,
+                                    sizeof(reply));
         } else if (strcmp(buf, "QUITCANCEL") == 0) {
             lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_QUITCANCEL, NULL, reply,
                                     sizeof(reply));
         } else if (strncmp(buf, "AUTH ", 5) == 0) {
-            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_AUTH, buf + 5, reply,
-                                    sizeof(reply));
+            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_AUTH, buf + 5, reply, sizeof(reply));
         } else if (strncmp(buf, "UNLOCK ", 7) == 0) {
-            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_AUTH, buf + 7, reply,
-                                    sizeof(reply));
+            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_AUTH, buf + 7, reply, sizeof(reply));
         } else if (strncmp(buf, "LOGIN ", 6) == 0) {
-            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_AUTH, buf + 6, reply,
-                                    sizeof(reply));
+            lw_cmd_enqueue_and_wait(peer_pid, peer_uid, LW_CMD_AUTH, buf + 6, reply, sizeof(reply));
         } else {
             snprintf(reply, sizeof(reply), "ERR unknown_command\n");
         }
@@ -997,7 +996,7 @@ static void lw_win_flush_rect(mach_port_t srv, uint32_t wid, int x, int y, int w
     mach_port_destroy(mach_task_self(), reply);
 }
 
-/* UI rendering is implemented in lw_render.c (CoreText + CoreGraphics + CoreUI). */
+/* UI rendering is implemented in HarmonyLoginShell (HLSStyle*.c). */
 
 /* ---- User lookup & /usr/libexec/eden-auth authentication ---- */
 
@@ -1096,6 +1095,62 @@ static void lw_lookup_user(const char *username, lw_user_info_t *out) {
             out->shell[sizeof(out->shell) - 1] = '\0';
         }
     }
+}
+
+static int lw_enumerate_login_users(const lw_user_info_t *primary, lw_user_info_t *out, int cap,
+                                    int *out_selected) {
+    int n = 0;
+    if (out_selected)
+        *out_selected = 0;
+    if (cap <= 0 || !out)
+        return 0;
+    if (primary && primary->username[0]) {
+        out[n++] = *primary;
+    }
+
+    FILE *f = fopen("/etc/eden-passwd", "r");
+    if (f != NULL) {
+        char line[512];
+        while (n < cap && fgets(line, sizeof(line), f) != NULL) {
+            if (line[0] == '#' || line[0] == '\n')
+                continue;
+            char *nl = strpbrk(line, "\r\n");
+            if (nl)
+                *nl = '\0';
+            char *fields[4] = {0};
+            char *p = line;
+            for (int i = 0; i < 4 && p != NULL; i++) {
+                fields[i] = p;
+                char *colon = strchr(p, ':');
+                if (colon) {
+                    *colon = '\0';
+                    p = colon + 1;
+                } else {
+                    p = NULL;
+                }
+            }
+            if (!fields[0] || !fields[0][0] || !fields[2] || !fields[2][0])
+                continue;
+            if (fields[0][0] == '_' || strcmp(fields[0], "nobody") == 0)
+                continue;
+            unsigned long uid = strtoul(fields[2], NULL, 10);
+            if (uid < 500)
+                continue;
+            int dup = 0;
+            for (int i = 0; i < n; i++) {
+                if (strcmp(out[i].username, fields[0]) == 0) {
+                    dup = 1;
+                    break;
+                }
+            }
+            if (dup)
+                continue;
+            lw_lookup_user(fields[0], &out[n]);
+            n++;
+        }
+        fclose(f);
+    }
+    return n;
 }
 
 static void lw_pick_login_user(lw_user_info_t *out) {
@@ -1227,12 +1282,21 @@ typedef struct lw_ui_state {
     CGSConnectionID cid;
     CGSWindowID wid;
     IOSurfaceRef surf;
-    lw_render_ctx_t *renderer;
+    hls_ctx_t *renderer;
+    const HLSStyleOps *style;
+    char style_name[32];
+    char theme_id[64];
     int disp_w, disp_h;
     int phys_w, phys_h;
     int scale;
     int is_lock;
     lw_user_info_t user;
+    lw_user_info_t users[HLS_MAX_USERS];
+    hls_user_entry_t user_entries[HLS_MAX_USERS];
+    int user_count;
+    int selected_user;
+    int show_password;
+    int hover_user;
     char hostname[64];
     char password[64];
     size_t pass_len;
@@ -1257,13 +1321,7 @@ typedef struct lw_ui_state {
     int hover_sleep;
     int hover_restart;
     int hover_shutdown;
-    lw_rect_t r_clock;
-    lw_rect_t r_pass;
-    lw_rect_t r_submit;
-    lw_rect_t r_sleep;
-    lw_rect_t r_restart;
-    lw_rect_t r_shutdown;
-    lw_rect_t r_status;
+    hls_layout_t layout;
     char last_time_str[16];
     char last_date_str[48];
     lw_action_t result;
@@ -1297,11 +1355,11 @@ static void lw_format_clock(char *tbuf, size_t tlen, char *dbuf, size_t dlen) {
     struct tm lt;
     localtime_r(&now, &lt);
     strftime(tbuf, tlen, "%H:%M", &lt);
-    strftime(dbuf, dlen, "%A, %B %-d", &lt);
+    strftime(dbuf, dlen, "%A, %-d %B", &lt);
 }
 
 static void lw_fill_render_params(lw_ui_state_t *ui, const char *tbuf, const char *dbuf,
-                                  lw_render_frame_params_t *out) {
+                                  hls_frame_params_t *out) {
     memset(out, 0, sizeof(*out));
     out->disp_w = ui->disp_w;
     out->disp_h = ui->disp_h;
@@ -1312,6 +1370,11 @@ static void lw_fill_render_params(lw_ui_state_t *ui, const char *tbuf, const cha
     out->hostname = ui->hostname;
     out->time_str = tbuf;
     out->date_str = dbuf;
+    out->users = ui->user_entries;
+    out->user_count = ui->user_count;
+    out->selected_user = ui->selected_user;
+    out->show_password = ui->show_password;
+    out->hover_user = ui->hover_user;
     out->pass_len = ui->pass_len;
     out->pass_focused = ui->pass_focused;
     out->caret_visible = ui->caret_visible;
@@ -1322,18 +1385,11 @@ static void lw_fill_render_params(lw_ui_state_t *ui, const char *tbuf, const cha
     out->hover_sleep = ui->hover_sleep;
     out->hover_restart = ui->hover_restart;
     out->hover_shutdown = ui->hover_shutdown;
-    out->r_clock = ui->r_clock;
-    out->r_pass = ui->r_pass;
-    out->r_submit = ui->r_submit;
-    out->r_sleep = ui->r_sleep;
-    out->r_restart = ui->r_restart;
-    out->r_shutdown = ui->r_shutdown;
-    out->r_status = ui->r_status;
+    out->layout = ui->layout;
 }
 
 static void lw_compute_layout(lw_ui_state_t *ui) {
-    lw_render_compute_layout(ui->disp_w, ui->disp_h, &ui->r_clock, &ui->r_pass, &ui->r_submit,
-                             &ui->r_sleep, &ui->r_restart, &ui->r_shutdown, &ui->r_status);
+    hls_compute_layout(ui->style, ui->disp_w, ui->disp_h, ui->is_lock, ui->user_count, &ui->layout);
 }
 
 static int lw_ui_paint_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int ry1) {
@@ -1356,7 +1412,7 @@ static int lw_ui_paint_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int 
     strncpy(ui->last_time_str, tbuf, sizeof(ui->last_time_str) - 1);
     strncpy(ui->last_date_str, dbuf, sizeof(ui->last_date_str) - 1);
 
-    lw_render_frame_params_t params;
+    hls_frame_params_t params;
     lw_fill_render_params(ui, tbuf, dbuf, &params);
 
     if (IOSurfaceLock(ui->surf, 0, NULL) != KERN_SUCCESS)
@@ -1366,7 +1422,7 @@ static int lw_ui_paint_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, int 
     int surf_w_px = ui->phys_w;
     int surf_h_px = ui->phys_h;
 
-    lw_render_region(ui->renderer, base, bpr, surf_w_px, surf_h_px, &params, rx0, ry0, rx1, ry1);
+    hls_render_region(ui->renderer, base, bpr, surf_w_px, surf_h_px, &params, rx0, ry0, rx1, ry1);
 
     IOSurfaceUnlock(ui->surf, 0, NULL);
     return 1;
@@ -1399,15 +1455,11 @@ static void lw_ui_render_region(lw_ui_state_t *ui, int rx0, int ry0, int rx1, in
 }
 
 static void lw_render_pill(lw_ui_state_t *ui) {
-    /* Cover both the shaking password pill and the full r_status width + shadow
-     * bleed so status/error redraws never leave ghosted text behind (P1-LIVE-1). */
-    int x0 = ui->r_pass.x - 36;
-    int x1 = ui->r_pass.x + ui->r_pass.w + 36;
-    if (ui->r_status.x - 16 < x0)
-        x0 = ui->r_status.x - 16;
-    if (ui->r_status.x + ui->r_status.w + 16 > x1)
-        x1 = ui->r_status.x + ui->r_status.w + 16;
-    lw_ui_render_region(ui, x0, ui->r_pass.y - 12, x1, ui->r_status.y + ui->r_status.h + 16);
+    int x0 = 0, y0 = 0, x1 = ui->disp_w, y1 = ui->disp_h;
+    if (ui->style && ui->style->dirtyRectForInput) {
+        ui->style->dirtyRectForInput(&ui->layout, &x0, &y0, &x1, &y1);
+    }
+    lw_ui_render_region(ui, x0, y0, x1, y1);
 }
 
 static void lw_play_shake_animation(lw_ui_state_t *ui) {
@@ -1502,8 +1554,8 @@ static char hid_usage_to_ascii(CFIndex usage, int shift) {
     return 0;
 }
 
-static int lw_in_rect(int x, int y, lw_rect_t r) {
-    return (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+static int lw_in_rect(int x, int y, hls_rect_t r) {
+    return (r.w > 0 && r.h > 0 && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
 }
 
 static void lw_ui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef event) {
@@ -1544,12 +1596,57 @@ static void lw_ui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef
             lw_now_ms() < ui->lock_guard_until_ms) {
             return;
         }
+        if (!ui->show_password) {
+            if (usage == 0x52 || usage == 0x51) { /* Up / Down arrows cycle user switcher */
+                if (ui->user_count > 1) {
+                    if (usage == 0x52) {
+                        ui->selected_user =
+                            (ui->selected_user + ui->user_count - 1) % ui->user_count;
+                    } else {
+                        ui->selected_user = (ui->selected_user + 1) % ui->user_count;
+                    }
+                    ui->user = ui->users[ui->selected_user];
+                    lw_render_pill(ui);
+                }
+                return;
+            }
+            if (usage == 0x28 || usage == 0x58) { /* Return / Keypad Enter opens password prompt */
+                ui->show_password = 1;
+                ui->pass_focused = 1;
+                ui->caret_visible = 1;
+                ui->hover_user = -1;
+                lw_render_pill(ui);
+                return;
+            }
+            if (ui->ctrl_down || ui->cmd_down || ui->alt_down)
+                return;
+            char ch = hid_usage_to_ascii(usage, ui->shift_down);
+            if (ch != 0 && ui->pass_len + 1 < sizeof(ui->password)) {
+                ui->show_password = 1;
+                ui->pass_focused = 1;
+                ui->caret_visible = 1;
+                ui->hover_user = -1;
+                ui->password[ui->pass_len++] = ch;
+                ui->password[ui->pass_len] = '\0';
+                ui->status_msg[0] = '\0';
+                lw_render_pill(ui);
+            }
+            return;
+        }
         if (usage == 0x28 || usage == 0x58) { /* Return / Keypad Enter */
             lw_try_submit(ui);
             return;
         }
         if (usage == 0x29 ||
             (usage == 0x2A && ui->cmd_down)) { /* Escape or Cmd+Backspace clears input */
+            if (usage == 0x29 && ui->pass_len == 0 && !ui->is_lock &&
+                strcmp(ui->style_name, "modern") == 0 && ui->user_count > 1) {
+                ui->show_password = 0;
+                ui->status_msg[0] = '\0';
+                ui->hover_submit = 0;
+                lw_render_pill(ui);
+                return;
+            }
             memset(ui->password, 0, sizeof(ui->password));
             ui->pass_len = 0;
             ui->status_msg[0] = '\0';
@@ -1656,10 +1753,40 @@ static void lw_ui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef
             }
         }
 
-        int h_sub = lw_in_rect(ui->cur_x, ui->cur_y, ui->r_submit);
-        int h_slp = !ui->is_lock && lw_in_rect(ui->cur_x, ui->cur_y, ui->r_sleep);
-        int h_rst = !ui->is_lock && lw_in_rect(ui->cur_x, ui->cur_y, ui->r_restart);
-        int h_shd = !ui->is_lock && lw_in_rect(ui->cur_x, ui->cur_y, ui->r_shutdown);
+        if (!ui->show_password) {
+            int h_user = -1;
+            int row_cnt = ui->layout.user_row_count;
+            if (row_cnt > ui->user_count)
+                row_cnt = ui->user_count;
+            for (int i = 0; i < row_cnt; i++) {
+                if (lw_in_rect(ui->cur_x, ui->cur_y, ui->layout.r_user_rows[i])) {
+                    h_user = i;
+                    break;
+                }
+            }
+            if (h_user != ui->hover_user) {
+                ui->hover_user = h_user;
+                lw_render_pill(ui);
+            }
+            if (left_down && h_user >= 0 && h_user < ui->user_count) {
+                ui->selected_user = h_user;
+                ui->user = ui->users[h_user];
+                ui->show_password = 1;
+                ui->pass_focused = 1;
+                ui->caret_visible = 1;
+                ui->hover_user = -1;
+                memset(ui->password, 0, sizeof(ui->password));
+                ui->pass_len = 0;
+                ui->status_msg[0] = '\0';
+                lw_render_pill(ui);
+            }
+            return;
+        }
+
+        int h_sub = lw_in_rect(ui->cur_x, ui->cur_y, ui->layout.r_submit);
+        int h_slp = !ui->is_lock && lw_in_rect(ui->cur_x, ui->cur_y, ui->layout.r_sleep);
+        int h_rst = !ui->is_lock && lw_in_rect(ui->cur_x, ui->cur_y, ui->layout.r_restart);
+        int h_shd = !ui->is_lock && lw_in_rect(ui->cur_x, ui->cur_y, ui->layout.r_shutdown);
 
         if (h_sub != ui->hover_submit) {
             ui->hover_submit = h_sub;
@@ -1669,13 +1796,27 @@ static void lw_ui_hid_cb(void *target, void *refcon, void *sender, IOHIDEventRef
             ui->hover_sleep = h_slp;
             ui->hover_restart = h_rst;
             ui->hover_shutdown = h_shd;
-            lw_ui_render_region(ui, 0, ui->r_restart.y - 12, ui->disp_w, ui->disp_h);
+            int px0 = 0, py0 = 0, px1 = ui->disp_w, py1 = ui->disp_h;
+            if (ui->style && ui->style->dirtyRectForPowerBar) {
+                ui->style->dirtyRectForPowerBar(&ui->layout, ui->disp_w, ui->disp_h, &px0, &py0,
+                                                &px1, &py1);
+            }
+            lw_ui_render_region(ui, px0, py0, px1, py1);
         }
 
         if (left_down) {
             if (h_sub) {
                 lw_try_submit(ui);
-            } else if (lw_in_rect(ui->cur_x, ui->cur_y, ui->r_pass)) {
+            } else if (!ui->is_lock && strcmp(ui->style_name, "modern") == 0 &&
+                       ui->user_count > 1 &&
+                       lw_in_rect(ui->cur_x, ui->cur_y, ui->layout.r_avatar)) {
+                ui->show_password = 0;
+                memset(ui->password, 0, sizeof(ui->password));
+                ui->pass_len = 0;
+                ui->status_msg[0] = '\0';
+                ui->hover_submit = 0;
+                lw_render_pill(ui);
+            } else if (lw_in_rect(ui->cur_x, ui->cur_y, ui->layout.r_pass)) {
                 ui->pass_focused = 1;
                 ui->caret_visible = 1;
                 lw_render_pill(ui);
@@ -1748,7 +1889,7 @@ static void lw_process_ui_commands(lw_ui_state_t *ui) {
  * across lock/unlock cycles so repeat locks avoid re-allocating and re-baking
  * the 2560x1600 static backdrop from scratch. */
 typedef struct {
-    lw_render_ctx_t *renderer;
+    hls_ctx_t *renderer;
     IOSurfaceRef surf;
     int disp_w;
     int disp_h;
@@ -1757,6 +1898,7 @@ typedef struct {
     int scale;
     char username[64];
     char hostname[64];
+    char style_name[32];
 } lw_lock_cache_t;
 
 static lw_lock_cache_t g_lock_cache = {0};
@@ -1767,7 +1909,7 @@ static void lw_lock_cache_reset(void) {
         g_lock_cache.surf = NULL;
     }
     if (g_lock_cache.renderer) {
-        lw_render_destroy(g_lock_cache.renderer);
+        hls_destroy(g_lock_cache.renderer);
         g_lock_cache.renderer = NULL;
     }
     memset(&g_lock_cache, 0, sizeof(g_lock_cache));
@@ -1862,6 +2004,13 @@ static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
         ui.lock_q_seen_up = 0;
     }
     ui.user = *user_inout;
+    ui.hover_user = -1;
+    ui.user_count = lw_enumerate_login_users(&ui.user, ui.users, HLS_MAX_USERS, &ui.selected_user);
+    for (int i = 0; i < ui.user_count; i++) {
+        ui.user_entries[i].username = ui.users[i].username;
+        ui.user_entries[i].display_name =
+            ui.users[i].gecos[0] ? ui.users[i].gecos : ui.users[i].username;
+    }
     if (gethostname(ui.hostname, sizeof(ui.hostname) - 1) != 0 || ui.hostname[0] == '\0' ||
         strcmp(ui.hostname, "localhost") == 0) {
         strncpy(ui.hostname, "Eden", sizeof(ui.hostname) - 1);
@@ -1871,20 +2020,29 @@ static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
             *dot = '\0';
     }
 
+    ui.cid = SLSMainConnectionID();
+    ui.style = HLSResolveStyleForUser(ui.cid, ui.user.username, ui.theme_id, sizeof(ui.theme_id),
+                                      ui.style_name, sizeof(ui.style_name));
+    if (!is_lock && strcmp(ui.style_name, "modern") == 0 && ui.user_count > 1) {
+        ui.show_password = 0;
+    } else {
+        ui.show_password = 1;
+    }
     lw_compute_layout(&ui);
     int use_lock_cache = 0;
     if (is_lock && g_lock_cache.renderer && g_lock_cache.surf && g_lock_cache.disp_w == dw &&
         g_lock_cache.disp_h == dh && g_lock_cache.phys_w == phys_w &&
         g_lock_cache.phys_h == phys_h && g_lock_cache.scale == scale_i &&
         strcmp(g_lock_cache.username, ui.user.username) == 0 &&
-        strcmp(g_lock_cache.hostname, ui.hostname) == 0) {
+        strcmp(g_lock_cache.hostname, ui.hostname) == 0 &&
+        strcmp(g_lock_cache.style_name, ui.style_name) == 0) {
         ui.renderer = g_lock_cache.renderer;
         ui.surf = g_lock_cache.surf;
         use_lock_cache = 1;
     } else {
         if (is_lock)
             lw_lock_cache_reset();
-        ui.renderer = lw_render_create(dw, dh, scale_i, is_lock);
+        ui.renderer = hls_create(dw, dh, scale_i, is_lock, ui.style);
         if (!ui.renderer) {
             fprintf(stderr, "LOGINWINDOW: failed to create renderer (%dx%d @%dx)\n", dw, dh,
                     scale_i);
@@ -1892,24 +2050,23 @@ static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
         }
         char tbuf[16], dbuf[48];
         lw_format_clock(tbuf, sizeof(tbuf), dbuf, sizeof(dbuf));
-        lw_render_frame_params_t params;
+        hls_frame_params_t params;
         lw_fill_render_params(&ui, tbuf, dbuf, &params);
-        lw_render_bake_static(ui.renderer, &params);
+        hls_bake_static(ui.renderer, &params);
     }
 
-    ui.cid = SLSMainConnectionID();
     CGRect localR = CGRectMake(0, 0, phys_w, phys_h);
     CGSRegionRef rgn = NULL;
     if (ui.cid == 0 || SLSNewRegionWithRect(&localR, &rgn) != kSLSErrorSuccess || !rgn) {
         if (!use_lock_cache)
-            lw_render_destroy(ui.renderer);
+            hls_destroy(ui.renderer);
         fprintf(stderr, "LOGINWINDOW: failed to create SkyLight region\n");
         return LW_ACTION_NONE;
     }
     if (SLSNewWindow(ui.cid, 2, 0.0f, 0.0f, rgn, &ui.wid) != kSLSErrorSuccess || ui.wid == 0) {
         SLSReleaseRegion(rgn);
         if (!use_lock_cache)
-            lw_render_destroy(ui.renderer);
+            hls_destroy(ui.renderer);
         fprintf(stderr, "LOGINWINDOW: failed to create SkyLight window\n");
         return LW_ACTION_NONE;
     }
@@ -1942,7 +2099,7 @@ static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
         if (!ui.surf) {
             fprintf(stderr, "LOGINWINDOW: failed to create IOSurface\n");
             SLSReleaseWindow(ui.cid, ui.wid);
-            lw_render_destroy(ui.renderer);
+            hls_destroy(ui.renderer);
             return LW_ACTION_NONE;
         }
     }
@@ -1956,7 +2113,7 @@ static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
         fprintf(stderr, "LOGINWINDOW: failed to attach IOSurface\n");
         if (!use_lock_cache) {
             CFRelease(ui.surf);
-            lw_render_destroy(ui.renderer);
+            hls_destroy(ui.renderer);
         }
         SLSReleaseWindow(ui.cid, ui.wid);
         return LW_ACTION_NONE;
@@ -1972,6 +2129,7 @@ static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
         g_lock_cache.scale = scale_i;
         strncpy(g_lock_cache.username, ui.user.username, sizeof(g_lock_cache.username) - 1);
         strncpy(g_lock_cache.hostname, ui.hostname, sizeof(g_lock_cache.hostname) - 1);
+        strncpy(g_lock_cache.style_name, ui.style_name, sizeof(g_lock_cache.style_name) - 1);
         use_lock_cache = 1;
     }
 
@@ -1985,23 +2143,31 @@ static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
 
     if (is_lock) {
         lw_set_state(LW_STATE_LOCKED);
-        fprintf(stderr, "LOGINWINDOW: lock screen active user=%s level=%d rect=(0,0 %dx%d @%dx)\n",
-                ui.user.username, LW_SHIELDING_LEVEL, dw, dh, scale_i);
-        LW_LOG_INFO("lock screen active user=%s", ui.user.username);
+        fprintf(stderr,
+                "LOGINWINDOW: lock screen active user=%s style=%s theme=%s level=%d rect=(0,0 "
+                "%dx%d @%dx)\n",
+                ui.user.username, ui.style_name, ui.theme_id, LW_SHIELDING_LEVEL, dw, dh, scale_i);
+        LW_LOG_INFO("lock screen active user=%s style=%s theme=%s", ui.user.username, ui.style_name,
+                    ui.theme_id);
     } else {
         lw_set_state(LW_STATE_LOGIN);
         FILE *fm = fopen("/tmp/loginwindow.ui", "w");
         if (fm) {
-            fprintf(fm, "login_ui=1 user=%s x=0 y=0 w=%d h=%d btn_x=%d btn_y=%d\n",
-                    ui.user.username, dw, dh, ui.r_submit.x + ui.r_submit.w / 2,
-                    ui.r_submit.y + ui.r_submit.h / 2);
+            fprintf(fm,
+                    "login_ui=1 user=%s style=%s theme=%s x=0 y=0 w=%d h=%d btn_x=%d btn_y=%d\n",
+                    ui.user.username, ui.style_name, ui.theme_id, dw, dh,
+                    ui.layout.r_submit.x + ui.layout.r_submit.w / 2,
+                    ui.layout.r_submit.y + ui.layout.r_submit.h / 2);
             fclose(fm);
         }
         fprintf(stderr,
-                "LOGINWINDOW: login screen ready user=%s rect=(0,0 %dx%d @%dx) btn=(%d,%d)\n",
-                ui.user.username, dw, dh, scale_i, ui.r_submit.x + ui.r_submit.w / 2,
-                ui.r_submit.y + ui.r_submit.h / 2);
-        LW_LOG_INFO("login screen ready user=%s", ui.user.username);
+                "LOGINWINDOW: login screen ready user=%s style=%s theme=%s rect=(0,0 %dx%d @%dx) "
+                "btn=(%d,%d)\n",
+                ui.user.username, ui.style_name, ui.theme_id, dw, dh, scale_i,
+                ui.layout.r_submit.x + ui.layout.r_submit.w / 2,
+                ui.layout.r_submit.y + ui.layout.r_submit.h / 2);
+        LW_LOG_INFO("login screen ready user=%s style=%s theme=%s", ui.user.username, ui.style_name,
+                    ui.theme_id);
     }
 
     IOHIDEventSystemClientRef hid = NULL;
@@ -2084,18 +2250,21 @@ static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
         }
 
         int64_t now_ms = lw_now_ms();
-        if (ui.pass_focused && now_ms - last_blink_ms >= 550) {
+        if (ui.show_password && ui.pass_focused && now_ms - last_blink_ms >= 550) {
             last_blink_ms = now_ms;
             ui.caret_visible = !ui.caret_visible;
             lw_render_pill(&ui);
         }
         if (now_ms - last_clock_ms >= 1000) {
             last_clock_ms = now_ms;
-            char tbuf[16], dbuf[48];
-            lw_format_clock(tbuf, sizeof(tbuf), dbuf, sizeof(dbuf));
-            if (strcmp(tbuf, ui.last_time_str) != 0 || strcmp(dbuf, ui.last_date_str) != 0) {
-                lw_ui_render_region(&ui, ui.r_clock.x, ui.r_clock.y, ui.r_clock.x + ui.r_clock.w,
-                                    ui.r_clock.y + ui.r_clock.h);
+            if (ui.layout.r_clock.w > 0 && ui.layout.r_clock.h > 0) {
+                char tbuf[16], dbuf[48];
+                lw_format_clock(tbuf, sizeof(tbuf), dbuf, sizeof(dbuf));
+                if (strcmp(tbuf, ui.last_time_str) != 0 || strcmp(dbuf, ui.last_date_str) != 0) {
+                    lw_ui_render_region(&ui, ui.layout.r_clock.x, ui.layout.r_clock.y,
+                                        ui.layout.r_clock.x + ui.layout.r_clock.w,
+                                        ui.layout.r_clock.y + ui.layout.r_clock.h);
+                }
             }
         }
     }
@@ -2112,10 +2281,14 @@ static lw_action_t lw_run_auth_screen(mach_port_t *carender_io, int is_lock,
     if (!use_lock_cache) {
         if (ui.surf)
             CFRelease(ui.surf);
-        lw_render_destroy(ui.renderer);
+        hls_destroy(ui.renderer);
     }
     if (!is_lock)
         unlink("/tmp/loginwindow.ui");
+
+    if (ui.result == LW_ACTION_AUTH_OK && user_inout != NULL) {
+        *user_inout = ui.user;
+    }
 
     return ui.result;
 }
@@ -2804,8 +2977,7 @@ int main(int argc, char **argv) {
                         (int)(sizeof(pending_targets) / sizeof(pending_targets[0])));
                     pending_deadline_ms = lw_now_ms() + 10000;
                     lw_set_pending_action(want);
-                    fprintf(stderr,
-                            "LOGINWINDOW: %s requested; asking %d running app(s) to quit\n",
+                    fprintf(stderr, "LOGINWINDOW: %s requested; asking %d running app(s) to quit\n",
                             want == LW_ACTION_RESTART
                                 ? "restart"
                                 : (want == LW_ACTION_SHUTDOWN ? "shut down" : "log out"),

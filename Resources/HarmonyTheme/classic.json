@@ -24,7 +24,8 @@
     "button.style": "classic",
     "tooltip.style": "classic",
     "window.style": "classic",
-    "window.controls": "glossy"
+    "window.controls": "glossy",
+    "loginScreen.style": "classic"
   },
   "metrics": {
     "windowCornerRadius": 5.0,
