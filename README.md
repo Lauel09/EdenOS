@@ -10,7 +10,6 @@
 
 <div align="center">
 
-# EdenOS
 ### An open-source desktop operating system
 
 **Built on Apple's XNU kernel. Made to run unmodified Mac apps, on arm64 and x86_64.**
